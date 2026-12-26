@@ -75,6 +75,7 @@ pub struct Event {
 pub(crate) struct Game {
     id: Id,
     setup: Setup,
+    rules: dt_rules::Ruleset,
     pos: Position,
     rev: u64,
     status: Status,
@@ -93,13 +94,15 @@ impl Game {
             }
             _ => return Err("thế tự chọn phải có cả bàn và lượt".into()),
         };
-        if pos.outcome(rules(setup.ruleset)).is_some() {
+        let rules = rules(setup.ruleset)?;
+        if pos.outcome(rules).is_some() {
             return Err("thế tự chọn đã kết thúc".into());
         }
         let clock = setup.control.map(|c| Clock::new(c, side(pos.turn())));
         Ok(Self {
             id,
             setup,
+            rules,
             pos,
             rev: 0,
             status: Status::Active,
@@ -246,7 +249,7 @@ impl Game {
                 self.pos
                     .try_make(rules_move(mv))
                     .map_err(|e| e.to_string())?;
-                if let Some(end) = self.pos.outcome(rules(self.setup.ruleset)) {
+                if let Some(end) = self.pos.outcome(self.rules) {
                     let winner = match end.winner {
                         dt_rules::Winner::Red => Winner::Red,
                         dt_rules::Winner::Black => Winner::Black,
@@ -303,10 +306,14 @@ impl Game {
     }
 }
 
-fn rules(ruleset: Ruleset) -> dt_rules::Ruleset {
-    match ruleset {
-        Ruleset::CasualV1 => dt_rules::Ruleset::CasualV1,
-    }
+/// Đổi mã luật của giao ước sang bộ luật, qua chính chuỗi ghi trên dây.
+/// Giao ước thêm mã mà `dt-rules` đã có thì không phải sửa ở đây.
+fn rules(ruleset: Ruleset) -> Result<dt_rules::Ruleset, String> {
+    let code = serde_json::to_value(ruleset).map_err(|e| e.to_string())?;
+    code.as_str()
+        .unwrap_or_default()
+        .parse()
+        .map_err(|e: dt_rules::UnknownRuleset| e.to_string())
 }
 
 fn rules_move(mv: Move) -> dt_rules::Move {
