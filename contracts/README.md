@@ -1,4 +1,4 @@
-# Giao ước v1 đề xuất
+# Giao thức v1 · M0
 
 Điểm bắt đầu cho các đội. JSON là biểu diễn dùng cho kiểm thử và trao đổi giữa tiến trình. Trong vòng tìm kiếm dùng kiểu Rust riêng, không giải mã JSON tại từng nút. Đội A quản lý phiên bản, mọi thay đổi phá tương thích cần bản v2 và ví dụ chuyển đổi.
 
@@ -32,3 +32,13 @@ state_ref chỉ dùng ở test, khi chạy truyền snapshot bất biến kèm l
 ```
 
 Điểm dương nghiêng Đỏ. kind mate dùng số lượt có dấu. Hết ván trả move null và reason. Các sự kiện info không được làm đổi ván. cancel(search_id) có thể gọi nhiều lần. Host từ chối kết quả sai bộ (match_id, rev, search_id), kiểm tra lại nước với Rules trước khi commit. Khi mất kết nối hoặc dừng ván phải hủy tìm kiếm. Bản đầu không yêu cầu UCI.
+
+## Dùng dt-protocol 0.1.0
+
+Các crate ngang hàng khai báo `dt-protocol = { path = "../protocol" }`. Giao thức JSON chỉ dùng ở biên. Không thêm Serde vào vòng tìm kiếm. Ví dụ tại tests/v1.rs trong crate.
+
+- Dùng Snapshot::decode(bytes) để đọc một ván. Nếu đọc danh sách bằng from_slice, gọi validate() trên từng bản ghi trước khi dùng. to_vec ghi JSON UTF-8. So giá trị JSON sau khi đọc lại, không phụ thuộc khoảng trắng hay thứ tự khóa.
+- Snapshot và Command bắt buộc có v = 1. Các kiểu con và thông điệp engine dùng ngữ cảnh v1 của kênh nội bộ, giữ định dạng ví dụ cũ. API từ bên ngoài phải chọn phiên bản trước khi chuyển tới kênh này. ID không được trống hoặc chứa ký tự điều khiển.
+- EngineRequest::Search thật dùng trường state chứa Snapshot thay cho state_ref. Ba giới hạn đều dương. Sau khi giải mã, gọi validate() cho EngineRequest và Receipt. Receipt lỗi có ok=false, request_id và error. Trường hợp hủy trả {"op":"cancelled","search_id":"s1"}.
+- D chỉ gọi candidate khi vẫn có tìm kiếm đang hoạt động. Khi hủy, xóa mã đang hoạt động ngay. Sau khi lọc, D gọi B kiểm luật và ghi với điều kiện rev chưa đổi. Chỉ D cấp rev mới. Crate giao thức không cấp quyền, không giữ trạng thái phiên, không sinh nước đi và không chống gửi trùng thay cho Host.
+- B thay luật phải đổi mã ruleset. D, E, G và H không đổi hướng tọa độ trên dây. Bất kỳ thay đổi phá tương thích nào cần fixture mới, kế hoạch đọc dữ liệu cũ và duyệt từ A.
