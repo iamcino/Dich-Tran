@@ -28,3 +28,12 @@ Theo mẫu Cino chỉ định:
 Dùng subset 18 ký tự Noto Serif CJK TC Bold, đổi tên Dich Tran Han Pieces
 Bold, 15 KB, kèm OFL. Không tải font khi chơi, không phụ thuộc font Hán
 được cài trên máy. Mã piece và luật protocol giữ nguyên.
+
+### Vật liệu theo phản hồi owner
+
+Xem `docs/design-m1.md`. Bàn gỗ khắc trong khung sơn mài, quân render
+toàn bộ men sứ; trạng thái chọn là màu nằm dưới men thay vì đĩa phẳng
+đắp lên. Panel preview và các hốc đồng hồ, nút sử dụng Card/Well/Key
+của Cino UI. Có mặc định truyền thống sứ trắng chữ son/mực và lựa chọn
+sứ đen tương phản. `preview <font> <dir> 100 [dark]` xuất ảnh kiểm nhanh.
+Đây là vật liệu vẽ thực từ lõi Cino UI, chưa được duyệt thiết kế/Windows.
