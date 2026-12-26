@@ -19,3 +19,12 @@ Kiểm thử:
 - `cargo +1.95.0 run --locked -p dt-render --example preview -- <font.ttf> <dir>`
   xuất 6 ảnh preview thực từ renderer (không phải ảnh runtime DPI của Windows).
 - Ảnh M1 cuối cùng và số đo GPU/p50/p95 cần lấy từ desktop thật.
+
+### Quân chữ Hán
+
+Theo mẫu Cino chỉ định:
+[Nhớ Hán Tự](https://nhohantu.com/vi-sao-trong-co-tuong-ten-goi-cua-cac-quan-ben-xanh-va-do-giong-nhau-nhung-cach-viet-lai-tuong-doi-khac-nhau).
+Đỏ 帥仕相傌俥炮兵; Đen 將士象馬車砲卒. Bàn dùng 楚河 / 漢界.
+Dùng subset 18 ký tự Noto Serif CJK TC Bold, đổi tên Dich Tran Han Pieces
+Bold, 15 KB, kèm OFL. Không tải font khi chơi, không phụ thuộc font Hán
+được cài trên máy. Mã piece và luật protocol giữ nguyên.

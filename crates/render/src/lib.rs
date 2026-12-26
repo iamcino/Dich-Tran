@@ -7,7 +7,8 @@ use cino_ui::draw::{
     Pixels,
 };
 use dt_protocol::{Board, Move, Square};
-use fontdue::Font;
+use fontdue::{Font, FontSettings};
+use std::sync::OnceLock;
 use tiny_skia::{Paint, PathBuilder, Pixmap, PixmapPaint, Rect as SkRect, Stroke, Transform};
 
 pub const INK: [u8; 4] = [22, 16, 9, 255];
@@ -251,6 +252,19 @@ impl Canvas {
             x += m.advance_width;
         }
     }
+    pub fn glyph(&mut self, font: &Font, ch: char, center: [f32; 2], size: f32, color: [u8; 4]) {
+        let (m, coverage) = font.rasterize(ch, size);
+        let x = (center[0] - m.width as f32 / 2.).round() as i32;
+        let y = (center[1] - m.height as f32 / 2.).round() as i32;
+        for row in 0..m.height {
+            for col in 0..m.width {
+                let a = coverage[row * m.width + col];
+                if a > 0 {
+                    self.blend_pixel(x + col as i32, y + row as i32, color, a);
+                }
+            }
+        }
+    }
     fn blend_pixel(&mut self, x: i32, y: i32, c: [u8; 4], coverage: u8) {
         if x < 0 || y < 0 || x >= self.width() as i32 || y >= self.height() as i32 {
             return;
@@ -308,6 +322,31 @@ impl Canvas {
     }
 }
 
+/// Traditional side-specific inscriptions (not simplified aliases). Cell signs
+/// and piece codes remain unchanged on the wire.
+pub fn piece_glyph(cell: i8) -> Option<char> {
+    let n = usize::from(cell.unsigned_abs());
+    if !(1..=7).contains(&n) {
+        return None;
+    }
+    let red = ['帥', '仕', '相', '傌', '俥', '炮', '兵'];
+    let black = ['將', '士', '象', '馬', '車', '砲', '卒'];
+    Some(if cell > 0 { red[n - 1] } else { black[n - 1] })
+}
+
+/// Bundled OFL traditional Chinese serif subset, independent of system font
+/// availability (including clean offline Windows).
+pub fn han_font() -> &'static Font {
+    static FONT: OnceLock<Font> = OnceLock::new();
+    FONT.get_or_init(|| {
+        Font::from_bytes(
+            include_bytes!("../assets/DichTranHanPieces-Bold.otf").as_slice(),
+            FontSettings::default(),
+        )
+        .expect("bundled Han font verified")
+    })
+}
+
 pub struct BoardView<'a> {
     pub board: &'a Board,
     pub legal: &'a [Move],
@@ -330,7 +369,7 @@ impl BoardPainter {
         &mut self,
         canvas: &mut Canvas,
         geometry: BoardGeometry,
-        font: &Font,
+        _font: &Font,
         view: &BoardView<'_>,
     ) {
         let bounds = geometry.bounds();
@@ -343,7 +382,7 @@ impl BoardPainter {
             .is_none_or(|(cw, ch, _)| *cw != w || *ch != h)
         {
             self.cached = Canvas::new(w, h).map(|mut base| {
-                make_base(&mut base, pitch, font);
+                make_base(&mut base, pitch);
                 (w, h, base)
             });
         }
@@ -356,7 +395,7 @@ impl BoardPainter {
             self.pieces.clear();
             for side in [false, true] {
                 for piece in 1..=7 {
-                    self.pieces.push(piece_sprite(desired, side, piece, font));
+                    self.pieces.push(piece_sprite(desired, side, piece));
                 }
             }
         }
@@ -417,7 +456,7 @@ impl BoardPainter {
     }
 }
 
-fn make_base(c: &mut Canvas, p: f32, font: &Font) {
+fn make_base(c: &mut Canvas, p: f32) {
     c.fill([0, 0, 0, 0]);
     let w = c.width() as f32;
     let h = c.height() as f32;
@@ -482,24 +521,18 @@ fn make_base(c: &mut Canvas, p: f32, font: &Font) {
         c.line([x + 3. * p, a], [x + 5. * p, a + 2. * p], thick, line);
         c.line([x + 5. * p, a], [x + 3. * p, a + 2. * p], thick, line);
     }
-    c.text(
-        font,
-        "SỞ HÀ",
-        [x + 2. * p, y + 4.5 * p],
-        p * 0.37,
-        [103, 61, 32, 255],
-        true,
-    );
-    c.text(
-        font,
-        "HÁN GIỚI",
-        [x + 6. * p, y + 4.5 * p],
-        p * 0.37,
-        [103, 61, 32, 255],
-        true,
-    );
+    let han = han_font();
+    for (col, ch) in [(1.65, '楚'), (2.35, '河'), (5.65, '漢'), (6.35, '界')] {
+        c.glyph(
+            han,
+            ch,
+            [x + col * p, y + 4.5 * p],
+            p * 0.56,
+            [103, 61, 32, 255],
+        );
+    }
 }
-fn piece_sprite(size: u32, red: bool, piece: u8, font: &Font) -> Canvas {
+fn piece_sprite(size: u32, red: bool, piece: u8) -> Canvas {
     let extra = (size as f32 * 0.18).ceil() as u32;
     let w = size + extra * 2;
     let mut c = Canvas::new(w, w).expect("bounded piece dimensions");
@@ -533,19 +566,14 @@ fn piece_sprite(size: u32, red: bool, piece: u8, font: &Font) -> Canvas {
     };
     c.circle(center, r * 0.86, ring);
     c.circle(center, r * 0.80, core);
-    let label = ["", "Tướng", "Sĩ", "Tượng", "Mã", "Xe", "Pháo", "Tốt"][usize::from(piece)];
-    let size = if label.chars().count() > 4 {
-        size as f32 * 0.22
-    } else {
-        size as f32 * 0.26
-    };
-    c.text(
-        font,
-        label,
+    let cell = if red { piece as i8 } else { -(piece as i8) };
+    let glyph = piece_glyph(cell).expect("piece index");
+    c.glyph(
+        han_font(),
+        glyph,
         center,
-        size,
+        size as f32 * 0.58,
         if red { RED } else { IVORY },
-        true,
     );
     c
 }

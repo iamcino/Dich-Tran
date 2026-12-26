@@ -68,3 +68,24 @@ fn dt01_has_all_32_initial_pieces() {
     assert_eq!(states[4].history.len(), 4);
     assert_eq!(states[2].history.len(), 2);
 }
+
+#[test]
+fn traditional_inscriptions_are_distinct_on_both_sides_and_font_has_all_glyphs() {
+    let red = ['帥', '仕', '相', '傌', '俥', '炮', '兵'];
+    let black = ['將', '士', '象', '馬', '車', '砲', '卒'];
+    for n in 1..=7 {
+        assert_eq!(dt_render::piece_glyph(n), Some(red[(n - 1) as usize]));
+        assert_eq!(dt_render::piece_glyph(-n), Some(black[(n - 1) as usize]));
+    }
+    assert_eq!(dt_render::piece_glyph(0), None);
+    assert_eq!(dt_render::piece_glyph(i8::MIN), None);
+    let font = dt_render::han_font();
+    for ch in red.into_iter().chain(black).chain(['楚', '河', '漢', '界']) {
+        assert_ne!(font.lookup_glyph_index(ch), 0, "missing glyph {ch}");
+        let (metrics, pixels) = font.rasterize(ch, 36.);
+        assert!(
+            metrics.width > 5 && metrics.height > 5 && pixels.iter().any(|&p| p > 0),
+            "empty glyph {ch}"
+        );
+    }
+}
