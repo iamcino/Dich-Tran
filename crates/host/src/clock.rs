@@ -33,6 +33,11 @@ impl TimeControl {
         }
     }
 
+    /// Cờ nhanh theo CXA 27.2: mỗi bên không quá 15 phút, gồm cả cờ chớp.
+    pub fn is_rapid(self) -> bool {
+        self.base_s.get() <= 15 * 60
+    }
+
     fn base(self) -> Duration {
         Duration::from_secs(self.base_s.get().into())
     }
