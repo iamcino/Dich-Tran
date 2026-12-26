@@ -1,6 +1,55 @@
 # dt-host
 
-Phần Host của Dịch Trận, do đội D phụ trách. Hiện chỉ có đồng hồ ván đấu. Chưa có hàng đợi lệnh, SQLite hay API cho H và G.
+Phần Host của Dịch Trận, do đội D phụ trách: nhận lệnh, kiểm luật, tính giờ và lưu ván. Ván nằm trong một tệp SQLite, do crate `dt-storage` ghi.
+
+## Dùng
+
+```rust
+let host = Host::open("games.sqlite")?;
+host.create(&match_id, setup)?;             // đồng hồ bên đi trước chạy ngay
+let receipt = host.submit(&who, command)?;  // Command của dt-protocol
+let state = host.state(&match_id)?;         // ảnh trạng thái, cách bày ván, đồng hồ
+let events = host.subscribe(&match_id, state.snapshot.rev)?;
+let saved = host.list()?;                   // các ván đã lưu
+```
+
+- `who` lấy từ phiên đã xác thực. Hai người chung một máy thì đặt cùng danh tính cho cả hai ghế.
+- Lệnh bị từ chối trả biên nhận có `error`, ván không đổi. Biên nhận này cũng được giữ, nên muốn thử lại phải dùng `request_id` mới. Riêng người không có quyền thì không ghi gì.
+- `Err(HostError::Storage)` nghĩa là chưa có gì được ghi. Gửi lại đúng lệnh cũ là an toàn.
+- Mọi lệnh đi qua một hàng đợi. Giờ được lấy lúc lệnh vào hàng, nên ghi đĩa chậm không làm mất giờ của người vừa đi.
+- Hết giờ thì Host tự xử thua. Nước đến sau đó nhận `stale_rev`.
+- Mỗi tệp chỉ một Host mở được. Tiến trình thứ hai nhận lỗi `InUse`.
+
+Thử không cần giao diện, mỗi dòng một JSON:
+
+```sh
+cargo run -p dt-host --bin cino-host -- games.sqlite me
+{"op":"create","match_id":"DT01","setup":{"red":"me","black":"me","ruleset":"casual-v1","control":{"base_s":300,"increment_s":3}}}
+{"v":1,"op":"move","match_id":"DT01","expected_rev":0,"request_id":"1","move":"h2e2"}
+{"op":"get_state","match_id":"DT01"}
+```
+
+`create` và `list` chưa có trong giao ước v1, hiện chỉ dùng tại máy. Lỗi ngoài giao ước trả `{"failed":"..."}`.
+
+## Lưu và mở lại
+
+- Sự kiện, ảnh trạng thái và biên nhận ghi trong một giao dịch, xuống đĩa rồi mới trả lời. Đồng hồ nằm trong sự kiện.
+- Mở ván là chạy lại nhật ký bằng luật, kiểm số giờ từng bước, rồi đối chiếu ảnh trạng thái. Ảnh hỏng được dựng lại. Nhật ký hỏng thì chỉ ván đó báo `Corrupt`.
+- Ván đang chạy được tạm dừng khi đóng Host, hoặc ở lần mở sau nếu Host tắt đột ngột. Khi tắt đột ngột, giờ nghĩ từ nước cuối không bị trừ.
+- Cấu trúc tệp nằm ở `migrations/`, chỉ thêm tệp mới. Bản cũ không mở tệp của bản mới hơn.
+
+## Quy ước lệnh
+
+1. Người giữ ghế nào cũng được tạm dừng và chạy tiếp, kể cả ván có tính giờ.
+2. Hoãn nước lùi về lượt gần nhất của người xin, nên có thể gỡ cả nước đối phương vừa đáp. Người giữ cả hai ghế lùi một lượt. Chỉ dùng được khi ván bật `allow_undo` và chưa kết thúc.
+3. Nhận thua được cả khi không đến lượt hoặc đang tạm dừng. Người giữ cả hai ghế thì bên đang đến lượt thua.
+4. `resume` khi ván đang chạy, hoặc hoãn khi chưa có nước của mình, trả `forbidden`.
+
+## Chưa có
+
+- Gọi engine và kết nối cho agent.
+- Hai bộ luật `wxf-2018` và `cxa-2020`: `dt-rules` đã có, giao ước chưa có mã.
+- `reason` khi nhận thua đề xuất là `resign`, đội A chưa chốt.
 
 ## Loại thời gian
 
@@ -14,7 +63,7 @@ Ba mốc lấy từ tài liệu của WXF: [giải vô địch thế giới lầ
 
 Luật đi quân và mã `ruleset` không đổi theo loại thời gian.
 
-## Dùng
+## Dùng riêng đồng hồ
 
 ```rust
 let mut clock = Clock::new(TimeControl::BLITZ, Side::Red);
@@ -30,7 +79,7 @@ let clock = Clock::from(saved);     // đọc lên, luôn đang dừng
 - Hẹn giờ theo `deadline()`. Khi hẹn đến hoặc khi có lệnh, gọi `timed_out(now)` trước rồi mới xét nước đi.
 - `Clock` là `Copy`: sửa trên bản sao, ghi giao dịch xong mới thay bản đang dùng.
 
-## Quy ước
+## Quy ước đồng hồ
 
 1. Hết giờ là thua, kể cả khi đối phương không còn quân tấn công. `reason` đề xuất là `timeout`, đội A chưa chốt.
 2. Nước đến đúng lúc hết giờ bị tính là trễ và không được cộng giây.
