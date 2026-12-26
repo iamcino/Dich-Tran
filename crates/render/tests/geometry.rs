@@ -134,3 +134,29 @@ fn exact_dt01_cannon_targets_from_handoff() {
         }
     }
 }
+
+#[test]
+fn perspective_widens_near_edge_and_keyboard_moves_exactly_one_point() {
+    let area = Rect {
+        x: 0.,
+        y: 0.,
+        width: 800.,
+        height: 640.,
+    };
+    for orientation in [Orientation::RedBelow, Orientation::BlackBelow] {
+        let g = BoardGeometry::fit(area, orientation).unwrap();
+        assert!(
+            g.project(8., 9.)[0] - g.project(0., 9.)[0]
+                > g.project(8., 0.)[0] - g.project(0., 0.)[0]
+        );
+        for n in 0..90 {
+            let sq = Square::from_index(n).unwrap();
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                if let Some(next) = g.neighbor(sq, dx, dy) {
+                    assert_eq!(g.square_at(g.point(next)), Some(next));
+                    assert_eq!(g.neighbor(next, -dx, -dy), Some(sq));
+                }
+            }
+        }
+    }
+}

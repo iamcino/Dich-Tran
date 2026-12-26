@@ -1,7 +1,7 @@
 use dt_protocol::Snapshot;
 use dt_render::{
     BoardGeometry, BoardPainter, BoardView, Canvas, MaterialFace, MaterialPart, Orientation, Rect,
-    GOLD, INK, IVORY, MUTED,
+    GOLD, IVORY, MUTED,
 };
 use fontdue::{Font, FontSettings};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let w = p(1100.) as u32;
         let h = p(720.) as u32;
         let mut frame = Canvas::new(w, h).ok_or("canvas allocation")?;
-        frame.fill(INK);
+        frame.table_light();
         frame.text(&font, "Dịch Trận", [p(26.), p(35.)], p(30.), IVORY, false);
         frame.text(
             &font,
@@ -45,10 +45,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         let geo = BoardGeometry::fit(
             Rect {
-                x: p(18.),
-                y: p(86.),
-                width: p(620.),
-                height: p(606.),
+                x: p(20.),
+                y: p(112.),
+                width: p(1060.),
+                height: p(506.),
             },
             Orientation::RedBelow,
         )
@@ -71,100 +71,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 animation: None,
                 drag_lift: 0.,
                 checked: None,
+                selected_response: dt_render::MaterialResponse::selected(),
+                pressed_response: None,
             },
         );
-        frame.material_face(
-            Rect {
-                x: p(650.),
-                y: p(86.),
-                width: p(426.),
-                height: p(606.),
-            },
-            MaterialFace::lacquer(MaterialPart::Card, true, p(12.), false),
-        );
-        frame.text(
-            &font,
-            "Ván DT01 · Cục bộ",
-            [p(680.), p(120.)],
-            p(16.),
-            GOLD,
-            false,
-        );
-        frame.text(
-            &font,
-            "Đỏ đi trước",
-            [p(680.), p(171.)],
-            p(25.),
-            IVORY,
-            false,
-        );
-        for (y, label, time) in [
-            (205., "Đen · Chờ lượt", "10:00"),
-            (275., "Đỏ · Đến lượt", "10:00"),
-        ] {
+        for (y, label, status) in [(71., "Đen", "Chờ"), (626., "Đỏ", "Đến lượt")] {
             frame.material_face(
                 Rect {
-                    x: p(680.),
+                    x: p(415.),
                     y: p(y),
-                    width: p(366.),
-                    height: p(58.),
+                    width: p(270.),
+                    height: p(40.),
                 },
                 MaterialFace::lacquer(MaterialPart::Well, true, p(7.), false),
             );
-            frame.text(&font, label, [p(694.), p(y + 29.)], p(14.), IVORY, false);
-            frame.text(&font, time, [p(989.), p(y + 29.)], p(23.), IVORY, true);
+            frame.text(&font, label, [p(446.), p(y + 20.)], p(15.), IVORY, false);
+            frame.text(&font, status, [p(500.), p(y + 20.)], p(12.), MUTED, false);
+            frame.text(&font, "10:00", [p(632.), p(y + 20.)], p(22.), IVORY, true);
         }
-        frame.text(&font, "Kỳ phổ", [p(680.), p(370.)], p(17.), IVORY, false);
-        frame.line(
-            [p(680.), p(390.)],
-            [p(1046.), p(390.)],
-            p(1.),
-            [104, 73, 42, 255],
-        );
         frame.text(
             &font,
-            "Chưa có nước đi.",
-            [p(680.), p(412.)],
-            p(15.),
-            MUTED,
-            false,
-        );
-        frame.text(&font, "", [p(680.), p(446.)], p(15.), MUTED, false);
-        frame.text(
-            &font,
-            "Chọn quân hoặc kéo đến giao điểm.",
-            [p(680.), p(516.)],
+            "Ván DT01 · 0 nước",
+            [p(550.), p(693.)],
             p(14.),
-            MUTED,
-            false,
-        );
-        frame.material_face(
-            Rect {
-                x: p(680.),
-                y: p(610.),
-                width: p(178.),
-                height: p(45.),
-            },
-            MaterialFace::lacquer(MaterialPart::Key, true, p(7.), false),
-        );
-        frame.material_face(
-            Rect {
-                x: p(868.),
-                y: p(610.),
-                width: p(178.),
-                height: p(45.),
-            },
-            MaterialFace::lacquer(MaterialPart::Key, true, p(7.), false),
-        );
-        frame.text(&font, "Ván mới", [p(769.), p(632.)], p(17.), IVORY, true);
-        frame.text(
-            &font,
-            "Đi lại",
-            [p(957.), p(632.)],
-            p(17.),
-            [135, 119, 95, 255],
+            GOLD,
             true,
         );
+        for (x, w, label) in [(20., 105., "Tạm dừng"), (948., 132., "Kỳ phổ · Cài đặt")]
+        {
+            frame.material_face(
+                Rect {
+                    x: p(x),
+                    y: p(665.),
+                    width: p(w),
+                    height: p(36.),
+                },
+                MaterialFace::lacquer(MaterialPart::Key, true, p(7.), false),
+            );
+            frame.text(&font, label, [p(x + w / 2.), p(683.)], p(14.), IVORY, true);
+        }
         frame.save_png(format!("{out}/board-{dpi}.png"))?;
     }
     Ok(())

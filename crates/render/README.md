@@ -1,7 +1,7 @@
 # dt-render · M1
 
-Bàn gỗ 9 × 10 theo concept Sở Hà Hán Giới, 32 quân nhận từ
-`dt_protocol::Board`. Cino UI 0.20.0 (commit ca89749) vẽ viền sứ của
+Bàn gỗ 2.5D 9 × 10 theo concept Sở Hà Hán Giới, 32 quân nhận từ
+`dt_protocol::Board`. Cino UI 0.20.0 (commit ca89749) vẽ toàn bộ bề mặt sứ của
 quân; tiny-skia vẽ lưới/gỗ và fontdue vẽ chữ. Nền tĩnh và 14 sprite
 được cache khi kích thước không đổi. Không dùng hình mockup làm bàn cờ.
 Desktop tiếp theo sử dụng winit/wgpu để đưa surface RGBA lên cửa sổ,
@@ -33,7 +33,7 @@ Bold, 15 KB, kèm OFL. Không tải font khi chơi, không phụ thuộc font H�
 
 Xem `docs/design-m1.md`. Bàn gỗ khắc trong khung sơn mài, quân render
 toàn bộ men sứ; trạng thái chọn là màu nằm dưới men thay vì đĩa phẳng
-đắp lên. Panel preview và các hốc đồng hồ, nút sử dụng Card/Well/Key
+đắp lên. Ngăn kéo preview và các hốc đồng hồ, nút sử dụng Card/Well/Key
 của Cino UI. Có mặc định truyền thống sứ trắng chữ son/mực và lựa chọn
 sứ đen tương phản. `preview <font> <dir> 100 [dark]` xuất ảnh kiểm nhanh.
 Đây là vật liệu vẽ thực từ lõi Cino UI, chưa được duyệt thiết kế/Windows.
@@ -44,3 +44,11 @@ Mã h9, vẽ vòng riêng ngoài quân ở đích bắt, không chấm h7/h8. Vi
 dấu góc khi chọn, mark Tướng đang bị chiếu, dấu góc nước cuối, bóng khi
 nhấc, và sprite di chuyển theo thông số do desktop cấp. Preview tái tạo
 DT01 rev 0 chọn h2; UI/Host còn được nghiệm thu ở PR tích hợp #9.
+
+
+### 2.5D và tương tác vật liệu
+Phép chiếu phối cảnh và hàm nghịch đảo dùng chung cho render/hit test.
+Phím mũi tên đi đúng một giao điểm qua `BoardGeometry::neighbor`, không
+phụ thuộc pitch nhìn thấy. `MaterialResponse` truyền lực, độ lan men và
+tọa độ điểm chạm thực đến Cino core; cache nền và quân đứng yên, có
+shadow và độ sâu khi nhấc/đặt. Preview Duel đặt bàn ở chính giữa.
