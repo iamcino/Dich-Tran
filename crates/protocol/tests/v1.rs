@@ -143,3 +143,139 @@ fn search_limits_and_binding() {
     req["limits"]["threads"] = json!(0);
     assert!(from_value::<EngineRequest>(req).is_err());
 }
+
+#[test]
+fn v1_ruleset_and_end_reason_codes() {
+    let data: Value = from_slice(include_bytes!("../../../contracts/rulesets.json")).unwrap();
+    assert_eq!(data["v"], 1);
+    assert_eq!(data["default"], Ruleset::CasualV1.as_str());
+    assert_eq!(data["rulesets"], json!(Ruleset::ALL));
+    for ruleset in Ruleset::ALL {
+        assert_eq!(to_value(ruleset).unwrap(), ruleset.as_str());
+        let mut row = states()[0].clone();
+        row["ruleset"] = json!(ruleset);
+        let state = Snapshot::decode(&to_vec(&row).unwrap()).unwrap();
+        assert_eq!(state.ruleset, ruleset);
+        assert_eq!(to_value(state).unwrap(), row);
+    }
+    let mut unknown = states()[0].clone();
+    unknown["ruleset"] = json!("unknown-v9");
+    assert!(Snapshot::decode(&to_vec(&unknown).unwrap()).is_err());
+    for reason in EndReason::ALL {
+        assert_eq!(to_value(reason).unwrap(), reason.as_str());
+        assert_eq!(EndReason::parse(reason.as_str()), Some(reason));
+        let term = &data["end_reasons"][reason.as_str()];
+        assert!(term == "draw" || term == "decisive");
+        let mut state = snapshot(4);
+        state.ruleset = if matches!(
+            reason,
+            EndReason::PerpetualCheck | EndReason::PerpetualChase
+        ) {
+            Ruleset::Wxf2018
+        } else {
+            Ruleset::CasualV1
+        };
+        state.status = Status::Finished;
+        state.legal.clear();
+        state.winner = Some(if term == "draw" {
+            Winner::Draw
+        } else {
+            Winner::Black
+        });
+        state.reason = Some(reason.as_str().to_owned());
+        assert_eq!(Snapshot::decode(&to_vec(&state).unwrap()).unwrap(), state);
+    }
+    assert_eq!(
+        data["end_reasons"].as_object().unwrap().len(),
+        EndReason::ALL.len()
+    );
+    assert_eq!(EndReason::parse("agent_offline"), None);
+}
+
+#[test]
+fn tournament_outcomes_match_wire_contract() {
+    use dt_rules::{Color, Position};
+    for (ruleset, code) in Ruleset::ALL.into_iter().zip([
+        dt_rules::Ruleset::CasualV1,
+        dt_rules::Ruleset::Wxf2018,
+        dt_rules::Ruleset::Cxa2020,
+    ]) {
+        assert_eq!(ruleset.as_str(), code.as_str());
+        assert_eq!(ruleset.as_str().parse::<dt_rules::Ruleset>().unwrap(), code);
+    }
+    for (pieces, cycle, ruleset, expected, times) in [
+        (
+            [("e9", -1), ("d0", 1), ("a8", 5), ("i4", -5)],
+            "a8a9 e9e8 a9a8 e8e9",
+            Ruleset::Wxf2018,
+            EndReason::PerpetualCheck,
+            4,
+        ),
+        (
+            [("e9", -1), ("d0", 1), ("a8", 5), ("i4", -5)],
+            "a8a9 e9e8 a9a8 e8e9",
+            Ruleset::Cxa2020,
+            EndReason::PerpetualCheck,
+            3,
+        ),
+        (
+            [("e9", -1), ("d0", 1), ("a3", 5), ("c5", -4)],
+            "a3a5 c5b3 a5a3 b3c5",
+            Ruleset::Wxf2018,
+            EndReason::PerpetualChase,
+            4,
+        ),
+        (
+            [("e9", -1), ("d0", 1), ("a3", 5), ("c5", -4)],
+            "a3a5 c5b3 a5a3 b3c5",
+            Ruleset::Cxa2020,
+            EndReason::PerpetualChase,
+            4,
+        ),
+    ] {
+        let mut board = [0; 90];
+        for (coordinate, cell) in pieces {
+            let mv: dt_rules::Move = format!("{coordinate}{coordinate}").parse().unwrap();
+            board[usize::from(mv.from())] = cell;
+        }
+        let mut position = Position::from_board(board, Color::Red).unwrap();
+        let rule = ruleset.as_str().parse().unwrap();
+        let outcome = cycle
+            .split(' ')
+            .cycle()
+            .take(20)
+            .find_map(|mv| {
+                position.try_make(mv.parse().unwrap()).unwrap();
+                position.outcome(rule)
+            })
+            .unwrap();
+        assert_eq!(position.repetitions(), times);
+        assert_eq!(outcome.winner, dt_rules::Winner::Black);
+        assert_eq!(EndReason::parse(outcome.reason.as_str()), Some(expected));
+        let s = Snapshot {
+            v: V1,
+            match_id: "tournament-test".to_owned().try_into().unwrap(),
+            rev: position.ply() as u64,
+            ply: position.ply() as u32,
+            status: Status::Finished,
+            turn: if position.turn() == Color::Red {
+                Side::Red
+            } else {
+                Side::Black
+            },
+            board: position.board().to_vec().try_into().unwrap(),
+            history: position
+                .moves()
+                .map(|m| m.to_string().parse().unwrap())
+                .collect(),
+            legal: Vec::new(),
+            check: position.in_check(),
+            ruleset,
+            winner: Some(Winner::Black),
+            reason: Some(expected.as_str().to_owned()),
+            initial_board: Some(board.to_vec().try_into().unwrap()),
+            initial_turn: Some(Side::Red),
+        };
+        assert_eq!(Snapshot::decode(&to_vec(&s).unwrap()).unwrap(), s);
+    }
+}

@@ -42,3 +42,36 @@ Các crate ngang hàng khai báo `dt-protocol = { path = "../protocol" }`. Giao 
 - EngineRequest::Search thật dùng trường state chứa Snapshot thay cho state_ref. Ba giới hạn đều dương. Sau khi giải mã, gọi validate() cho EngineRequest và Receipt. Receipt lỗi có ok=false, request_id và error. Trường hợp hủy trả {"op":"cancelled","search_id":"s1"}.
 - D chỉ gọi candidate khi vẫn có tìm kiếm đang hoạt động. Khi hủy, xóa mã đang hoạt động ngay. Sau khi lọc, D gọi B kiểm luật và ghi với điều kiện rev chưa đổi. Chỉ D cấp rev mới. Crate giao thức không cấp quyền, không giữ trạng thái phiên, không sinh nước đi và không chống gửi trùng thay cho Host.
 - B thay luật phải đổi mã ruleset. D, E, G và H không đổi hướng tọa độ trên dây. Bất kỳ thay đổi phá tương thích nào cần fixture mới, kế hoạch đọc dữ liệu cũ và duyệt từ A.
+
+## M1 · mã luật và lý do kết thúc (v1)
+
+Mã `ruleset` cố định cho cả ván, được Host chọn khi tạo và giữ trong mọi
+Snapshot/Saved game; không đổi luật giữa ván. Nếu người chơi không chọn,
+mặc định vẫn là `casual-v1`. Từ v1, đội A chấp nhận thêm hai mã:
+
+| Mã | Bộ luật |
+|---|---|
+| `casual-v1` | Luật phổ thông, mặc định M1, không đổi thuật toán |
+| `wxf-2018` | World Xiangqi Rules 2018 |
+| `cxa-2020` | Luật Trung Quốc 2020 dành cho cờ tiêu chuẩn |
+
+Host gọi đúng `dt_rules::Position::outcome` theo mã đã lưu. Không dùng
+`cxa-2020` để tuyên bố tuân thủ luật riêng cờ nhanh; xem các giới hạn đã
+công bố trong `crates/rules/README.md`. Không tự hạ mã lạ xuống casual-v1.
+
+Mã lý do chuẩn khi `status=finished`:
+
+| reason | winner |
+|---|---|
+| `checkmate`, `no_moves` | Bên thắng |
+| `repetition`, `no_capture` | `draw` |
+| `perpetual_check`, `perpetual_chase` | Bên không phạm luật, chỉ WXF/CXA |
+| `timeout`, `resign` | Bên còn lại |
+
+`rulesets.json` là fixture mã; `dt_protocol::Ruleset` và `EndReason`
+đối chiếu nó. Trường wire `reason` vẫn là chuỗi để đọc lại ván cũ hoặc
+mã mới chưa biết; render lý do lạ bằng thông báo trung tính. Lý do dừng
+(ví dụ `agent_offline` trong DT01) không phải lý do kết thúc. Dữ liệu
+DT01 casual-v1 và lệnh JSON v1 cũ không thay đổi. Client cũ không nhận
+được mã luật mới phải báo không hỗ trợ, không tự suy diễn. Khi chưa hỗ
+trợ chọn hai bộ luật, chỉ khởi tạo casual-v1.

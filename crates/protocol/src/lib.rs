@@ -133,6 +133,64 @@ wire_enum!(ErrorCode {
 pub enum Ruleset {
     #[serde(rename = "casual-v1")]
     CasualV1,
+    #[serde(rename = "wxf-2018")]
+    Wxf2018,
+    #[serde(rename = "cxa-2020")]
+    Cxa2020,
+}
+impl Ruleset {
+    pub const ALL: [Self; 3] = [Self::CasualV1, Self::Wxf2018, Self::Cxa2020];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CasualV1 => "casual-v1",
+            Self::Wxf2018 => "wxf-2018",
+            Self::Cxa2020 => "cxa-2020",
+        }
+    }
+}
+
+/// Known v1 endings. Snapshot.reason remains a string to read previous and future
+/// reason codes without breaking existing recordings. Paused reasons are separate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndReason {
+    Checkmate,
+    NoMoves,
+    Repetition,
+    NoCapture,
+    PerpetualCheck,
+    PerpetualChase,
+    Timeout,
+    Resign,
+}
+impl EndReason {
+    pub const ALL: [Self; 8] = [
+        Self::Checkmate,
+        Self::NoMoves,
+        Self::Repetition,
+        Self::NoCapture,
+        Self::PerpetualCheck,
+        Self::PerpetualChase,
+        Self::Timeout,
+        Self::Resign,
+    ];
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Checkmate => "checkmate",
+            Self::NoMoves => "no_moves",
+            Self::Repetition => "repetition",
+            Self::NoCapture => "no_capture",
+            Self::PerpetualCheck => "perpetual_check",
+            Self::PerpetualChase => "perpetual_chase",
+            Self::Timeout => "timeout",
+            Self::Resign => "resign",
+        }
+    }
+
+    pub fn parse(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|reason| reason.as_str() == code)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
