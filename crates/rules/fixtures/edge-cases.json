@@ -1,0 +1,715 @@
+[
+  {
+    "name": "horse_open",
+    "note": "Mã giữa bàn trống có 8 nước",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "......N..",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "g4": [
+        "e3",
+        "e5",
+        "f2",
+        "f6",
+        "h2",
+        "h6",
+        "i3",
+        "i5"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "horse_leg_blocked",
+    "note": "Mỗi chân bị cản mất đúng hai nước, quân cản màu nào cũng tính",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      "......P..",
+      ".....rN..",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "g4": [
+        "f2",
+        "h2",
+        "i3",
+        "i5"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "horse_check_leg_open",
+    "note": "Mã chiếu, chân Mã d7 trống",
+    "turn": "black",
+    "rows": [
+      "...k.....",
+      ".........",
+      "..N......",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "check": true,
+    "outcome": null
+  },
+  {
+    "name": "horse_check_leg_blocked",
+    "note": "Chân Mã nằm sát con Mã: quân ở c8 cản đường c7 đến d9",
+    "turn": "black",
+    "rows": [
+      "...k.....",
+      "..r......",
+      "..N......",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "horse_leg_beside_general",
+    "note": "Quân ở d8 sát Tướng không cản được Mã ở c7",
+    "turn": "black",
+    "rows": [
+      "...k.....",
+      ".........",
+      "..Na.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "check": true,
+    "outcome": null
+  },
+  {
+    "name": "elephant_open",
+    "note": "Tượng ở biên sông không qua sông",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "..B......",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "c4": [
+        "a2",
+        "e2"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "elephant_eye_blocked",
+    "note": "Mắt Tượng bị chặn ở d3 và f1",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "...p.....",
+      "....B....",
+      ".....N...",
+      "....K...."
+    ],
+    "destinations": {
+      "e2": [
+        "c0",
+        "g4"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "black_elephant_river",
+    "note": "Tượng Đen không qua sông",
+    "turn": "black",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      "......b..",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "g5": [
+        "e7",
+        "i7"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "advisor_center",
+    "note": "Sĩ giữa cung có 4 nước",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....A....",
+      "....K...."
+    ],
+    "destinations": {
+      "e1": [
+        "d0",
+        "d2",
+        "f0",
+        "f2"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "advisor_corner",
+    "note": "Sĩ góc cung chỉ về giữa",
+    "turn": "black",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".....a...",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "f7": [
+        "e8"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "general_palace",
+    "note": "Tướng không ra khỏi cung",
+    "turn": "red",
+    "rows": [
+      "....k....",
+      ".........",
+      ".........",
+      "....P....",
+      ".........",
+      ".........",
+      ".........",
+      ".....K...",
+      ".........",
+      "........."
+    ],
+    "destinations": {
+      "f2": [
+        "e2",
+        "f1"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "cannon_no_screen",
+    "note": "Không ngòi: Pháo đi như Xe và không ăn quân kề",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".r.......",
+      ".........",
+      ".C....P..",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "b4": [
+        "a4",
+        "b0",
+        "b1",
+        "b2",
+        "b3",
+        "b5",
+        "c4",
+        "d4",
+        "e4",
+        "f4"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "cannon_one_screen",
+    "note": "Một ngòi: ăn quân đầu tiên sau ngòi, không đi vào ô trống sau ngòi",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".n.......",
+      ".........",
+      ".........",
+      ".r.......",
+      ".C.......",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "b4": [
+        "a4",
+        "b0",
+        "b1",
+        "b2",
+        "b3",
+        "b8",
+        "c4",
+        "d4",
+        "e4",
+        "f4",
+        "g4",
+        "h4",
+        "i4"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "cannon_two_screens",
+    "note": "Hai ngòi: không ăn được quân thứ ba",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".n.......",
+      ".........",
+      ".P.......",
+      ".r.......",
+      ".C.......",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "b4": [
+        "a4",
+        "b0",
+        "b1",
+        "b2",
+        "b3",
+        "c4",
+        "d4",
+        "e4",
+        "f4",
+        "g4",
+        "h4",
+        "i4"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "cannon_check_zero_screens",
+    "note": "Pháo không ngòi không chiếu",
+    "turn": "black",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "...C.....",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "cannon_check_one_screen",
+    "note": "Pháo một ngòi chiếu",
+    "turn": "black",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      "...n.....",
+      ".........",
+      "...C.....",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "check": true,
+    "outcome": null
+  },
+  {
+    "name": "cannon_check_two_screens",
+    "note": "Pháo hai ngòi không chiếu",
+    "turn": "black",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      "...P.....",
+      "...n.....",
+      ".........",
+      "...C.....",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "soldier_before_river",
+    "note": "Tốt chưa qua sông chỉ tiến",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "..P......",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "c4": [
+        "c5"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "soldier_after_river",
+    "note": "Tốt qua sông đi ngang được, không lùi",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      "..P......",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "c5": [
+        "b5",
+        "c6",
+        "d5"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "soldier_last_rank",
+    "note": "Tốt lụt chỉ đi ngang",
+    "turn": "red",
+    "rows": [
+      ".......P.",
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "h9": [
+        "g9",
+        "i9"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "black_soldier_after_river",
+    "note": "Tốt Đen qua sông",
+    "turn": "black",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "......p..",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "g4": [
+        "f4",
+        "g3",
+        "h4"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "soldier_check_from_side",
+    "note": "Tốt đứng ngang chiếu Tướng",
+    "turn": "black",
+    "rows": [
+      "..Pk.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "check": true,
+    "outcome": null
+  },
+  {
+    "name": "soldier_behind_no_check",
+    "note": "Tốt đã vượt qua Tướng không chiếu ngược",
+    "turn": "black",
+    "rows": [
+      "...P.....",
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "generals_facing_pin",
+    "note": "Quân duy nhất giữa hai Tướng không được rời cột",
+    "turn": "red",
+    "rows": [
+      "....k....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....C....",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "e4": [
+        "e1",
+        "e2",
+        "e3",
+        "e5",
+        "e6",
+        "e7",
+        "e8"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "general_cannot_face",
+    "note": "Tướng không được bước vào cột trống có Tướng kia",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "destinations": {
+      "e0": [
+        "e1",
+        "f0"
+      ]
+    },
+    "check": false,
+    "outcome": null
+  },
+  {
+    "name": "double_check",
+    "note": "Chiếu đôi Xe và Mã: ăn hay chặn một quân là chưa đủ, chỉ Tướng chạy được",
+    "turn": "black",
+    "rows": [
+      "....k....",
+      ".........",
+      "r....N...",
+      ".........",
+      "r...R....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "...K....."
+    ],
+    "check": true,
+    "destinations": {
+      "a5": [],
+      "a7": []
+    },
+    "outcome": null
+  },
+  {
+    "name": "checkmate_two_chariots",
+    "note": "Hai Xe chiếu bí",
+    "turn": "black",
+    "rows": [
+      "R...k....",
+      "........R",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "...K....."
+    ],
+    "check": true,
+    "legal_count": 0,
+    "outcome": {
+      "winner": "red",
+      "reason": "checkmate"
+    }
+  },
+  {
+    "name": "checkmate_red_loses",
+    "note": "Đỏ bị chiếu bí",
+    "turn": "red",
+    "rows": [
+      "...k.....",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "........r",
+      "r...K...."
+    ],
+    "check": true,
+    "legal_count": 0,
+    "outcome": {
+      "winner": "black",
+      "reason": "checkmate"
+    }
+  },
+  {
+    "name": "no_moves_loses",
+    "note": "Hết nước dù không bị chiếu vẫn thua",
+    "turn": "black",
+    "rows": [
+      "...k.....",
+      "........R",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....K...."
+    ],
+    "check": false,
+    "legal_count": 0,
+    "outcome": {
+      "winner": "red",
+      "reason": "no_moves"
+    }
+  }
+]

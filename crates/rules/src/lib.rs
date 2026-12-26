@@ -1,0 +1,21 @@
+//! Luật Cờ tướng của Dịch Trận. Không phụ thuộc đồ họa, mạng hay lưu trữ.
+//!
+//! ```
+//! use dt_rules::{Position, Ruleset};
+//!
+//! let mut pos = Position::initial();
+//! assert_eq!(pos.legal_moves().len(), 44);
+//! pos.try_make("h2e2".parse().unwrap()).unwrap();
+//! assert_eq!(pos.outcome(Ruleset::CasualV1), None);
+//! pos.unmake();
+//! assert_eq!(pos, Position::initial());
+//! ```
+
+mod movegen;
+mod outcome;
+mod position;
+mod types;
+
+pub use outcome::{Outcome, Reason, Ruleset, UnknownRuleset, Winner};
+pub use position::{IllegalMove, Position, PositionError, ReplayError};
+pub use types::{Board, Color, Move, ParseMoveError, Piece, Square};

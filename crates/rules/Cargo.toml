@@ -1,0 +1,11 @@
+[package]
+name = "dt-rules"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Luật Cờ tướng của Dịch Trận"
+license-file = "../../LICENSE"
+publish = false
+
+[dev-dependencies]
+serde_json = "1"
