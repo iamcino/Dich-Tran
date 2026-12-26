@@ -1,0 +1,392 @@
+use std::fmt;
+
+use crate::{
+    movegen::{general_attacked, in_palace, on_own_side, pseudo_moves},
+    types::{Board, Color, Move, Piece, Square},
+};
+
+#[rustfmt::skip]
+const INITIAL: Board = [
+    -5,-4,-3,-2,-1,-2,-3,-4,-5,
+     0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0,-6, 0, 0, 0, 0, 0,-6, 0,
+    -7, 0,-7, 0,-7, 0,-7, 0,-7,
+     0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0, 0, 0, 0, 0, 0, 0, 0, 0,
+     7, 0, 7, 0, 7, 0, 7, 0, 7,
+     0, 6, 0, 0, 0, 0, 0, 6, 0,
+     0, 0, 0, 0, 0, 0, 0, 0, 0,
+     5, 4, 3, 2, 1, 2, 3, 4, 5,
+];
+
+/// Khóa Zobrist cố định theo mã nguồn, giống nhau giữa các lần chạy và các máy.
+const ZOBRIST: [[u64; 90]; 14] = {
+    let mut keys = [[0; 90]; 14];
+    let mut i = 0;
+    while i < 14 * 90 {
+        keys[i / 90][i % 90] = splitmix64(i as u64 + 1);
+        i += 1;
+    }
+    keys
+};
+const BLACK_TO_MOVE: u64 = splitmix64(0);
+
+const fn splitmix64(seed: u64) -> u64 {
+    let mut z = seed.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+fn cell_key(cell: i8, sq: usize) -> u64 {
+    match cell {
+        0 => 0,
+        1.. => ZOBRIST[cell as usize - 1][sq],
+        _ => ZOBRIST[6 + cell.unsigned_abs() as usize][sq],
+    }
+}
+
+/// Điều cần để hoàn tác một nước.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Undo {
+    mv: Move,
+    captured: i8,
+    key: u64,
+    quiet_plies: u32,
+}
+
+/// Bàn cờ, bên đến lượt và lịch sử nước đi từ thế gốc.
+///
+/// So sánh bằng `==` gồm cả lịch sử. Để so riêng bàn và lượt, dùng [`Position::key`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Position {
+    board: Board,
+    turn: Color,
+    generals: [Square; 2],
+    key: u64,
+    quiet_plies: u32,
+    history: Vec<Undo>,
+}
+
+impl Position {
+    /// Khai cuộc chuẩn, Đỏ đi trước.
+    pub fn initial() -> Self {
+        Self::from_board(INITIAL, Color::Red).expect("khai cuộc hợp lệ")
+    }
+
+    /// Dựng thế tự chọn, lịch sử rỗng. Từ chối thế sai luật.
+    pub fn from_board(board: Board, turn: Color) -> Result<Self, PositionError> {
+        let generals = validate(&board, turn)?;
+        let mut key = if turn == Color::Black {
+            BLACK_TO_MOVE
+        } else {
+            0
+        };
+        for (sq, &cell) in board.iter().enumerate() {
+            key ^= cell_key(cell, sq);
+        }
+        Ok(Self {
+            board,
+            turn,
+            generals,
+            key,
+            quiet_plies: 0,
+            history: Vec::new(),
+        })
+    }
+
+    /// Dựng lại ván từ thế gốc và `history` của giao ước, kiểm tra từng nước.
+    pub fn replay(board: Board, turn: Color, moves: &[Move]) -> Result<Self, ReplayError> {
+        let mut pos = Self::from_board(board, turn).map_err(ReplayError::Position)?;
+        for (ply, &mv) in moves.iter().enumerate() {
+            pos.try_make(mv)
+                .map_err(|_| ReplayError::Move { ply, mv })?;
+        }
+        Ok(pos)
+    }
+
+    pub fn board(&self) -> &Board {
+        &self.board
+    }
+
+    pub fn turn(&self) -> Color {
+        self.turn
+    }
+
+    /// Số lượt đã đi từ thế gốc.
+    pub fn ply(&self) -> usize {
+        self.history.len()
+    }
+
+    /// Các nước đã đi từ thế gốc.
+    pub fn moves(&self) -> impl ExactSizeIterator<Item = Move> + '_ {
+        self.history.iter().map(|undo| undo.mv)
+    }
+
+    /// Khóa 64 bit của bàn và lượt. Không gồm lịch sử, nên hai thế cùng khóa
+    /// vẫn có thể khác nhau về số lần lặp và số lượt không bắt quân.
+    pub fn key(&self) -> u64 {
+        self.key
+    }
+
+    /// Số lượt liên tiếp gần nhất không bắt quân.
+    pub fn quiet_plies(&self) -> u32 {
+        self.quiet_plies
+    }
+
+    /// Thế hiện tại đã xuất hiện bao nhiêu lần trong ván, kể cả lần này.
+    pub fn repetitions(&self) -> usize {
+        // Trước lần bắt quân gần nhất bàn có nhiều quân hơn nên không thể trùng.
+        let reversible = self.quiet_plies as usize;
+        1 + self
+            .history
+            .iter()
+            .rev()
+            .take(reversible)
+            .filter(|undo| undo.key == self.key)
+            .count()
+    }
+
+    /// Bên đến lượt có đang bị chiếu không.
+    pub fn in_check(&self) -> bool {
+        general_attacked(&self.board, self.general(self.turn), self.turn)
+    }
+
+    /// Mọi nước hợp lệ theo cách đi của quân. Thứ tự cố định theo ô đi.
+    ///
+    /// Không xét ván đã hòa hay tạm dừng, xem [`Position::outcome`].
+    pub fn legal_moves(&self) -> Vec<Move> {
+        let mut moves = Vec::with_capacity(64);
+        self.legal_moves_into(&mut moves);
+        moves
+    }
+
+    /// Như [`Position::legal_moves`], ghi vào bộ đệm có sẵn sau khi xóa nội dung cũ.
+    pub fn legal_moves_into(&self, moves: &mut Vec<Move>) {
+        moves.clear();
+        pseudo_moves(&self.board, self.turn, |mv| moves.push(mv));
+        let mut scratch = self.board;
+        moves.retain(|&mv| self.keeps_general_safe(&mut scratch, mv));
+    }
+
+    pub fn is_legal(&self, mv: Move) -> bool {
+        let mut found = false;
+        pseudo_moves(&self.board, self.turn, |candidate| found |= candidate == mv);
+        found && self.keeps_general_safe(&mut self.board.clone(), mv)
+    }
+
+    /// Đi một nước sau khi kiểm tra hợp lệ. Khi lỗi, thế cờ giữ nguyên.
+    pub fn try_make(&mut self, mv: Move) -> Result<(), IllegalMove> {
+        if !self.is_legal(mv) {
+            return Err(IllegalMove(mv));
+        }
+        self.make(mv);
+        Ok(())
+    }
+
+    /// Đi một nước lấy từ [`Position::legal_moves`] của chính thế này, không kiểm tra lại.
+    /// Nước từ bên ngoài phải qua [`Position::try_make`].
+    pub fn make(&mut self, mv: Move) {
+        debug_assert!(self.is_legal(mv), "nước không hợp lệ: {mv}");
+        let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+        let moved = self.board[from];
+        let captured = self.board[to];
+        self.history.push(Undo {
+            mv,
+            captured,
+            key: self.key,
+            quiet_plies: self.quiet_plies,
+        });
+
+        self.board[from] = 0;
+        self.board[to] = moved;
+        self.key ^=
+            cell_key(moved, from) ^ cell_key(moved, to) ^ cell_key(captured, to) ^ BLACK_TO_MOVE;
+        self.quiet_plies = if captured == 0 {
+            self.quiet_plies + 1
+        } else {
+            0
+        };
+        if moved.unsigned_abs() == Piece::General as u8 {
+            self.generals[self.turn as usize] = mv.to();
+        }
+        self.turn = self.turn.opposite();
+    }
+
+    /// Hoàn tác nước gần nhất và trả nước đó. `None` khi đang ở thế gốc.
+    pub fn unmake(&mut self) -> Option<Move> {
+        let Undo {
+            mv,
+            captured,
+            key,
+            quiet_plies,
+        } = self.history.pop()?;
+        let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+        let moved = self.board[to];
+        self.board[from] = moved;
+        self.board[to] = captured;
+        self.key = key;
+        self.quiet_plies = quiet_plies;
+        self.turn = self.turn.opposite();
+        if moved.unsigned_abs() == Piece::General as u8 {
+            self.generals[self.turn as usize] = mv.from();
+        }
+        Some(mv)
+    }
+
+    fn general(&self, color: Color) -> usize {
+        usize::from(self.generals[color as usize])
+    }
+
+    /// Thử `mv` trên `scratch` (bản sao của bàn) rồi trả `scratch` về như cũ.
+    fn keeps_general_safe(&self, scratch: &mut Board, mv: Move) -> bool {
+        let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+        let captured = scratch[to];
+        scratch[to] = scratch[from];
+        scratch[from] = 0;
+        let general = self.general(self.turn);
+        let general = if general == from { to } else { general };
+        let safe = !general_attacked(scratch, general, self.turn);
+        scratch[from] = scratch[to];
+        scratch[to] = captured;
+        safe
+    }
+}
+
+/// Kiểm tra thế cờ và trả vị trí Tướng Đỏ, Tướng Đen.
+fn validate(board: &Board, turn: Color) -> Result<[Square; 2], PositionError> {
+    let mut generals = [None; 2];
+    let mut counts = [[0u8; 8]; 2];
+    for (sq, &cell) in board.iter().enumerate() {
+        if cell == 0 {
+            continue;
+        }
+        let square = sq as Square;
+        let (piece, color) = Piece::from_cell(cell).ok_or(PositionError::UnknownPiece(square))?;
+        if !can_stand(piece, color, sq) {
+            return Err(PositionError::Misplaced(square));
+        }
+        let count = &mut counts[color as usize][piece as usize];
+        *count += 1;
+        let limit = match piece {
+            Piece::General => 1,
+            Piece::Soldier => 5,
+            _ => 2,
+        };
+        if *count > limit {
+            return Err(PositionError::TooMany(piece, color));
+        }
+        if piece == Piece::General {
+            generals[color as usize] = Some(square);
+        }
+    }
+    let red = generals[0].ok_or(PositionError::MissingGeneral(Color::Red))?;
+    let black = generals[1].ok_or(PositionError::MissingGeneral(Color::Black))?;
+    let waiting = turn.opposite();
+    let general = [red, black][waiting as usize];
+    if general_attacked(board, usize::from(general), waiting) {
+        return Err(PositionError::WaitingSideInCheck);
+    }
+    Ok([red, black])
+}
+
+/// Quân có thể đứng ở ô này theo cách đi của nó từ khai cuộc không.
+fn can_stand(piece: Piece, color: Color, sq: usize) -> bool {
+    // Nhìn từ phía của quân: hàng 0 là hàng cuối bên mình.
+    let col = sq % 9;
+    let row = match color {
+        Color::Red => 9 - sq / 9,
+        Color::Black => sq / 9,
+    };
+    match piece {
+        Piece::General => in_palace(sq, color),
+        Piece::Advisor => in_palace(sq, color) && (row + col) % 2 == 1,
+        Piece::Elephant => matches!((row, col), (0 | 4, 2 | 6) | (2, 0 | 4 | 8)),
+        Piece::Soldier => row >= 3 && (!on_own_side(sq, color) || col.is_multiple_of(2)),
+        Piece::Horse | Piece::Chariot | Piece::Cannon => true,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PositionError {
+    UnknownPiece(Square),
+    /// Quân đứng ở ô mà nó không thể đi tới.
+    Misplaced(Square),
+    TooMany(Piece, Color),
+    MissingGeneral(Color),
+    /// Bên vừa đi đang bị chiếu hoặc hai Tướng lộ mặt.
+    WaitingSideInCheck,
+}
+
+impl fmt::Display for PositionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownPiece(sq) => write!(f, "mã quân không hợp lệ ở ô {sq}"),
+            Self::Misplaced(sq) => write!(f, "quân không thể đứng ở ô {sq}"),
+            Self::TooMany(piece, color) => write!(f, "thừa quân {piece:?} của {}", color.as_str()),
+            Self::MissingGeneral(color) => write!(f, "thiếu Tướng của {}", color.as_str()),
+            Self::WaitingSideInCheck => f.write_str("bên không đến lượt đang bị chiếu"),
+        }
+    }
+}
+
+impl std::error::Error for PositionError {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IllegalMove(pub Move);
+
+impl fmt::Display for IllegalMove {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "nước không hợp lệ: {}", self.0)
+    }
+}
+
+impl std::error::Error for IllegalMove {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayError {
+    Position(PositionError),
+    /// `ply` đếm từ 0.
+    Move {
+        ply: usize,
+        mv: Move,
+    },
+}
+
+impl fmt::Display for ReplayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Position(error) => error.fmt(f),
+            Self::Move { ply, mv } => write!(f, "nước không hợp lệ ở lượt {ply}: {mv}"),
+        }
+    }
+}
+
+impl std::error::Error for ReplayError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Outcome, Reason, Ruleset, Winner};
+
+    /// Hết nước phải được xét trước hòa 120 lượt.
+    #[test]
+    fn no_moves_beats_the_quiet_draw() {
+        let mut board = [0; 90];
+        board[4] = -1; // e9
+        board[9] = 5; // a8
+        board[17] = 5; // i8, giữ hàng 8
+        board[84] = 1; // d0
+        let mut pos = Position::from_board(board, Color::Red).unwrap();
+        pos.quiet_plies = 119;
+        pos.try_make("a8a9".parse().unwrap()).unwrap();
+        assert_eq!(pos.quiet_plies(), 120);
+        assert_eq!(
+            pos.outcome(Ruleset::CasualV1),
+            Some(Outcome {
+                winner: Winner::Red,
+                reason: Reason::Checkmate
+            })
+        );
+    }
+}
