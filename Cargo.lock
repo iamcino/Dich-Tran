@@ -16,6 +16,7 @@ dependencies = [
 name = "dt-protocol"
 version = "0.1.0"
 dependencies = [
+ "dt-rules",
  "serde",
  "serde_json",
 ]
