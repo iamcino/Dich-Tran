@@ -30,6 +30,14 @@ impl Ruleset {
     }
 }
 
+/// Loại thời gian của ván, vì luật Trung Quốc 2020 có điều riêng cho cờ nhanh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pace {
+    Standard,
+    /// CXA 27.2: mỗi bên không quá 15 phút, gồm cả cờ chớp.
+    Rapid,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnknownRuleset(pub String);
 
@@ -109,7 +117,13 @@ pub struct Outcome {
 
 impl Position {
     /// Kết quả ván tại thế hiện tại theo lịch sử đã đi, `None` khi còn đi tiếp.
+    /// Ván cờ nhanh dùng [`Position::outcome_at`].
     pub fn outcome(&self, ruleset: Ruleset) -> Option<Outcome> {
+        self.outcome_at(ruleset, Pace::Standard)
+    }
+
+    /// Như [`Position::outcome`], theo loại thời gian của ván.
+    pub fn outcome_at(&self, ruleset: Ruleset, pace: Pace) -> Option<Outcome> {
         if self.legal_moves().is_empty() {
             let reason = if self.in_check() {
                 Reason::Checkmate
@@ -130,13 +144,19 @@ impl Position {
             }
             Ruleset::Wxf2018 => self
                 .repetition_outcome(4, wxf::offender)
-                .or_else(|| self.natural_limit(50)),
+                .or_else(|| self.long_attack(wxf::offender))
+                .or_else(|| self.natural_limit(50, 10)),
             // 23.5.1: chiếu dai một phía thua ngay ở lần thứ ba. 23.5.2: các
             // trường hợp khác còn được đi tiếp để đổi nước.
             Ruleset::Cxa2020 => self
                 .perpetual_loss(3, perpetual_checker)
                 .or_else(|| self.repetition_outcome(4, cxa::offender))
-                .or_else(|| self.natural_limit(60)),
+                .or_else(|| self.long_attack(cxa::offender))
+                .or_else(|| match pace {
+                    Pace::Standard => self.natural_limit(60, 10),
+                    // 29.1.1
+                    Pace::Rapid => self.natural_limit(50, 8),
+                }),
         }
     }
 
@@ -148,13 +168,42 @@ impl Position {
         offender: fn(&[Ply]) -> Option<Color>,
     ) -> Option<Outcome> {
         let cycles = self.plies_since_repetition(times - 1)?;
-        let loser = offender(&cycles)?;
-        let reason = if always_checks(&cycles, loser) {
-            Reason::PerpetualCheck
-        } else {
-            Reason::PerpetualChase
+        Some(Outcome::perpetual(&cycles, offender(&cycles)?))
+    }
+
+    /// WXF 17.3.G.IV, CXA 23.4 và 23.5.2.3: một bên tấn công lặp đi lặp lại chín
+    /// hiệp trên ba điểm trở lên thì bị xét dù thế chưa lặp đủ, và thua nếu hai
+    /// hiệp sau vẫn không có nước nhàn. Chỉ xử thua, vì nếu không ai phạm thì
+    /// phải có người yêu cầu trọng tài mới xét hòa.
+    fn long_attack(&self, offender: fn(&[Ply]) -> Option<Color>) -> Option<Outcome> {
+        const ROUNDS: usize = 9;
+        const GRACE: usize = 2;
+        const PLIES: usize = 2 * (ROUNDS + GRACE);
+        if (self.quiet_plies() as usize) < PLIES {
+            return None;
+        }
+        let targets: Vec<u8> = self
+            .moves()
+            .skip(self.ply() - PLIES)
+            .map(|mv| mv.to())
+            .collect();
+        // Số lượt chẵn nên bên đi đầu đoạn này cũng là bên đang đến lượt.
+        let circles = |side: Color| {
+            let first = usize::from(side != self.turn());
+            let own: Vec<u8> = targets[first..]
+                .iter()
+                .copied()
+                .step_by(2)
+                .take(ROUNDS)
+                .collect();
+            circles_points(&own)
         };
-        Some(Outcome::loss(loser, reason))
+        if !circles(Color::Red) && !circles(Color::Black) {
+            return None;
+        }
+        let plies = self.last_plies(PLIES);
+        let loser = offender(&plies)?;
+        circles(loser).then(|| Outcome::perpetual(&plies, loser))
     }
 
     /// Phân xử khi thế hiện tại đã xuất hiện ít nhất `times` lần: có bên phạm
@@ -177,10 +226,9 @@ impl Position {
     }
 
     /// WXF điều 8, CXA 4.2.4 và 22.2: `rounds` hiệp không bắt quân thì một bên
-    /// xin hòa được, nhưng nước chiếu của chính bên xin chỉ tính tối đa 10. Máy
-    /// xử hòa ngay khi có một bên đủ điều kiện.
-    fn natural_limit(&self, rounds: usize) -> Option<Outcome> {
-        const MAX_CHECKS: usize = 10;
+    /// xin hòa được, nhưng nước chiếu của chính bên xin chỉ tính tối đa
+    /// `max_checks`. Máy xử hòa ngay khi có một bên đủ điều kiện.
+    fn natural_limit(&self, rounds: usize, max_checks: usize) -> Option<Outcome> {
         let quiet = self.quiet_plies() as usize;
         if quiet < 2 * rounds {
             return None;
@@ -189,7 +237,7 @@ impl Position {
         for ply in self.last_plies(quiet) {
             checks[ply.mover as usize] += usize::from(gives_check(&ply));
         }
-        let excess = checks[0].min(checks[1]).saturating_sub(MAX_CHECKS);
+        let excess = checks[0].min(checks[1]).saturating_sub(max_checks);
         (quiet / 2 >= rounds + excess).then(|| Outcome::draw(Reason::NoCapture))
     }
 }
@@ -209,6 +257,26 @@ impl Outcome {
         };
         Self { winner, reason }
     }
+
+    /// `loser` phạm luật suốt `plies`.
+    fn perpetual(plies: &[Ply], loser: Color) -> Self {
+        let reason = if always_checks(plies, loser) {
+            Reason::PerpetualCheck
+        } else {
+            Reason::PerpetualChase
+        };
+        Self::loss(loser, reason)
+    }
+}
+
+/// Đi vòng quanh ít nhất ba ô, ô nào cũng quay lại. Một đợt tấn công đang tiến
+/// triển thì luôn có ô chỉ tới một lần.
+fn circles_points(targets: &[u8]) -> bool {
+    let visits = |sq| targets.iter().filter(|&&to| to == sq).count();
+    let mut points = targets.to_vec();
+    points.sort_unstable();
+    points.dedup();
+    points.len() >= 3 && points.iter().all(|&sq| visits(sq) >= 2)
 }
 
 fn gives_check(ply: &Ply) -> bool {

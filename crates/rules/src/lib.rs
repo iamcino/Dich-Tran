@@ -21,6 +21,6 @@ mod position;
 mod types;
 mod wxf;
 
-pub use outcome::{Outcome, Reason, Ruleset, UnknownRuleset, Winner};
+pub use outcome::{Outcome, Pace, Reason, Ruleset, UnknownRuleset, Winner};
 pub use position::{IllegalMove, Position, PositionError, ReplayError};
 pub use types::{Board, Color, Move, ParseMoveError, Piece, Square};
