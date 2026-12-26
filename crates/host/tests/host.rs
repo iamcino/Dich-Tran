@@ -329,6 +329,61 @@ fn repetition_is_counted_across_a_crash() {
     drop((again, host));
 }
 
+/// Chiếu dai và đuổi dai phải xử đúng theo bộ luật đã chọn lúc tạo ván, kể cả khi
+/// Host tắt đột ngột giữa vòng lặp.
+#[test]
+fn tournament_rules_judge_perpetuals_across_a_crash() {
+    // Bên phạm luật là Đỏ. `plies` là số lượt đến khi có kết quả.
+    let check = ("a8", -5, "i4", "a8a9 e9e8 a9a8 e8e9", "perpetual_check");
+    let chase = ("a3", -4, "c5", "a3a5 c5b3 a5a3 b3c5", "perpetual_chase");
+    for (ruleset, (chariot, target, at, cycle, reason), plies) in [
+        ("wxf-2018", check, 12),
+        ("cxa-2020", check, 8),
+        ("wxf-2018", chase, 12),
+        ("cxa-2020", chase, 12),
+    ] {
+        let mut cells = [0i8; 90];
+        for (square, piece) in [("e9", -1), ("d0", 1), (chariot, 5), (at, target)] {
+            let [file, rank] = square.as_bytes() else {
+                unreachable!()
+            };
+            cells[usize::from((b'9' - rank) * 9 + file - b'a')] = piece;
+        }
+        let setup: Setup = from_value(json!({
+            "red": "r", "black": "b", "ruleset": ruleset,
+            "initial_board": cells.to_vec(), "initial_turn": "red"
+        }))
+        .unwrap();
+        let dir = Dir::new();
+        let mut host = Host::open(dir.db()).unwrap();
+        host.create(&id("DT01"), setup).unwrap();
+        let mut copy = None;
+        let mut rev = 0;
+        for (ply, mv) in cycle.split(' ').cycle().take(plies).enumerate() {
+            let state = host.state(&id("DT01")).unwrap().snapshot;
+            assert_eq!(state.status, Status::Active, "{ruleset} {reason} {ply}");
+            if ply == 5 {
+                let crashed = crash(&dir);
+                host = Host::open(crashed.db()).unwrap();
+                copy = Some(crashed);
+                let resume = command("resume", rev + 1, "resume", None);
+                assert_eq!(error(host.submit(&id("r"), resume).unwrap()), None);
+                rev += 2;
+            }
+            let who = ["r", "b"][ply % 2];
+            let step = command("move", rev, &format!("s{ply}"), Some(mv));
+            assert_eq!(error(host.submit(&id(who), step).unwrap()), None);
+            rev += 1;
+        }
+        let state = host.state(&id("DT01")).unwrap();
+        assert_eq!(state.snapshot.winner, Some(Winner::Black), "{ruleset}");
+        assert_eq!(state.snapshot.reason.as_deref(), Some(reason));
+        drop(host);
+        let host = Host::open(copy.unwrap().db()).unwrap();
+        assert_eq!(host.state(&id("DT01")).unwrap(), state);
+    }
+}
+
 #[test]
 fn undo_survives_a_crash() {
     let dir = Dir::new();

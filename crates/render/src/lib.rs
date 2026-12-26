@@ -54,6 +54,9 @@ pub struct BoardGeometry {
     orientation: Orientation,
 }
 impl BoardGeometry {
+    // A low table seen from the Red side: row depth recedes, the near edge
+    // is wider and the face is foreshortened. Protocol coordinates do not change.
+    const VERTICAL: f32 = 0.79;
     pub fn fit(area: Rect, orientation: Orientation) -> Option<Self> {
         if ![area.x, area.y, area.width, area.height]
             .into_iter()
@@ -61,7 +64,7 @@ impl BoardGeometry {
         {
             return None;
         }
-        let pitch = (area.width / 9.6).min(area.height / 10.6);
+        let pitch = (area.width / 9.95).min(area.height / 9.0);
         if pitch < 4. {
             return None;
         }
@@ -69,9 +72,15 @@ impl BoardGeometry {
         Some(Self {
             area,
             pitch,
-            origin: [center[0] - 4. * pitch, center[1] - 4.5 * pitch],
+            origin: [
+                center[0],
+                center[1] - pitch * (9. * Self::VERTICAL + 0.65) / 2.,
+            ],
             orientation,
         })
+    }
+    fn row_scale(row: f32) -> f32 {
+        0.76 + (row + 0.67) * 0.025
     }
     pub fn pitch(self) -> f32 {
         self.pitch
@@ -79,27 +88,59 @@ impl BoardGeometry {
     pub fn area(self) -> Rect {
         self.area
     }
+    pub fn vertical_pitch(self) -> f32 {
+        self.pitch * Self::VERTICAL
+    }
+    pub fn scale_at(self, point: [f32; 2]) -> f32 {
+        let row = (point[1] - self.origin[1]) / self.vertical_pitch();
+        Self::row_scale(row.clamp(-0.67, 9.67))
+    }
+    pub fn project(self, col: f32, row: f32) -> [f32; 2] {
+        [
+            self.origin[0] + (col - 4.) * self.pitch * Self::row_scale(row),
+            self.origin[1] + row * self.vertical_pitch(),
+        ]
+    }
     pub fn point(self, square: Square) -> [f32; 2] {
         let ix = match self.orientation {
             Orientation::RedBelow => square.index(),
             Orientation::BlackBelow => 89 - square.index(),
         };
-        [
-            self.origin[0] + (ix % 9) as f32 * self.pitch,
-            self.origin[1] + (ix / 9) as f32 * self.pitch,
-        ]
+        self.project((ix % 9) as f32, (ix / 9) as f32)
+    }
+    /// Move one intersection in screen direction, independent of projection.
+    pub fn neighbor(self, square: Square, dx: i8, dy: i8) -> Option<Square> {
+        let ix = if self.orientation == Orientation::RedBelow {
+            square.index()
+        } else {
+            89 - square.index()
+        };
+        let col = (ix % 9) as i8 + dx;
+        let row = (ix / 9) as i8 + dy;
+        if !(0..9).contains(&col) || !(0..10).contains(&row) {
+            return None;
+        }
+        let ix = (row * 9 + col) as u8;
+        Square::from_index(if self.orientation == Orientation::RedBelow {
+            ix
+        } else {
+            89 - ix
+        })
     }
     pub fn square_at(self, point: [f32; 2]) -> Option<Square> {
         if !point.into_iter().all(f32::is_finite) {
             return None;
         }
-        let col = (point[0] - self.origin[0]) / self.pitch;
-        let row = (point[1] - self.origin[1]) / self.pitch;
+        let row = (point[1] - self.origin[1]) / self.vertical_pitch();
+        if !(-0.48..=9.48).contains(&row) {
+            return None;
+        }
+        let col = 4. + (point[0] - self.origin[0]) / (self.pitch * Self::row_scale(row));
         let (c, r) = (col.round(), row.round());
         if !(0. ..=8.).contains(&c) || !(0. ..=9.).contains(&r) || (col - c).hypot(row - r) > 0.48 {
             return None;
         }
-        let ix = (r as u8) * 9 + c as u8;
+        let ix = r as u8 * 9 + c as u8;
         Square::from_index(match self.orientation {
             Orientation::RedBelow => ix,
             Orientation::BlackBelow => 89 - ix,
@@ -107,10 +148,10 @@ impl BoardGeometry {
     }
     pub fn bounds(self) -> Rect {
         Rect {
-            x: self.origin[0] - self.pitch * 0.67,
-            y: self.origin[1] - self.pitch * 0.67,
-            width: self.pitch * 9.34,
-            height: self.pitch * 10.34,
+            x: self.origin[0] - self.pitch * 4.97,
+            y: self.origin[1] - self.vertical_pitch() * 0.67,
+            width: self.pitch * 9.94,
+            height: self.vertical_pitch() * 10.34 + self.pitch * 0.65,
         }
     }
 }
@@ -144,6 +185,27 @@ impl Canvas {
         self.pixmap.fill(tiny_skia::Color::from_rgba8(
             color[0], color[1], color[2], color[3],
         ));
+    }
+    /// Low-key room illumination, cached by the desktop. The brightest
+    /// patch is the same upper-left lamp used by lacquer and porcelain.
+    pub fn table_light(&mut self) {
+        let w = self.width() as usize;
+        let h = self.height() as usize;
+        for (y, row) in self.pixmap.data_mut().chunks_exact_mut(w * 4).enumerate() {
+            let ny = y as f32 / h as f32 - 0.40;
+            for (x, p) in row.chunks_exact_mut(4).enumerate() {
+                let nx = x as f32 / w as f32 - 0.43;
+                let light = (1. - (nx * nx * 2.9 + ny * ny * 2.1)).clamp(0., 1.).powi(2);
+                let grain =
+                    ((x.wrapping_mul(1103515245) ^ y.wrapping_mul(2654435761)) & 7) as f32 / 7.;
+                p.copy_from_slice(&[
+                    (16. + 15. * light + grain) as u8,
+                    (12. + 10. * light + grain) as u8,
+                    (8. + 5. * light + grain) as u8,
+                    255,
+                ]);
+            }
+        }
     }
     fn paint(color: [u8; 4]) -> Paint<'static> {
         let mut paint = Paint::default();
@@ -202,6 +264,87 @@ impl Canvas {
                 Transform::identity(),
                 None,
             );
+        }
+    }
+    pub fn polygon(&mut self, points: &[[f32; 2]], color: [u8; 4]) {
+        let Some(first) = points.first() else {
+            return;
+        };
+        let mut path = PathBuilder::new();
+        path.move_to(first[0], first[1]);
+        for p in &points[1..] {
+            path.line_to(p[0], p[1]);
+        }
+        path.close();
+        if let Some(path) = path.finish() {
+            self.pixmap.fill_path(
+                &path,
+                &Self::paint(color),
+                tiny_skia::FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+        }
+    }
+    pub fn ellipse(&mut self, center: [f32; 2], rx: f32, ry: f32, color: [u8; 4]) {
+        if let Some(rect) = SkRect::from_xywh(center[0] - rx, center[1] - ry, 2. * rx, 2. * ry) {
+            if let Some(path) = PathBuilder::from_oval(rect) {
+                self.pixmap.fill_path(
+                    &path,
+                    &Self::paint(color),
+                    tiny_skia::FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
+    }
+    pub fn oval_ring(&mut self, center: [f32; 2], rx: f32, ry: f32, width: f32, color: [u8; 4]) {
+        if let Some(rect) = SkRect::from_xywh(center[0] - rx, center[1] - ry, 2. * rx, 2. * ry) {
+            if let Some(path) = PathBuilder::from_oval(rect) {
+                self.pixmap.stroke_path(
+                    &path,
+                    &Self::paint(color),
+                    &Stroke {
+                        width,
+                        ..Stroke::default()
+                    },
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
+    }
+    pub fn blit_scaled(&mut self, other: &Canvas, rect: Rect) {
+        let transform = Transform::from_row(
+            rect.width / other.width() as f32,
+            0.,
+            0.,
+            rect.height / other.height() as f32,
+            rect.x,
+            rect.y,
+        );
+        self.pixmap.draw_pixmap(
+            0,
+            0,
+            other.pixmap.as_ref(),
+            &PixmapPaint {
+                quality: tiny_skia::FilterQuality::Bilinear,
+                ..PixmapPaint::default()
+            },
+            transform,
+            None,
+        );
+    }
+    fn premultiplied_pixel(&mut self, x: u32, y: u32, color: [u8; 4]) {
+        if x >= self.width() || y >= self.height() {
+            return;
+        }
+        let i = (y as usize * self.width() as usize + x as usize) * 4;
+        let dest = &mut self.pixmap.data_mut()[i..i + 4];
+        let inv = 255 - u32::from(color[3]);
+        for j in 0..4 {
+            dest[j] = (u32::from(color[j]) + u32::from(dest[j]) * inv / 255).min(255) as u8;
         }
     }
     pub fn ring(&mut self, center: [f32; 2], radius: f32, width: f32, color: [u8; 4]) {
@@ -348,7 +491,7 @@ impl Canvas {
             accent: style.accent,
             on: style.on.clamp(0., 1.),
             press: style.press.clamp(0., 1.),
-            glow: 0.,
+            glow: style.glow.clamp(0., 1.),
             touch: style.touch.unwrap_or((rect.width / 2., rect.height / 2.)),
             seed: style.seed,
         };
@@ -436,6 +579,7 @@ pub struct MaterialFace {
     pub radius: f32,
     pub on: f32,
     pub press: f32,
+    pub glow: f32,
     pub touch: Option<(f32, f32)>,
     pub seed: u32,
 }
@@ -449,6 +593,7 @@ impl MaterialFace {
             radius,
             on: if on { 1. } else { 0. },
             press: 0.,
+            glow: 0.,
             touch: None,
             seed: 23,
         }
@@ -508,9 +653,40 @@ pub struct BoardView<'a> {
     pub last_move: Option<Move>,
     pub drag: Option<(Square, [f32; 2])>,
     /// Final (already committed) piece shown between squares during a short animation.
-    pub animation: Option<(Square, [f32; 2])>,
+    pub animation: Option<(Square, [f32; 2], f32)>,
     pub drag_lift: f32,
     pub checked: Option<Square>,
+    pub selected_response: MaterialResponse,
+    pub pressed_response: Option<(Square, MaterialResponse)>,
+}
+/// Normalized touch on the piece surface. Cino porcelain's actual on/press
+/// painter takes this pose; it is not an opacity fade on a finished sprite.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialResponse {
+    pub on: f32,
+    pub press: f32,
+    pub touch: [f32; 2],
+}
+impl Default for MaterialResponse {
+    fn default() -> Self {
+        Self {
+            on: 0.,
+            press: 0.,
+            touch: [0.5, 0.5],
+        }
+    }
+}
+impl MaterialResponse {
+    pub fn selected() -> Self {
+        Self {
+            on: 1.,
+            ..Self::default()
+        }
+    }
+    fn key(self) -> [u8; 4] {
+        [self.on, self.press, self.touch[0], self.touch[1]]
+            .map(|v| (v.clamp(0., 1.) * 24.).round() as u8)
+    }
 }
 
 /// Cached static wooden board and 14 porcelain sprites. During a drag the renderer
@@ -521,16 +697,16 @@ pub struct BoardPainter {
     pieces: Vec<Canvas>,
     piece_size: u32,
     dark_glaze: bool,
-    selected_piece: Option<(i8, Canvas)>,
+    selected_piece: Option<(i8, [u8; 4], Canvas)>,
+    pressed_piece: Option<(i8, [u8; 4], Canvas)>,
 }
 impl BoardPainter {
-    /// Traditional ivory on both sides by default, alternate dark glazed Black
-    /// without changing its inscription or the game. Changing finish resets cache.
     pub fn dark_glaze(&mut self, enabled: bool) {
         if self.dark_glaze != enabled {
             self.dark_glaze = enabled;
             self.pieces.clear();
             self.selected_piece = None;
+            self.pressed_piece = None;
         }
     }
     pub fn paint(
@@ -543,163 +719,345 @@ impl BoardPainter {
         let bounds = geometry.bounds();
         let w = bounds.width.ceil() as u32;
         let h = bounds.height.ceil() as u32;
-        let pitch = geometry.pitch;
+        let pitch = geometry.pitch();
         if self
             .cached
             .as_ref()
             .is_none_or(|(cw, ch, _)| *cw != w || *ch != h)
         {
             self.cached = Canvas::new(w, h).map(|mut base| {
-                make_base(&mut base, pitch);
+                make_projected_board(&mut base, pitch);
                 (w, h, base)
             });
         }
         if let Some((_, _, base)) = &self.cached {
             canvas.blit(base, bounds.x.round() as i32, bounds.y.round() as i32);
         }
-        let desired = (pitch * 0.88).round() as u32;
+        let desired = (pitch * 0.86).round() as u32;
         if self.piece_size != desired || self.pieces.len() != 14 {
             self.piece_size = desired;
             self.pieces.clear();
             self.selected_piece = None;
+            self.pressed_piece = None;
             for side in [false, true] {
                 for piece in 1..=7 {
-                    self.pieces
-                        .push(piece_sprite(desired, side, piece, self.dark_glaze, false));
+                    self.pieces.push(piece_sprite(
+                        desired,
+                        side,
+                        piece,
+                        self.dark_glaze,
+                        MaterialResponse::default(),
+                    ));
                 }
             }
         }
+        let at = |sq| geometry.point(sq);
         if let Some(m) = view.last_move {
             for sq in [m.from(), m.to()] {
-                let [x, y] = geometry.point(sq);
-                let r = pitch * 0.42;
-                let k = pitch * 0.17;
-                let color = [145, 89, 28, 220];
-                let width = (pitch * 0.025).max(1.);
-                for (sx, sy) in [(-1., -1.), (-1., 1.), (1., -1.), (1., 1.)] {
-                    let corner = [x + sx * r, y + sy * r];
-                    canvas.line(corner, [corner[0] - sx * k, corner[1]], width, color);
-                    canvas.line(corner, [corner[0], corner[1] - sy * k], width, color);
-                }
+                corners(
+                    canvas,
+                    at(sq),
+                    pitch * 0.36,
+                    pitch * 0.12,
+                    [145, 89, 28, 220],
+                    1.4,
+                );
             }
         }
-        let mut capture_targets = Vec::new();
+        let mut captures = Vec::new();
         if let Some(sq) = view.selected {
-            let cell = view.board.cells()[sq.index()];
-            if cell != 0
-                && self
-                    .selected_piece
-                    .as_ref()
-                    .is_none_or(|(old, _)| *old != cell)
-            {
-                self.selected_piece = Some((
-                    cell,
-                    piece_sprite(
-                        desired,
-                        cell > 0,
-                        cell.unsigned_abs(),
-                        self.dark_glaze,
-                        true,
-                    ),
-                ));
-            }
-            for target in targets(view.board, view.legal, sq) {
-                match target {
-                    TargetMark::Empty(s) => canvas.circle(geometry.point(s), pitch * 0.115, JADE),
-                    TargetMark::Capture(s) => capture_targets.push(s),
+            for mark in targets(view.board, view.legal, sq) {
+                match mark {
+                    TargetMark::Empty(s) => {
+                        let p = at(s);
+                        canvas.ellipse(
+                            p,
+                            pitch * geometry.scale_at(p) * 0.10,
+                            geometry.vertical_pitch() * 0.10,
+                            [25, 114, 91, 255],
+                        );
+                    }
+                    TargetMark::Capture(s) => captures.push(s),
                 }
             }
         }
-        if let Some(sq) = view.focus {
-            let [x, y] = geometry.point(sq);
-            let r = pitch * 0.48;
-            for (a, b) in [
-                ([x - r, y - r], [x + r, y - r]),
-                ([x + r, y - r], [x + r, y + r]),
-                ([x + r, y + r], [x - r, y + r]),
-                ([x - r, y + r], [x - r, y - r]),
-            ] {
-                canvas.line(a, b, 2., GOLD);
-            }
-        }
-        for (i, &cell) in view.board.cells().iter().enumerate() {
+        // Paint from far to near so foreground bodies occlude their neighbours
+        // consistently with viewing direction, not with protocol side.
+        let indices: Vec<usize> = if geometry.orientation == Orientation::RedBelow {
+            (0..90).collect()
+        } else {
+            (0..90).rev().collect()
+        };
+        for i in indices {
+            let cell = view.board.cells()[i];
             if cell == 0 {
                 continue;
             }
-            let sq = Square::from_index(i as u8).expect("90 board cells");
+            let sq = Square::from_index(i as u8).expect("board cell");
             if view.drag.is_some_and(|(origin, _)| origin == sq)
-                || view.animation.is_some_and(|(dest, _)| dest == sq)
+                || view.animation.is_some_and(|(dest, _, _)| dest == sq)
             {
                 continue;
             }
-            self.piece(canvas, cell, geometry.point(sq), view.selected == Some(sq));
+            let response = if let Some((press, r)) = view.pressed_response.filter(|(s, _)| *s == sq)
+            {
+                let _ = press;
+                Some((r, true))
+            } else if view.selected == Some(sq) {
+                Some((view.selected_response, false))
+            } else {
+                None
+            };
+            self.piece(canvas, cell, at(sq), geometry, 0., response);
         }
-        // The capture ring must remain visible OUTSIDE the destination piece;
-        // no dot is drawn on an occupied destination.
-        for sq in capture_targets {
-            canvas.ring(
-                geometry.point(sq),
-                pitch * 0.46,
-                (pitch * 0.042).max(2.),
+        for sq in captures {
+            let p = at(sq);
+            let scale = geometry.scale_at(p);
+            canvas.oval_ring(
+                [p[0], p[1] - pitch * scale * 0.11],
+                pitch * scale * 0.455,
+                pitch * scale * 0.36,
+                (pitch * 0.035).max(1.6),
                 JADE,
             );
         }
         if let Some(sq) = view.selected {
-            let p = geometry.point(sq);
-            let r = pitch * 0.46;
-            canvas.ring(p, r, (pitch * 0.027).max(1.5), JADE);
-            corners(canvas, p, r, pitch * 0.13, JADE, (pitch * 0.03).max(1.5));
-        }
-        if let Some(sq) = view.checked {
-            let p = geometry.point(sq);
-            canvas.ring(p, pitch * 0.47, (pitch * 0.045).max(2.), [212, 58, 38, 255]);
+            let p = at(sq);
+            let scale = geometry.scale_at(p);
             corners(
                 canvas,
                 p,
-                pitch * 0.49,
-                pitch * 0.15,
-                [212, 58, 38, 255],
-                2.,
+                pitch * scale * 0.47,
+                pitch * 0.145,
+                JADE,
+                (pitch * 0.026).max(1.4),
             );
         }
-        if let Some((sq, p)) = view.animation {
+        if let Some(sq) = view.focus {
+            corners(canvas, at(sq), pitch * 0.45, pitch * 0.13, GOLD, 2.);
+        }
+        if let Some(sq) = view.checked {
+            let p = at(sq);
+            let scale = geometry.scale_at(p);
+            canvas.oval_ring(
+                [p[0], p[1] - pitch * scale * 0.11],
+                pitch * scale * 0.465,
+                pitch * scale * 0.37,
+                2.5,
+                [212, 58, 38, 255],
+            );
+        }
+        if let Some((sq, p, lift)) = view.animation {
             let cell = view.board.cells()[sq.index()];
             if cell != 0 {
-                self.piece(canvas, cell, p, false);
+                self.piece(canvas, cell, p, geometry, lift, None);
             }
         }
         if let Some((sq, p)) = view.drag {
             let cell = view.board.cells()[sq.index()];
             if cell != 0 {
-                let lift = view.drag_lift.clamp(0., 1.);
-                canvas.circle(
-                    [p[0], p[1] + pitch * 0.06],
-                    pitch * (0.35 + lift * 0.03),
-                    [54, 31, 13, 70],
+                self.piece(
+                    canvas,
+                    cell,
+                    p,
+                    geometry,
+                    view.drag_lift.clamp(0., 1.) * 0.34,
+                    Some((
+                        view.pressed_response
+                            .filter(|(s, _)| *s == sq)
+                            .map_or(view.selected_response, |(_, r)| r),
+                        true,
+                    )),
                 );
-                self.piece(canvas, cell, [p[0], p[1] - pitch * lift * 0.13], true);
             }
         }
     }
-    fn piece(&self, canvas: &mut Canvas, cell: i8, p: [f32; 2], selected: bool) {
+    fn piece(
+        &mut self,
+        canvas: &mut Canvas,
+        cell: i8,
+        p: [f32; 2],
+        geometry: BoardGeometry,
+        lift: f32,
+        response: Option<(MaterialResponse, bool)>,
+    ) {
+        let scale = geometry.scale_at(p);
+        let unit = geometry.pitch() * scale;
+        let rx = unit * 0.415;
+        let ry = rx * 0.78;
+        // Contact shadow is on the board, not attached to the lifted piece.
+        canvas.ellipse(
+            [p[0] + unit * 0.035, p[1] + unit * 0.075],
+            rx * (1. + lift * 0.3),
+            ry * (0.94 + lift * 0.12),
+            [35, 18, 10, (70. - lift * 60.).max(12.) as u8],
+        );
+        for layer in (0..4).rev() {
+            let spread = layer as f32 * unit * 0.012 + lift * unit * 0.11;
+            canvas.ellipse(
+                [
+                    p[0] + unit * (0.02 + lift * 0.25),
+                    p[1] + unit * (0.045 + lift * 0.12),
+                ],
+                rx * 0.97 + spread,
+                ry * 0.90 + spread,
+                [33, 17, 9, (24. - lift * 35.).max(4.) as u8],
+            );
+        }
+        let compression = response.map_or(0., |(r, _)| r.press * 0.025);
+        let raised = unit * lift - unit * compression;
+        let depth = unit * 0.12;
+        let center = [p[0], p[1] - raised - depth * 0.7];
+        let side = if cell < 0 && self.dark_glaze {
+            [24, 36, 62, 255]
+        } else {
+            [155, 162, 169, 255]
+        };
+        // Extruded hard ceramic wall and bright upper lip. The face above is
+        // a real porcelain render warped into the viewing plane.
+        canvas.ellipse([center[0], center[1] + depth], rx, ry, side);
+        canvas.ellipse(
+            [center[0], center[1] + depth * 0.52],
+            rx,
+            ry,
+            if cell < 0 && self.dark_glaze {
+                [68, 81, 117, 255]
+            } else {
+                [213, 222, 230, 255]
+            },
+        );
         let ix = usize::from(cell.unsigned_abs() - 1) + if cell > 0 { 7 } else { 0 };
-        let candidate = if selected {
-            self.selected_piece
+        let sprite = if let Some((response, pressed)) = response {
+            let cache = if pressed {
+                &mut self.pressed_piece
+            } else {
+                &mut self.selected_piece
+            };
+            let key = response.key();
+            if cache
                 .as_ref()
-                .filter(|(c, _)| *c == cell)
-                .map(|(_, pic)| pic)
-                .or_else(|| self.pieces.get(ix))
+                .is_none_or(|(old, k, _)| *old != cell || *k != key)
+            {
+                *cache = Some((
+                    cell,
+                    key,
+                    piece_sprite(
+                        self.piece_size,
+                        cell > 0,
+                        cell.unsigned_abs(),
+                        self.dark_glaze,
+                        response,
+                    ),
+                ));
+            }
+            cache.as_ref().map(|(_, _, pic)| pic)
         } else {
             self.pieces.get(ix)
         };
-        let Some(pic) = candidate else {
-            return;
-        };
-        canvas.blit(
-            pic,
-            (p[0] - pic.width() as f32 / 2.).round() as i32,
-            (p[1] - pic.height() as f32 / 2.).round() as i32,
+        if let Some(pic) = sprite {
+            let width = pic.width() as f32 * scale;
+            let height = pic.height() as f32 * scale * 0.78;
+            canvas.blit_scaled(
+                pic,
+                Rect {
+                    x: center[0] - width / 2.,
+                    y: center[1] - height / 2.,
+                    width,
+                    height,
+                },
+            );
+        }
+    }
+}
+
+/// Warp a real lacquer/wood material face into the board's trapezoid. The rim
+/// and side wall use the same lamp; no unprojected bitmap grid is left on top.
+fn make_projected_board(c: &mut Canvas, p: f32) {
+    c.fill([0, 0, 0, 0]);
+    let flat_w = (9.34 * p).ceil() as u32;
+    let flat_h = (10.34 * p).ceil() as u32;
+    let mut flat = Canvas::new(flat_w, flat_h).expect("board face");
+    make_base(&mut flat, p);
+    let cx = c.width() as f32 / 2.;
+    let top = 0.;
+    let bottom = flat_h as f32 * BoardGeometry::VERTICAL;
+    let far = flat_w as f32 * BoardGeometry::row_scale(-0.67) / 2.;
+    let near = flat_w as f32 * BoardGeometry::row_scale(9.67) / 2.;
+    let depth = p * 0.38;
+    // Layered soft contact shadow below the board. Only one light direction.
+    for i in (0..6).rev() {
+        let spread = i as f32 * p * 0.022;
+        let dy = depth + p * 0.10 + spread;
+        c.polygon(
+            &[
+                [cx - far - spread, top + dy],
+                [cx + far + spread, top + dy],
+                [cx + near + spread, bottom + dy],
+                [cx - near - spread, bottom + dy],
+            ],
+            [14, 8, 4, 12],
         );
+    }
+    let tl = [cx - far, top];
+    let tr = [cx + far, top];
+    let bl = [cx - near, bottom];
+    let br = [cx + near, bottom];
+    c.polygon(
+        &[tr, br, [br[0], br[1] + depth], [tr[0], tr[1] + depth]],
+        [45, 21, 12, 255],
+    );
+    c.polygon(
+        &[tl, bl, [bl[0], bl[1] + depth], [tl[0], tl[1] + depth]],
+        [72, 35, 15, 255],
+    );
+    c.polygon(
+        &[
+            bl,
+            br,
+            [br[0] - p * 0.05, br[1] + depth],
+            [bl[0] + p * 0.05, bl[1] + depth],
+        ],
+        [94, 45, 20, 255],
+    );
+    c.line(
+        [bl[0] + p * 0.13, bottom + depth * 0.28],
+        [br[0] - p * 0.13, bottom + depth * 0.28],
+        p * 0.024,
+        [180, 115, 50, 225],
+    );
+    c.line(
+        [bl[0] + p * 0.10, bottom + depth * 0.86],
+        [br[0] - p * 0.10, bottom + depth * 0.86],
+        p * 0.027,
+        [42, 18, 9, 255],
+    );
+    for y in 0..(bottom.ceil() as u32).min(c.height()) {
+        let sy = (y as f32 / BoardGeometry::VERTICAL).min(flat_h as f32 - 1.);
+        let row = sy / p - 0.67;
+        let scale = BoardGeometry::row_scale(row);
+        let half = flat_w as f32 * scale / 2.;
+        let start = (cx - half).ceil().max(0.) as u32;
+        let end = (cx + half).floor().min(c.width() as f32) as u32;
+        for x in start..end {
+            let sx = ((x as f32 - cx) / scale + flat_w as f32 / 2.).clamp(0., flat_w as f32 - 1.);
+            let x0 = sx.floor() as usize;
+            let y0 = sy.floor() as usize;
+            let x1 = (x0 + 1).min(flat_w as usize - 1);
+            let y1 = (y0 + 1).min(flat_h as usize - 1);
+            let fx = sx - x0 as f32;
+            let fy = sy - y0 as f32;
+            let rgba = flat.rgba();
+            let a = (y0 * flat_w as usize + x0) * 4;
+            let b = (y0 * flat_w as usize + x1) * 4;
+            let d = (y1 * flat_w as usize + x0) * 4;
+            let e = (y1 * flat_w as usize + x1) * 4;
+            let color = std::array::from_fn(|k| {
+                let top = rgba[a + k] as f32 * (1. - fx) + rgba[b + k] as f32 * fx;
+                let bottom = rgba[d + k] as f32 * (1. - fx) + rgba[e + k] as f32 * fx;
+                (top * (1. - fy) + bottom * fy).round() as u8
+            });
+            c.premultiplied_pixel(x, y, color);
+        }
     }
 }
 
@@ -795,7 +1153,13 @@ fn make_base(c: &mut Canvas, p: f32) {
         );
     }
 }
-fn piece_sprite(size: u32, red: bool, piece: u8, dark_glaze: bool, selected: bool) -> Canvas {
+fn piece_sprite(
+    size: u32,
+    red: bool,
+    piece: u8,
+    dark_glaze: bool,
+    response: MaterialResponse,
+) -> Canvas {
     let extra = (size as f32 * 0.18).ceil() as u32;
     let w = size + extra * 2;
     let mut c = Canvas::new(w, w).expect("bounded piece dimensions");
@@ -815,7 +1179,7 @@ fn piece_sprite(size: u32, red: bool, piece: u8, dark_glaze: bool, selected: boo
             kind: MaterialKind::Porcelain,
             part: MaterialPart::Key,
             dark: !red && dark_glaze,
-            accent: if selected {
+            accent: if response.on > 0. {
                 [16, 78, 66]
             } else if red {
                 [166, 32, 22]
@@ -823,20 +1187,28 @@ fn piece_sprite(size: u32, red: bool, piece: u8, dark_glaze: bool, selected: boo
                 [45, 58, 80]
             },
             radius: r,
-            on: if selected { 1. } else { 0. },
-            press: 0.,
-            touch: None,
+            on: response.on,
+            press: response.press,
+            glow: response.press * 0.45,
+            touch: Some((
+                response.touch[0] * rect.width,
+                response.touch[1] * rect.height,
+            )),
             seed: u32::from(piece),
         },
     );
     let cell = if red { piece as i8 } else { -(piece as i8) };
     let glyph = piece_glyph(cell).expect("piece index");
+    let i = ((center[1] as usize) * c.width() as usize + center[0] as usize) * 4;
+    let rgb = &c.rgba()[i..i + 3];
+    let dark_surface =
+        (u32::from(rgb[0]) * 21 + u32::from(rgb[1]) * 72 + u32::from(rgb[2]) * 7) / 100 < 120;
     c.glyph(
         han_font(),
         glyph,
         center,
         size as f32 * 0.58,
-        if selected || (!red && dark_glaze) {
+        if dark_surface {
             IVORY
         } else if red {
             [149, 27, 17, 255]

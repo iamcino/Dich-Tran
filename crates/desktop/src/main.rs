@@ -12,8 +12,8 @@ use brand::Brand;
 use dt_host::TimeControl;
 use dt_protocol::{Action, Ruleset, Side, Snapshot, Square, Status, Winner};
 use dt_render::{
-    BoardGeometry, BoardPainter, BoardView, Canvas, MaterialFace, MaterialPart, Orientation, Rect,
-    GOLD, INK, IVORY, JADE, MUTED,
+    BoardGeometry, BoardPainter, BoardView, Canvas, MaterialFace, MaterialPart, MaterialResponse,
+    Orientation, Rect, GOLD, INK, IVORY, JADE, MUTED,
 };
 use fontdue::{Font, FontSettings};
 use gpu::Gpu;
@@ -70,7 +70,6 @@ struct Layout {
     scale: f32,
     panel: Rect,
     geo: BoardGeometry,
-    narrow: bool,
 }
 impl Layout {
     fn new(size: PhysicalSize<u32>, dpi: f64, orientation: Orientation) -> Option<Self> {
@@ -83,35 +82,25 @@ impl Layout {
             (dpi as f32).min(w / 1040.).min(h / 700.).max(0.45)
         };
         let margin = 20. * s;
-        let top = if narrow { 112. * s } else { 76. * s };
-        let gap = 18. * s;
-        let rail = if narrow {
-            (w * 0.62).min(352. * s)
-        } else {
-            (w * 0.34).max(310. * s).min(w * 0.43)
-        };
         let panel = Rect {
-            x: w - margin - rail,
-            y: top,
-            width: rail,
-            height: h - top - margin,
+            x: w - margin - (w * 0.65).min(350. * s),
+            y: 72. * s,
+            width: (w * 0.65).min(350. * s),
+            height: h - 136. * s,
         };
+        // The physical table is the anchor of Duel. A drawer overlays the
+        // table edge when explicitly opened; its open state never reflows it.
         let board_area = Rect {
             x: margin,
-            y: top,
-            width: if narrow {
-                w - 2. * margin
-            } else {
-                panel.x - margin - gap
-            },
-            height: panel.height,
+            y: 112. * s,
+            width: w - 2. * margin,
+            height: h - 214. * s,
         };
         let geo = BoardGeometry::fit(board_area, orientation)?;
         Some(Self {
             scale: s,
             panel,
             geo,
-            narrow,
         })
     }
 }
@@ -140,6 +129,7 @@ impl Faces {
                 radius,
                 on: 1.,
                 press: 0.,
+                glow: 0.,
                 touch: None,
                 seed: 31,
             }
@@ -154,12 +144,13 @@ impl Faces {
         part: MaterialPart,
         radius: f32,
         on: bool,
-        touch: Option<(f32, f32)>,
+        touch: Option<(f32, f32, f32, f32)>,
     ) {
-        if touch.is_some() {
+        if let Some((x, y, pressure, gloss)) = touch {
             let mut style = Self::style(part, radius, on);
-            style.press = 1.;
-            style.touch = touch;
+            style.press = pressure;
+            style.glow = gloss * 0.85;
+            style.touch = Some((x, y));
             c.material_face(r, style);
             return;
         }
@@ -208,26 +199,43 @@ struct MoveFx {
 }
 impl MoveFx {
     fn duration(&self) -> Duration {
-        Duration::from_millis(if self.drop_point.is_some() { 60 } else { 240 })
+        Duration::from_millis(if self.drop_point.is_some() && self.from != self.to {
+            60
+        } else {
+            240
+        })
     }
-    fn position(&self, geo: BoardGeometry, now: Instant) -> [f32; 2] {
+    fn position(&self, geo: BoardGeometry, now: Instant) -> ([f32; 2], f32) {
         let from = self.drop_point.unwrap_or_else(|| geo.point(self.from));
         let to = geo.point(self.to);
         let ms = now.saturating_duration_since(self.started).as_secs_f32() * 1000.;
-        let travel = if self.drop_point.is_some() { 60. } else { 180. };
+        let travel = if self.drop_point.is_some() && self.from != self.to {
+            60.
+        } else {
+            180.
+        };
         let t = (ms / travel).clamp(0., 1.);
         let ease = 1. - (1. - t).powi(3);
-        let lift = if self.drop_point.is_some() {
-            (1. - t) * 0.10
+        let lift = if self.drop_point.is_some() && self.from != self.to {
+            (1. - t) * 0.34
+        } else if self.drop_point.is_some() {
+            if ms <= travel {
+                0.34 - 0.27 * t
+            } else {
+                0.07 * (1. - ((ms - travel) / 60.).clamp(0., 1.))
+            }
         } else if ms <= travel {
-            (std::f32::consts::PI * t).sin() * 0.11 + 0.035 * t
+            (std::f32::consts::PI * t).sin() * 0.22 + 0.055 * t
         } else {
-            0.035 * (1. - ((ms - travel) / 60.).clamp(0., 1.))
+            0.055 * (1. - ((ms - travel) / 60.).clamp(0., 1.))
         };
-        [
-            from[0] + (to[0] - from[0]) * ease,
-            from[1] + (to[1] - from[1]) * ease - geo.pitch() * lift,
-        ]
+        (
+            [
+                from[0] + (to[0] - from[0]) * ease,
+                from[1] + (to[1] - from[1]) * ease,
+            ],
+            lift,
+        )
     }
 }
 struct App {
@@ -242,6 +250,7 @@ struct App {
     a11y_active: bool,
     proxy: Option<winit::event_loop::EventLoopProxy<accesskit_winit::Event>>,
     board: BoardPainter,
+    ambient: Option<Canvas>,
     faces: Faces,
     orientation: Orientation,
     dark_glaze: bool,
@@ -251,6 +260,12 @@ struct App {
     animation: Option<MoveFx>,
     pressed: Option<Click>,
     drag_origin: Option<Square>,
+    select_fx: Option<(Square, Instant, [f32; 2])>,
+    off_fx: Option<(Square, Instant, [f32; 2])>,
+    button_release: Option<(Click, Instant, [f32; 2])>,
+    pending_cue: Option<sound::GameCue>,
+    lift_started: Option<Instant>,
+    material_was_moving: bool,
     focus: Option<Square>,
     focus_button: Option<usize>,
     hits: Vec<Hit>,
@@ -369,50 +384,72 @@ impl App {
     }
     fn blocks_board(&self, p: [f32; 2]) -> bool {
         self.layout()
-            .is_some_and(|l| l.narrow && self.drawer_open && l.panel.contains(p))
+            .is_some_and(|l| self.drawer_open && l.panel.contains(p))
     }
     fn begin_pointer(&mut self) {
         self.focus_button = None;
         self.pointer_down = Some(self.pointer);
         self.pointer_time = Some(Instant::now());
-        self.animation = None;
+        if self.animation.take().is_some() {
+            if let Some(cue) = self.pending_cue.take() {
+                if self.sound {
+                    sound::play(cue);
+                }
+            }
+        }
         self.pressed = self
             .hits
             .iter()
             .find(|h| h.rect.contains(self.pointer))
             .map(|h| h.action);
         self.drag_origin = None;
+        self.lift_started = None;
         if self.pressed.is_none()
             && !self.blocks_board(self.pointer)
             && !self.model.home
             && !self.confirm_resign
             && self.model.review.is_none()
         {
-            if let Some(sq) = self.layout().and_then(|l| l.geo.square_at(self.pointer)) {
+            if let Some(sq) = self.hit_square(self.pointer) {
                 if self
                     .model
                     .snapshot()
                     .is_some_and(|s| s.legal.iter().any(|m| m.from() == sq))
                 {
                     self.drag_origin = Some(sq);
+                    if self.sound {
+                        sound::play(sound::GameCue::Touch);
+                    }
                 }
             }
+        }
+        if self.pressed.is_some() && self.sound {
+            sound::play(sound::GameCue::KeyPress);
         }
         self.request();
     }
     fn release_pointer(&mut self) {
+        let prior = self.model.selected;
         let released = self
             .hits
             .iter()
             .find(|h| h.rect.contains(self.pointer))
             .map(|h| h.action);
-        if let (Some(pressed), Some(action)) = (self.pressed.take(), released) {
-            if pressed == action {
-                self.action(action);
+        let pressed = self.pressed.take();
+        if let Some(a) = pressed {
+            self.button_release =
+                Some((a, Instant::now(), self.pointer_down.unwrap_or(self.pointer)));
+        }
+        if let Some(pressed) = pressed {
+            if Some(pressed) == released {
+                self.action(pressed);
+                if self.sound {
+                    sound::play(sound::GameCue::KeyRelease);
+                }
             }
         } else if let Some(down) = self.pointer_down.take() {
             if !self.model.home && !self.confirm_resign && !self.blocks_board(self.pointer) {
-                let target = self.layout().and_then(|l| l.geo.square_at(self.pointer));
+                let target = self.hit_square(self.pointer);
                 if let Some(sq) = target {
                     let moved = (down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > 5.;
                     let before = self.model.snapshot().cloned();
@@ -433,10 +470,138 @@ impl App {
                 }
             }
         }
+        if let Some(from) = self.drag_origin.filter(|_| {
+            self.lift_started.is_some() && self.animation.is_none() && !self.reduced_motion
+        }) {
+            self.animation = Some(MoveFx {
+                from,
+                to: from,
+                started: Instant::now(),
+                drop_point: Some(self.pointer),
+            });
+            if self.sound {
+                self.pending_cue = Some(sound::GameCue::Move);
+            }
+        }
+        self.selection_changed(prior, self.pointer_down);
+        self.lift_started = None;
         self.pointer_down = None;
         self.pointer_time = None;
         self.drag_origin = None;
         self.request();
+    }
+    fn hit_square(&self, point: [f32; 2]) -> Option<Square> {
+        let geo = self.layout()?.geo;
+        // Surface is raised above its intersection. Test the ceramic face
+        // from foreground to background before the bare board geometry.
+        if let Some(board) = self.model.board() {
+            let order: Box<dyn Iterator<Item = usize>> =
+                if self.orientation == Orientation::RedBelow {
+                    Box::new((0..90).rev())
+                } else {
+                    Box::new(0..90)
+                };
+            for i in order {
+                if board.cells()[i] == 0 {
+                    continue;
+                }
+                let sq = Square::from_index(i as u8).expect("board point");
+                let p = geo.point(sq);
+                let u = geo.pitch() * geo.scale_at(p);
+                let dx = (point[0] - p[0]) / (u * 0.415);
+                let dy = (point[1] - p[1] + u * 0.084) / (u * 0.36);
+                if dx * dx + dy * dy <= 1. {
+                    return Some(sq);
+                }
+            }
+        }
+        geo.square_at(point)
+    }
+    fn material_touch(geo: BoardGeometry, sq: Square, p: [f32; 2]) -> [f32; 2] {
+        let center = geo.point(sq);
+        let unit = geo.pitch() * geo.scale_at(center);
+        [
+            (0.5 + (p[0] - center[0]) / unit).clamp(0., 1.),
+            (0.5 + (p[1] - center[1] + unit * 0.084) / (unit * 0.78)).clamp(0., 1.),
+        ]
+    }
+    fn selection_changed(&mut self, prior: Option<Square>, point: Option<[f32; 2]>) {
+        if prior == self.model.selected {
+            return;
+        }
+        let now = Instant::now();
+        if let Some(sq) = prior {
+            let touch = self
+                .select_fx
+                .filter(|(s, _, _)| *s == sq)
+                .map_or([0.5, 0.5], |(_, _, p)| p);
+            self.off_fx = Some((sq, now, touch));
+        }
+        self.select_fx = self.model.selected.map(|sq| {
+            let touch = point
+                .zip(self.layout())
+                .map_or([0.5, 0.5], |(p, l)| Self::material_touch(l.geo, sq, p));
+            let start = self.pointer_time.unwrap_or(now);
+            (sq, start, touch)
+        });
+    }
+    fn material_pose(
+        &self,
+        geo: BoardGeometry,
+    ) -> (MaterialResponse, Option<(Square, MaterialResponse)>) {
+        let elapsed = |t: Instant, duration: f32| {
+            (t.elapsed().as_secs_f32() * 1000. / duration).clamp(0., 1.)
+        };
+        let selected = self
+            .select_fx
+            .filter(|(s, _, _)| Some(*s) == self.model.selected)
+            .map_or(MaterialResponse::selected(), |(_, t, touch)| {
+                MaterialResponse {
+                    on: if self.reduced_motion {
+                        1.
+                    } else {
+                        elapsed(t, 190.)
+                    },
+                    press: 0.,
+                    touch,
+                }
+            });
+        let pressed = self
+            .drag_origin
+            .zip(self.pointer_time)
+            .zip(self.pointer_down)
+            .map(|((sq, t), point)| {
+                (
+                    sq,
+                    MaterialResponse {
+                        on: if self.model.selected == Some(sq) {
+                            selected.on
+                        } else {
+                            elapsed(t, 190.)
+                        },
+                        press: if self.reduced_motion {
+                            1.
+                        } else {
+                            elapsed(t, 60.)
+                        },
+                        touch: Self::material_touch(geo, sq, point),
+                    },
+                )
+            });
+        let off = self
+            .off_fx
+            .filter(|(_, t, _)| !self.reduced_motion && elapsed(*t, 170.) < 1.)
+            .map(|(sq, t, touch)| {
+                (
+                    sq,
+                    MaterialResponse {
+                        on: 1. - elapsed(t, 170.),
+                        press: 0.,
+                        touch,
+                    },
+                )
+            });
+        (selected, pressed.or(off))
     }
     fn drag_preview(&self) -> Option<(Square, [f32; 2])> {
         let from = self.drag_origin?;
@@ -454,15 +619,21 @@ impl App {
         let Some(&mv) = after.history.last() else {
             return;
         };
+        let cue = if after.check {
+            sound::GameCue::Check
+        } else if before.board.cells()[mv.to().index()] != 0 {
+            sound::GameCue::Capture
+        } else {
+            sound::GameCue::Move
+        };
         if self.sound {
-            sound::play(if after.check {
-                sound::GameCue::Check
-            } else if before.board.cells()[mv.to().index()] != 0 {
-                sound::GameCue::Capture
+            if self.reduced_motion {
+                sound::play(cue);
             } else {
-                sound::GameCue::Move
-            });
+                self.pending_cue = Some(cue);
+            }
         }
+
         if !self.reduced_motion {
             self.animation = Some(MoveFx {
                 from: mv.from(),
@@ -478,8 +649,12 @@ impl App {
                 self.confirm_resign = false;
             } else if self.model.review.is_some() {
                 self.model.return_live();
+            } else if self.drawer_open {
+                self.drawer_open = false;
             } else {
+                let prior = self.model.selected;
                 self.model.selected = None;
+                self.selection_changed(prior, None);
                 self.focus = None;
                 self.focus_button = None;
             }
@@ -506,24 +681,26 @@ impl App {
                 return;
             }
             if let Some(sq) = self.focus {
+                let prior = self.model.selected;
                 let before = self.model.snapshot().cloned();
                 if let Err(e) = self.model.choose(sq) {
                     self.model.message = e.to_string();
                 } else if let Some(before) = before {
                     self.move_feedback(&before, None);
                 }
+                self.selection_changed(prior, None);
                 self.request();
             }
             return;
         }
-        if self.model.home {
+        if self.model.home || self.drawer_open {
             return;
         }
         let dir = match key {
-            KeyCode::ArrowLeft => Some([-1., 0.]),
-            KeyCode::ArrowRight => Some([1., 0.]),
-            KeyCode::ArrowUp => Some([0., -1.]),
-            KeyCode::ArrowDown => Some([0., 1.]),
+            KeyCode::ArrowLeft => Some([-1, 0]),
+            KeyCode::ArrowRight => Some([1, 0]),
+            KeyCode::ArrowUp => Some([0, -1]),
+            KeyCode::ArrowDown => Some([0, 1]),
             _ => None,
         };
         if let (Some(dir), Some(l)) = (dir, self.layout()) {
@@ -531,12 +708,7 @@ impl App {
             let start = self
                 .focus
                 .unwrap_or_else(|| Square::from_index(85).expect("board center"));
-            let p = l.geo.point(start);
-            let step = l.geo.pitch();
-            self.focus = l
-                .geo
-                .square_at([p[0] + step * dir[0], p[1] + step * dir[1]])
-                .or(Some(start));
+            self.focus = l.geo.neighbor(start, dir[0], dir[1]).or(Some(start));
             self.request();
         } else {
             match key {
@@ -553,7 +725,18 @@ impl App {
     fn render_canvas(&mut self, size: PhysicalSize<u32>, dpi: f64) -> Result<Canvas, String> {
         let layout = Layout::new(size, dpi, self.orientation).ok_or("window too small")?;
         let mut frame = Canvas::new(size.width, size.height).ok_or("frame allocation")?;
-        frame.fill(INK);
+        if self
+            .ambient
+            .as_ref()
+            .is_none_or(|c| c.width() != size.width || c.height() != size.height)
+        {
+            let mut ambient = Canvas::new(size.width, size.height).ok_or("ambient allocation")?;
+            ambient.table_light();
+            self.ambient = Some(ambient);
+        }
+        if let Some(ambient) = self.ambient.as_ref() {
+            frame.blit(ambient, 0, 0);
+        }
         let s = layout.scale;
         frame.image_rgba(
             &self.brand.small.rgba,
@@ -576,7 +759,11 @@ impl App {
         );
         frame.text(
             &self.font,
-            "Sở Hà · Hán Giới",
+            if self.model.home {
+                "Sở Hà · Hán Giới"
+            } else {
+                "DUEL · Sở Hà Hán Giới"
+            },
             [265. * s, 36. * s],
             14. * s,
             GOLD,
@@ -653,15 +840,42 @@ impl App {
         s: f32,
     ) {
         let pressed = self.pressed == Some(action);
+        let pose = if pressed {
+            let p = self.pointer_down.unwrap_or(self.pointer);
+            let pressure = if self.reduced_motion {
+                1.
+            } else {
+                self.pointer_time
+                    .map_or(1., |t| (t.elapsed().as_secs_f32() / 0.06).clamp(0., 1.))
+            };
+            Some((
+                p[0] - r.x,
+                p[1] - r.y,
+                pressure,
+                if self.reduced_motion {
+                    1.
+                } else {
+                    self.pointer_time
+                        .map_or(1., |t| (t.elapsed().as_secs_f32() / 0.42).clamp(0., 1.))
+                },
+            ))
+        } else if !self.reduced_motion {
+            self.button_release
+                .filter(|(a, t, _)| *a == action && t.elapsed().as_millis() < 170)
+                .map(|(_, t, p)| {
+                    (
+                        p[0] - r.x,
+                        p[1] - r.y,
+                        1. - (t.elapsed().as_secs_f32() / 0.17).clamp(0., 1.),
+                        1. - (t.elapsed().as_secs_f32() / 0.17).clamp(0., 1.),
+                    )
+                })
+        } else {
+            None
+        };
         let key_focus = self.focus_button == Some(self.hits.len());
-        self.faces.draw(
-            c,
-            r,
-            MaterialPart::Key,
-            7. * s,
-            primary,
-            pressed.then_some((self.pointer[0] - r.x, self.pointer[1] - r.y)),
-        );
+        self.faces
+            .draw(c, r, MaterialPart::Key, 7. * s, primary, pose);
         c.text(
             &self.font,
             label,
@@ -881,6 +1095,7 @@ impl App {
             &[]
         };
         let drag = self.drag_preview();
+        let (selected_response, pressed_response) = self.material_pose(l.geo);
         self.board.paint(
             c,
             l.geo,
@@ -900,17 +1115,19 @@ impl App {
                     snapshot.history.last().copied()
                 },
                 drag,
-                animation: self
-                    .animation
-                    .as_ref()
-                    .map(|fx| (fx.to, fx.position(l.geo, Instant::now()))),
+                animation: self.animation.as_ref().map(|fx| {
+                    let (p, lift) = fx.position(l.geo, Instant::now());
+                    (fx.to, p, lift)
+                }),
                 drag_lift: if self.reduced_motion {
                     0.
                 } else {
-                    self.pointer_time
+                    self.lift_started
                         .map(|t| (t.elapsed().as_secs_f32() / 0.09).clamp(0., 1.))
                         .unwrap_or(0.)
                 },
+                selected_response,
+                pressed_response,
                 checked: if snapshot.check && self.model.review.is_none() {
                     let code = if snapshot.turn == Side::Red { 1 } else { -1 };
                     board
@@ -923,66 +1140,155 @@ impl App {
                 },
             },
         );
-        if l.narrow {
-            let w = c.width() as f32;
-            let status = if self.model.review.is_some() {
-                "Xem lại"
-            } else if snapshot.status == Status::Paused {
-                "Tạm dừng"
-            } else if snapshot.status == Status::Finished {
-                "Kết thúc"
-            } else if snapshot.turn == Side::Red {
-                "Đỏ đi"
+        let w = c.width() as f32;
+        let h = c.height() as f32;
+        let (red, black) = clock_seconds(&live).unwrap_or((0, 0));
+        let top_side = if self.orientation == Orientation::RedBelow {
+            Side::Black
+        } else {
+            Side::Red
+        };
+        let sides = [
+            top_side,
+            if top_side == Side::Red {
+                Side::Black
             } else {
-                "Đen đi"
+                Side::Red
+            },
+        ];
+        for (i, side) in sides.into_iter().enumerate() {
+            let y = if i == 0 { 71. * s } else { h - 94. * s };
+            let rect = Rect {
+                x: w / 2. - 135. * s,
+                y,
+                width: 270. * s,
+                height: 40. * s,
             };
-            let times = clock_seconds(&live)
-                .map(|(red, black)| {
-                    format!(
-                        "Đỏ {:02}:{:02} · Đen {:02}:{:02}",
-                        red / 60,
-                        red % 60,
-                        black / 60,
-                        black % 60
-                    )
-                })
-                .unwrap_or_else(|| "Không tính giờ".into());
+            self.faces
+                .draw(c, rect, MaterialPart::Well, 7. * s, false, None);
+            let active = snapshot.status == Status::Active && snapshot.turn == side;
+            let color = if side == Side::Red {
+                [217, 95, 73, 255]
+            } else {
+                [171, 190, 208, 255]
+            };
+            c.ellipse([rect.x + 18. * s, y + 20. * s], 5. * s, 5. * s, color);
             c.text(
-                &self.heading,
-                status,
-                [20. * s, 88. * s],
-                16. * s,
+                &self.font,
+                if side == Side::Red { "Đỏ" } else { "Đen" },
+                [rect.x + 33. * s, y + 20. * s],
+                15. * s,
                 IVORY,
                 false,
             );
             c.text(
                 &self.font,
-                &times,
-                [w * 0.50, 88. * s],
-                14. * s,
+                if active { "Đến lượt" } else { "Chờ" },
+                [rect.x + 90. * s, y + 20. * s],
+                12. * s,
+                if active { JADE } else { MUTED },
+                false,
+            );
+            let time = if side == Side::Red { red } else { black };
+            c.text(
+                &self.numbers,
+                &format!("{:02}:{:02}", time / 60, time % 60),
+                [rect.x + 217. * s, y + 20. * s],
+                22. * s,
                 IVORY,
                 true,
             );
-            self.button(
-                c,
-                Rect {
-                    x: w - 126. * s,
-                    y: 74. * s,
-                    width: 106. * s,
-                    height: 30. * s,
+        }
+        let status = if let Some(p) = self.model.review {
+            format!("Đang xem {p}/{}", snapshot.ply)
+        } else {
+            match snapshot.status {
+                Status::Paused => "Đã tạm dừng".into(),
+                Status::Finished => match snapshot.winner {
+                    Some(Winner::Red) => "Đỏ thắng".into(),
+                    Some(Winner::Black) => "Đen thắng".into(),
+                    _ => "Hòa".into(),
                 },
-                if self.drawer_open {
-                    "Đóng"
-                } else {
-                    "Kỳ phổ"
-                },
-                Click::Drawer,
-                false,
-                s,
-            );
-            if !self.drawer_open {
-                return;
+                Status::Active if snapshot.check => "Đang bị chiếu".into(),
+                Status::Active => {
+                    format!("Ván {} · {} nước", snapshot.match_id.as_str(), snapshot.ply)
+                }
             }
+        };
+        c.text(
+            &self.font,
+            &status,
+            [w / 2., h - 27. * s],
+            14. * s,
+            GOLD,
+            true,
+        );
+        self.button(
+            c,
+            Rect {
+                x: w - 152. * s,
+                y: h - 55. * s,
+                width: 132. * s,
+                height: 36. * s,
+            },
+            if self.drawer_open {
+                "Đóng"
+            } else {
+                "Kỳ phổ · Cài đặt"
+            },
+            Click::Drawer,
+            false,
+            s,
+        );
+        if !self.drawer_open {
+            if snapshot.status != Status::Finished && self.model.review.is_none() {
+                self.button(
+                    c,
+                    Rect {
+                        x: 20. * s,
+                        y: h - 55. * s,
+                        width: 105. * s,
+                        height: 36. * s,
+                    },
+                    if snapshot.status == Status::Paused {
+                        "Tiếp tục"
+                    } else {
+                        "Tạm dừng"
+                    },
+                    Click::Pause,
+                    snapshot.status == Status::Paused,
+                    s,
+                );
+            } else if snapshot.status == Status::Finished {
+                self.button(
+                    c,
+                    Rect {
+                        x: 20. * s,
+                        y: h - 55. * s,
+                        width: 105. * s,
+                        height: 36. * s,
+                    },
+                    "Tái đấu",
+                    Click::Rematch,
+                    true,
+                    s,
+                );
+            } else {
+                self.button(
+                    c,
+                    Rect {
+                        x: 20. * s,
+                        y: h - 55. * s,
+                        width: 105. * s,
+                        height: 36. * s,
+                    },
+                    "Trực tiếp",
+                    Click::Live,
+                    true,
+                    s,
+                );
+            }
+            return;
         }
         let r = l.panel;
         self.faces
@@ -1047,41 +1353,6 @@ impl App {
                 false,
             );
             y += 18. * s;
-        }
-        if let Some((red, black)) = clock_seconds(&live).filter(|_| !l.narrow) {
-            for (side, label, time) in [(Side::Black, "Đen", black), (Side::Red, "Đỏ", red)] {
-                self.faces.draw(
-                    c,
-                    Rect {
-                        x,
-                        y,
-                        width,
-                        height: 47. * s,
-                    },
-                    MaterialPart::Well,
-                    7. * s,
-                    false,
-                    None,
-                );
-                let active = snapshot.status == Status::Active && snapshot.turn == side;
-                c.text(
-                    &self.font,
-                    &format!("{label} · {}", if active { "Đến lượt" } else { "Chờ" }),
-                    [x + 10. * s, y + 24. * s],
-                    13. * s,
-                    if active { JADE } else { IVORY },
-                    false,
-                );
-                c.text(
-                    &self.numbers,
-                    &format!("{:02}:{:02}", time / 60, time % 60),
-                    [x + width - 47. * s, y + 24. * s],
-                    22. * s,
-                    IVORY,
-                    true,
-                );
-                y += 53. * s;
-            }
         }
         if snapshot.check {
             c.text(
@@ -1512,7 +1783,15 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                 self.pointer = [x as f32, y as f32];
                 if let Some(origin) = self.drag_origin {
                     if self.drag_preview().is_some() {
+                        let prior = self.model.selected;
                         self.model.selected = Some(origin);
+                        self.selection_changed(prior, self.pointer_down);
+                        if self.lift_started.is_none() {
+                            self.lift_started = Some(Instant::now());
+                            if self.sound {
+                                sound::play(sound::GameCue::Lift);
+                            }
+                        }
                     }
                     self.request();
                 }
@@ -1591,11 +1870,39 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
             .is_some_and(|fx| fx.started.elapsed() < fx.duration());
         if self.animation.is_some() && !motion {
             self.animation = None;
+            if let Some(cue) = self.pending_cue.take() {
+                if self.sound {
+                    sound::play(cue);
+                }
+            }
+            self.request();
+        }
+        let material_motion = !self.reduced_motion
+            && (self.pointer_time.is_some_and(|t| {
+                t.elapsed().as_millis() < if self.pressed.is_some() { 420 } else { 190 }
+            }) || self
+                .select_fx
+                .is_some_and(|(_, t, _)| t.elapsed().as_millis() < 190)
+                || self
+                    .off_fx
+                    .is_some_and(|(_, t, _)| t.elapsed().as_millis() < 170)
+                || self
+                    .button_release
+                    .is_some_and(|(_, t, _)| t.elapsed().as_millis() < 170));
+        if self.material_was_moving && !material_motion {
+            self.request();
+        }
+        self.material_was_moving = material_motion;
+        if !material_motion && self.button_release.take().is_some() {
+            self.request();
+        }
+        if !material_motion && self.off_fx.take().is_some() {
             self.request();
         }
         if motion
+            || material_motion
             || self.drag_preview().is_some_and(|_| {
-                self.pointer_time
+                self.lift_started
                     .is_some_and(|t| t.elapsed() < Duration::from_millis(90))
             })
         {
@@ -1673,6 +1980,7 @@ impl App {
             a11y_active: false,
             proxy: None,
             board: BoardPainter::default(),
+            ambient: None,
             faces: Faces::default(),
             orientation: Orientation::RedBelow,
             dark_glaze: false,
@@ -1682,6 +1990,12 @@ impl App {
             animation: None,
             pressed: None,
             drag_origin: None,
+            select_fx: None,
+            off_fx: None,
+            button_release: None,
+            pending_cue: None,
+            lift_started: None,
+            material_was_moving: false,
             focus: None,
             focus_button: None,
             hits: Vec::new(),
@@ -1690,7 +2004,7 @@ impl App {
             drawer_open: false,
             coordinates: false,
             reduced_motion: false,
-            sound: false,
+            sound: true,
             show_rules: false,
             tick: Instant::now(),
             fatal: None,
@@ -1733,6 +2047,21 @@ fn main() {
 mod view_tests {
     use super::*;
     #[test]
+    fn duel_board_is_centered_at_six_scales_and_two_orientations() {
+        for dpi in [1., 1.25, 1.5, 1.75, 2., 3.] {
+            for orientation in [Orientation::RedBelow, Orientation::BlackBelow] {
+                let size = PhysicalSize::new((1100. * dpi) as u32, (720. * dpi) as u32);
+                let l = Layout::new(size, dpi, orientation).unwrap();
+                let bounds = l.geo.bounds();
+                assert!((bounds.center()[0] - size.width as f32 / 2.).abs() < 1.);
+                assert!(
+                    bounds.y > 100. * l.scale
+                        && bounds.y + bounds.height < size.height as f32 - 90. * l.scale
+                );
+            }
+        }
+    }
+    #[test]
     fn real_app_renderer_home_live_review_small_window() {
         let temp = std::env::temp_dir().join(format!(
             "dt-view-{}-{}",
@@ -1764,6 +2093,93 @@ mod view_tests {
         assert_eq!(app.model.selected, Some(h2));
         let selected = app.render_canvas(size, 1.).unwrap();
         save(&selected, "cannon-h2");
+        if let Some(path) = &out {
+            // Controlled presentation timestamps, using real App::render_canvas;
+            // no Windows runtime or FPS claims. Frames prove changing surface.
+            let sequence = path.join("motion");
+            std::fs::create_dir_all(&sequence).unwrap();
+            let capture = |app: &mut App, n: usize| {
+                app.render_canvas(size, 1.)
+                    .unwrap()
+                    .save_png(sequence.join(format!("{n:03}.png")))
+                    .unwrap();
+            };
+            app.model.selected = None;
+            app.select_fx = None;
+            capture(&mut app, 0);
+            let layout = Layout::new(size, 1., Orientation::RedBelow).unwrap();
+            let center = layout.geo.point(h2);
+            let touch = [center[0] - 10., center[1] - 11.];
+            app.drag_origin = Some(h2);
+            app.pointer_down = Some(touch);
+            app.pointer = touch;
+            for n in 1..=6 {
+                app.pointer_time = Some(Instant::now() - Duration::from_millis(n as u64 * 32));
+                capture(&mut app, n);
+            }
+            app.drag_origin = None;
+            app.pointer_down = None;
+            app.pointer_time = None;
+            app.model.selected = Some(h2);
+            for n in 7..=12 {
+                app.select_fx = Some((
+                    h2,
+                    Instant::now() - Duration::from_millis((n - 7) as u64 * 38),
+                    [0.27, 0.24],
+                ));
+                capture(&mut app, n);
+            }
+            app.select_fx = None;
+            let target = "h2e2".parse::<dt_protocol::Move>().unwrap().to();
+            let destination = layout.geo.point(target);
+            app.drag_origin = Some(h2);
+            app.pointer_down = Some(touch);
+            for n in 13..=24 {
+                let t = (n - 12) as f32 / 12.;
+                app.pointer = [
+                    center[0] + (destination[0] - center[0]) * t,
+                    center[1] + (destination[1] - center[1]) * t,
+                ];
+                app.pointer_time =
+                    Some(Instant::now() - Duration::from_millis(((n - 12) * 20) as u64));
+                app.lift_started = app.pointer_time;
+                capture(&mut app, n);
+            }
+            app.drag_origin = None;
+            app.pointer_time = None;
+            app.lift_started = None;
+            app.pointer_down = None;
+            // Render landing over an immutable fixture, temporarily use the
+            // model's actual committed move then undo through real host.
+            app.model.choose(target).unwrap();
+            for n in 25..=27 {
+                app.animation = Some(MoveFx {
+                    from: h2,
+                    to: target,
+                    started: Instant::now() - Duration::from_millis(((n - 25) * 30) as u64),
+                    drop_point: Some(destination),
+                });
+                capture(&mut app, n);
+            }
+            app.animation = None;
+            capture(&mut app, 28);
+            for (name, cue) in [
+                ("touch", sound::GameCue::Touch),
+                ("lift", sound::GameCue::Lift),
+                ("drop", sound::GameCue::Move),
+            ] {
+                std::fs::write(sequence.join(format!("{name}.wav")), sound::wave(cue)).unwrap();
+            }
+            // Use a clean fixture for subsequent exact rev assertions.
+            app = App::new(
+                GameModel::open(&temp.join("preview-reset.sqlite3")).unwrap(),
+                None,
+            )
+            .unwrap();
+            app.action(Click::New);
+            app.model.choose(h2).unwrap();
+            let _ = app.render_canvas(size, 1.).unwrap();
+        }
         let layout = Layout::new(size, 1., Orientation::RedBelow).unwrap();
         let tree = app.accessibility_tree(&layout);
         assert!(tree.nodes.iter().any(|(_, node)| node

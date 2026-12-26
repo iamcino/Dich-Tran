@@ -66,7 +66,7 @@ impl App {
             nodes.push((STATUS, status));
             children.push(STATUS);
         }
-        if !(self.model.home || layout.narrow && self.drawer_open) {
+        if !(self.model.home || self.drawer_open) {
             if let (Some(board), Some(live)) = (self.model.board(), self.model.snapshot()) {
                 let mut group = Node::new(Role::Group);
                 group.set_label("Bàn cờ 9 cột, 10 hàng");
@@ -79,12 +79,13 @@ impl App {
                     let id = NodeId(SQUARE_BASE + i as u64);
                     let mut node = Node::new(Role::Button);
                     let [x, y] = layout.geo.point(sq);
-                    let p = layout.geo.pitch() * 0.48;
+                    let px = layout.geo.pitch() * layout.geo.scale_at([x, y]) * 0.48;
+                    let py = layout.geo.vertical_pitch() * 0.48;
                     node.set_bounds(rect(Rect {
-                        x: x - p,
-                        y: y - p,
-                        width: p * 2.,
-                        height: p * 2.,
+                        x: x - px,
+                        y: y - py,
+                        width: px * 2.,
+                        height: py * 2.,
                     }));
                     let checked = self.model.review.is_none()
                         && live.check
@@ -167,20 +168,20 @@ impl App {
             }
         } else if (SQUARE_BASE..SQUARE_BASE + 90).contains(&id)
             && !self.model.home
-            && self
-                .layout()
-                .is_some_and(|l| !l.narrow || !self.drawer_open)
+            && self.layout().is_some_and(|_| !self.drawer_open)
         {
             let sq = Square::from_index((id - SQUARE_BASE) as u8).expect("board cell");
             self.focus = Some(sq);
             self.focus_button = None;
             if request.action == AAction::Click {
+                let prior = self.model.selected;
                 let before = self.model.snapshot().cloned();
                 if let Err(e) = self.model.choose(sq) {
                     self.model.message = e.to_string();
                 } else if let Some(before) = before {
                     self.move_feedback(&before, None);
                 }
+                self.selection_changed(prior, None);
             }
         }
         self.request();
