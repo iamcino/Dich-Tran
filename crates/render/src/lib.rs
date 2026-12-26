@@ -204,6 +204,20 @@ impl Canvas {
             );
         }
     }
+    pub fn ring(&mut self, center: [f32; 2], radius: f32, width: f32, color: [u8; 4]) {
+        if let Some(path) = PathBuilder::from_circle(center[0], center[1], radius) {
+            self.pixmap.stroke_path(
+                &path,
+                &Self::paint(color),
+                &Stroke {
+                    width,
+                    ..Stroke::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        }
+    }
     pub fn line(&mut self, from: [f32; 2], to: [f32; 2], width: f32, c: [u8; 4]) {
         let mut b = PathBuilder::new();
         b.move_to(from[0], from[1]);
@@ -466,6 +480,26 @@ pub fn han_font() -> &'static Font {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetMark {
+    Empty(Square),
+    Capture(Square),
+}
+/// Only Host-provided legal moves can become target markers, one kind per square.
+pub fn targets(board: &Board, legal: &[Move], from: Square) -> Vec<TargetMark> {
+    legal
+        .iter()
+        .filter(|m| m.from() == from)
+        .map(|m| {
+            if board.cells()[m.to().index()] == 0 {
+                TargetMark::Empty(m.to())
+            } else {
+                TargetMark::Capture(m.to())
+            }
+        })
+        .collect()
+}
+
 pub struct BoardView<'a> {
     pub board: &'a Board,
     pub legal: &'a [Move],
@@ -473,6 +507,10 @@ pub struct BoardView<'a> {
     pub focus: Option<Square>,
     pub last_move: Option<Move>,
     pub drag: Option<(Square, [f32; 2])>,
+    /// Final (already committed) piece shown between squares during a short animation.
+    pub animation: Option<(Square, [f32; 2])>,
+    pub drag_lift: f32,
+    pub checked: Option<Square>,
 }
 
 /// Cached static wooden board and 14 porcelain sprites. During a drag the renderer
@@ -545,6 +583,7 @@ impl BoardPainter {
                 }
             }
         }
+        let mut capture_targets = Vec::new();
         if let Some(sq) = view.selected {
             let cell = view.board.cells()[sq.index()];
             if cell != 0
@@ -564,11 +603,10 @@ impl BoardPainter {
                     ),
                 ));
             }
-            for m in view.legal.iter().filter(|m| m.from() == sq) {
-                let p = geometry.point(m.to());
-                canvas.circle(p, pitch * 0.13, JADE);
-                if view.board.cells()[m.to().index()] != 0 {
-                    canvas.circle(p, pitch * 0.46, [63, 174, 140, 130]);
+            for target in targets(view.board, view.legal, sq) {
+                match target {
+                    TargetMark::Empty(s) => canvas.circle(geometry.point(s), pitch * 0.115, JADE),
+                    TargetMark::Capture(s) => capture_targets.push(s),
                 }
             }
         }
@@ -589,15 +627,57 @@ impl BoardPainter {
                 continue;
             }
             let sq = Square::from_index(i as u8).expect("90 board cells");
-            if view.drag.is_some_and(|(origin, _)| origin == sq) {
+            if view.drag.is_some_and(|(origin, _)| origin == sq)
+                || view.animation.is_some_and(|(dest, _)| dest == sq)
+            {
                 continue;
             }
             self.piece(canvas, cell, geometry.point(sq), view.selected == Some(sq));
         }
+        // The capture ring must remain visible OUTSIDE the destination piece;
+        // no dot is drawn on an occupied destination.
+        for sq in capture_targets {
+            canvas.ring(
+                geometry.point(sq),
+                pitch * 0.46,
+                (pitch * 0.042).max(2.),
+                JADE,
+            );
+        }
+        if let Some(sq) = view.selected {
+            let p = geometry.point(sq);
+            let r = pitch * 0.46;
+            canvas.ring(p, r, (pitch * 0.027).max(1.5), JADE);
+            corners(canvas, p, r, pitch * 0.13, JADE, (pitch * 0.03).max(1.5));
+        }
+        if let Some(sq) = view.checked {
+            let p = geometry.point(sq);
+            canvas.ring(p, pitch * 0.47, (pitch * 0.045).max(2.), [212, 58, 38, 255]);
+            corners(
+                canvas,
+                p,
+                pitch * 0.49,
+                pitch * 0.15,
+                [212, 58, 38, 255],
+                2.,
+            );
+        }
+        if let Some((sq, p)) = view.animation {
+            let cell = view.board.cells()[sq.index()];
+            if cell != 0 {
+                self.piece(canvas, cell, p, false);
+            }
+        }
         if let Some((sq, p)) = view.drag {
             let cell = view.board.cells()[sq.index()];
             if cell != 0 {
-                self.piece(canvas, cell, p, true);
+                let lift = view.drag_lift.clamp(0., 1.);
+                canvas.circle(
+                    [p[0], p[1] + pitch * 0.06],
+                    pitch * (0.35 + lift * 0.03),
+                    [54, 31, 13, 70],
+                );
+                self.piece(canvas, cell, [p[0], p[1] - pitch * lift * 0.13], true);
             }
         }
     }
@@ -620,6 +700,14 @@ impl BoardPainter {
             (p[0] - pic.width() as f32 / 2.).round() as i32,
             (p[1] - pic.height() as f32 / 2.).round() as i32,
         );
+    }
+}
+
+fn corners(canvas: &mut Canvas, p: [f32; 2], r: f32, k: f32, c: [u8; 4], width: f32) {
+    for (sx, sy) in [(-1., -1.), (-1., 1.), (1., -1.), (1., 1.)] {
+        let corner = [p[0] + sx * r, p[1] + sy * r];
+        canvas.line(corner, [corner[0] - sx * k, corner[1]], width, c);
+        canvas.line(corner, [corner[0], corner[1] - sy * k], width, c);
     }
 }
 

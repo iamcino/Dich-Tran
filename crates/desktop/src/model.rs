@@ -146,6 +146,10 @@ impl GameModel {
             return Ok(());
         }
         if let Some(from) = self.selected {
+            if from == square {
+                self.selected = None;
+                return Ok(());
+            }
             if let Ok(mv) = Move::new(from, square) {
                 if snapshot.legal.contains(&mv) {
                     return self.intent(Action::Move { mv });
@@ -171,8 +175,30 @@ impl GameModel {
         };
         if live.legal.contains(&mv) {
             self.intent(Action::Move { mv })?;
+        } else {
+            self.message = "Đích không hợp lệ; quân trở về vị trí cũ.".into();
+            self.selected = None;
         }
         Ok(())
+    }
+    /// Total elapsed thinking time from the authoritative clock and committed
+    /// move events, including increments even when a later undo removes a ply.
+    pub fn elapsed_ms(&self) -> Option<u64> {
+        let live = self.live.as_ref()?;
+        let clock = live.clock?;
+        let count = self
+            .host
+            .history(&live.snapshot.match_id)
+            .ok()?
+            .iter()
+            .filter(|e| matches!(e.change, dt_host::Change::Move { .. }))
+            .count() as u64;
+        Some(
+            u64::from(clock.control.base_s.get())
+                .saturating_mul(2000)
+                .saturating_add(count.saturating_mul(u64::from(clock.control.increment_s) * 1000))
+                .saturating_sub(clock.red_ms.saturating_add(clock.black_ms)),
+        )
     }
     pub fn snapshot(&self) -> Option<&Snapshot> {
         self.live.as_ref().map(|s| &s.snapshot)

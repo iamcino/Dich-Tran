@@ -1,0 +1,206 @@
+//! Accessibility tree sourced from the same geometry, Host snapshot and hit
+//! regions as painted UI. Windows exposes this through AccessKit/UI Automation.
+use super::*;
+use accesskit::{
+    Action as AAction, ActionRequest, Live, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate,
+};
+
+const ROOT: NodeId = NodeId(1);
+const STATUS: NodeId = NodeId(2);
+const BOARD: NodeId = NodeId(3);
+const SQUARE_BASE: u64 = 100;
+const BUTTON_BASE: u64 = 1000;
+fn rect(r: Rect) -> accesskit::Rect {
+    accesskit::Rect::new(
+        f64::from(r.x),
+        f64::from(r.y),
+        f64::from(r.x + r.width),
+        f64::from(r.y + r.height),
+    )
+}
+fn square_name(index: Square, cell: i8, selected: bool, check: bool, legal: bool) -> String {
+    let mut n = if cell == 0 {
+        format!("Ô {index}, trống")
+    } else {
+        let piece = ["", "Tướng", "Sĩ", "Tượng", "Mã", "Xe", "Pháo", "Tốt"]
+            [usize::from(cell.unsigned_abs())];
+        format!("{} {piece}, ô {index}", if cell > 0 { "Đỏ" } else { "Đen" })
+    };
+    if selected {
+        n.push_str(", đã chọn");
+    }
+    if check {
+        n.push_str(", đang bị chiếu");
+    }
+    if legal {
+        n.push_str(", đích hợp lệ");
+    }
+    n
+}
+impl App {
+    pub(super) fn accessibility_tree(&self, layout: &Layout) -> TreeUpdate {
+        let mut root = Node::new(Role::Window);
+        root.set_label("Dịch Trận - Sở Hà Hán Giới");
+        let mut nodes = Vec::new();
+        let mut children = Vec::new();
+        let mut focus = ROOT;
+        if let Some(live) = self.model.snapshot() {
+            let mut status = Node::new(Role::Label);
+            status.set_live(Live::Polite);
+            let side = if live.turn == Side::Red {
+                "Đỏ"
+            } else {
+                "Đen"
+            };
+            let description = match live.status {
+                Status::Active => format!("{side} đến lượt"),
+                Status::Paused => "Đã tạm dừng".into(),
+                Status::Finished => format!("Ván kết thúc: {:?}", live.winner),
+            };
+            status.set_label(format!(
+                "{}{}, {} nước",
+                description,
+                if live.check { "; Chiếu" } else { "" },
+                live.ply
+            ));
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+        }
+        if !(self.model.home || layout.narrow && self.drawer_open) {
+            if let (Some(board), Some(live)) = (self.model.board(), self.model.snapshot()) {
+                let mut group = Node::new(Role::Group);
+                group.set_label("Bàn cờ 9 cột, 10 hàng");
+                group.set_bounds(rect(layout.geo.bounds()));
+                let mut squares = Vec::with_capacity(90);
+                let selected = self.model.selected;
+                let can_play = self.model.review.is_none() && live.status == Status::Active;
+                for (i, &cell) in board.cells().iter().enumerate() {
+                    let sq = Square::from_index(i as u8).expect("board cell");
+                    let id = NodeId(SQUARE_BASE + i as u64);
+                    let mut node = Node::new(Role::Button);
+                    let [x, y] = layout.geo.point(sq);
+                    let p = layout.geo.pitch() * 0.48;
+                    node.set_bounds(rect(Rect {
+                        x: x - p,
+                        y: y - p,
+                        width: p * 2.,
+                        height: p * 2.,
+                    }));
+                    let checked = self.model.review.is_none()
+                        && live.check
+                        && cell == if live.turn == Side::Red { 1 } else { -1 };
+                    let legal = can_play
+                        && selected.is_some_and(|from| {
+                            live.legal.iter().any(|m| m.from() == from && m.to() == sq)
+                        });
+                    node.set_label(square_name(sq, cell, selected == Some(sq), checked, legal));
+                    node.add_action(AAction::Focus);
+                    if can_play {
+                        node.add_action(AAction::Click);
+                    } else {
+                        node.set_disabled();
+                    }
+                    if self.focus == Some(sq) {
+                        focus = id;
+                    }
+                    squares.push(id);
+                    nodes.push((id, node));
+                }
+                group.set_children(squares);
+                children.push(BOARD);
+                nodes.push((BOARD, group));
+            }
+        }
+        for (i, hit) in self.hits.iter().enumerate() {
+            let id = NodeId(BUTTON_BASE + hit.action as u64);
+            let mut node = Node::new(Role::Button);
+            node.set_label(hit.label.clone());
+            node.set_bounds(rect(hit.rect));
+            node.add_action(AAction::Click);
+            node.add_action(AAction::Focus);
+            if self.focus_button == Some(i) {
+                focus = id;
+            }
+            children.push(id);
+            nodes.push((id, node));
+        }
+        root.set_children(children);
+        nodes.push((ROOT, root));
+        TreeUpdate {
+            nodes,
+            tree: Some(TreeInfo {
+                root: ROOT,
+                toolkit_name: Some("Cino UI / winit".into()),
+                toolkit_version: Some("0.20".into()),
+            }),
+            tree_id: TreeId::ROOT,
+            focus,
+        }
+    }
+    pub(super) fn publish_accessibility(&mut self) {
+        if !self.a11y_active {
+            return;
+        }
+        let Some(layout) = self.layout() else {
+            return;
+        };
+        let tree = self.accessibility_tree(&layout);
+        if let Some(adapter) = self.accessibility.as_mut() {
+            adapter.update_if_active(|| tree);
+        }
+    }
+    pub(super) fn accessibility_action(&mut self, request: ActionRequest) {
+        let id = request.target_node.0;
+        if id >= BUTTON_BASE {
+            if let Some((index, hit)) = self
+                .hits
+                .iter()
+                .enumerate()
+                .find(|(_, h)| BUTTON_BASE + h.action as u64 == id)
+            {
+                let a = hit.action;
+                self.focus_button = Some(index);
+                self.focus = None;
+                if request.action == AAction::Click {
+                    self.action(a);
+                }
+            }
+        } else if (SQUARE_BASE..SQUARE_BASE + 90).contains(&id)
+            && !self.model.home
+            && self
+                .layout()
+                .is_some_and(|l| !l.narrow || !self.drawer_open)
+        {
+            let sq = Square::from_index((id - SQUARE_BASE) as u8).expect("board cell");
+            self.focus = Some(sq);
+            self.focus_button = None;
+            if request.action == AAction::Click {
+                let before = self.model.snapshot().cloned();
+                if let Err(e) = self.model.choose(sq) {
+                    self.model.message = e.to_string();
+                } else if let Some(before) = before {
+                    self.move_feedback(&before, None);
+                }
+            }
+        }
+        self.request();
+        self.publish_accessibility();
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn readable_piece_and_check_names() {
+        let sq = Square::from_index(85).unwrap();
+        assert_eq!(
+            square_name(sq, 1, true, true, false),
+            "Đỏ Tướng, ô e0, đã chọn, đang bị chiếu"
+        );
+        let target = Square::from_index(67).unwrap();
+        assert_eq!(
+            square_name(target, 0, false, false, true),
+            "Ô e2, trống, đích hợp lệ"
+        );
+    }
+}

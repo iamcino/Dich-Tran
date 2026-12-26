@@ -1,13 +1,16 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod a11y;
 mod brand;
 mod gpu;
 mod model;
+mod notation;
+mod sound;
 
 use brand::Brand;
 use dt_host::TimeControl;
-use dt_protocol::{Action, Ruleset, Side, Square, Status, Winner};
+use dt_protocol::{Action, Ruleset, Side, Snapshot, Square, Status, Winner};
 use dt_render::{
     BoardGeometry, BoardPainter, BoardView, Canvas, MaterialFace, MaterialPart, Orientation, Rect,
     GOLD, INK, IVORY, JADE, MUTED,
@@ -49,46 +52,66 @@ enum Click {
     Flip,
     Glaze,
     ConfirmResign,
+    Rematch,
     CancelResign,
+    Drawer,
+    Coordinates,
+    ReducedMotion,
+    Sound,
+    Rules,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Hit {
     rect: Rect,
     action: Click,
+    label: String,
 }
 struct Layout {
     scale: f32,
     panel: Rect,
     geo: BoardGeometry,
+    narrow: bool,
 }
 impl Layout {
     fn new(size: PhysicalSize<u32>, dpi: f64, orientation: Orientation) -> Option<Self> {
         let w = size.width as f32;
         let h = size.height as f32;
-        let s = (dpi as f32).min(w / 1040.).min(h / 700.).max(0.45);
+        let narrow = w / (dpi as f32) < 900.;
+        let s = if narrow {
+            (dpi as f32).min(w / 760.).min(h / 520.).max(0.45)
+        } else {
+            (dpi as f32).min(w / 1040.).min(h / 700.).max(0.45)
+        };
         let margin = 20. * s;
-        let top = 76. * s;
+        let top = if narrow { 112. * s } else { 76. * s };
         let gap = 18. * s;
-        let rail = (w * 0.34).max(310. * s).min(w * 0.43);
+        let rail = if narrow {
+            (w * 0.62).min(352. * s)
+        } else {
+            (w * 0.34).max(310. * s).min(w * 0.43)
+        };
         let panel = Rect {
             x: w - margin - rail,
             y: top,
             width: rail,
             height: h - top - margin,
         };
-        let geo = BoardGeometry::fit(
-            Rect {
-                x: margin,
-                y: top,
-                width: panel.x - margin - gap,
-                height: panel.height,
+        let board_area = Rect {
+            x: margin,
+            y: top,
+            width: if narrow {
+                w - 2. * margin
+            } else {
+                panel.x - margin - gap
             },
-            orientation,
-        )?;
+            height: panel.height,
+        };
+        let geo = BoardGeometry::fit(board_area, orientation)?;
         Some(Self {
             scale: s,
             panel,
             geo,
+            narrow,
         })
     }
 }
@@ -107,6 +130,23 @@ struct FaceKey {
     on: bool,
 }
 impl Faces {
+    fn style(part: MaterialPart, radius: f32, on: bool) -> MaterialFace {
+        if on && part == MaterialPart::Key {
+            MaterialFace {
+                kind: dt_render::MaterialKind::Porcelain,
+                part,
+                dark: false,
+                accent: [230, 180, 85],
+                radius,
+                on: 1.,
+                press: 0.,
+                touch: None,
+                seed: 31,
+            }
+        } else {
+            MaterialFace::lacquer(part, true, radius, on)
+        }
+    }
     fn draw(
         &mut self,
         c: &mut Canvas,
@@ -117,7 +157,7 @@ impl Faces {
         touch: Option<(f32, f32)>,
     ) {
         if touch.is_some() {
-            let mut style = MaterialFace::lacquer(part, true, radius, on);
+            let mut style = Self::style(part, radius, on);
             style.press = 1.;
             style.touch = touch;
             c.material_face(r, style);
@@ -148,7 +188,7 @@ impl Faces {
                     width: key.w as f32,
                     height: key.h as f32,
                 },
-                MaterialFace::lacquer(part, true, key.radius as f32, on),
+                Self::style(part, key.radius as f32, on),
             );
             self.cache.push((key, pic));
             self.cache.len() - 1
@@ -160,6 +200,36 @@ impl Faces {
         );
     }
 }
+struct MoveFx {
+    from: Square,
+    to: Square,
+    started: Instant,
+    drop_point: Option<[f32; 2]>,
+}
+impl MoveFx {
+    fn duration(&self) -> Duration {
+        Duration::from_millis(if self.drop_point.is_some() { 60 } else { 240 })
+    }
+    fn position(&self, geo: BoardGeometry, now: Instant) -> [f32; 2] {
+        let from = self.drop_point.unwrap_or_else(|| geo.point(self.from));
+        let to = geo.point(self.to);
+        let ms = now.saturating_duration_since(self.started).as_secs_f32() * 1000.;
+        let travel = if self.drop_point.is_some() { 60. } else { 180. };
+        let t = (ms / travel).clamp(0., 1.);
+        let ease = 1. - (1. - t).powi(3);
+        let lift = if self.drop_point.is_some() {
+            (1. - t) * 0.10
+        } else if ms <= travel {
+            (std::f32::consts::PI * t).sin() * 0.11 + 0.035 * t
+        } else {
+            0.035 * (1. - ((ms - travel) / 60.).clamp(0., 1.))
+        };
+        [
+            from[0] + (to[0] - from[0]) * ease,
+            from[1] + (to[1] - from[1]) * ease - geo.pitch() * lift,
+        ]
+    }
+}
 struct App {
     model: GameModel,
     font: Font,
@@ -168,12 +238,17 @@ struct App {
     brand: Brand,
     window: Option<Arc<Window>>,
     gpu: Option<Gpu>,
+    accessibility: Option<accesskit_winit::Adapter>,
+    a11y_active: bool,
+    proxy: Option<winit::event_loop::EventLoopProxy<accesskit_winit::Event>>,
     board: BoardPainter,
     faces: Faces,
     orientation: Orientation,
     dark_glaze: bool,
     pointer: [f32; 2],
     pointer_down: Option<[f32; 2]>,
+    pointer_time: Option<Instant>,
+    animation: Option<MoveFx>,
     pressed: Option<Click>,
     drag_origin: Option<Square>,
     focus: Option<Square>,
@@ -181,6 +256,11 @@ struct App {
     hits: Vec<Hit>,
     occluded: bool,
     confirm_resign: bool,
+    drawer_open: bool,
+    coordinates: bool,
+    reduced_motion: bool,
+    sound: bool,
+    show_rules: bool,
     tick: Instant,
     fatal: Option<String>,
     retry_frame: bool,
@@ -246,6 +326,16 @@ impl App {
                 }
                 Click::Undo => self.model.intent(Action::Undo {})?,
                 Click::Resign => self.confirm_resign = true,
+                Click::Rematch => {
+                    if let Some(live) = self.model.live.as_ref() {
+                        self.model.ruleset = live.setup.ruleset;
+                        if let Some(control) = live.setup.control {
+                            self.model.time = control;
+                        }
+                    }
+                    self.model.return_live();
+                    self.model.start_new()?;
+                }
                 Click::ConfirmResign => {
                     self.confirm_resign = false;
                     self.model.intent(Action::Resign {})?;
@@ -260,6 +350,11 @@ impl App {
                         Orientation::BlackBelow => Orientation::RedBelow,
                     }
                 }
+                Click::Drawer => self.drawer_open = !self.drawer_open,
+                Click::Coordinates => self.coordinates = !self.coordinates,
+                Click::ReducedMotion => self.reduced_motion = !self.reduced_motion,
+                Click::Sound => self.sound = !self.sound,
+                Click::Rules => self.show_rules = !self.show_rules,
                 Click::Glaze => {
                     self.dark_glaze = !self.dark_glaze;
                     self.board.dark_glaze(self.dark_glaze);
@@ -272,9 +367,15 @@ impl App {
         }
         self.request();
     }
+    fn blocks_board(&self, p: [f32; 2]) -> bool {
+        self.layout()
+            .is_some_and(|l| l.narrow && self.drawer_open && l.panel.contains(p))
+    }
     fn begin_pointer(&mut self) {
         self.focus_button = None;
         self.pointer_down = Some(self.pointer);
+        self.pointer_time = Some(Instant::now());
+        self.animation = None;
         self.pressed = self
             .hits
             .iter()
@@ -282,6 +383,7 @@ impl App {
             .map(|h| h.action);
         self.drag_origin = None;
         if self.pressed.is_none()
+            && !self.blocks_board(self.pointer)
             && !self.model.home
             && !self.confirm_resign
             && self.model.review.is_none()
@@ -293,7 +395,6 @@ impl App {
                     .is_some_and(|s| s.legal.iter().any(|m| m.from() == sq))
                 {
                     self.drag_origin = Some(sq);
-                    self.model.selected = Some(sq);
                 }
             }
         }
@@ -310,10 +411,11 @@ impl App {
                 self.action(action);
             }
         } else if let Some(down) = self.pointer_down.take() {
-            if !self.model.home && !self.confirm_resign {
+            if !self.model.home && !self.confirm_resign && !self.blocks_board(self.pointer) {
                 let target = self.layout().and_then(|l| l.geo.square_at(self.pointer));
                 if let Some(sq) = target {
                     let moved = (down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > 5.;
+                    let before = self.model.snapshot().cloned();
                     let r = if moved {
                         if let Some(from) = self.drag_origin {
                             self.model.drag_to(from, sq)
@@ -325,11 +427,14 @@ impl App {
                     };
                     if let Err(e) = r {
                         self.model.message = e.to_string();
+                    } else if let Some(before) = before {
+                        self.move_feedback(&before, if moved { Some(self.pointer) } else { None });
                     }
                 }
             }
         }
         self.pointer_down = None;
+        self.pointer_time = None;
         self.drag_origin = None;
         self.request();
     }
@@ -338,6 +443,34 @@ impl App {
         let down = self.pointer_down?;
         ((down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > 5.)
             .then_some((from, self.pointer))
+    }
+    fn move_feedback(&mut self, before: &Snapshot, drop_point: Option<[f32; 2]>) {
+        let Some(after) = self.model.snapshot() else {
+            return;
+        };
+        if after.rev <= before.rev || after.ply != before.ply + 1 {
+            return;
+        }
+        let Some(&mv) = after.history.last() else {
+            return;
+        };
+        if self.sound {
+            sound::play(if after.check {
+                sound::GameCue::Check
+            } else if before.board.cells()[mv.to().index()] != 0 {
+                sound::GameCue::Capture
+            } else {
+                sound::GameCue::Move
+            });
+        }
+        if !self.reduced_motion {
+            self.animation = Some(MoveFx {
+                from: mv.from(),
+                to: mv.to(),
+                started: Instant::now(),
+                drop_point,
+            });
+        }
     }
     fn keyboard(&mut self, key: KeyCode) {
         if key == KeyCode::Escape {
@@ -373,8 +506,11 @@ impl App {
                 return;
             }
             if let Some(sq) = self.focus {
+                let before = self.model.snapshot().cloned();
                 if let Err(e) = self.model.choose(sq) {
                     self.model.message = e.to_string();
+                } else if let Some(before) = before {
+                    self.move_feedback(&before, None);
                 }
                 self.request();
             }
@@ -420,9 +556,9 @@ impl App {
         frame.fill(INK);
         let s = layout.scale;
         frame.image_rgba(
-            &self.brand.rgba,
-            self.brand.width,
-            self.brand.height,
+            &self.brand.small.rgba,
+            self.brand.small.width,
+            self.brand.small.height,
             Rect {
                 x: 20. * s,
                 y: 12. * s,
@@ -453,6 +589,21 @@ impl App {
             [100, 69, 39, 255],
         );
         self.hits.clear();
+        if !self.model.home {
+            self.button(
+                &mut frame,
+                Rect {
+                    x: size.width as f32 - 140. * s,
+                    y: 16. * s,
+                    width: 120. * s,
+                    height: 40. * s,
+                },
+                "Trang chủ",
+                Click::Home,
+                false,
+                s,
+            );
+        }
         if self.model.home {
             self.draw_home(&mut frame, &layout, size);
         } else {
@@ -470,6 +621,7 @@ impl App {
         let start = Instant::now();
         let dragging = self.drag_preview().is_some();
         let frame = self.render_canvas(size, dpi)?;
+        self.publish_accessibility();
         let gpu = self.gpu.as_mut().ok_or("GPU missing")?;
         gpu.resize(size.width, size.height);
         let presented = gpu.present(&frame)?;
@@ -532,7 +684,11 @@ impl App {
                 c.line(a, b, 2. * s, GOLD);
             }
         }
-        self.hits.push(Hit { rect: r, action });
+        self.hits.push(Hit {
+            rect: r,
+            action,
+            label: label.to_owned(),
+        });
     }
     fn choice(
         &mut self,
@@ -570,9 +726,9 @@ impl App {
         let center = [r.x + r.width * 0.26, r.y + r.height * 0.43];
         let icon = r.height.min(r.width * 0.36) * 0.55;
         c.image_rgba(
-            &self.brand.rgba,
-            self.brand.width,
-            self.brand.height,
+            &self.brand.large.rgba,
+            self.brand.large.width,
+            self.brand.large.height,
             Rect {
                 x: center[0] - icon / 2.,
                 y: center[1] - icon / 2.,
@@ -744,8 +900,90 @@ impl App {
                     snapshot.history.last().copied()
                 },
                 drag,
+                animation: self
+                    .animation
+                    .as_ref()
+                    .map(|fx| (fx.to, fx.position(l.geo, Instant::now()))),
+                drag_lift: if self.reduced_motion {
+                    0.
+                } else {
+                    self.pointer_time
+                        .map(|t| (t.elapsed().as_secs_f32() / 0.09).clamp(0., 1.))
+                        .unwrap_or(0.)
+                },
+                checked: if snapshot.check && self.model.review.is_none() {
+                    let code = if snapshot.turn == Side::Red { 1 } else { -1 };
+                    board
+                        .cells()
+                        .iter()
+                        .position(|&p| p == code)
+                        .and_then(|n| Square::from_index(n as u8))
+                } else {
+                    None
+                },
             },
         );
+        if l.narrow {
+            let w = c.width() as f32;
+            let status = if self.model.review.is_some() {
+                "Xem lại"
+            } else if snapshot.status == Status::Paused {
+                "Tạm dừng"
+            } else if snapshot.status == Status::Finished {
+                "Kết thúc"
+            } else if snapshot.turn == Side::Red {
+                "Đỏ đi"
+            } else {
+                "Đen đi"
+            };
+            let times = clock_seconds(&live)
+                .map(|(red, black)| {
+                    format!(
+                        "Đỏ {:02}:{:02} · Đen {:02}:{:02}",
+                        red / 60,
+                        red % 60,
+                        black / 60,
+                        black % 60
+                    )
+                })
+                .unwrap_or_else(|| "Không tính giờ".into());
+            c.text(
+                &self.heading,
+                status,
+                [20. * s, 88. * s],
+                16. * s,
+                IVORY,
+                false,
+            );
+            c.text(
+                &self.font,
+                &times,
+                [w * 0.50, 88. * s],
+                14. * s,
+                IVORY,
+                true,
+            );
+            self.button(
+                c,
+                Rect {
+                    x: w - 126. * s,
+                    y: 74. * s,
+                    width: 106. * s,
+                    height: 30. * s,
+                },
+                if self.drawer_open {
+                    "Đóng"
+                } else {
+                    "Kỳ phổ"
+                },
+                Click::Drawer,
+                false,
+                s,
+            );
+            if !self.drawer_open {
+                return;
+            }
+        }
         let r = l.panel;
         self.faces
             .draw(c, r, MaterialPart::Card, 12. * s, false, None);
@@ -773,6 +1011,10 @@ impl App {
             format!("Đang xem {p}/{}", snapshot.ply)
         } else {
             match snapshot.status {
+                Status::Active if snapshot.check => match snapshot.turn {
+                    Side::Red => "Đỏ đang bị chiếu".into(),
+                    Side::Black => "Đen đang bị chiếu".into(),
+                },
                 Status::Active => match snapshot.turn {
                     Side::Red => "Đỏ đến lượt".into(),
                     Side::Black => "Đen đến lượt".into(),
@@ -806,7 +1048,7 @@ impl App {
             );
             y += 18. * s;
         }
-        if let Some((red, black)) = clock_seconds(&live) {
+        if let Some((red, black)) = clock_seconds(&live).filter(|_| !l.narrow) {
             for (side, label, time) in [(Side::Black, "Đen", black), (Side::Red, "Đỏ", red)] {
                 self.faces.draw(
                     c,
@@ -866,31 +1108,177 @@ impl App {
             };
             c.text(&self.font, reason, [x, y + 10. * s], 13. * s, GOLD, false);
             y += 22. * s;
-        }
-        c.text(
-            &self.font,
-            "Kỳ phổ",
-            [x, y + 10. * s],
-            16. * s,
-            IVORY,
-            false,
-        );
-        y += 24. * s;
-        c.line([x, y], [x + width, y], 1., [105, 72, 39, 255]);
-        y += 15. * s;
-        let bottom = r.y + r.height - 188. * s;
-        let max_rows = (((bottom - y) / (28. * s)).floor().max(1.)) as usize;
-        let rows = snapshot.history.chunks(2).collect::<Vec<_>>();
-        let begin = rows.len().saturating_sub(max_rows);
-        for (i, row) in rows.iter().enumerate().skip(begin) {
-            let line = format!(
-                "{:02}    {}     {}",
-                i + 1,
-                String::from(row[0]),
-                row.get(1).map(|m| String::from(*m)).unwrap_or_default()
+            let elapsed = self
+                .model
+                .elapsed_ms()
+                .map(|ms| format!(" · {:02}:{:02}", ms / 60_000, ms / 1000 % 60))
+                .unwrap_or_default();
+            c.text(
+                &self.font,
+                &format!("{} lượt{}", snapshot.ply, elapsed),
+                [x, y + 9. * s],
+                13. * s,
+                MUTED,
+                false,
             );
-            c.text(&self.font, &line, [x, y], 14. * s, MUTED, false);
-            y += 28. * s;
+            y += 20. * s;
+        }
+        if self.show_rules {
+            c.text(
+                &self.heading,
+                "Luật và hiển thị",
+                [x, y + 10. * s],
+                16. * s,
+                IVORY,
+                false,
+            );
+            y += 30. * s;
+            let desc = match snapshot.ruleset {
+                Ruleset::CasualV1 => "Phổ thông: lặp 3 lần hòa.",
+                Ruleset::Wxf2018 => "WXF 2018: xét chiếu/đuổi dai.",
+                Ruleset::Cxa2020 => "CXA 2020: cờ tiêu chuẩn.",
+            };
+            c.text(&self.font, desc, [x, y], 13. * s, MUTED, false);
+            y += 24. * s;
+            let rows = [
+                (
+                    Click::Coordinates,
+                    if self.coordinates {
+                        "Ký pháp: tọa độ"
+                    } else {
+                        "Ký pháp: tiếng Việt"
+                    },
+                ),
+                (
+                    Click::Sound,
+                    if self.sound {
+                        "Âm thanh: Bật"
+                    } else {
+                        "Âm thanh: Tắt"
+                    },
+                ),
+                (
+                    Click::ReducedMotion,
+                    if self.reduced_motion {
+                        "Giảm chuyển động: Bật"
+                    } else {
+                        "Giảm chuyển động: Tắt"
+                    },
+                ),
+            ];
+            for (a, label) in rows {
+                self.button(
+                    c,
+                    Rect {
+                        x,
+                        y,
+                        width,
+                        height: 30. * s,
+                    },
+                    label,
+                    a,
+                    false,
+                    s,
+                );
+                y += 34. * s;
+            }
+        } else {
+            c.text(
+                &self.font,
+                "Kỳ phổ",
+                [x, y + 10. * s],
+                16. * s,
+                IVORY,
+                false,
+            );
+            y += 24. * s;
+            c.line([x, y], [x + width, y], 1., [105, 72, 39, 255]);
+            y += 15. * s;
+            let bottom = r.y + r.height - 188. * s;
+            let max_rows = (((bottom - y) / (28. * s)).floor().max(1.)) as usize;
+            if snapshot.history.is_empty() {
+                c.text(
+                    &self.font,
+                    "Chưa có nước đi.",
+                    [x, y],
+                    13. * s,
+                    MUTED,
+                    false,
+                );
+                y += 26. * s;
+                c.text(
+                    &self.font,
+                    "Chọn quân để xem đích hợp lệ.",
+                    [x, y],
+                    13. * s,
+                    MUTED,
+                    false,
+                );
+            }
+            let notation = notation::history(snapshot, self.coordinates);
+            let rows = notation.chunks(2).collect::<Vec<_>>();
+            let selected_row = self
+                .model
+                .review
+                .and_then(|p| p.checked_sub(1))
+                .map(|p| p / 2);
+            let begin = if let Some(row) = selected_row {
+                row.saturating_sub(max_rows / 2)
+                    .min(rows.len().saturating_sub(max_rows))
+            } else {
+                rows.len().saturating_sub(max_rows)
+            };
+            for (i, row) in rows.iter().enumerate().skip(begin).take(max_rows) {
+                c.text(
+                    &self.font,
+                    &format!("{:02}", i + 1),
+                    [x, y],
+                    13. * s,
+                    MUTED,
+                    false,
+                );
+                for (j, mv) in row.iter().enumerate() {
+                    let selected = self.model.review == Some(i * 2 + j + 1);
+                    let xx = if j == 0 {
+                        x + 32. * s
+                    } else {
+                        x + width * 0.53
+                    };
+                    if selected {
+                        c.line(
+                            [xx, y + 9. * s],
+                            [xx + width * 0.36, y + 9. * s],
+                            1.6 * s,
+                            GOLD,
+                        );
+                    }
+                    c.text(
+                        &self.font,
+                        mv,
+                        [xx, y],
+                        13. * s,
+                        if selected { GOLD } else { MUTED },
+                        false,
+                    );
+                }
+                y += 28. * s;
+            }
+        }
+        if self.show_rules {
+            self.button(
+                c,
+                Rect {
+                    x,
+                    y: r.y + r.height - 44. * s,
+                    width,
+                    height: 34. * s,
+                },
+                "Về kỳ phổ",
+                Click::Rules,
+                true,
+                s,
+            );
+            return;
         }
         let bw = (width - 12. * s) / 3.;
         let y = r.y + r.height - 158. * s;
@@ -920,7 +1308,14 @@ impl App {
         for (i, (a, label)) in [
             (Click::Flip, "Đảo bàn"),
             (Click::Glaze, "Đổi men"),
-            (Click::Home, "Trang chủ"),
+            (
+                Click::Rules,
+                if self.show_rules {
+                    "Kỳ phổ"
+                } else {
+                    "Luật/Cài đặt"
+                },
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -984,19 +1379,33 @@ impl App {
             .into_iter()
             .enumerate()
             {
-                self.button(
-                    c,
-                    Rect {
-                        x: x + i as f32 * (bw + 6. * s),
-                        y,
-                        width: bw,
-                        height: 40. * s,
-                    },
-                    label,
-                    a,
-                    a == Click::Pause && snapshot.status == Status::Paused,
-                    s,
-                );
+                let rect = Rect {
+                    x: x + i as f32 * (bw + 6. * s),
+                    y,
+                    width: bw,
+                    height: 40. * s,
+                };
+                if a == Click::Undo && (snapshot.ply == 0 || !live.setup.allow_undo) {
+                    self.faces
+                        .draw(c, rect, MaterialPart::Key, 7. * s, false, None);
+                    c.text(
+                        &self.font,
+                        label,
+                        rect.center(),
+                        14. * s,
+                        [135, 119, 95, 255],
+                        true,
+                    );
+                } else {
+                    self.button(
+                        c,
+                        rect,
+                        label,
+                        a,
+                        a == Click::Pause && snapshot.status == Status::Paused,
+                        s,
+                    );
+                }
             }
         } else if snapshot.status == Status::Finished {
             self.button(
@@ -1007,8 +1416,8 @@ impl App {
                     width,
                     height: 40. * s,
                 },
-                "Ván mới",
-                Click::New,
+                "Tái đấu",
+                Click::Rematch,
                 true,
                 s,
             );
@@ -1025,25 +1434,36 @@ impl App {
         }
     }
 }
-impl ApplicationHandler for App {
+impl ApplicationHandler<accesskit_winit::Event> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
-        let icon =
-            Icon::from_rgba(self.brand.rgba.clone(), self.brand.width, self.brand.height).ok();
+        let icon = Icon::from_rgba(
+            self.brand.small.rgba.clone(),
+            self.brand.small.width,
+            self.brand.small.height,
+        )
+        .ok();
         let attrs = Window::default_attributes()
             .with_title("Dịch Trận - Sở Hà · Hán Giới")
             .with_inner_size(LogicalSize::new(1100., 720.))
             .with_min_inner_size(LogicalSize::new(760., 520.))
-            .with_window_icon(icon);
+            .with_window_icon(icon)
+            .with_visible(false);
         match event_loop.create_window(attrs) {
             Ok(window) => {
                 let window = Arc::new(window);
+                if let Some(proxy) = self.proxy.clone() {
+                    self.accessibility = Some(accesskit_winit::Adapter::with_event_loop_proxy(
+                        event_loop, &window, proxy,
+                    ));
+                }
                 match pollster::block_on(Gpu::new(window.clone())) {
                     Ok(gpu) => {
                         eprintln!("GPU: {}", gpu.adapter);
                         self.gpu = Some(gpu);
+                        window.set_visible(true);
                         self.window = Some(window);
                         self.request();
                     }
@@ -1064,6 +1484,9 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self.window.as_ref().is_none_or(|w| w.id() != id) {
             return;
+        }
+        if let (Some(adapter), Some(window)) = (self.accessibility.as_mut(), self.window.as_ref()) {
+            adapter.process_event(window, &event);
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
@@ -1087,7 +1510,10 @@ impl ApplicationHandler for App {
                 ..
             } => {
                 self.pointer = [x as f32, y as f32];
-                if self.drag_origin.is_some() {
+                if let Some(origin) = self.drag_origin {
+                    if self.drag_preview().is_some() {
+                        self.model.selected = Some(origin);
+                    }
                     self.request();
                 }
             }
@@ -1116,6 +1542,33 @@ impl ApplicationHandler for App {
             _ => {}
         }
     }
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: accesskit_winit::Event) {
+        if self
+            .window
+            .as_ref()
+            .is_none_or(|w| w.id() != event.window_id)
+        {
+            return;
+        }
+        match event.window_event {
+            accesskit_winit::WindowEvent::InitialTreeRequested => {
+                self.a11y_active = true;
+                if self.hits.is_empty() {
+                    if let Some(w) = self.window.as_ref() {
+                        let size = w.inner_size();
+                        let dpi = w.scale_factor();
+                        let _ = self.render_canvas(size, dpi);
+                    }
+                }
+                self.publish_accessibility();
+                self.request();
+            }
+            accesskit_winit::WindowEvent::ActionRequested(request) => {
+                self.accessibility_action(request)
+            }
+            accesskit_winit::WindowEvent::AccessibilityDeactivated => self.a11y_active = false,
+        }
+    }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         if now >= self.tick {
@@ -1132,10 +1585,38 @@ impl ApplicationHandler for App {
                 Ok(false) => {}
             }
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.tick));
+        let motion = self
+            .animation
+            .as_ref()
+            .is_some_and(|fx| fx.started.elapsed() < fx.duration());
+        if self.animation.is_some() && !motion {
+            self.animation = None;
+            self.request();
+        }
+        if motion
+            || self.drag_preview().is_some_and(|_| {
+                self.pointer_time
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(90))
+            })
+        {
+            self.request();
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                self.tick.min(now + Duration::from_millis(16)),
+            ));
+        } else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.tick));
+        }
     }
 }
+fn system_font(name: &str) -> Option<Font> {
+    let root = std::env::var_os("WINDIR")?;
+    let bytes = std::fs::read(PathBuf::from(root).join("Fonts").join(name)).ok()?;
+    Font::from_bytes(bytes, FontSettings::default()).ok()
+}
 fn font() -> Result<Font, Box<dyn std::error::Error>> {
+    if let Some(f) = system_font("segoeui.ttf") {
+        return Ok(f);
+    }
     Ok(Font::from_bytes(
         include_bytes!("../../../assets/brand/fonts/Inter-Regular.ttf").as_slice(),
         FontSettings::default(),
@@ -1143,11 +1624,14 @@ fn font() -> Result<Font, Box<dyn std::error::Error>> {
 }
 fn heading_font() -> Result<Font, Box<dyn std::error::Error>> {
     Ok(Font::from_bytes(
-        include_bytes!("../../../assets/brand/fonts/Inter-SemiBold.ttf").as_slice(),
+        include_bytes!("../../../assets/brand/fonts/DichTranSerifTitle-Bold.otf").as_slice(),
         FontSettings::default(),
     )?)
 }
 fn number_font() -> Result<Font, Box<dyn std::error::Error>> {
+    if let Some(f) = system_font("seguisb.ttf") {
+        return Ok(f);
+    }
     Ok(Font::from_bytes(
         include_bytes!("../../../assets/brand/fonts/Inter-Medium.ttf").as_slice(),
         FontSettings::default(),
@@ -1185,12 +1669,17 @@ impl App {
             brand: Brand::load()?,
             window: None,
             gpu: None,
+            accessibility: None,
+            a11y_active: false,
+            proxy: None,
             board: BoardPainter::default(),
             faces: Faces::default(),
             orientation: Orientation::RedBelow,
             dark_glaze: false,
             pointer: [0., 0.],
             pointer_down: None,
+            pointer_time: None,
+            animation: None,
             pressed: None,
             drag_origin: None,
             focus: None,
@@ -1198,6 +1687,11 @@ impl App {
             hits: Vec::new(),
             occluded: false,
             confirm_resign: false,
+            drawer_open: false,
+            coordinates: false,
+            reduced_motion: false,
+            sound: false,
+            show_rules: false,
             tick: Instant::now(),
             fatal: None,
             retry_frame: false,
@@ -1219,8 +1713,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         })
         .transpose()?;
     let model = GameModel::open(&database()?)?;
-    let event_loop = EventLoop::new()?;
+    let event_loop = EventLoop::<accesskit_winit::Event>::with_user_event().build()?;
     let mut app = App::new(model, metrics)?;
+    app.proxy = Some(event_loop.create_proxy());
     event_loop.run_app(&mut app)?;
     if let Some(fatal) = app.fatal {
         return Err(fatal.into());
@@ -1264,6 +1759,19 @@ mod view_tests {
         save(&home, "home");
         assert!(app.hits.iter().any(|b| b.action == Click::New));
         app.action(Click::New);
+        let h2 = "h2e2".parse::<dt_protocol::Move>().unwrap().from();
+        app.model.choose(h2).unwrap();
+        assert_eq!(app.model.selected, Some(h2));
+        let selected = app.render_canvas(size, 1.).unwrap();
+        save(&selected, "cannon-h2");
+        let layout = Layout::new(size, 1., Orientation::RedBelow).unwrap();
+        let tree = app.accessibility_tree(&layout);
+        assert!(tree.nodes.iter().any(|(_, node)| node
+            .label()
+            .is_some_and(|s| s.contains("Đỏ Pháo, ô h2") && s.contains("đã chọn"))));
+        assert!(!app.hits.iter().any(|b| b.action == Click::Undo));
+        app.model.choose(h2).unwrap();
+        assert_eq!(app.model.selected, None);
         for mv in ["h2e2", "h7e7", "b0c2", "b9c7"] {
             let mv: dt_protocol::Move = mv.parse().unwrap();
             app.model.choose(mv.from()).unwrap();
@@ -1282,6 +1790,10 @@ mod view_tests {
         app.action(Click::Pause);
         let small = app.render_canvas(PhysicalSize::new(760, 520), 1.).unwrap();
         save(&small, "small-paused");
+        assert!(app.hits.iter().any(|h| h.action == Click::Drawer));
+        app.action(Click::Drawer);
+        let drawer = app.render_canvas(PhysicalSize::new(760, 520), 1.).unwrap();
+        save(&drawer, "small-drawer");
         assert!(app.hits.iter().all(|h| h.rect.x >= 0.
             && h.rect.y >= 0.
             && h.rect.x + h.rect.width <= 760.

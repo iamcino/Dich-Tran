@@ -41,6 +41,7 @@ jobs:
           Copy-Item -LiteralPath $exe -Destination $dir
           Copy-Item -LiteralPath 'crates/render/assets/OFL.txt' -Destination (Join-Path $dir 'OFL-Han-font.txt')
           Copy-Item -LiteralPath 'assets/brand/fonts/OFL-Inter.txt' -Destination $dir
+          Copy-Item -LiteralPath 'assets/brand/fonts/OFL-Serif-Title.txt' -Destination $dir
           Copy-Item -LiteralPath 'crates/desktop/README.md' -Destination (Join-Path $dir 'README.md')
           $sha = (Get-FileHash -LiteralPath (Join-Path $dir 'Dich-Tran.exe') -Algorithm SHA256).Hash
           [ordered]@{ head = (git rev-parse HEAD); event_head = '${{ github.event.pull_request.head.sha || github.sha }}'; target = 'x86_64-pc-windows-msvc'; rust = (rustc +1.95.0 --version); sha256 = $sha; size_bytes = (Get-Item -LiteralPath $exe).Length; test = 'workspace tests, not interactive GUI' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'build.json') -Encoding utf8
