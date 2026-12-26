@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "dt-host"
+version = "0.1.0"
+dependencies = [
+ "dt-protocol",
+ "dt-rules",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dt-protocol"
 version = "0.1.0"
 dependencies = [
