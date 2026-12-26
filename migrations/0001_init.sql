@@ -18,13 +18,12 @@ CREATE TABLE events (
     PRIMARY KEY (match_id, rev)
 ) STRICT, WITHOUT ROWID;
 
--- Biên nhận của lệnh đã ghi, để lệnh gửi lại không chạy hai lần.
+-- Biên nhận của lệnh từ người giữ ghế, kể cả lệnh bị từ chối, để gửi lại thì nhận đúng câu cũ.
 CREATE TABLE receipts (
-    match_id   TEXT NOT NULL,
+    match_id   TEXT NOT NULL REFERENCES matches (match_id),
     identity   TEXT NOT NULL,
     request_id TEXT NOT NULL,
     command    TEXT NOT NULL,
-    rev        INTEGER NOT NULL,
-    PRIMARY KEY (match_id, identity, request_id),
-    FOREIGN KEY (match_id, rev) REFERENCES events (match_id, rev)
+    receipt    TEXT NOT NULL,
+    PRIMARY KEY (match_id, identity, request_id)
 ) STRICT, WITHOUT ROWID;

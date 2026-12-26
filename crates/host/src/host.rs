@@ -11,7 +11,7 @@ use std::{
 };
 
 use dt_protocol::{Command, ErrorCode, Id, Receipt, Snapshot, Status, Winner};
-use dt_storage::{Commit, Store};
+use dt_storage::{Answered, Commit, Store};
 use serde::Serialize;
 
 use crate::{
@@ -136,7 +136,8 @@ impl Host {
 
     /// Chạy một lệnh. `who` phải lấy từ phiên đã xác thực, không lấy từ nội dung lệnh.
     ///
-    /// Lệnh bị luật hoặc trạng thái ván từ chối trả biên nhận có `error`, không ghi gì.
+    /// Lệnh bị luật hoặc trạng thái ván từ chối trả biên nhận có `error`, ván không đổi.
+    /// Gửi lại cùng lệnh thì nhận đúng biên nhận cũ, kể cả khi lần trước bị từ chối.
     pub fn submit(&self, who: &Id, command: Command) -> Result<Receipt> {
         let who = who.clone();
         self.call(move |w, now| w.submit(&who, command, now))
@@ -335,18 +336,12 @@ impl Worker {
             applied_rev: None,
             error: Some(error),
         };
-        let accept = |rev| Receipt {
-            ok: true,
-            request_id: command.request_id.clone(),
-            applied_rev: Some(rev),
-            error: None,
-        };
         if !self.open_match(id)?.game.permits(who, &command.action) {
             return Ok(reject(ErrorCode::Forbidden));
         }
-        if let Some((old, rev)) = self.store.receipt(id, who, &command.request_id)? {
+        if let Some((old, receipt)) = self.store.receipt(id, who, &command.request_id)? {
             return Ok(if old == command {
-                accept(rev)
+                receipt
             } else {
                 reject(ErrorCode::IdConflict)
             });
@@ -354,18 +349,31 @@ impl Worker {
         // Lần ghi hết giờ trước đó có thể đã lỗi. Chưa ghi được thì không nhận nước trễ.
         self.expire_match(id, now)?;
         let entry = self.open_match(id)?;
-        if command.expected_rev != entry.events.len() as u64 {
-            return Ok(reject(ErrorCode::StaleRev));
+        let rev = entry.events.len() as u64;
+        let decision = if command.expected_rev == rev {
+            entry.game.decide(who, &command.action)
+        } else {
+            Err(ErrorCode::StaleRev)
+        };
+        let receipt = match decision {
+            Ok(_) => Receipt {
+                ok: true,
+                request_id: command.request_id.clone(),
+                applied_rev: Some(rev + 1),
+                error: None,
+            },
+            Err(error) => reject(error),
+        };
+        let answered = Answered {
+            identity: who,
+            command: &command,
+            receipt: &receipt,
+        };
+        match decision {
+            Ok(change) => self.commit(id, change, Some(answered), now)?,
+            Err(_) => self.store.reject(&answered)?,
         }
-        match entry.game.decide(who, &command.action) {
-            Ok(change) => Ok(accept(self.commit(
-                id,
-                change,
-                Some((who, &command)),
-                now,
-            )?)),
-            Err(error) => Ok(reject(error)),
-        }
+        Ok(receipt)
     }
 
     /// Ghi một thay đổi rồi mới đổi ván trong bộ nhớ và báo cho người theo dõi.
@@ -373,16 +381,16 @@ impl Worker {
         &mut self,
         id: &Id,
         change: Change,
-        request: Option<(&Id, &Command)>,
+        answered: Option<Answered>,
         now: Instant,
-    ) -> Result<u64> {
+    ) -> Result<()> {
         let entry = self.matches.get_mut(id).ok_or(HostError::UnknownMatch)?;
         let mut game = entry.game.clone();
         game.apply(change, now).map_err(HostError::Corrupt)?;
         let snapshot = game.snapshot();
         let event = Event {
             rev: snapshot.rev,
-            by: request.map(|(who, _)| who.clone()),
+            by: answered.map(|a| a.identity.clone()),
             change,
             clock: game.saved_clock(now),
             at_ms: wall_ms(),
@@ -390,12 +398,12 @@ impl Worker {
         self.store.commit(&Commit {
             snapshot: &snapshot,
             event: &to_json(&event)?,
-            request,
+            answered,
             at_ms: event.at_ms,
         })?;
         entry.game = game;
         entry.publish(event);
-        Ok(snapshot.rev)
+        Ok(())
     }
 
     /// Ván trong bộ nhớ, đọc từ tệp nếu chưa có.
@@ -498,4 +506,65 @@ fn wall_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |t| i64::try_from(t.as_millis()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use dt_protocol::{Action, Ruleset, V1};
+
+    use super::*;
+    use crate::clock::TimeControl;
+
+    /// Hết giờ đúng lúc đĩa không ghi được: không nhận nước trễ, không xử thua khi chưa
+    /// lưu, và tự thử lại sau một giây.
+    #[test]
+    fn a_timeout_that_cannot_be_saved_is_retried() {
+        let id = |s: &str| Id::try_from(s.to_owned()).unwrap();
+        let mut worker = Worker {
+            store: Store::open(":memory:").unwrap(),
+            matches: HashMap::new(),
+            retry_at: None,
+        };
+        let setup = Setup {
+            red: id("r"),
+            black: id("b"),
+            ruleset: Ruleset::CasualV1,
+            control: Some(TimeControl::BLITZ),
+            allow_undo: false,
+            initial_board: None,
+            initial_turn: None,
+        };
+        let t0 = Instant::now();
+        let name = id("DT01");
+        worker.create(name.clone(), setup, t0).unwrap();
+        let end = worker.next_deadline().unwrap();
+        assert_eq!(end, t0 + Duration::from_secs(300));
+
+        worker.store.set_read_only(true).unwrap();
+        worker.expire(end);
+        assert_eq!(worker.next_deadline(), Some(end + RETRY));
+        let late = Command {
+            v: V1,
+            match_id: name.clone(),
+            expected_rev: 0,
+            request_id: id("late"),
+            action: Action::Move {
+                mv: "h2e2".parse().unwrap(),
+            },
+        };
+        let sent = worker.submit(&id("r"), late.clone(), end);
+        assert!(matches!(sent, Err(HostError::Storage(_))));
+        let state = worker.open_match(&name).unwrap().state(end).snapshot;
+        assert_eq!((state.rev, state.status), (0, Status::Active));
+
+        worker.store.set_read_only(false).unwrap();
+        worker.expire(end + RETRY / 2);
+        assert!(worker.open_match(&name).unwrap().events.is_empty());
+        worker.expire(end + RETRY);
+        let state = worker.open_match(&name).unwrap().state(end).snapshot;
+        assert_eq!((state.rev, state.winner), (1, Some(Winner::Black)));
+        assert_eq!(worker.next_deadline(), None);
+        let sent = worker.submit(&id("r"), late, end + RETRY).unwrap();
+        assert_eq!(sent.error, Some(ErrorCode::StaleRev));
+    }
 }

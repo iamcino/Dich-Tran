@@ -95,6 +95,8 @@ fn rejects_in_contract_order_and_leaves_the_game_alone() {
         (&b, mv(0, "x", "h7e7"), ErrorCode::WrongTurn),
         (&r, mv(0, "x", "a0a9"), ErrorCode::IllegalMove),
     ] {
+        let mut cmd = cmd;
+        cmd.request_id = id(&format!("{want:?}{}", cmd.expected_rev));
         assert_eq!(send(who, cmd), Some(want));
     }
     assert_eq!(host.state(&id("DT01")).unwrap(), before);
@@ -103,7 +105,7 @@ fn rejects_in_contract_order_and_leaves_the_game_alone() {
     assert_eq!(send(&r, command("pause", 0, "p", None)), None);
     assert_eq!(send(&r, mv(1, "x", "h2e2")), Some(ErrorCode::Paused));
     assert_eq!(send(&r, command("resign", 1, "q", None)), None);
-    assert_eq!(send(&r, mv(2, "x", "h2e2")), Some(ErrorCode::Finished));
+    assert_eq!(send(&r, mv(2, "y", "h2e2")), Some(ErrorCode::Finished));
     assert_eq!(
         host.state(&id("DT01")).unwrap().snapshot.winner,
         Some(Winner::Black)
@@ -135,11 +137,26 @@ fn a_repeated_request_is_answered_from_its_receipt() {
         error(host.submit(&id("r"), changed.clone()).unwrap()),
         Some(ErrorCode::IdConflict)
     );
+    // Lệnh bị từ chối cũng giữ biên nhận: gửi lại không thành công muộn, đổi nội dung
+    // thì trùng mã.
+    let early = command("move", 3, "early", Some("b9c7"));
+    let refused = host.submit(&id("b"), early.clone()).unwrap();
+    assert_eq!(refused.error, Some(ErrorCode::StaleRev));
+    play(&host, 2).unwrap();
+    assert_eq!(host.submit(&id("b"), early.clone()).unwrap(), refused);
+    let other = command("move", 3, "early", Some("h9g7"));
+    let other = host.submit(&id("b"), other).unwrap();
+    assert_eq!(other.error, Some(ErrorCode::IdConflict));
+
     // Mã yêu cầu tính riêng cho từng người.
     assert_eq!(
         error(host.submit(&id("b"), changed).unwrap()),
         Some(ErrorCode::StaleRev)
     );
+    drop(host);
+    let host = Host::open(dir.db()).unwrap();
+    assert_eq!(play(&host, 0).unwrap(), first);
+    assert_eq!(host.submit(&id("b"), early).unwrap(), refused);
 }
 
 #[test]
@@ -223,6 +240,119 @@ fn time_runs_out_without_any_command() {
     drop(host);
     let host = Host::open(dir.db()).unwrap();
     assert_eq!(host.state(&id("DT01")).unwrap().snapshot, state);
+}
+
+/// Bản sao tệp ván lúc Host còn chạy, đúng như những gì còn lại nếu nó tắt đột ngột.
+fn crash(dir: &Dir) -> Dir {
+    let copy = Dir::new();
+    fs::write(copy.db(), fs::read(dir.db()).unwrap()).unwrap();
+    let wal = fs::read(dir.0.join("games.sqlite-wal")).unwrap();
+    fs::write(copy.0.join("games.sqlite-wal"), wal).unwrap();
+    copy
+}
+
+#[test]
+fn think_time_is_charged_on_a_clean_close_but_not_after_a_crash() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    host.create(&id("DT01"), setup(Some(TimeControl::BLITZ)))
+        .unwrap();
+    play(&host, 0).unwrap();
+    let moved = host.history(&id("DT01")).unwrap()[0].clock.unwrap();
+    thread::sleep(Duration::from_millis(60));
+    let crashed = crash(&dir);
+    drop(host);
+
+    let clock = |dir: &Dir| {
+        let host = Host::open(dir.db()).unwrap();
+        host.state(&id("DT01")).unwrap().clock.unwrap()
+    };
+    assert_eq!(clock(&crashed), moved);
+    let closed = clock(&dir);
+    assert!(closed.black_ms <= moved.black_ms - 60);
+    assert_eq!(closed.red_ms, moved.red_ms);
+    // Mở rồi đóng nhiều lần khi đang tạm dừng thì giờ và rev không đổi.
+    for _ in 0..3 {
+        assert_eq!(clock(&dir), closed);
+    }
+    let host = Host::open(dir.db()).unwrap();
+    assert_eq!(host.history(&id("DT01")).unwrap().len(), 2);
+}
+
+#[test]
+fn constant_queries_do_not_delay_a_timeout() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    let control: TimeControl = from_value(json!({"base_s": 1, "increment_s": 0})).unwrap();
+    host.create(&id("DT01"), setup(Some(control))).unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        let state = host.state(&id("DT01")).unwrap();
+        if state.snapshot.status == Status::Finished {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20));
+    }
+    assert!(start.elapsed() >= Duration::from_millis(900));
+}
+
+/// Lặp thế phải được đếm qua cả lần tắt đột ngột, và ván đã hòa mở lại vẫn hòa.
+#[test]
+fn repetition_is_counted_across_a_crash() {
+    let mut dir = Dir::new();
+    let mut host = Host::open(dir.db()).unwrap();
+    host.create(&id("DT01"), setup(None)).unwrap();
+    let mut rev = 0;
+    let shuffle = ["h2h3", "h7h6", "h3h2", "h6h7"];
+    for (ply, mv) in shuffle.iter().cycle().take(8).enumerate() {
+        if ply == 5 {
+            let copy = crash(&dir);
+            drop(host);
+            host = Host::open(copy.db()).unwrap();
+            dir = copy;
+            rev += 1;
+            let resume = command("resume", rev, "resume", None);
+            assert_eq!(error(host.submit(&id("r"), resume).unwrap()), None);
+            rev += 1;
+        }
+        let who = ["r", "b"][ply % 2];
+        let step = command("move", rev, &format!("s{ply}"), Some(mv));
+        assert_eq!(error(host.submit(&id(who), step).unwrap()), None);
+        rev += 1;
+    }
+    let state = host.state(&id("DT01")).unwrap();
+    assert_eq!(state.snapshot.winner, Some(Winner::Draw));
+    assert_eq!(state.snapshot.reason.as_deref(), Some("repetition"));
+    let copy = crash(&dir);
+    let again = Host::open(copy.db()).unwrap();
+    assert_eq!(again.state(&id("DT01")).unwrap(), state);
+    drop((again, host));
+}
+
+#[test]
+fn undo_survives_a_crash() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    let mut with_undo = setup(Some(TimeControl::RAPID));
+    with_undo.allow_undo = true;
+    host.create(&id("DT01"), with_undo).unwrap();
+    for ply in 0..3 {
+        play(&host, ply).unwrap();
+    }
+    // Đen xin hoãn: gỡ nước Đỏ vừa đáp và nước của chính mình.
+    let undo = command("undo", 3, "undo", None);
+    assert_eq!(error(host.submit(&id("b"), undo.clone()).unwrap()), None);
+    let before = host.state(&id("DT01")).unwrap().snapshot;
+    assert_eq!((before.rev, before.ply), (4, 1));
+
+    let copy = crash(&dir);
+    let again = Host::open(copy.db()).unwrap();
+    let after = again.state(&id("DT01")).unwrap();
+    assert_eq!((after.snapshot.rev, after.snapshot.ply), (5, 1));
+    assert_eq!(after.snapshot.board, before.board);
+    assert_eq!(after.clock.unwrap().turn, before.turn);
+    let receipt = again.submit(&id("b"), undo).unwrap();
+    assert_eq!(receipt.applied_rev, Some(4));
 }
 
 #[test]

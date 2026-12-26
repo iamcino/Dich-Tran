@@ -8,7 +8,7 @@ mod migrate;
 
 use std::{fmt, path::Path, time::Duration};
 
-use dt_protocol::{Command, Id, Snapshot, Status};
+use dt_protocol::{Command, Id, Receipt, Snapshot, Status};
 use rusqlite::{
     params, Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior,
 };
@@ -77,12 +77,20 @@ impl From<serde_json::Error> for Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// Lệnh đã được trả lời, giữ lại để nhận ra khi bị gửi lại.
+#[derive(Clone, Copy)]
+pub struct Answered<'a> {
+    pub identity: &'a Id,
+    pub command: &'a Command,
+    pub receipt: &'a Receipt,
+}
+
 /// Một lần ghi. `snapshot.rev` là rev mới, `event` là sự kiện đã tạo ra rev đó.
 pub struct Commit<'a> {
     pub snapshot: &'a Snapshot,
     pub event: &'a str,
-    /// Danh tính và lệnh cần giữ biên nhận. `None` khi Host tự ghi.
-    pub request: Option<(&'a Id, &'a Command)>,
+    /// `None` khi Host tự ghi, không theo lệnh của ai.
+    pub answered: Option<Answered<'a>>,
     pub at_ms: i64,
 }
 
@@ -132,6 +140,12 @@ impl Store {
         Ok(())
     }
 
+    /// Từ chối mọi lần ghi cho đến khi tắt. Dùng để thử tình huống ghi đĩa lỗi.
+    pub fn set_read_only(&self, on: bool) -> Result<()> {
+        self.conn.pragma_update(None, "query_only", on)?;
+        Ok(())
+    }
+
     pub fn create(&mut self, setup: &str, snapshot: &Snapshot, at_ms: i64) -> Result<()> {
         let tx = self.write()?;
         let added = tx.execute(
@@ -157,7 +171,7 @@ impl Store {
         let Commit {
             snapshot,
             event,
-            request,
+            answered,
             at_ms,
         } = commit;
         let id = snapshot.match_id.as_str();
@@ -181,21 +195,16 @@ impl Store {
             "INSERT INTO events (match_id, rev, event) VALUES (?1, ?2, ?3)",
             params![id, rev, event],
         )?;
-        if let Some((identity, command)) = request {
-            tx.execute(
-                "INSERT INTO receipts (match_id, identity, request_id, command, rev)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    id,
-                    identity.as_str(),
-                    command.request_id.as_str(),
-                    serde_json::to_string(command)?,
-                    rev
-                ],
-            )?;
+        if let Some(answered) = answered {
+            insert_receipt(&tx, answered)?;
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Giữ biên nhận của lệnh bị từ chối. Ván không đổi.
+    pub fn reject(&mut self, answered: &Answered) -> Result<()> {
+        insert_receipt(&self.conn, answered)
     }
 
     /// Thay ảnh trạng thái hỏng bằng ảnh dựng lại từ nhật ký, giữ nguyên `rev`.
@@ -212,24 +221,29 @@ impl Store {
         Ok(())
     }
 
-    /// Lệnh đã ghi với mã yêu cầu này và rev nó tạo ra.
+    /// Lệnh đã trả lời với mã yêu cầu này và biên nhận của nó.
     pub fn receipt(
         &self,
         match_id: &Id,
         identity: &Id,
         request_id: &Id,
-    ) -> Result<Option<(Command, u64)>> {
-        let row: Option<(String, i64)> = self
+    ) -> Result<Option<(Command, Receipt)>> {
+        let row: Option<(String, String)> = self
             .conn
             .query_row(
-                "SELECT command, rev FROM receipts
+                "SELECT command, receipt FROM receipts
                  WHERE match_id = ?1 AND identity = ?2 AND request_id = ?3",
                 params![match_id.as_str(), identity.as_str(), request_id.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        row.map(|(command, rev)| Ok((serde_json::from_str(&command)?, rev.unsigned_abs())))
-            .transpose()
+        row.map(|(command, receipt)| {
+            Ok((
+                serde_json::from_str(&command)?,
+                serde_json::from_str(&receipt)?,
+            ))
+        })
+        .transpose()
     }
 
     pub fn load(&self, match_id: &Id) -> Result<Option<Saved>> {
@@ -293,6 +307,26 @@ impl Store {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
+}
+
+fn insert_receipt(conn: &Connection, answered: &Answered) -> Result<()> {
+    let Answered {
+        identity,
+        command,
+        receipt,
+    } = answered;
+    conn.execute(
+        "INSERT INTO receipts (match_id, identity, request_id, command, receipt)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            command.match_id.as_str(),
+            identity.as_str(),
+            command.request_id.as_str(),
+            serde_json::to_string(command)?,
+            serde_json::to_string(receipt)?
+        ],
+    )?;
+    Ok(())
 }
 
 /// SQLite chỉ có số nguyên có dấu. `rev` thật không bao giờ tới giới hạn này.

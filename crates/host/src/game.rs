@@ -115,18 +115,26 @@ impl Game {
     pub fn replay(id: Id, setup: Setup, events: &[Event]) -> Result<Self, String> {
         let mut game = Self::new(id, setup)?;
         for event in events {
+            let was = game.status;
             game.change(event.change)
                 .map_err(|e| format!("rev {}: {e}", event.rev))?;
             if event.rev != game.rev {
                 return Err(format!("nhật ký thiếu rev {}", game.rev));
             }
-        }
-        if let (Some(clock), Some(last)) = (&mut game.clock, events.last()) {
-            let saved = last.clock.ok_or("nhật ký thiếu đồng hồ")?;
-            if saved.turn != side(game.pos.turn()) {
-                return Err("đồng hồ lệch lượt".into());
-            }
-            *clock = Clock::from(saved);
+            game.clock = match (game.clock, event.clock) {
+                (None, None) => None,
+                (Some(clock), Some(next)) => {
+                    // Đồng hồ dựng lại không chạy, nên `now` không ảnh hưởng.
+                    let prev = clock.save(Instant::now());
+                    let fits = next.turn == side(game.pos.turn())
+                        && clock_fits(prev, next, event.change, was);
+                    if !fits {
+                        return Err(format!("rev {}: đồng hồ không hợp lệ", event.rev));
+                    }
+                    Some(Clock::from(next))
+                }
+                _ => return Err(format!("rev {}: thiếu hoặc thừa đồng hồ", event.rev)),
+            };
         }
         Ok(game)
     }
@@ -304,6 +312,30 @@ impl Game {
             initial_turn: self.setup.initial_turn,
         }
     }
+}
+
+/// Số giờ sau một thay đổi có thể có thật không: chỉ bên đang đi mất giờ, chỉ nước đi
+/// được cộng giây, và lúc tạm dừng thì không ai mất giờ.
+fn clock_fits(prev: SavedClock, next: SavedClock, change: Change, was: Status) -> bool {
+    let left = |clock: SavedClock, side| match side {
+        Side::Red => clock.red_ms,
+        Side::Black => clock.black_ms,
+    };
+    let mover = prev.turn;
+    let (before, after) = (left(prev, mover), left(next, mover));
+    let mover_fits = match change {
+        Change::Timeout { side } => side == mover && after == 0,
+        Change::Move { .. } => {
+            let bonus = u64::from(prev.control.increment_s) * 1000;
+            // Còn giờ khi đi nên sau khi cộng phải hơn số giây cộng.
+            after > bonus && after - bonus <= before
+        }
+        _ if was == Status::Paused => after == before,
+        _ => after > 0 && after <= before,
+    };
+    mover_fits
+        && prev.control == next.control
+        && left(prev, opposite(mover)) == left(next, opposite(mover))
 }
 
 /// Đổi mã luật của giao ước sang bộ luật, qua chính chuỗi ghi trên dây.
@@ -528,6 +560,17 @@ mod tests {
         let mut no_clock = events.clone();
         no_clock[2].clock = None;
         assert!(replay(&no_clock).is_err());
+        // Tăng giờ, đổi giờ bên không đi, hoặc báo hết giờ khi còn giờ.
+        for (at, red, black) in [(1, 0, 60_000), (1, 1, 0), (2, 1, 0), (2, 0, 1)] {
+            let mut wrong = events.clone();
+            let clock = wrong[at].clock.as_mut().unwrap();
+            clock.red_ms += red * 60_000;
+            clock.black_ms += black;
+            assert!(replay(&wrong).is_err(), "{at} {red} {black}");
+        }
+        let mut early = events.clone();
+        early[2].change = Change::Timeout { side: Side::Red };
+        assert!(replay(&early).is_err());
         let mut illegal = events;
         illegal[1].change = Change::Move {
             mv: "a0a9".parse().unwrap(),

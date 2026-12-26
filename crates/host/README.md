@@ -14,7 +14,8 @@ let saved = host.list()?;                   // các ván đã lưu
 ```
 
 - `who` lấy từ phiên đã xác thực. Hai người chung một máy thì đặt cùng danh tính cho cả hai ghế.
-- Lệnh bị từ chối trả biên nhận có `error` và không ghi gì, nên cùng `request_id` vẫn dùng lại được. `Err(HostError::Storage)` nghĩa là chưa lưu được, gửi lại đúng lệnh cũ là an toàn.
+- Lệnh bị từ chối trả biên nhận có `error`, ván không đổi. Biên nhận này cũng được giữ, nên muốn thử lại phải dùng `request_id` mới. Riêng người không có quyền thì không ghi gì.
+- `Err(HostError::Storage)` nghĩa là chưa có gì được ghi. Gửi lại đúng lệnh cũ là an toàn.
 - Mọi lệnh đi qua một hàng đợi. Giờ được lấy lúc lệnh vào hàng, nên ghi đĩa chậm không làm mất giờ của người vừa đi.
 - Hết giờ thì Host tự xử thua. Nước đến sau đó nhận `stale_rev`.
 - Mỗi tệp chỉ một Host mở được. Tiến trình thứ hai nhận lỗi `InUse`.
@@ -33,7 +34,7 @@ cargo run -p dt-host --bin cino-host -- games.sqlite me
 ## Lưu và mở lại
 
 - Sự kiện, ảnh trạng thái và biên nhận ghi trong một giao dịch, xuống đĩa rồi mới trả lời. Đồng hồ nằm trong sự kiện.
-- Mở ván là chạy lại nhật ký bằng luật, rồi đối chiếu ảnh trạng thái. Ảnh hỏng được dựng lại. Nhật ký hỏng thì chỉ ván đó báo `Corrupt`.
+- Mở ván là chạy lại nhật ký bằng luật, kiểm số giờ từng bước, rồi đối chiếu ảnh trạng thái. Ảnh hỏng được dựng lại. Nhật ký hỏng thì chỉ ván đó báo `Corrupt`.
 - Ván đang chạy được tạm dừng khi đóng Host, hoặc ở lần mở sau nếu Host tắt đột ngột. Khi tắt đột ngột, giờ nghĩ từ nước cuối không bị trừ.
 - Cấu trúc tệp nằm ở `migrations/`, chỉ thêm tệp mới. Bản cũ không mở tệp của bản mới hơn.
 
