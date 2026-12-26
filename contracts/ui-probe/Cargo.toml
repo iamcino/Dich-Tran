@@ -1,0 +1,8 @@
+[package]
+name="ui-probe"
+version="0.0.0"
+edition="2021"
+[dependencies]
+cino-ui = { git = "https://github.com/iamcino/Cino-UI", rev = "ca8974986817a0c715501740a0abcb4d4b513e18", default-features = false, features = ["draw-gpu"] }
+
+[workspace]

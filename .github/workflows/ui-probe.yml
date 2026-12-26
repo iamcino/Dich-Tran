@@ -1,0 +1,16 @@
+name: Cino UI compatibility
+on:
+  push:
+    paths: ['contracts/ui-probe/**', '.github/workflows/ui-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo build --manifest-path contracts/ui-probe/Cargo.toml --target x86_64-pc-windows-msvc
