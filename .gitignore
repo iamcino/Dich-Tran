@@ -1,0 +1,10 @@
+/target/
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.db
+*.log
+.vs/
+Thumbs.db
+.DS_Store
