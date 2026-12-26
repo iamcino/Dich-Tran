@@ -37,3 +37,10 @@ toàn bộ men sứ; trạng thái chọn là màu nằm dưới men thay vì đ
 của Cino UI. Có mặc định truyền thống sứ trắng chữ son/mực và lựa chọn
 sứ đen tương phản. `preview <font> <dir> 100 [dark]` xuất ảnh kiểm nhanh.
 Đây là vật liệu vẽ thực từ lõi Cino UI, chưa được duyệt thiết kế/Windows.
+
+### Ca mẫu 00-DOC-TRUOC
+Renderer độc lập kiểm đúng 11 đích trống của Pháo h2 và một đích bắt
+Mã h9, vẽ vòng riêng ngoài quân ở đích bắt, không chấm h7/h8. Viền và
+dấu góc khi chọn, mark Tướng đang bị chiếu, dấu góc nước cuối, bóng khi
+nhấc, và sprite di chuyển theo thông số do desktop cấp. Preview tái tạo
+DT01 rev 0 chọn h2; UI/Host còn được nghiệm thu ở PR tích hợp #9.

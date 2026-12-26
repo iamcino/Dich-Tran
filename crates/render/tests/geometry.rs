@@ -89,3 +89,48 @@ fn traditional_inscriptions_are_distinct_on_both_sides_and_font_has_all_glyphs()
         );
     }
 }
+
+#[test]
+fn exact_dt01_cannon_targets_from_handoff() {
+    use dt_render::{targets, TargetMark};
+    let states: Vec<Snapshot> =
+        serde_json::from_str(include_str!("../../../contracts/states.json")).unwrap();
+    let state = &states[0];
+    let source = "h2e2".parse::<Move>().unwrap().from();
+    let marks = targets(&state.board, &state.legal, source);
+    let mut empty = marks
+        .iter()
+        .filter_map(|m| match m {
+            TargetMark::Empty(s) => Some(s.to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    empty.sort();
+    assert_eq!(
+        empty,
+        ["c2", "d2", "e2", "f2", "g2", "h1", "h3", "h4", "h5", "h6", "i2"]
+    );
+    let captures = marks
+        .iter()
+        .filter_map(|m| match m {
+            TargetMark::Capture(s) => Some(s.to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(captures, ["h9"]);
+    let area = Rect {
+        x: 10.,
+        y: 10.,
+        width: 620.,
+        height: 660.,
+    };
+    for orientation in [Orientation::RedBelow, Orientation::BlackBelow] {
+        let geo = BoardGeometry::fit(area, orientation).unwrap();
+        for mark in &marks {
+            let sq = match mark {
+                TargetMark::Empty(s) | TargetMark::Capture(s) => *s,
+            };
+            assert_eq!(geo.square_at(geo.point(sq)), Some(sq));
+        }
+    }
+}

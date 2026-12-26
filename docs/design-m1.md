@@ -35,3 +35,14 @@ Phản hồi Cino 04:15–04:17: dùng đúng 14 chữ truyền thống theo ngu
 Nhớ Hán Tự, và không chấp nhận skin phẳng. Bản sửa thay mặt quân phủ
 màu phẳng bằng sứ thật, và thay panel/nút phẳng bằng vật liệu Cino UI.
 Bản sáng/tối và lựa chọn material còn cần nghiệm thu với owner.
+
+## Bàn giao gói mới 04:31
+Đọc 00-DOC-TRUOC.md, views/04,05,08,09 trong ZIP owner giao. Giữ tiêu đề
+serif, body Segoe UI khi có, Inter fallback, dùng đúng Men-Su. Pháo h2 có
+11 chấm trống và đúng một vòng quanh Mã h9; không chấm h7/h8. Khi hẹp,
+bảng phụ mở như ngăn kéo, giữ đồng hồ/lượt trên dải cố định và đủ 90
+giao điểm ở hai hướng. Cú nhấc 90 ms, đi 180 ms, đặt 60 ms và chế độ
+giảm chuyển động. Chỉ phản hồi sau Host xác nhận. Ký pháp tiếng Việt
+mặc định, tọa độ tùy chọn. Bật âm thanh nếu người chơi muốn: cue
+men sứ của Cino UI, không có nhạc nền. Trình đọc màn hình dùng
+AccessKit/UI Automation với tên bên, quân, tọa độ, trạng thái.

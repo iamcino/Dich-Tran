@@ -53,8 +53,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Orientation::RedBelow,
         )
         .unwrap();
-        let state = &states[4];
-        let selection = Some("a3a4".parse::<dt_protocol::Move>()?.from());
+        let state = &states[0];
+        let selection = Some("h2e2".parse::<dt_protocol::Move>()?.from());
         let mut painter = BoardPainter::default();
         painter.dark_glaze(dark);
         painter.paint(
@@ -68,6 +68,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 focus: None,
                 last_move: state.history.last().copied(),
                 drag: None,
+                animation: None,
+                drag_lift: 0.,
+                checked: None,
             },
         );
         frame.material_face(
@@ -89,7 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         frame.text(
             &font,
-            "Đỏ đến lượt",
+            "Đỏ đi trước",
             [p(680.), p(171.)],
             p(25.),
             IVORY,
@@ -120,20 +123,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         frame.text(
             &font,
-            "01      h2e2      h7e7",
+            "Chưa có nước đi.",
             [p(680.), p(412.)],
             p(15.),
             MUTED,
             false,
         );
-        frame.text(
-            &font,
-            "02      b0c2      b9c7",
-            [p(680.), p(446.)],
-            p(15.),
-            MUTED,
-            false,
-        );
+        frame.text(&font, "", [p(680.), p(446.)], p(15.), MUTED, false);
         frame.text(
             &font,
             "Chọn quân hoặc kéo đến giao điểm.",
@@ -158,10 +154,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 width: p(178.),
                 height: p(45.),
             },
-            MaterialFace::lacquer(MaterialPart::Key, true, p(7.), true),
+            MaterialFace::lacquer(MaterialPart::Key, true, p(7.), false),
         );
         frame.text(&font, "Ván mới", [p(769.), p(632.)], p(17.), IVORY, true);
-        frame.text(&font, "Đi lại", [p(957.), p(632.)], p(17.), INK, true);
+        frame.text(
+            &font,
+            "Đi lại",
+            [p(957.), p(632.)],
+            p(17.),
+            [135, 119, 95, 255],
+            true,
+        );
         frame.save_png(format!("{out}/board-{dpi}.png"))?;
     }
     Ok(())
