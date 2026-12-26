@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::{
+    judge::{Ply, plies},
     movegen::{general_attacked, in_palace, on_own_side, pseudo_moves},
     types::{Board, Color, Move, Piece, Square},
 };
@@ -145,6 +146,31 @@ impl Position {
             .take(reversible)
             .filter(|undo| undo.key == self.key)
             .count()
+    }
+
+    /// Các nước từ lần thứ `back` về trước mà thế hiện tại xuất hiện đến nay.
+    /// `None` khi thế chưa lặp đủ `back` lần.
+    pub(crate) fn plies_since_repetition(&self, back: usize) -> Option<Vec<Ply>> {
+        let distance = self
+            .history
+            .iter()
+            .rev()
+            .take(self.quiet_plies as usize)
+            .enumerate()
+            .filter(|(_, undo)| undo.key == self.key)
+            .map(|(i, _)| i + 1)
+            .nth(back.checked_sub(1)?)?;
+        Some(self.last_plies(distance))
+    }
+
+    /// `count` nước gần nhất, kèm bàn trước và sau từng nước.
+    pub(crate) fn last_plies(&self, count: usize) -> Vec<Ply> {
+        let mut start = self.clone();
+        for _ in 0..count {
+            start.unmake();
+        }
+        let moves: Vec<Move> = self.moves().skip(start.ply()).collect();
+        plies(&start.board, start.turn, &moves)
     }
 
     /// Bên đến lượt có đang bị chiếu không.

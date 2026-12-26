@@ -11,10 +11,15 @@
 //! assert_eq!(pos, Position::initial());
 //! ```
 
+mod cxa;
+#[cfg(test)]
+mod diagrams;
+mod judge;
 mod movegen;
 mod outcome;
 mod position;
 mod types;
+mod wxf;
 
 pub use outcome::{Outcome, Reason, Ruleset, UnknownRuleset, Winner};
 pub use position::{IllegalMove, Position, PositionError, ReplayError};
