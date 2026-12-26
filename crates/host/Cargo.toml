@@ -1,6 +1,6 @@
 [package]
 name = "dt-host"
-description = "Phần Host của Dịch Trận, hiện có đồng hồ ván đấu"
+description = "Host quản lý ván đấu cục bộ của Dịch Trận"
 license-file = "../../LICENSE"
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 dt-protocol = { path = "../protocol" }
 serde.workspace = true
+dt-rules = { path = "../rules" }
 
 [dev-dependencies]
-dt-rules = { path = "../rules" }
 serde_json.workspace = true

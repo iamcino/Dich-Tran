@@ -36,3 +36,22 @@ let clock = Clock::from(saved);     // đọc lên, luôn đang dừng
 2. Nước đến đúng lúc hết giờ bị tính là trễ và không được cộng giây.
 3. Tạm dừng thì cả hai đồng hồ dừng.
 4. Hoãn nước không trả lại giờ đã dùng.
+
+## M1 · vòng đời ván cục bộ
+
+`MatchHost<J>` sở hữu bàn, đồng hồ, ghế, rev, biên nhận và quyền hoàn tác.
+`Journal` là biên ghi nguyên tử: chỉ sau khi append thành công mới đổi trạng
+thái sống. `MemoryJournal` dùng cho kiểm thử Host độc lập, chưa phải SQLite.
+`MatchActor` chạy một hàng đợi riêng cho mỗi ván, hẹn deadline kể cả khi UI
+không thao tác. UI đọc Snapshot từ Host và không tự cấp rev.
+`restore` phát lại sự kiện, đối chiếu snapshot/đồng hồ/biên nhận và ghi sự
+kiện Recovered để tạm dừng ván đang chơi trước khi nhận lệnh mới.
+
+DT01 kiểm trực tiếp board, lượt, history, status, check và legal do Rules
+sinh ra ở cả 7 trạng thái. Mẫu rev 5 có reason agent_offline (từ mẫu có
+agent); M1 tạm dừng thủ công, không gán lý do agent giả.
+
+`cargo +1.95.0 test --locked -p dt-host` kiểm h2e2, DT01, gửi trùng,
+sai quyền/lượt/rev, timeout đúng ranh giới, hàng đợi thật, undo không hoàn
+giờ, phục hồi và lỗi ghi mô phỏng. Lỗi ghi được trả riêng ở HostError, không
+phát snapshot chưa commit và không mở rộng ErrorCode JSON v1.
