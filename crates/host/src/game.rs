@@ -3,7 +3,7 @@ use std::time::Instant;
 use dt_protocol::{
     Action, Board, ErrorCode, Id, Move, Ruleset, Side, Snapshot, Square, Status, Winner, V1,
 };
-use dt_rules::{Color, Position};
+use dt_rules::{Color, Pace, Position};
 use serde::{Deserialize, Serialize};
 
 use crate::clock::{opposite, Clock, SavedClock, TimeControl, REASON_TIMEOUT};
@@ -85,7 +85,7 @@ pub(crate) struct Game {
 
 impl Game {
     /// Ván mới tại rev 0. Đồng hồ còn dừng, xem [`Game::start_clock`].
-    pub fn new(id: Id, setup: Setup) -> Result<Self, String> {
+    pub fn new(id: Id, mut setup: Setup) -> Result<Self, String> {
         let pos = match (&setup.initial_board, setup.initial_turn) {
             (None, None) => Position::initial(),
             (Some(board), Some(turn)) => {
@@ -95,7 +95,9 @@ impl Game {
             _ => return Err("thế tự chọn phải có cả bàn và lượt".into()),
         };
         let rules = rules(setup.ruleset)?;
-        if pos.outcome(rules).is_some() {
+        // WXF 4.3, CXA 5.7: đi rồi thì không được đi lại.
+        setup.allow_undo &= rules == dt_rules::Ruleset::CasualV1;
+        if pos.outcome_at(rules, pace(&setup)).is_some() {
             return Err("thế tự chọn đã kết thúc".into());
         }
         let clock = setup.control.map(|c| Clock::new(c, side(pos.turn())));
@@ -173,7 +175,17 @@ impl Game {
     /// Người này có được ra lệnh này trong ván không, chưa xét trạng thái ván.
     pub fn permits(&self, who: &Id, action: &Action) -> bool {
         let seated = *who == self.setup.red || *who == self.setup.black;
-        seated && (self.setup.allow_undo || !matches!(action, Action::Undo {}))
+        // Chỉ trọng tài được dừng đồng hồ (WXF 6.4, CXA 22.2). Một người giữ cả
+        // hai ghế thì tự làm trọng tài.
+        let clock_must_run = self.rules != dt_rules::Ruleset::CasualV1
+            && self.clock.is_some()
+            && self.setup.red != self.setup.black;
+        seated
+            && match action {
+                Action::Undo {} => self.setup.allow_undo,
+                Action::Pause {} => !clock_must_run,
+                _ => true,
+            }
     }
 
     /// Đổi lệnh của người có quyền thành thay đổi, hoặc nêu lý do từ chối.
@@ -257,7 +269,7 @@ impl Game {
                 self.pos
                     .try_make(rules_move(mv))
                     .map_err(|e| e.to_string())?;
-                if let Some(end) = self.pos.outcome(self.rules) {
+                if let Some(end) = self.pos.outcome_at(self.rules, pace(&self.setup)) {
                     let winner = match end.winner {
                         dt_rules::Winner::Red => Winner::Red,
                         dt_rules::Winner::Black => Winner::Black,
@@ -336,6 +348,13 @@ fn clock_fits(prev: SavedClock, next: SavedClock, change: Change, was: Status) -
     mover_fits
         && prev.control == next.control
         && left(prev, opposite(mover)) == left(next, opposite(mover))
+}
+
+fn pace(setup: &Setup) -> Pace {
+    match setup.control {
+        Some(control) if control.is_rapid() => Pace::Rapid,
+        _ => Pace::Standard,
+    }
 }
 
 /// Đổi mã luật của giao ước sang bộ luật, qua chính chuỗi ghi trên dây.
@@ -509,6 +528,59 @@ mod tests {
         assert_eq!(state.winner, Some(Winner::Red));
         assert_eq!(state.reason.as_deref(), Some("resign"));
         assert_eq!(game.deadline(), None);
+    }
+
+    #[test]
+    fn tournament_games_have_no_undo_and_no_player_pause() {
+        for ruleset in Ruleset::ALL {
+            for control in [None, Some(TimeControl::BLITZ)] {
+                let casual = ruleset == Ruleset::CasualV1;
+                let timed = control.is_some();
+                let mut setup = setup("r", "b");
+                setup.ruleset = ruleset;
+                setup.control = control;
+                let mut alone = setup.clone();
+                alone.black = alone.red.clone();
+                let game = Game::new(id("m"), setup).unwrap();
+                assert_eq!(game.setup().allow_undo, casual);
+                let permits = |action| game.permits(&id("r"), &action);
+                assert_eq!(permits(Action::Undo {}), casual);
+                assert_eq!(permits(Action::Pause {}), casual || !timed);
+                assert!(permits(Action::Resume {}) && permits(Action::Resign {}));
+                let alone = Game::new(id("m"), alone).unwrap();
+                assert!(alone.permits(&id("r"), &Action::Pause {}));
+                assert_eq!(alone.permits(&id("r"), &Action::Undo {}), casual);
+            }
+        }
+    }
+
+    /// CXA 29.1.1: cờ nhanh hòa sau 50 hiệp không bắt quân thay vì 60.
+    #[test]
+    fn the_clock_decides_the_rapid_limit() {
+        for (control, plies) in [
+            (None, 120),
+            (Some(TimeControl::STANDARD), 120),
+            (Some(TimeControl::RAPID), 100),
+        ] {
+            let mut setup = setup("r", "b");
+            setup.ruleset = Ruleset::Cxa2020;
+            setup.control = control;
+            let mut game = Game::new(id("m"), setup).unwrap();
+            while game.status == Status::Active {
+                let next = game.pos.legal_moves().into_iter().rev().find(|&m| {
+                    let quiet = game.pos.board()[usize::from(m.to())] == 0;
+                    game.pos.make(m);
+                    let fresh = game.pos.repetitions() == 1;
+                    game.pos.unmake();
+                    quiet && fresh
+                });
+                let mv = wire_move(next.unwrap());
+                game.change(Change::Move { mv }).unwrap();
+            }
+            let state = game.snapshot();
+            assert_eq!(state.reason.as_deref(), Some("no_capture"));
+            assert_eq!(state.ply, plies);
+        }
     }
 
     #[test]

@@ -314,22 +314,11 @@ impl App {
                     self.model.home = true;
                 }
                 Click::Standard => self.model.time = TimeControl::STANDARD,
-                Click::Rapid => {
-                    if self.model.ruleset != Ruleset::Cxa2020 {
-                        self.model.time = TimeControl::RAPID;
-                    }
-                }
-                Click::Blitz => {
-                    if self.model.ruleset != Ruleset::Cxa2020 {
-                        self.model.time = TimeControl::BLITZ;
-                    }
-                }
+                Click::Rapid => self.model.time = TimeControl::RAPID,
+                Click::Blitz => self.model.time = TimeControl::BLITZ,
                 Click::Casual => self.model.ruleset = Ruleset::CasualV1,
                 Click::Wxf => self.model.ruleset = Ruleset::Wxf2018,
-                Click::Cxa => {
-                    self.model.ruleset = Ruleset::Cxa2020;
-                    self.model.time = TimeControl::STANDARD;
-                }
+                Click::Cxa => self.model.ruleset = Ruleset::Cxa2020,
                 Click::Pause => {
                     if let Some(s) = self.model.snapshot() {
                         match s.status {
@@ -339,7 +328,8 @@ impl App {
                         }
                     }
                 }
-                Click::Undo => self.model.intent(Action::Undo {})?,
+                Click::Undo if self.model.can_undo() => self.model.intent(Action::Undo {})?,
+                Click::Undo => {}
                 Click::Resign => self.confirm_resign = true,
                 Click::Rematch => {
                     if let Some(live) = self.model.live.as_ref() {
@@ -1045,7 +1035,11 @@ impl App {
         if self.model.ruleset == Ruleset::Cxa2020 {
             c.text(
                 &self.font,
-                "CXA: cờ tiêu chuẩn.",
+                if self.model.time.is_rapid() {
+                    "CXA: luật cờ nhanh."
+                } else {
+                    "CXA: luật cờ tiêu chuẩn."
+                },
                 [x, y - 12. * s],
                 13. * s,
                 MUTED,
@@ -1371,6 +1365,9 @@ impl App {
                 Some("perpetual_chase") => "Đuổi dai",
                 Some("no_capture") => "Không bắt quân",
                 Some("repetition") => "Lặp thế",
+                Some("early_repetition") => "Lặp thế sớm: Đỏ không đổi nước",
+                Some("no_winning_chance") => "Không còn khả năng thắng",
+                Some("agreement") => "Hai bên đồng ý hòa",
                 _ => "Ván kết thúc",
             };
             c.text(&self.font, reason, [x, y + 10. * s], 13. * s, GOLD, false);
@@ -1403,7 +1400,10 @@ impl App {
             let desc = match snapshot.ruleset {
                 Ruleset::CasualV1 => "Phổ thông: lặp 3 lần hòa.",
                 Ruleset::Wxf2018 => "WXF 2018: xét chiếu/đuổi dai.",
-                Ruleset::Cxa2020 => "CXA 2020: cờ tiêu chuẩn.",
+                Ruleset::Cxa2020 if live.setup.control.is_some_and(TimeControl::is_rapid) => {
+                    "CXA 2020: luật cờ nhanh."
+                }
+                Ruleset::Cxa2020 => "CXA 2020: luật cờ tiêu chuẩn.",
             };
             c.text(&self.font, desc, [x, y], 13. * s, MUTED, false);
             y += 24. * s;
@@ -1652,7 +1652,7 @@ impl App {
                     width: bw,
                     height: 40. * s,
                 };
-                if a == Click::Undo && (snapshot.ply == 0 || !live.setup.allow_undo) {
+                if a == Click::Undo && !self.model.can_undo() {
                     self.faces
                         .draw(c, rect, MaterialPart::Key, 7. * s, false, None);
                     c.text(
@@ -2056,6 +2056,54 @@ mod view_tests {
                 );
             }
         }
+    }
+    #[test]
+    fn tournament_keyboard_u_is_disabled_and_cxa_keeps_rapid_and_blitz_choices() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-keys-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("rules.sqlite")).unwrap(), None).unwrap();
+            for (rule, time_choice, expected) in [
+                (Click::Wxf, Click::Rapid, TimeControl::RAPID),
+                (Click::Cxa, Click::Blitz, TimeControl::BLITZ),
+                (Click::Cxa, Click::Rapid, TimeControl::RAPID),
+            ] {
+                app.action(Click::Home);
+                app.action(time_choice);
+                app.action(rule);
+                assert_eq!(app.model.time, expected);
+                app.action(time_choice);
+                assert_eq!(app.model.time, expected);
+                app.action(Click::New);
+                assert_eq!(
+                    app.model.live.as_ref().unwrap().setup.control,
+                    Some(expected)
+                );
+                let mv = "h2e2".parse::<dt_protocol::Move>().unwrap();
+                app.model.intent(Action::Move { mv }).unwrap();
+                let before = app.model.snapshot().unwrap().clone();
+                app.drawer_open = false;
+                app.keyboard(KeyCode::KeyU);
+                assert_eq!(app.model.snapshot().unwrap(), &before);
+                app.action(Click::Undo);
+                assert_eq!(app.model.snapshot().unwrap(), &before);
+                app.drawer_open = true;
+                app.render_canvas(PhysicalSize::new(1100, 720), 1.).unwrap();
+                assert!(!app.hits.iter().any(|h| h.action == Click::Undo));
+                app.keyboard(KeyCode::KeyU);
+                assert_eq!(app.model.snapshot().unwrap(), &before);
+                app.drawer_open = false;
+            }
+        }
+        std::fs::remove_dir_all(temp).unwrap();
     }
     #[test]
     fn real_app_renderer_home_live_review_small_window() {

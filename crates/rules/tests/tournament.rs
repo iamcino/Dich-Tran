@@ -1,6 +1,6 @@
 //! Luật WXF 2018 và Trung Quốc 2020 qua API công khai.
 
-use dt_rules::{Board, Color, Move, Outcome, Position, Reason, Ruleset, Winner};
+use dt_rules::{Board, Color, Move, Outcome, Pace, Position, Reason, Ruleset, Winner};
 
 const WXF: Ruleset = Ruleset::Wxf2018;
 const CXA: Ruleset = Ruleset::Cxa2020;
@@ -105,6 +105,39 @@ fn an_idle_cycle_does_not_excuse_later_checks() {
     }
 }
 
+/// Xe Đỏ chiếu 12 nước liền trên bốn ô, chưa thế nào lặp đủ ba lần.
+#[test]
+fn circling_checks_lose_before_the_position_repeats() {
+    const CHECKS: &str = "a8e8 e9f9 e8f8 f9e9 f8e8 e9d9 e8d8 d9e9 d8d9 e9e8 d9d8 e8e9 \
+                          d8d9 e9e8 d9d8 e8e7 d8e8 e7f7 e8f8 f7e7 f8e8 e7d7";
+    let start = [
+        ("e9", -1),
+        ("d0", 1),
+        ("a8", 5),
+        ("i5", -5),
+        ("d3", -7),
+        ("g3", -7),
+    ];
+    for ruleset in [WXF, CXA] {
+        let mut pos = at(&start, Color::Red);
+        for mv in CHECKS.split_whitespace() {
+            pos.try_make(mv.parse().unwrap()).unwrap();
+            assert_eq!(pos.outcome(ruleset), None, "{mv}");
+        }
+        // Một nước nhàn là đủ để không bị xử.
+        pos.try_make("e8e5".parse().unwrap()).unwrap();
+        assert_eq!(pos.outcome(ruleset), None);
+        pos.unmake();
+        pos.try_make("e8d8".parse().unwrap()).unwrap();
+        assert!(pos.repetitions() < 3);
+        assert_eq!(
+            pos.outcome(ruleset),
+            Some(black_wins(Reason::PerpetualCheck))
+        );
+        assert_eq!(pos.outcome(Ruleset::CasualV1), None);
+    }
+}
+
 /// Số bất kỳ nhưng cố định.
 struct Random(u64);
 
@@ -118,11 +151,11 @@ impl Random {
 }
 
 /// Đi ngẫu nhiên không lặp, trả số lượt không bắt quân lúc hòa.
-fn quiet_draw(pieces: &[(&str, i8)], ruleset: Ruleset) -> u32 {
+fn quiet_draw(pieces: &[(&str, i8)], ruleset: Ruleset, pace: Pace) -> u32 {
     let mut pos = at(pieces, Color::Red);
     let mut random = Random(7);
     loop {
-        if let Some(outcome) = pos.outcome(ruleset) {
+        if let Some(outcome) = pos.outcome_at(ruleset, pace) {
             assert_eq!(outcome.reason, Reason::NoCapture);
             return pos.quiet_plies();
         }
@@ -141,8 +174,14 @@ fn quiet_draw(pieces: &[(&str, i8)], ruleset: Ruleset) -> u32 {
 #[test]
 fn natural_limit_without_captures() {
     let pieces = [("d9", -1), ("e0", 1), ("a3", 4), ("i6", -4), ("b9", -4)];
-    assert_eq!(quiet_draw(&pieces, WXF), 100);
-    assert_eq!(quiet_draw(&pieces, CXA), 120);
+    for (ruleset, pace, plies) in [
+        (WXF, Pace::Standard, 100),
+        (WXF, Pace::Rapid, 100),
+        (CXA, Pace::Standard, 120),
+        (CXA, Pace::Rapid, 100),
+    ] {
+        assert_eq!(quiet_draw(&pieces, ruleset, pace), plies);
+    }
 }
 
 /// Chơi ngẫu nhiên từ khai cuộc, hay đi lùi lại để tạo thế lặp: không được lỗi,

@@ -63,15 +63,12 @@ impl GameModel {
             }
             n = n.checked_add(1).ok_or("match ID exhausted")?;
         };
-        if self.ruleset == Ruleset::Cxa2020 {
-            self.time = TimeControl::STANDARD;
-        }
         let setup = Setup {
             red: self.who.clone(),
             black: self.who.clone(),
             ruleset: self.ruleset,
             control: Some(self.time),
-            allow_undo: true,
+            allow_undo: self.ruleset == Ruleset::CasualV1,
             initial_board: None,
             initial_turn: None,
         };
@@ -98,9 +95,23 @@ impl GameModel {
         self.live = Some(state);
         Ok(changed)
     }
+    /// All UI entrypoints share one capability gate. This includes legacy saved
+    /// tournament setups, which may contain allow_undo=true before PR #11.
+    pub fn can_undo(&self) -> bool {
+        self.review.is_none()
+            && self.live.as_ref().is_some_and(|live| {
+                live.setup.allow_undo
+                    && live.snapshot.ruleset == Ruleset::CasualV1
+                    && live.snapshot.status == Status::Active
+                    && live.snapshot.ply > 0
+            })
+    }
     pub fn intent(&mut self, action: Action) -> Result<(), Box<dyn std::error::Error>> {
         if self.review.is_some() {
             self.message = "Đang xem kỳ phổ; hãy về trực tiếp.".into();
+            return Ok(());
+        }
+        if matches!(action, Action::Undo {}) && !self.can_undo() {
             return Ok(());
         }
         let Some(live) = self.live.as_ref() else {
@@ -262,6 +273,43 @@ mod tests {
     impl Drop for Temp {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    #[test]
+    fn tournament_setup_and_undo_gate_preserve_authoritative_revision() {
+        for ruleset in Ruleset::ALL {
+            for time in [
+                TimeControl::STANDARD,
+                TimeControl::RAPID,
+                TimeControl::BLITZ,
+            ] {
+                let temp = Temp::new();
+                let mut model = GameModel::open(&temp.0.join("rules.sqlite")).unwrap();
+                model.ruleset = ruleset;
+                model.time = time;
+                model.start_new().unwrap();
+                let setup = &model.live.as_ref().unwrap().setup;
+                assert_eq!(setup.control, Some(time));
+                assert_eq!(setup.allow_undo, ruleset == Ruleset::CasualV1);
+                assert!(!model.can_undo());
+                let mv: Move = "h2e2".parse().unwrap();
+                model.intent(Action::Move { mv }).unwrap();
+                let original = model.snapshot().unwrap().clone();
+                let requests = model.request_no;
+                assert_eq!(model.can_undo(), ruleset == Ruleset::CasualV1);
+                model.intent(Action::Undo {}).unwrap();
+                if ruleset == Ruleset::CasualV1 {
+                    assert_eq!(model.snapshot().unwrap().ply, 0);
+                    assert_eq!(model.snapshot().unwrap().rev, original.rev + 1);
+                } else {
+                    assert_eq!(model.request_no, requests, "no forbidden request sent");
+                    assert_eq!(model.snapshot().unwrap(), &original);
+                }
+                // Local one identity in both seats remains eligible to pause.
+                model.intent(Action::Pause {}).unwrap();
+                assert_eq!(model.snapshot().unwrap().status, Status::Paused);
+                assert!(!model.can_undo());
+            }
         }
     }
     #[test]

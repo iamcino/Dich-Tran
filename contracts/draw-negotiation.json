@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "offer": {
+    "v": 1,
+    "match_id": "DT01",
+    "expected_rev": 4,
+    "request_id": "draw-offer-01",
+    "op": "offer_draw"
+  },
+  "accept": {
+    "v": 1,
+    "match_id": "DT01",
+    "expected_rev": 5,
+    "request_id": "draw-answer-01",
+    "op": "answer_draw",
+    "accept": true
+  },
+  "decline": {
+    "v": 1,
+    "match_id": "DT01",
+    "expected_rev": 5,
+    "request_id": "draw-answer-02",
+    "op": "answer_draw",
+    "accept": false
+  },
+  "pending": {
+    "offered_by": "red",
+    "offer_rev": 5
+  },
+  "accepted_result": {
+    "status": "finished",
+    "winner": "draw",
+    "reason": "agreement",
+    "rev": 6,
+    "ply": 4
+  },
+  "rejected_result": {
+    "status": "active",
+    "rev": 6,
+    "ply": 4
+  }
+}
