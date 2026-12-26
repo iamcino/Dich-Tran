@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "default": "casual-v1",
+  "rulesets": ["casual-v1", "wxf-2018", "cxa-2020"],
+  "end_reasons": {
+    "checkmate": "decisive",
+    "no_moves": "decisive",
+    "repetition": "draw",
+    "no_capture": "draw",
+    "perpetual_check": "decisive",
+    "perpetual_chase": "decisive",
+    "timeout": "decisive",
+    "resign": "decisive"
+  }
+}

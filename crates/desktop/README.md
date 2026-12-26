@@ -1,0 +1,30 @@
+# Dịch Trận M1 · desktop
+Ứng dụng Windows x64, Rust/winit/wgpu. Không có tài khoản, listener mạng,
+Python hay Agent runtime. SQLite được đóng cùng EXE. Ứng dụng dùng Cino
+UI core cho quân sứ, thẻ sơn mài, hốc đồng hồ và nút; glyph truyền thống
+được đóng cùng ứng dụng và có bản quyền OFL trong gói.
+
+Mở EXE, chọn thời gian và luật, bắt đầu. Ván đang lưu tự mở lại khi chạy
+lần sau, Host tạm dừng ván trước khi nhận nước. Cờ CXA 2020 chỉ chọn thời
+gian tiêu chuẩn, không tự tuyên bố hỗ trợ luật riêng nhanh/chớp. Đổi men
+quân và đảo hướng xem không thay luật hay mã tọa độ.
+
+Chọn/quân và đích hoặc kéo thả, dùng Tab tới các nút, phím mũi tên chọn
+giao điểm, Enter đi, F đảo bàn, P dừng/tiếp tục, U đi lại, PgUp/PgDn xem
+kỳ phổ và Home về trực tiếp. Khi xem lại không gửi ý định đi quân. Xin
+thua có xác nhận. Host là nguồn duy nhất của rev, luật và đồng hồ.
+
+Cơ sở dữ liệu mặc định ở LocalAppData/Dich-Tran/games.sqlite3. Để test
+trong thư mục riêng: `Dich-Tran.exe --db <file>`. Không sửa/cài app khác.
+Thoát bình thường làm Host pause các ván active; thu nhỏ cửa sổ không
+tắt Host. Ngắt đột ngột được xử lý khi mở lại.
+
+Các bài test model thực chạy Host/SQLite và kỳ phổ DT01, nhưng không thay
+nghiệm thu UI trên desktop Windows thật. Kiểm tra DPI và GPU theo phiếu
+M1, ghi rõ backend/OS/GPU/commit với video và timing.
+
+Font UI Inter Regular/Medium/Semibold của Cino UI pinned ca89749 được
+đóng theo OFL, không dùng font hệ thống hoặc tải từ mạng. Các font Hán
+giữ OFL riêng. Nếu cần đo chi phí CPU đến present trong lần test, đặt
+DT_FRAME_LOG là đường dẫn tệp CSV của phiên test, chỉ ghi thời gian,
+trạng thái kéo/present và kích thước cửa sổ; không ghi nước đi.

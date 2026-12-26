@@ -1,0 +1,277 @@
+//! UI intent only. Host owns live revision, move legality and durable state.
+use dt_host::{Host, MatchState, Setup, TimeControl};
+use dt_protocol::{Action, Board, Command, Id, Move, Ruleset, Snapshot, Square, Status, V1};
+use std::{
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub struct GameModel {
+    host: Host,
+    who: Id,
+    pub live: Option<MatchState>,
+    pub selected: Option<Square>,
+    pub review: Option<usize>,
+    pub message: String,
+    pub home: bool,
+    pub time: TimeControl,
+    pub ruleset: Ruleset,
+    request_prefix: String,
+    request_no: u64,
+}
+impl GameModel {
+    pub fn open(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        let host = Host::open(path)?;
+        let live = host
+            .list()?
+            .first()
+            .map(|s| host.state(&s.match_id))
+            .transpose()?;
+        let home = live.is_none();
+        Ok(Self {
+            host,
+            who: "local-player".to_owned().try_into()?,
+            live,
+            selected: None,
+            review: None,
+            message: String::new(),
+            home,
+            time: TimeControl::RAPID,
+            ruleset: Ruleset::CasualV1,
+            request_prefix: format!(
+                "ui-{}-{}",
+                std::process::id(),
+                SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+            ),
+            request_no: 0,
+        })
+    }
+    pub fn start_new(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|s| s.snapshot.status == Status::Active)
+        {
+            self.intent(Action::Pause {})?;
+        }
+        let list = self.host.list()?;
+        let mut n = 1u32;
+        let id = loop {
+            let name = format!("DT{n:02}");
+            if !list.iter().any(|s| s.match_id.as_str() == name) {
+                break Id::try_from(name)?;
+            }
+            n = n.checked_add(1).ok_or("match ID exhausted")?;
+        };
+        if self.ruleset == Ruleset::Cxa2020 {
+            self.time = TimeControl::STANDARD;
+        }
+        let setup = Setup {
+            red: self.who.clone(),
+            black: self.who.clone(),
+            ruleset: self.ruleset,
+            control: Some(self.time),
+            allow_undo: true,
+            initial_board: None,
+            initial_turn: None,
+        };
+        self.live = Some(self.host.create(&id, setup)?);
+        self.home = false;
+        self.review = None;
+        self.selected = None;
+        self.message.clear();
+        Ok(())
+    }
+    pub fn refresh(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        let Some(old) = self.live.as_ref() else {
+            return Ok(false);
+        };
+        let state = self.host.state(&old.snapshot.match_id)?;
+        let changed =
+            old.snapshot.rev != state.snapshot.rev || clock_seconds(old) != clock_seconds(&state);
+        if old.snapshot.rev != state.snapshot.rev {
+            self.selected = None;
+            if let Some(ply) = self.review.as_mut() {
+                *ply = (*ply).min(state.snapshot.history.len());
+            }
+        }
+        self.live = Some(state);
+        Ok(changed)
+    }
+    pub fn intent(&mut self, action: Action) -> Result<(), Box<dyn std::error::Error>> {
+        if self.review.is_some() {
+            self.message = "Đang xem kỳ phổ; hãy về trực tiếp.".into();
+            return Ok(());
+        }
+        let Some(live) = self.live.as_ref() else {
+            return Ok(());
+        };
+        self.request_no = self
+            .request_no
+            .checked_add(1)
+            .ok_or("request ID exhausted")?;
+        let command = Command {
+            v: V1,
+            match_id: live.snapshot.match_id.clone(),
+            expected_rev: live.snapshot.rev,
+            request_id: format!("{}-{}", self.request_prefix, self.request_no).try_into()?,
+            action,
+        };
+        let receipt = self.host.submit(&self.who, command)?;
+        self.message = if receipt.ok {
+            String::new()
+        } else {
+            format!(
+                "Host từ chối: {:?}",
+                receipt.error.unwrap_or(dt_protocol::ErrorCode::Forbidden)
+            )
+        };
+        // Never rebases/retries an intent with a new rev; refresh authoritative state.
+        self.refresh()?;
+        self.selected = None;
+        if receipt.ok {
+            Ok(())
+        } else {
+            Err(self.message.clone().into())
+        }
+    }
+    pub fn choose(&mut self, square: Square) -> Result<(), Box<dyn std::error::Error>> {
+        if self.review.is_some() {
+            return Ok(());
+        }
+        let Some(snapshot) = self.snapshot() else {
+            return Ok(());
+        };
+        if snapshot.status != Status::Active {
+            return Ok(());
+        }
+        if let Some(from) = self.selected {
+            if let Ok(mv) = Move::new(from, square) {
+                if snapshot.legal.contains(&mv) {
+                    return self.intent(Action::Move { mv });
+                }
+            }
+        }
+        if snapshot.legal.iter().any(|m| m.from() == square) {
+            self.selected = Some(square);
+        } else {
+            self.selected = None;
+        }
+        Ok(())
+    }
+    pub fn drag_to(&mut self, from: Square, to: Square) -> Result<(), Box<dyn std::error::Error>> {
+        if self.review.is_some() {
+            return Ok(());
+        }
+        let Some(live) = self.snapshot() else {
+            return Ok(());
+        };
+        let Ok(mv) = Move::new(from, to) else {
+            return Ok(());
+        };
+        if live.legal.contains(&mv) {
+            self.intent(Action::Move { mv })?;
+        }
+        Ok(())
+    }
+    pub fn snapshot(&self) -> Option<&Snapshot> {
+        self.live.as_ref().map(|s| &s.snapshot)
+    }
+    pub fn board(&self) -> Option<Board> {
+        let s = self.snapshot()?;
+        let Some(ply) = self.review else {
+            return Some(s.board.clone());
+        };
+        let mut board = s
+            .initial_board
+            .as_ref()
+            .map(|b| b.cells().to_vec())
+            .unwrap_or_else(|| dt_rules::Position::initial().board().to_vec());
+        for mv in s.history.iter().take(ply) {
+            board[mv.to().index()] = board[mv.from().index()];
+            board[mv.from().index()] = 0;
+        }
+        Board::try_from(board).ok()
+    }
+    pub fn review_back(&mut self) {
+        if let Some(s) = self.snapshot() {
+            self.review = Some(self.review.unwrap_or(s.history.len()).saturating_sub(1));
+            self.selected = None;
+        }
+    }
+    pub fn review_forward(&mut self) {
+        if let (Some(s), Some(p)) = (self.snapshot(), self.review) {
+            self.review = Some((p + 1).min(s.history.len()));
+        }
+    }
+    pub fn return_live(&mut self) {
+        self.review = None;
+        self.selected = None;
+    }
+}
+pub fn clock_seconds(s: &MatchState) -> Option<(u64, u64)> {
+    s.clock
+        .map(|c| (c.red_ms.div_ceil(1000), c.black_ms.div_ceil(1000)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "dt-ui-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    #[test]
+    fn actual_model_dt01_review_reopen_and_finish() {
+        let temp = Temp::new();
+        let file = temp.0.join("games.sqlite");
+        let mut model = GameModel::open(&file).unwrap();
+        assert!(model.home);
+        model.start_new().unwrap();
+        let fixture: Vec<Snapshot> =
+            serde_json::from_str(include_str!("../../../contracts/states.json")).unwrap();
+        for expected in fixture.iter().take(5).skip(1) {
+            let mv = expected.history.last().copied().unwrap();
+            model.choose(mv.from()).unwrap();
+            model.choose(mv.to()).unwrap();
+            assert_eq!(model.snapshot().unwrap().board, expected.board);
+        }
+        model.review_back();
+        model.review_back();
+        assert_eq!(model.review, Some(2));
+        assert_eq!(model.board().unwrap(), fixture[2].board);
+        assert_eq!(model.snapshot().unwrap().rev, 4);
+        model.return_live();
+        assert_eq!(model.board().unwrap(), fixture[4].board);
+        drop(model);
+        let mut model = GameModel::open(&file).unwrap();
+        assert_eq!(model.snapshot().unwrap().status, Status::Paused);
+        assert_eq!(model.board().unwrap(), fixture[4].board);
+        model.intent(Action::Resume {}).unwrap();
+        let m: Move = "a3a4".parse().unwrap();
+        model.drag_to(m.from(), m.to()).unwrap();
+        assert_eq!(model.snapshot().unwrap().ply, 5);
+        model.intent(Action::Resign {}).unwrap();
+        let finished = model.snapshot().unwrap().clone();
+        drop(model);
+        let model = GameModel::open(&file).unwrap();
+        assert_eq!(model.snapshot().unwrap(), &finished);
+    }
+}

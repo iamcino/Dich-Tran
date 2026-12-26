@@ -1,0 +1,29 @@
+[package]
+name = "dt-desktop"
+description = "Ứng dụng cờ tướng Dịch Trận M1"
+license-file = "../../LICENSE"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "Dich-Tran"
+path = "src/main.rs"
+
+[dependencies]
+dt-host = { path = "../host" }
+dt-protocol = { path = "../protocol" }
+dt-render = { path = "../render" }
+dt-rules = { path = "../rules" }
+fontdue = "=0.9.5"
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "dx12", "vulkan", "gles", "wgsl"] }
+winit = "0.30"
+pollster = "0.4"
+png = "=0.18.1"
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "=0.1.34"
