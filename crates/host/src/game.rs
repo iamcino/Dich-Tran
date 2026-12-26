@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock::{opposite, Clock, SavedClock, TimeControl, REASON_TIMEOUT};
 
-/// Chuỗi đề xuất cho trường `reason` khi một bên nhận thua. Giao ước v1 chưa chốt danh sách này.
+/// Giá trị của trường `reason` khi một bên nhận thua.
 pub const REASON_RESIGN: &str = "resign";
 
 /// Cách bày một ván, cố định từ lúc tạo.
