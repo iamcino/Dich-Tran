@@ -759,11 +759,7 @@ impl App {
         );
         frame.text(
             &self.font,
-            if self.model.home {
-                "Sở Hà · Hán Giới"
-            } else {
-                "DUEL · Sở Hà Hán Giới"
-            },
+            "Sở Hà · Hán Giới",
             [265. * s, 36. * s],
             14. * s,
             GOLD,
