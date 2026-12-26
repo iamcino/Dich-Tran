@@ -7,7 +7,7 @@ use std::{
 use dt_protocol::Side;
 use serde::{Deserialize, Serialize};
 
-/// Chuỗi đề xuất cho trường `reason` khi thua vì hết giờ. Giao ước v1 chưa chốt danh sách này.
+/// Giá trị của trường `reason` khi thua vì hết giờ.
 pub const REASON_TIMEOUT: &str = "timeout";
 
 /// Thời gian gốc của mỗi bên và số giây cộng sau mỗi nước đi.

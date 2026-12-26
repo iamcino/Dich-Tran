@@ -31,6 +31,8 @@ cargo run -p dt-host --bin cino-host -- games.sqlite me
 
 `create` và `list` chưa có trong giao ước v1, hiện chỉ dùng tại máy. Lỗi ngoài giao ước trả `{"failed":"..."}`.
 
+Bộ luật chọn ở `setup.ruleset` lúc tạo ván: `casual-v1`, `wxf-2018` hoặc `cxa-2020`. Không đổi được giữa ván.
+
 ## Lưu và mở lại
 
 - Sự kiện, ảnh trạng thái và biên nhận ghi trong một giao dịch, xuống đĩa rồi mới trả lời. Đồng hồ nằm trong sự kiện.
@@ -48,8 +50,6 @@ cargo run -p dt-host --bin cino-host -- games.sqlite me
 ## Chưa có
 
 - Gọi engine và kết nối cho agent.
-- Hai bộ luật `wxf-2018` và `cxa-2020`: `dt-rules` đã có, giao ước chưa có mã.
-- `reason` khi nhận thua đề xuất là `resign`, đội A chưa chốt.
 
 ## Loại thời gian
 
@@ -81,7 +81,7 @@ let clock = Clock::from(saved);     // đọc lên, luôn đang dừng
 
 ## Quy ước đồng hồ
 
-1. Hết giờ là thua, kể cả khi đối phương không còn quân tấn công. `reason` đề xuất là `timeout`, đội A chưa chốt.
+1. Hết giờ là thua, kể cả khi đối phương không còn quân tấn công. `reason` là `timeout`.
 2. Nước đến đúng lúc hết giờ bị tính là trễ và không được cộng giây.
 3. Tạm dừng thì cả hai đồng hồ dừng.
 4. Hoãn nước không trả lại giờ đã dùng.
