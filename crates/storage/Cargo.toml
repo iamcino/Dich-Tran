@@ -1,0 +1,13 @@
+[package]
+name = "dt-storage"
+description = "Lưu ván đấu của Dịch Trận bằng SQLite"
+license-file = "../../LICENSE"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dt-protocol = { path = "../protocol" }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+serde_json.workspace = true

@@ -212,7 +212,7 @@ fn index(side: Side) -> usize {
     }
 }
 
-fn opposite(side: Side) -> Side {
+pub(crate) fn opposite(side: Side) -> Side {
     match side {
         Side::Red => Side::Black,
         Side::Black => Side::Red,
