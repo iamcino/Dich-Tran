@@ -1,0 +1,447 @@
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::PathBuf,
+    process::{Child, Command as Process, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
+    thread,
+    time::Duration,
+};
+
+use dt_host::{Change, Host, HostError, Setup, TimeControl};
+use dt_protocol::{Command, ErrorCode, Id, Receipt, Ruleset, Status, Winner};
+use dt_storage::Store;
+use serde_json::{from_value, json, Value};
+
+const OPENING: [&str; 4] = ["h2e2", "h7e7", "b0c2", "b9c7"];
+
+/// Thư mục riêng cho mỗi test, tự xóa khi xong.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("dt-host-{}-{n}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn db(&self) -> PathBuf {
+        self.0.join("games.sqlite")
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn id(s: &str) -> Id {
+    s.to_owned().try_into().unwrap()
+}
+
+fn setup(control: Option<TimeControl>) -> Setup {
+    Setup {
+        red: id("r"),
+        black: id("b"),
+        ruleset: Ruleset::CasualV1,
+        control,
+        allow_undo: false,
+        initial_board: None,
+        initial_turn: None,
+    }
+}
+
+fn command(op: &str, rev: u64, request: &str, mv: Option<&str>) -> Command {
+    let mut value = json!({
+        "v": 1, "op": op, "match_id": "DT01", "expected_rev": rev, "request_id": request
+    });
+    if let Some(mv) = mv {
+        value["move"] = json!(mv);
+    }
+    from_value(value).unwrap()
+}
+
+/// Đi nước khai cuộc thứ `ply` bằng đúng người và đúng rev.
+fn play(host: &Host, ply: usize) -> Result<Receipt, HostError> {
+    let who = if ply.is_multiple_of(2) { "r" } else { "b" };
+    let request = format!("m{ply}");
+    host.submit(
+        &id(who),
+        command("move", ply as u64, &request, Some(OPENING[ply])),
+    )
+}
+
+fn error(receipt: Receipt) -> Option<ErrorCode> {
+    receipt.validate().unwrap();
+    receipt.error
+}
+
+#[test]
+fn rejects_in_contract_order_and_leaves_the_game_alone() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    let (r, b) = (id("r"), id("b"));
+    let before = host.create(&id("DT01"), setup(None)).unwrap();
+    let send = |who: &Id, cmd| error(host.submit(who, cmd).unwrap());
+
+    let mv = |rev, request, mv| command("move", rev, request, Some(mv));
+    for (who, cmd, want) in [
+        (&id("guest"), mv(9, "x", "h2e2"), ErrorCode::Forbidden),
+        (&r, command("undo", 0, "x", None), ErrorCode::Forbidden),
+        (&b, mv(9, "x", "h2e2"), ErrorCode::StaleRev),
+        (&b, mv(0, "x", "h7e7"), ErrorCode::WrongTurn),
+        (&r, mv(0, "x", "a0a9"), ErrorCode::IllegalMove),
+    ] {
+        assert_eq!(send(who, cmd), Some(want));
+    }
+    assert_eq!(host.state(&id("DT01")).unwrap(), before);
+    assert!(host.history(&id("DT01")).unwrap().is_empty());
+
+    assert_eq!(send(&r, command("pause", 0, "p", None)), None);
+    assert_eq!(send(&r, mv(1, "x", "h2e2")), Some(ErrorCode::Paused));
+    assert_eq!(send(&r, command("resign", 1, "q", None)), None);
+    assert_eq!(send(&r, mv(2, "x", "h2e2")), Some(ErrorCode::Finished));
+    assert_eq!(
+        host.state(&id("DT01")).unwrap().snapshot.winner,
+        Some(Winner::Black)
+    );
+
+    assert!(matches!(
+        host.state(&id("none")),
+        Err(HostError::UnknownMatch)
+    ));
+    assert!(matches!(
+        host.create(&id("DT01"), setup(None)),
+        Err(HostError::Storage(dt_storage::Error::MatchExists))
+    ));
+}
+
+#[test]
+fn a_repeated_request_is_answered_from_its_receipt() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    host.create(&id("DT01"), setup(None)).unwrap();
+    let first = play(&host, 0).unwrap();
+    assert_eq!(first.applied_rev, Some(1));
+    play(&host, 1).unwrap();
+    assert_eq!(play(&host, 0).unwrap(), first);
+    assert_eq!(host.state(&id("DT01")).unwrap().snapshot.ply, 2);
+
+    let changed = command("move", 0, "m0", Some("h2d2"));
+    assert_eq!(
+        error(host.submit(&id("r"), changed.clone()).unwrap()),
+        Some(ErrorCode::IdConflict)
+    );
+    // Mã yêu cầu tính riêng cho từng người.
+    assert_eq!(
+        error(host.submit(&id("b"), changed).unwrap()),
+        Some(ErrorCode::StaleRev)
+    );
+}
+
+#[test]
+fn only_one_of_many_commands_wins_a_rev() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    host.create(&id("DT01"), setup(None)).unwrap();
+    let moves = [
+        "h2e2", "h2d2", "b0c2", "c3c4", "g3g4", "h0g2", "b2e2", "a0a1",
+    ];
+    let results: Vec<_> = thread::scope(|s| {
+        let threads: Vec<_> = moves
+            .iter()
+            .map(|mv| s.spawn(|| host.submit(&id("r"), command("move", 0, mv, Some(mv)))))
+            .collect();
+        threads
+            .into_iter()
+            .map(|t| error(t.join().unwrap().unwrap()))
+            .collect()
+    });
+    assert_eq!(results.iter().filter(|e| e.is_none()).count(), 1);
+    assert!(results.iter().flatten().all(|e| *e == ErrorCode::StaleRev));
+    assert_eq!(host.history(&id("DT01")).unwrap().len(), 1);
+}
+
+#[test]
+fn a_running_game_reopens_paused_and_can_go_on() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    host.create(&id("DT01"), setup(Some(TimeControl::BLITZ)))
+        .unwrap();
+    for ply in 0..3 {
+        play(&host, ply).unwrap();
+    }
+    assert!(matches!(
+        Host::open(dir.db()),
+        Err(HostError::Storage(dt_storage::Error::InUse))
+    ));
+    drop(host);
+
+    let host = Host::open(dir.db()).unwrap();
+    let state = host.state(&id("DT01")).unwrap();
+    assert_eq!(
+        (
+            state.snapshot.status,
+            state.snapshot.rev,
+            state.snapshot.ply
+        ),
+        (Status::Paused, 4, 3)
+    );
+    let log = host.history(&id("DT01")).unwrap();
+    assert_eq!((log[3].change, log[3].by.clone()), (Change::Pause, None));
+    assert_eq!(state.clock, log[3].clock);
+
+    let resume = command("resume", 4, "go", None);
+    assert_eq!(error(host.submit(&id("b"), resume).unwrap()), None);
+    let next = command("move", 5, "m3", Some(OPENING[3]));
+    assert_eq!(error(host.submit(&id("b"), next).unwrap()), None);
+    let list = host.list().unwrap();
+    assert_eq!((list.len(), list[0].ply), (1, 4));
+}
+
+#[test]
+fn time_runs_out_without_any_command() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    let control: TimeControl = from_value(json!({"base_s": 2, "increment_s": 0})).unwrap();
+    host.create(&id("DT01"), setup(Some(control))).unwrap();
+    let events = host.subscribe(&id("DT01"), 0).unwrap();
+    play(&host, 0).unwrap();
+    let wait = || events.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(wait().rev, 1);
+    let end = wait();
+    assert!(matches!(end.change, Change::Timeout { .. }));
+    assert_eq!(end.clock.unwrap().black_ms, 0);
+
+    // Nước đến trễ bị từ chối vì ván đã sang rev khác.
+    assert_eq!(error(play(&host, 1).unwrap()), Some(ErrorCode::StaleRev));
+    let state = host.state(&id("DT01")).unwrap().snapshot;
+    assert_eq!(state.winner, Some(Winner::Red));
+    drop(host);
+    let host = Host::open(dir.db()).unwrap();
+    assert_eq!(host.state(&id("DT01")).unwrap().snapshot, state);
+}
+
+#[test]
+fn subscribers_get_every_later_event_once() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    host.create(&id("DT01"), setup(None)).unwrap();
+    play(&host, 0).unwrap();
+    play(&host, 1).unwrap();
+    let all = host.subscribe(&id("DT01"), 0).unwrap();
+    let later = host.subscribe(&id("DT01"), 1).unwrap();
+    let future = host.subscribe(&id("DT01"), 2).unwrap();
+    play(&host, 2).unwrap();
+    drop(host);
+    let revs = |rx: std::sync::mpsc::Receiver<dt_host::Event>| -> Vec<u64> {
+        rx.iter().map(|e| e.rev).collect()
+    };
+    // rev 4 là lần tạm dừng khi Host đóng.
+    assert_eq!(revs(all), [1, 2, 3, 4]);
+    assert_eq!(revs(later), [2, 3, 4]);
+    assert_eq!(revs(future), [3, 4]);
+}
+
+#[test]
+fn a_full_disk_keeps_the_old_rev() {
+    let dir = Dir::new();
+    let store = Store::open(dir.db()).unwrap();
+    store.set_max_pages(1).unwrap(); // SQLite nâng lên đúng số trang đang dùng.
+    let host = Host::start(store).unwrap();
+    // Tạo ván đến khi đầy, rồi đi nước trên ván cuối cùng tạo được.
+    let mut last = None;
+    for n in 0..100 {
+        let name = id(&format!("game-{n}"));
+        match host.create(&name, setup(None)) {
+            Ok(_) => last = Some(name),
+            Err(HostError::Storage(_)) => break,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    let name = last.unwrap();
+    let mut rev = 0;
+    let failed = loop {
+        let op = if rev % 2 == 0 { "pause" } else { "resume" };
+        let mut cmd = command(op, rev, &format!("q{rev}"), None);
+        cmd.match_id = name.clone();
+        match host.submit(&id("r"), cmd.clone()) {
+            Ok(receipt) => rev = receipt.applied_rev.unwrap(),
+            Err(HostError::Storage(_)) => break cmd,
+            Err(e) => panic!("{e}"),
+        }
+        assert!(rev < 10_000, "đĩa giả lập không đầy");
+    };
+    assert_eq!(host.state(&name).unwrap().snapshot.rev, rev);
+    assert_eq!(host.history(&name).unwrap().len() as u64, rev);
+    drop(host);
+
+    // Có chỗ trống trở lại thì gửi lại đúng lệnh cũ là được.
+    let host = Host::open(dir.db()).unwrap();
+    let state = host.state(&name).unwrap().snapshot;
+    let mut retry = failed;
+    if state.rev != rev {
+        // Lúc đầy đĩa ván đang chạy, nên mở lại có thêm một lần tạm dừng.
+        assert_eq!((state.rev, state.status), (rev + 1, Status::Paused));
+        retry = command("resume", state.rev, "again", None);
+        retry.match_id = name.clone();
+    }
+    let receipt = host.submit(&id("r"), retry).unwrap();
+    assert_eq!(receipt.applied_rev, Some(state.rev + 1));
+}
+
+/// Giả lập mất điện: phần cuối của WAL chưa kịp xuống đĩa. Dù cắt ở đâu, ván mở lại
+/// vẫn phải là một rev trọn vẹn, và lệnh gửi lại không đi hai lần.
+#[test]
+fn a_torn_wal_reopens_at_a_whole_rev() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    host.create(&id("DT01"), setup(None)).unwrap();
+    let wal_path = dir.0.join("games.sqlite-wal");
+    let start = fs::metadata(&wal_path).unwrap().len() as usize;
+    for ply in 0..4 {
+        play(&host, ply).unwrap();
+    }
+    let main = fs::read(dir.db()).unwrap();
+    let wal = fs::read(&wal_path).unwrap();
+    drop(host);
+
+    let mut seen = Vec::new();
+    for cut in (start..wal.len()).step_by(1999).chain([wal.len()]) {
+        let copy = Dir::new();
+        fs::write(copy.db(), &main).unwrap();
+        fs::write(copy.0.join("games.sqlite-wal"), &wal[..cut]).unwrap();
+        let host = Host::open(copy.db()).unwrap();
+        let state = host.state(&id("DT01")).unwrap().snapshot;
+        let ply = state.ply as usize;
+        assert_eq!(state.rev, ply as u64 + 1, "cắt ở {cut}");
+        assert_eq!(state.status, Status::Paused);
+        for old in 0..ply {
+            let receipt = play(&host, old).unwrap();
+            assert_eq!(receipt.applied_rev, Some(old as u64 + 1));
+        }
+        assert_eq!(host.state(&id("DT01")).unwrap().snapshot, state);
+        seen.push(ply);
+    }
+    assert!(seen.is_sorted());
+    seen.dedup();
+    assert_eq!(seen, [0, 1, 2, 3, 4]);
+}
+
+#[test]
+fn a_damaged_match_does_not_block_the_others() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    host.create(&id("DT01"), setup(None)).unwrap();
+    play(&host, 0).unwrap();
+    host.create(&id("bad"), setup(None)).unwrap();
+    let mut mv = command("move", 0, "m", Some("h2e2"));
+    mv.match_id = id("bad");
+    host.submit(&id("r"), mv).unwrap();
+    drop(host);
+
+    let db = rusqlite::Connection::open(dir.db()).unwrap();
+    db.execute_batch(
+        "UPDATE matches SET snapshot = '{}' WHERE match_id = 'DT01';
+         UPDATE matches SET status = 'active' WHERE match_id = 'bad';
+         UPDATE events SET event = replace(event, 'h2e2', 'a0a9') WHERE match_id = 'bad';",
+    )
+    .unwrap();
+    drop(db);
+
+    let host = Host::open(dir.db()).unwrap();
+    assert!(matches!(host.state(&id("bad")), Err(HostError::Corrupt(_))));
+    // Ảnh trạng thái hỏng thì dựng lại được từ nhật ký.
+    assert_eq!(host.state(&id("DT01")).unwrap().snapshot.ply, 1);
+    drop(host);
+    let store = Store::open(dir.db()).unwrap();
+    let saved = store.load(&id("DT01")).unwrap().unwrap();
+    assert!(saved.snapshot.contains("h2e2"));
+}
+
+struct Headless {
+    child: Child,
+    out: BufReader<std::process::ChildStdout>,
+}
+
+impl Headless {
+    fn start(dir: &Dir) -> Self {
+        let mut child = Process::new(env!("CARGO_BIN_EXE_cino-host"))
+            .arg(dir.db())
+            .arg("me")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        Self { child, out }
+    }
+
+    fn send(&mut self, request: &Value) {
+        writeln!(self.child.stdin.as_mut().unwrap(), "{request}").unwrap();
+    }
+
+    fn ask(&mut self, request: &Value) -> Value {
+        self.send(request);
+        let mut line = String::new();
+        self.out.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+}
+
+/// Tắt hẳn tiến trình ngay sau khi gửi lệnh, không đọc trả lời, rồi gửi lại.
+#[test]
+fn killing_the_process_never_loses_or_doubles_a_move() {
+    let dir = Dir::new();
+    let mut host = Headless::start(&dir);
+    let state = host.ask(&json!({
+        "op": "create", "match_id": "DT01",
+        "setup": {"red": "me", "black": "me", "ruleset": "casual-v1",
+                  "control": {"base_s": 600, "increment_s": 5}}
+    }));
+    assert_eq!(state["snapshot"]["rev"], 0);
+    let get = json!({"op": "get_state", "match_id": "DT01"});
+    let mut rev = 0;
+    for (ply, mv) in OPENING.iter().enumerate() {
+        let request = json!({"v": 1, "op": "move", "match_id": "DT01",
+            "expected_rev": rev, "request_id": format!("m{ply}"), "move": mv});
+        host.send(&request);
+        thread::sleep(Duration::from_millis(3 * ply as u64));
+        host.child.kill().unwrap();
+        host.child.wait().unwrap();
+
+        host = Headless::start(&dir);
+        let state = host.ask(&get)["snapshot"].clone();
+        assert_eq!(state["status"], "paused");
+        let saved = state["ply"] == ply + 1;
+        assert!(saved || state["ply"] == ply);
+        rev = state["rev"].as_u64().unwrap();
+        let again = host.ask(&request);
+        if saved {
+            assert_eq!(
+                again["applied_rev"],
+                request["expected_rev"].as_u64().unwrap() + 1
+            );
+        } else {
+            assert_eq!(again["error"], "stale_rev");
+        }
+        let resume = json!({"v": 1, "op": "resume", "match_id": "DT01",
+            "expected_rev": rev, "request_id": format!("r{ply}")});
+        assert_eq!(host.ask(&resume)["applied_rev"], rev + 1);
+        rev += 1;
+        if !saved {
+            let retry = json!({"v": 1, "op": "move", "match_id": "DT01",
+                "expected_rev": rev, "request_id": format!("again{ply}"), "move": mv});
+            assert_eq!(host.ask(&retry)["applied_rev"], rev + 1);
+            rev += 1;
+        }
+    }
+    let state = host.ask(&get);
+    assert_eq!(state["snapshot"]["history"], json!(OPENING));
+    assert!(host.ask(&json!({"op": "nonsense"}))["failed"].is_string());
+    drop(host.child.stdin.take());
+    assert!(host.child.wait().unwrap().success());
+}
