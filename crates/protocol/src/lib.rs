@@ -163,9 +163,12 @@ pub enum EndReason {
     PerpetualChase,
     Timeout,
     Resign,
+    EarlyRepetition,
+    NoWinningChance,
+    Agreement,
 }
 impl EndReason {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::Checkmate,
         Self::NoMoves,
         Self::Repetition,
@@ -174,6 +177,9 @@ impl EndReason {
         Self::PerpetualChase,
         Self::Timeout,
         Self::Resign,
+        Self::EarlyRepetition,
+        Self::NoWinningChance,
+        Self::Agreement,
     ];
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -185,6 +191,9 @@ impl EndReason {
             Self::PerpetualChase => "perpetual_chase",
             Self::Timeout => "timeout",
             Self::Resign => "resign",
+            Self::EarlyRepetition => "early_repetition",
+            Self::NoWinningChance => "no_winning_chance",
+            Self::Agreement => "agreement",
         }
     }
 
@@ -253,6 +262,21 @@ impl Snapshot {
         {
             return Err("missing end reason");
         }
+        if self.status == Status::Finished {
+            match self.reason.as_deref().and_then(EndReason::parse) {
+                Some(EndReason::EarlyRepetition)
+                    if self.ruleset != Ruleset::Cxa2020 || self.winner != Some(Winner::Black) =>
+                {
+                    return Err("CXA early repetition requires black winner");
+                }
+                Some(EndReason::NoWinningChance | EndReason::Agreement)
+                    if self.winner != Some(Winner::Draw) =>
+                {
+                    return Err("draw reason requires draw winner");
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
     pub fn decode(bytes: &[u8]) -> serde_json::Result<Self> {
@@ -283,6 +307,41 @@ pub struct Command {
     #[serde(flatten)]
     pub action: Action,
 }
+/// Negotiation contract for the next Host revision. Keep these wire types
+/// separate from the executable legacy Action enum until team B implements
+/// the durable offer/answer transitions; do not silently accept a no-op.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DrawAction {
+    OfferDraw {},
+    AnswerDraw { accept: bool },
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrawCommand {
+    pub v: V1,
+    pub match_id: Id,
+    pub expected_rev: u64,
+    pub request_id: Id,
+    #[serde(flatten)]
+    pub action: DrawAction,
+}
+/// Decode both the existing commands and negotiated-draw extension without
+/// changing the existing Host::submit(Command) API. Team B wires Draw into Host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WireCommand {
+    Game(Command),
+    Draw(DrawCommand),
+}
+/// Durable offer metadata for the Host's match state. No new field is
+/// emitted into the strict legacy Snapshot until Host implements it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrawOffer {
+    pub offered_by: Side,
+    pub offer_rev: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Query {
