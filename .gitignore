@@ -8,3 +8,5 @@
 .vs/
 Thumbs.db
 .DS_Store
+/contracts/ui-probe/target/
+/contracts/ui-probe/Cargo.lock
