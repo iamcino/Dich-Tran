@@ -1,6 +1,9 @@
 //! Kho thế đi kèm ứng dụng: phần công khai và lời giải, đã khớp với nhau.
 
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+};
 
 use dt_protocol::{
     Id, Move, V1, Winner,
@@ -10,8 +13,8 @@ use dt_rules::{Color, Position, Terms};
 use serde::Serialize;
 
 use super::{
-    Catalog, CatalogError, HoldTable, Proof, PuzzleSolution, Solutions, WinNode,
-    catalog::{SOLUTIONS_FORMAT, name, rules_move},
+    Catalog, CatalogError, Entry, HoldTable, Packed, Proof, PuzzleSolution, Solutions, WinNode,
+    catalog::{SOLUTIONS_FORMAT, name, rules_move, unmirrored},
     digest,
     proof::board_text,
     verify,
@@ -19,12 +22,36 @@ use super::{
 
 /// Số biến tối đa đưa ra để học, phòng thế có cây thắng rất rộng.
 const MAX_LINES: usize = 200;
+/// Mã nguồn trong `catalog.json` của các thế engine tự đấu ra.
+const SELF_PLAY: &str = "tu-dau";
 
 /// Kho đã kiểm. Host giữ kho này và quyết định ai được đọc phần nào.
 pub struct Library {
     version: Id,
     puzzles: Vec<PuzzlePublic>,
-    answers: HashMap<Id, Answer>,
+    places: HashMap<Id, usize>,
+    /// Cùng thứ tự với `puzzles`.
+    shelves: Vec<Shelf>,
+}
+
+/// Một thế và lời giải của nó. Thế trong tệp gọn chỉ được đọc và kiểm bằng chứng khi có người
+/// cần tới, vì kiểm cả nghìn thế thì mở ứng dụng chậm.
+struct Shelf {
+    entry: Entry,
+    packed: Option<(&'static str, Id)>,
+    /// `None` khi bằng chứng hỏng.
+    answer: OnceLock<Option<Answer>>,
+}
+
+impl Shelf {
+    fn answer(&self) -> Option<&Answer> {
+        let read = || {
+            let (line, version) = self.packed.as_ref()?;
+            let solution = Packed::parse(line)?.solution(version)?;
+            Answer::new(&self.entry, solution).ok()
+        };
+        self.answer.get_or_init(read).as_ref()
+    }
 }
 
 struct Answer {
@@ -32,6 +59,23 @@ struct Answer {
     sha256: Sha256,
     lines: Vec<SolutionLine>,
     book_lines: usize,
+}
+
+impl Answer {
+    /// Kiểm bằng chứng rồi dựng các biến để học.
+    fn new(entry: &Entry, solution: PuzzleSolution) -> Result<Self, CatalogError> {
+        verify(entry, &solution)?;
+        let (start, terms) = (entry.position()?, entry.terms()?);
+        let mut lines = Vec::from_iter(book_line(&start, terms, entry.goal, &solution));
+        let book_lines = lines.len();
+        lines.extend(proven_lines(&start, terms, &solution));
+        Ok(Self {
+            sha256: digest(&solution),
+            lines,
+            book_lines,
+            solution,
+        })
+    }
 }
 
 /// Nội dung của chế độ Học lời giải.
@@ -44,13 +88,47 @@ pub struct Study {
 }
 
 impl Library {
-    /// Kho nằm trong chính chương trình.
+    /// Kho nằm trong chính chương trình: các thế soạn tay, rồi các thế engine tự đấu ra.
     pub fn bundled() -> Result<Self, CatalogError> {
         let read = |e: serde_json::Error| CatalogError::Format(e.to_string());
-        Self::new(
-            serde_json::from_str(include_str!("../../puzzles/catalog.json")).map_err(read)?,
+        let catalog: Catalog =
+            serde_json::from_str(include_str!("../../puzzles/catalog.json")).map_err(read)?;
+        let mut library = Self::new(
+            catalog.clone(),
             serde_json::from_str(include_str!("../../puzzles/solutions.json")).map_err(read)?,
-        )
+        )?;
+        library.add_packed(&catalog, include_str!("../../puzzles/self-play.txt"))?;
+        Ok(library)
+    }
+
+    /// Xếp thêm các thế của tệp gọn. Chỉ kiểm mã, bàn cờ và phần công khai, xem [`Shelf`].
+    fn add_packed(&mut self, catalog: &Catalog, text: &'static str) -> Result<(), CatalogError> {
+        let source = Id::try_from(SELF_PLAY.to_owned()).expect("mã cố định hợp lệ");
+        let version = Id::try_from("solution-1".to_owned()).expect("mã cố định hợp lệ");
+        let like = catalog.puzzles.first();
+        let like = like.ok_or_else(|| CatalogError::Format("kho trống".into()))?;
+        let mut boards: HashSet<_> = self
+            .shelves
+            .iter()
+            .map(|shelf| Ok(unmirrored(shelf.entry.position()?.board())))
+            .collect::<Result<_, CatalogError>>()?;
+        for (i, line) in text.lines().enumerate() {
+            let bad = |why: &str| CatalogError::Format(format!("thế tự đấu {}: {why}", i + 1));
+            let packed = Packed::parse(line).ok_or_else(|| bad("sai dạng"))?;
+            let entry = packed.entry(i + 1, &source, like);
+            if !boards.insert(unmirrored(entry.position()?.board())) {
+                return Err(bad("trùng bàn cờ với thế khác"));
+            }
+            self.places
+                .insert(entry.puzzle_id.clone(), self.puzzles.len());
+            self.puzzles.push(catalog.public(&entry)?);
+            self.shelves.push(Shelf {
+                entry,
+                packed: Some((line, version.clone())),
+                answer: OnceLock::new(),
+            });
+        }
+        Ok(())
     }
 
     /// Kiểm nguồn, thế cờ và bằng chứng của mọi thế. Không vét lại số nước ít nhất, việc đó
@@ -74,26 +152,22 @@ impl Library {
             }
         }
         let mut puzzles = Vec::new();
-        let mut answers = HashMap::new();
+        let mut places = HashMap::new();
+        let mut shelves = Vec::new();
         for entry in &catalog.puzzles {
             let id = &entry.puzzle_id;
             let solution = found.remove(id).ok_or_else(|| CatalogError::Puzzle {
                 id: name(id),
                 why: "thiếu lời giải".into(),
             })?;
-            verify(entry, &solution)?;
-            let (start, terms) = (entry.position()?, entry.terms()?);
-            let mut lines = Vec::from_iter(book_line(&start, terms, entry.goal, &solution));
-            let book_lines = lines.len();
-            lines.extend(proven_lines(&start, terms, &solution));
-            let answer = Answer {
-                sha256: digest(&solution),
-                lines,
-                book_lines,
-                solution,
-            };
+            let answer = Answer::new(entry, solution)?;
+            places.insert(id.clone(), puzzles.len());
             puzzles.push(catalog.public(entry)?);
-            answers.insert(id.clone(), answer);
+            shelves.push(Shelf {
+                entry: entry.clone(),
+                packed: None,
+                answer: Some(answer).into(),
+            });
         }
         if let Some(id) = found.keys().next() {
             return Err(CatalogError::Puzzle {
@@ -104,7 +178,8 @@ impl Library {
         Ok(Self {
             version: catalog.catalog_version,
             puzzles,
-            answers,
+            places,
+            shelves,
         })
     }
 
@@ -118,13 +193,13 @@ impl Library {
     }
 
     pub fn puzzle(&self, key: &PuzzleKey) -> Option<&PuzzlePublic> {
-        self.puzzles.iter().find(|puzzle| puzzle.key == *key)
+        let puzzle = &self.puzzles[*self.places.get(&key.puzzle_id)?];
+        (puzzle.key == *key).then_some(puzzle)
     }
 
     fn answer(&self, key: &PuzzleKey) -> Option<&Answer> {
-        self.answers
-            .get(&key.puzzle_id)
-            .filter(|_| key.catalog_version == self.version)
+        self.puzzle(key)?;
+        self.shelves[*self.places.get(&key.puzzle_id)?].answer()
     }
 
     /// Lời giải, chỉ để đối chiếu sau khi bộ giải đã tự tìm.

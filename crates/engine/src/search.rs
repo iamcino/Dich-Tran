@@ -15,6 +15,7 @@ use dt_rules::{Color, Move, Outcome, Position, Ruleset, Terms, Winner};
 
 use crate::{
     eval::{VALUE, can_attack, cell_score},
+    net::{Net, Sums},
     table::{Bound, Table},
 };
 
@@ -191,6 +192,8 @@ struct Frame {
     /// Số quân còn tấn công được của cả hai bên.
     attackers: u8,
     captured: i8,
+    /// Nước dẫn tới thế này: mã quân đi, ô đi, ô đến.
+    moved: (i8, u8, u8),
     /// Bên đến lượt đang bị chiếu. Chỉ có nghĩa từ gốc tìm trở đi.
     check: bool,
     /// Số lần thế này đã xuất hiện, kể cả lần này.
@@ -210,6 +213,7 @@ enum Entered {
 
 pub struct Searcher {
     table: Table,
+    net: Option<Arc<Net>>,
 }
 
 impl Searcher {
@@ -217,6 +221,22 @@ impl Searcher {
     pub fn new(table_bytes: usize) -> Self {
         Self {
             table: Table::new(table_bytes),
+            net: None,
+        }
+    }
+
+    pub(crate) fn maybe_with_net(table_bytes: usize, net: Option<&Arc<Net>>) -> Self {
+        match net {
+            Some(net) => Self::with_net(table_bytes, net.clone()),
+            None => Self::new(table_bytes),
+        }
+    }
+
+    /// Như [`Searcher::new`], với điểm tĩnh do `net` chỉnh thêm.
+    pub fn with_net(table_bytes: usize, net: Arc<Net>) -> Self {
+        Self {
+            net: Some(net),
+            ..Self::new(table_bytes)
         }
     }
 
@@ -277,6 +297,7 @@ impl Searcher {
         self.table.start_search();
         let mut run = Run::new(
             &mut self.table,
+            self.net.as_deref(),
             pos,
             terms,
             limits,
@@ -304,6 +325,10 @@ impl Searcher {
 
 struct Run<'a> {
     table: &'a mut Table,
+    net: Option<&'a Net>,
+    /// Lớp ẩn của các thế đầu trong `frames`, tính tới đâu dùng tới đó. Chỗ sau `known` là cũ.
+    sums: Vec<Sums>,
+    known: usize,
     pos: Position,
     terms: Terms,
     limits: Limits,
@@ -338,8 +363,10 @@ fn mix(x: u64) -> u64 {
 }
 
 impl<'a> Run<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         table: &'a mut Table,
+        net: Option<&'a Net>,
         pos: &Position,
         terms: Terms,
         limits: Limits,
@@ -356,14 +383,22 @@ impl<'a> Run<'a> {
             red: cells().map(|(sq, &cell)| cell_score(cell, sq)).sum(),
             attackers: cells().filter(|&(_, &cell)| can_attack(cell)).count() as u8,
             captured: 0,
+            moved: (0, 0, 0),
             check: false,
             seen: 1,
             before: None,
             repeated: 0,
             path: mix(start.key()),
         };
+        let sums: Vec<_> = net
+            .map(|net| Sums::new(net, start.board()))
+            .into_iter()
+            .collect();
         let mut run = Self {
             table,
+            net,
+            known: sums.len(),
+            sums,
             pos: start,
             terms,
             limits,
@@ -460,8 +495,38 @@ impl<'a> Run<'a> {
         self.frames.last().expect("luôn có thế gốc của ván")
     }
 
-    fn static_score(&self) -> i32 {
-        self.top().red * i32::from(self.pos.turn().sign())
+    fn static_score(&mut self) -> i32 {
+        let turn = self.pos.turn();
+        let plain = self.top().red * i32::from(turn.sign());
+        match self.net {
+            Some(net) => {
+                let score = plain + net.correction(self.current_sums(net), turn);
+                debug_assert_eq!(score, net.evaluate(&self.pos));
+                score
+            }
+            None => plain,
+        }
+    }
+
+    /// Lớp ẩn của thế hiện tại. Nhiều nút không cần điểm tĩnh, nên chỉ tính khi được hỏi.
+    fn current_sums(&mut self, net: &Net) -> &Sums {
+        let now = self.frames.len();
+        while self.known < now {
+            let frame = &self.frames[self.known];
+            let (moved, from, to) = frame.moved;
+            if self.sums.len() == self.known {
+                let last = self.sums[self.known - 1].clone();
+                self.sums.push(last);
+            } else {
+                let (done, rest) = self.sums.split_at_mut(self.known);
+                rest[0].clone_from(&done[self.known - 1]);
+            }
+            let sums = &mut self.sums[self.known];
+            let (from, to) = (usize::from(from), usize::from(to));
+            sums.play(net, moved, from, to, frame.captured);
+            self.known += 1;
+        }
+        &self.sums[now - 1]
     }
 
     fn make(&mut self, mv: Move) {
@@ -489,6 +554,7 @@ impl<'a> Run<'a> {
                 - cell_score(captured, to),
             attackers: last.attackers - u8::from(can_attack(captured)),
             captured,
+            moved: (moved, mv.from(), mv.to()),
             check: false,
             seen,
             before,
@@ -499,6 +565,7 @@ impl<'a> Run<'a> {
 
     fn unmake(&mut self) {
         self.frames.pop();
+        self.known = self.known.min(self.frames.len());
         self.pos.unmake();
     }
 

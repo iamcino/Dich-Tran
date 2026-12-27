@@ -524,10 +524,12 @@ fn the_solution_stays_hidden_until_it_is_asked_for() {
     assert_eq!(book.join(" "), BOOK);
     assert!(!public.contains(answer.solution_sha256.as_str()));
     assert!(!public.contains(answer.solution_version.as_str()));
+    // So cả từ: mã ngẫu nhiên viết bằng hệ 16 có thể tình cờ chứa "f9f8".
+    let words: Vec<&str> = public.split(|c: char| !c.is_alphanumeric()).collect();
     for mv in &book[2..] {
         // Hai nước đầu có thể nằm trong danh sách nước hợp lệ của thế gốc.
         let legal = json!(fresh.state.legal).to_string();
-        assert!(legal.contains(mv) || !public.contains(mv.as_str()), "{mv}");
+        assert!(legal.contains(mv) || !words.contains(&mv.as_str()), "{mv}");
     }
 
     // Đã học thì không chấm được nữa, và kết quả của việc đang dở bị bỏ.

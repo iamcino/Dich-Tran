@@ -1,6 +1,6 @@
 # dt-engine
 
-Engine Cờ tướng của Dịch Trận, do đội B phụ trách. Viết bằng Rust, chạy offline bằng CPU, một luồng, không cần tệp trọng số. Luật lấy hoàn toàn từ `dt-rules`. Chỉ chơi cờ tướng thường, chưa có cờ úp.
+Engine Cờ tướng của Dịch Trận, do đội B phụ trách. Viết bằng Rust, chạy offline bằng CPU, một luồng, không bắt buộc có tệp trọng số. Luật lấy hoàn toàn từ `dt-rules`. Chỉ chơi cờ tướng thường, chưa có cờ úp.
 
 ## Dùng từ desktop
 
@@ -44,6 +44,28 @@ Giới hạn đã biết:
 - Đuổi dai chỉ được xét khi luật thật sự xử, nên máy có thể đuổi vài vòng rồi mới đổi nước. Điều chín hiệp tấn công chỉ xét ở nước sắp đi và nước đáp, vì phân xử tốn cỡ một mili giây.
 - Một lần phân xử CXA có thể mất tới 0,13 giây, và lệnh hủy phải chờ xong lần đó. Chỉ xảy ra khi thế đã lặp nhiều.
 - Chưa có sách khai cuộc, bảng tàn cuộc, NNUE. Chưa đo Elo.
+
+## Tự nâng cấp
+
+Engine tự đấu, học từ các ván đó, rồi chỉ thay bộ đánh giá khi bản mới thắng bản cũ rõ ràng. Chạy bằng CPU trên máy người chơi, không mạng, không tải lên hay tải về gì. Theo yêu cầu của Cino, việc này luôn chạy khi mở ứng dụng, và học từ mọi ván đã xong, bất kể hai bên là ai.
+
+```rust
+// dt_host. Giữ giá trị này suốt đời ứng dụng, bỏ đi là dừng.
+let upgrade = AutoUpgrade::start(&host, &dir, |event| { /* UpgradeEvent, có thể bỏ qua */ })?;
+```
+
+- Học từ ván thật: `Host::played` đưa 2.000 ván gần nhất, gồm người với người, người với máy và lượt giải thế. Engine tự chấm từng thế rồi ghép với kết quả ván. Cứ năm ván tự đấu có một ván đi tiếp từ giữa một ván thật. Ván hết giờ chỉ lấy thế cờ, không lấy kết quả. Tệp học không mang tên người hay mã ván. Cờ úp chưa có, vì engine chưa chơi cờ úp.
+- Dùng một luồng ở nền. Một đợt không hơn được bản cũ thì nghỉ 10 phút, rồi gấp đôi dần tới 6 giờ.
+- Ứng dụng kèm sẵn một bản đã học (`models/bundled.net`, lý lịch ở `bundled.json`). Kho trống hay hỏng thì dùng bản này.
+- Mạng nhỏ (`net.rs`, 64 nút ẩn mỗi bên, tệp 162 KB) chỉ học phần chênh so với `eval.rs`. Mạng toàn số 0 chơi đúng như engine gốc. Tính bằng số nguyên, nên máy nào cũng ra cùng điểm.
+- Một đợt gồm 4.000 ván tự đấu, luyện, rồi kiểm định. Cứ năm ván có một ván bắt đầu từ thế trong sách (`puzzles/book.txt`) hoặc thế engine từng tự đấu ra (`puzzles/self-play.txt`): engine chỉ nhận thế cờ, không có lời giải, và tự tìm cách thắng.
+- Dữ liệu của 16.000 ván gần nhất được giữ cho các đợt sau. Mỗi ván làm lại được từ hạt giống của nó. Thế trùng bị bỏ. Sai số đo trên các ván để riêng.
+- Kiểm định: tìm ra chiếu hết không ít hơn bản cũ trong `puzzles/tactics.txt`, rồi đấu 200 cặp ván đổi màu từ khai cuộc chưa từng dùng để học, 20.000 nút mỗi nước. Chỉ thay khi cận dưới của khoảng tin cậy 95%, lấy mẫu lại 10.000 lần theo cặp, lớn hơn 50%.
+- Dừng hay mất điện lúc nào cũng được: chạy lại thì tiếp từ chỗ dở, và bản đang dùng luôn nguyên vẹn. Tệp mạng hỏng thì tự lấy bản trước, rồi tới bản kèm ứng dụng. Quay về bản trước bằng tay: `ModelStore::roll_back`.
+- Ván đang mở giữ bản của nó. Bản mới chỉ dùng cho ván mở sau đó. Giải thế, phân tích ván và chấm điểm luôn dùng engine gốc, để điểm các lần so được với nhau.
+- Tỉ lệ thắng chỉ so hai bản với nhau ở cùng số nút, không phải Elo.
+
+Chạy tay bằng `cino-trainer`, cách dùng ở đầu `src/bin/trainer.rs`.
 
 ## Chấm điểm
 

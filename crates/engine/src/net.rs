@@ -1,0 +1,225 @@
+//! Mạng đánh giá nhỏ, cập nhật dần theo từng nước.
+//!
+//! Mạng chỉ học phần **chênh** so với điểm trong `eval.rs`. Mạng toàn số 0 vì vậy đúng bằng
+//! engine gốc, và mạng hỏng hay bị gỡ thì engine gốc vẫn chạy như cũ.
+//!
+//! Đầu vào là quân nào đứng ở ô nào, nhìn từ mỗi bên. Tính bằng số nguyên nên cùng tệp cho cùng
+//! điểm trên mọi máy.
+
+use std::fmt;
+
+use dt_rules::{Color, Position};
+
+use crate::puzzle::sha256_hex;
+
+/// Số nút ẩn của mỗi góc nhìn.
+pub const HIDDEN: usize = 64;
+/// 14 loại quân (7 của mình, 7 của địch) trên 90 ô.
+pub const INPUTS: usize = 14 * 90;
+/// Đầu ra của nút ẩn nằm trong 0 đến `QA`, ứng với 0 đến 1.
+pub(crate) const QA: i32 = 255;
+/// Hệ số nguyên của trọng số lớp ra.
+pub(crate) const QB: i32 = 64;
+/// Một đơn vị đầu ra ứng với chừng này điểm.
+pub(crate) const SCALE: i32 = 400;
+/// Mạng không được lệch quá mức này so với điểm gốc.
+const MOST: i32 = 2_000;
+
+const MAGIC: &[u8; 8] = b"DTNET\0\0\x01";
+const WEIGHTS: usize = INPUTS * HIDDEN + HIDDEN + 2 * HIDDEN;
+const FILE_BYTES: usize = MAGIC.len() + WEIGHTS * 2 + 4;
+
+/// Trọng số của một mạng. Không đổi sau khi tạo.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Net {
+    /// `INPUTS` hàng, mỗi hàng `HIDDEN` số.
+    pub(crate) input: Vec<i16>,
+    pub(crate) bias: [i16; HIDDEN],
+    /// Nửa đầu cho góc nhìn của bên đến lượt, nửa sau cho bên kia.
+    pub(crate) output: [i16; 2 * HIDDEN],
+    pub(crate) output_bias: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BadNet(&'static str);
+
+impl fmt::Display for BadNet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for BadNet {}
+
+impl fmt::Debug for Net {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Net").field("id", &self.id()).finish()
+    }
+}
+
+impl Net {
+    /// Mạng cho điểm đúng bằng engine gốc.
+    pub fn zero() -> Self {
+        Self {
+            input: vec![0; INPUTS * HIDDEN],
+            bias: [0; HIDDEN],
+            output: [0; 2 * HIDDEN],
+            output_bias: 0,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(FILE_BYTES);
+        bytes.extend(MAGIC);
+        let weights = self.input.iter().chain(&self.bias).chain(&self.output);
+        bytes.extend(weights.flat_map(|w| w.to_le_bytes()));
+        bytes.extend(self.output_bias.to_le_bytes());
+        bytes
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, BadNet> {
+        let body = bytes
+            .strip_prefix(MAGIC)
+            .ok_or(BadNet("không phải tệp mạng của Dịch Trận"))?;
+        if bytes.len() != FILE_BYTES {
+            return Err(BadNet("tệp mạng thiếu hoặc thừa dữ liệu"));
+        }
+        let (weights, last) = body.split_at(WEIGHTS * 2);
+        let mut weights = weights
+            .chunks_exact(2)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]));
+        let input: Vec<i16> = weights.by_ref().take(INPUTS * HIDDEN).collect();
+        // Tổng nhiều nhất 32 quân cộng độ lệch phải vừa số 16 bit, nếu không điểm sẽ sai lặng lẽ.
+        let bias: Vec<i16> = weights.by_ref().take(HIDDEN).collect();
+        let most = i32::from(i16::MAX) / 33;
+        if input
+            .iter()
+            .chain(&bias)
+            .any(|&w| i32::from(w).abs() > most)
+        {
+            return Err(BadNet("trọng số quá lớn"));
+        }
+        let output: Vec<i16> = weights.collect();
+        Ok(Self {
+            input,
+            bias: bias.try_into().expect("đã lấy đủ số"),
+            output: output.try_into().expect("đã lấy đủ số"),
+            output_bias: i32::from_le_bytes(last.try_into().expect("còn đúng bốn byte")),
+        })
+    }
+
+    /// Tên theo nội dung, nên hai mạng khác nhau không bao giờ trùng tên.
+    pub fn id(&self) -> String {
+        format!("net-{}", &sha256_hex(&self.to_bytes())[..16])
+    }
+
+    fn row(&self, feature: usize) -> &[i16; HIDDEN] {
+        let row = &self.input[feature * HIDDEN..][..HIDDEN];
+        row.try_into().expect("đúng một hàng")
+    }
+
+    /// Phần chênh, nhìn từ bên đến lượt.
+    pub(crate) fn correction(&self, sums: &Sums, turn: Color) -> i32 {
+        let us = usize::from(turn == Color::Black);
+        let (mine, yours) = self.output.split_at(HIDDEN);
+        let total = dot(&sums.0[us], mine) + dot(&sums.0[1 - us], yours) + self.output_bias;
+        (i64::from(total) * i64::from(SCALE) / i64::from(QA * QB))
+            .clamp(-i64::from(MOST), i64::from(MOST)) as i32
+    }
+
+    /// Điểm tĩnh của thế, tính lại từ đầu, nhìn từ bên đến lượt.
+    pub fn evaluate(&self, pos: &Position) -> i32 {
+        crate::evaluate(pos) + self.correction(&Sums::new(self, pos.board()), pos.turn())
+    }
+}
+
+fn dot(sums: &[i16; HIDDEN], weights: &[i16]) -> i32 {
+    sums.iter()
+        .zip(weights)
+        .map(|(&sum, &weight)| i32::from(sum.clamp(0, QA as i16)) * i32::from(weight))
+        .sum()
+}
+
+/// Đầu vào ứng với mã quân `cell` ở `sq`, theo góc nhìn Đỏ rồi góc nhìn Đen.
+pub(crate) fn features(cell: i8, sq: usize) -> [usize; 2] {
+    let kind = usize::from(cell.unsigned_abs()) - 1;
+    let flipped = (9 - sq / 9) * 9 + sq % 9;
+    let red = usize::from(cell < 0) * 7 + kind;
+    let black = usize::from(cell > 0) * 7 + kind;
+    [red * 90 + sq, black * 90 + flipped]
+}
+
+/// Tổng của lớp ẩn trước khi cắt, theo góc nhìn Đỏ rồi góc nhìn Đen.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Sums(pub [[i16; HIDDEN]; 2]);
+
+impl Sums {
+    pub fn new(net: &Net, board: &[i8; 90]) -> Self {
+        let mut sums = Self([net.bias; 2]);
+        for (sq, &cell) in board.iter().enumerate() {
+            if cell != 0 {
+                sums.change(net, cell, sq, true);
+            }
+        }
+        sums
+    }
+
+    /// Quân `moved` đi từ `from` tới `to`, bắt `captured` nếu khác 0.
+    pub fn play(&mut self, net: &Net, moved: i8, from: usize, to: usize, captured: i8) {
+        self.change(net, moved, from, false);
+        if captured != 0 {
+            self.change(net, captured, to, false);
+        }
+        self.change(net, moved, to, true);
+    }
+
+    fn change(&mut self, net: &Net, cell: i8, sq: usize, add: bool) {
+        for (sums, feature) in self.0.iter_mut().zip(features(cell, sq)) {
+            let row = net.row(feature);
+            if add {
+                sums.iter_mut().zip(row).for_each(|(s, w)| *s += w);
+            } else {
+                sums.iter_mut().zip(row).for_each(|(s, w)| *s -= w);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dt_rules::Position;
+
+    use super::*;
+    use crate::learn::random;
+
+    /// Mạng trọng số bất kỳ, để mọi ô và mọi loại quân đều có tác dụng.
+    fn noisy() -> Net {
+        let mut below = random(3);
+        let mut any = |most: usize| below(2 * most + 1) as i16 - most as i16;
+        let mut net = Net::zero();
+        net.input.iter_mut().for_each(|w| *w = any(60));
+        net.output.iter_mut().for_each(|w| *w = any(60));
+        net
+    }
+
+    #[test]
+    fn changing_one_move_at_a_time_matches_a_full_count() {
+        let net = noisy();
+        let mut below = random(8);
+        for _ in 0..20 {
+            let mut pos = Position::initial();
+            let mut sums = Sums::new(&net, pos.board());
+            for _ in 0..80 {
+                let moves = pos.legal_moves();
+                if moves.is_empty() {
+                    break;
+                }
+                let mv = moves[below(moves.len())];
+                let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+                sums.play(&net, pos.board()[from], from, to, pos.board()[to]);
+                pos.make(mv);
+                assert_eq!(sums, Sums::new(&net, pos.board()));
+            }
+        }
+    }
+}

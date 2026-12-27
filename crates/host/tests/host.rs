@@ -286,8 +286,9 @@ fn constant_queries_do_not_delay_a_timeout() {
     let dir = Dir::new();
     let host = Host::open(dir.db()).unwrap();
     let control: TimeControl = from_value(json!({"base_s": 1, "increment_s": 0})).unwrap();
-    host.create(&id("DT01"), setup(Some(control))).unwrap();
+    // Đồng hồ của ván tính từ lúc gọi `create`, kể cả lúc ghi tệp.
     let start = std::time::Instant::now();
+    host.create(&id("DT01"), setup(Some(control))).unwrap();
     loop {
         let state = host.state(&id("DT01")).unwrap();
         if state.snapshot.status == Status::Finished {
@@ -926,7 +927,7 @@ mod engine {
     //! Ghế máy: chỉ Host cấp, chỉ nhận nước của đúng lần tìm đang chờ.
 
     use super::*;
-    use dt_engine::{Engine, EngineJob, Level};
+    use dt_engine::{Engine, EngineJob, Level, Model, Net, MODEL};
     use dt_host::{EngineSeat, ENGINE_ID};
     use dt_protocol::{EngineEvent, EngineRequest};
     use std::sync::mpsc;
@@ -963,6 +964,41 @@ mod engine {
             Err(HostError::Refused(code)) => code,
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_new_model_only_serves_games_opened_after_it() {
+        let dir = Dir::new();
+        let host = Host::open(dir.db()).unwrap();
+        let red = EngineSeat {
+            side: Side::Red,
+            ..BLACK
+        };
+        let model_of = |host: &Host, name: &str| {
+            let job = host.engine_turn(&id("r"), &id(name)).unwrap();
+            assert!(job.request.validate().is_ok());
+            job.model.id().to_owned()
+        };
+        host.create_vs_engine(&id("old"), alone(None), red).unwrap();
+        let model = Model::new(Net::zero().into());
+        host.use_model(model.clone()).unwrap();
+        host.create_vs_engine(&id("new"), alone(None), red).unwrap();
+        assert_eq!(model_of(&host, "old"), MODEL);
+        assert_eq!(model_of(&host, "new"), model.id());
+
+        // Một engine phục vụ cả hai ván, và chỉ nhận đúng bản ghi trong yêu cầu.
+        let engine = Engine::start(1 << 20).unwrap();
+        for name in ["old", "new"] {
+            let best = think(&engine, host.engine_turn(&id("r"), &id(name)).unwrap());
+            assert!(host.submit_best(best).unwrap().unwrap().ok);
+        }
+        host.use_model(Model::default()).unwrap();
+        host.create_vs_engine(&id("back"), alone(None), red)
+            .unwrap();
+        let mut job = host.engine_turn(&id("r"), &id("back")).unwrap();
+        assert_eq!(job.model.id(), MODEL);
+        job.model = model;
+        assert!(engine.search(job, |_| {}).is_err());
     }
 
     #[test]
