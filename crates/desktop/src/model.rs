@@ -329,6 +329,12 @@ impl GameModel {
             .zip(self.snapshot())
             .is_some_and(|(seat, s)| s.turn == seat.side && s.status == Status::Active)
     }
+    /// A view change must not stop search while the machine's clock runs.
+    /// Review on the human's own clock, untimed games, and paused/finished
+    /// matches remains available.
+    pub fn machine_clock_running(&self) -> bool {
+        self.machine_turn() && self.live.as_ref().is_some_and(|s| s.clock.is_some())
+    }
     pub fn can_play(&self) -> bool {
         !self.home
             && self.review.is_none()
@@ -800,6 +806,10 @@ impl GameModel {
         Board::try_from(board).ok()
     }
     pub fn review_back(&mut self) {
+        if self.machine_clock_running() {
+            self.message = "Đợi máy đi xong để xem lại.".into();
+            return;
+        }
         self.cancel_search();
         if let Some(session) = self.co_up.as_mut() {
             session.review_at(
@@ -1239,6 +1249,9 @@ mod tests {
         // A genuine revision change cancels the originating job before a late result.
         model.intent(Action::Pause {}).unwrap();
         let paused = model.snapshot().unwrap().clone();
+        model.review_back();
+        assert_eq!(model.review, Some(0));
+        model.return_live();
         std::thread::sleep(std::time::Duration::from_millis(100));
         assert!(!model.poll_engine().unwrap());
         assert_eq!(model.snapshot().unwrap(), &paused);
@@ -1279,7 +1292,7 @@ mod tests {
     }
 
     #[test]
-    fn tournament_engine_pause_block_and_review_cancels_without_commit() {
+    fn tournament_engine_pause_and_review_guard_preserve_machine_turn() {
         let temp = Temp::new();
         let mut model = GameModel::open(&temp.0.join("tournament.sqlite")).unwrap();
         model.ruleset = Ruleset::Cxa2020;
@@ -1301,13 +1314,24 @@ mod tests {
             })
             .unwrap();
         assert!(model.poll_engine().unwrap());
-        model.review_back();
+        assert!(model.machine_clock_running());
         let before = model.snapshot().unwrap().clone();
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        model.review_back();
+        assert!(model.review.is_none());
+        assert!(model.search.is_some());
+        assert_eq!(model.snapshot().unwrap(), &before);
+        wait_engine(&mut model, |m| m.snapshot().unwrap().ply == 2);
+        assert!(model.can_play());
+        assert!(!model.machine_clock_running());
+        let before = model.snapshot().unwrap().clone();
+        model.request_hint().unwrap();
+        assert!(model.hint_pending());
+        model.review_back();
+        assert_eq!(model.review, Some(1));
+        assert!(model.search.is_none());
         assert!(!model.poll_engine().unwrap());
         assert_eq!(model.snapshot().unwrap(), &before);
         model.return_live();
-        wait_engine(&mut model, |m| m.snapshot().unwrap().ply == 2);
         assert!(model.can_play());
     }
 

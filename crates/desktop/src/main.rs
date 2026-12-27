@@ -402,6 +402,9 @@ impl App {
                             self.model.start_new()?;
                         }
                     } else {
+                        if self.model.machine_clock_running() {
+                            return Err("Đợi máy đi xong trước khi về trang chủ.".into());
+                        }
                         self.model.return_live();
                         self.model.home = true;
                         self.model.cancel_search();
@@ -412,6 +415,9 @@ impl App {
                     self.model.return_live();
                 }
                 Click::Home => {
+                    if self.model.machine_clock_running() {
+                        return Err("Đợi máy đi xong trước khi về trang chủ.".into());
+                    }
                     self.model.return_live();
                     self.model.home = true;
                     self.model.cancel_search();
@@ -1385,19 +1391,17 @@ impl App {
         );
         self.hits.clear();
         if !self.model.home {
-            self.button(
-                &mut frame,
-                Rect {
-                    x: size.width as f32 - 140. * s,
-                    y: 16. * s,
-                    width: 120. * s,
-                    height: 40. * s,
-                },
-                "Trang chủ",
-                Click::Home,
-                false,
-                s,
-            );
+            let rect = Rect {
+                x: size.width as f32 - 140. * s,
+                y: 16. * s,
+                width: 120. * s,
+                height: 40. * s,
+            };
+            if self.model.machine_clock_running() {
+                self.disabled_key(&mut frame, rect, "Trang chủ", s);
+            } else {
+                self.button(&mut frame, rect, "Trang chủ", Click::Home, false, s);
+            }
         }
         if self.start_edit.is_some() {
             self.draw_start_editor(&mut frame, &layout, size);
@@ -1442,6 +1446,18 @@ impl App {
             metrics.flush().map_err(|e| e.to_string())?;
         }
         Ok(())
+    }
+    fn disabled_key(&mut self, c: &mut Canvas, r: Rect, label: &str, s: f32) {
+        self.faces
+            .draw(c, r, MaterialPart::Key, 7. * s, false, None);
+        c.text(
+            &self.font,
+            label,
+            r.center(),
+            14. * s,
+            [135, 119, 95, 255],
+            true,
+        );
     }
     fn button(
         &mut self,
@@ -3244,19 +3260,24 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            self.button(
-                c,
-                Rect {
-                    x: x + i as f32 * (bw + 6. * s),
-                    y,
-                    width: bw,
-                    height: 40. * s,
-                },
-                label,
-                a,
-                a == Click::Live && self.model.review.is_some(),
-                s,
-            );
+            let rect = Rect {
+                x: x + i as f32 * (bw + 6. * s),
+                y,
+                width: bw,
+                height: 40. * s,
+            };
+            if self.model.machine_clock_running() && matches!(a, Click::Previous | Click::Next) {
+                self.disabled_key(c, rect, label, s);
+            } else {
+                self.button(
+                    c,
+                    rect,
+                    label,
+                    a,
+                    a == Click::Live && self.model.review.is_some(),
+                    s,
+                );
+            }
         }
         let y = y + 45. * s;
         for (i, (a, label)) in [
@@ -3385,10 +3406,15 @@ impl App {
                 s,
             );
         }
-        if !self.model.message.is_empty() {
+        let footer = if self.model.machine_clock_running() && !self.model.engine_failed() {
+            "Đợi máy đi xong để xem lại."
+        } else {
+            &self.model.message
+        };
+        if !footer.is_empty() {
             c.text(
                 &self.font,
-                &self.model.message.chars().take(42).collect::<String>(),
+                &footer.chars().take(42).collect::<String>(),
                 [x, r.y + r.height - 10. * s],
                 11. * s,
                 GOLD,
@@ -4523,6 +4549,84 @@ mod view_tests {
         }
         std::fs::remove_dir_all(temp).unwrap();
     }
+    #[test]
+    fn timed_engine_view_changes_cannot_make_machine_flag() {
+        let root = std::env::temp_dir().join(format!(
+            "dt-review-flag-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        for (name, keyboard) in [("keyboard", true), ("drawer", false)] {
+            let mut app = App::new(
+                GameModel::open(&root.join(format!("{name}.sqlite"))).unwrap(),
+                None,
+            )
+            .unwrap();
+            app.sound = false;
+            app.action(Click::VsEngine);
+            app.action(Click::HumanBlack);
+            app.action(Click::Easy);
+            app.action(Click::Cxa);
+            app.model.time = TimeControl {
+                base_s: std::num::NonZeroU32::new(5).unwrap(),
+                increment_s: 0,
+            };
+            app.action(Click::New);
+            assert!(app.model.machine_clock_running());
+            assert!(app.model.poll_engine().unwrap());
+            let size = PhysicalSize::new(760, 520);
+            if keyboard {
+                app.keyboard(KeyCode::PageUp);
+            } else {
+                app.action(Click::Drawer);
+                app.render_canvas(size, 1.).unwrap();
+                assert!(app
+                    .hits
+                    .iter()
+                    .all(|h| !matches!(h.action, Click::Previous | Click::Next | Click::Home)));
+                let layout = Layout::new(size, 1., app.orientation).unwrap();
+                let tree = app.accessibility_tree(&layout);
+                assert!(tree.nodes.iter().all(|(_, node)| {
+                    node.label()
+                        .is_none_or(|label| !matches!(label, "Trước" | "Sau" | "Trang chủ"))
+                }));
+                // An out-of-date pointer/accessibility activation must still be safe.
+                app.action(Click::Previous);
+            }
+            assert!(app.model.review.is_none());
+            app.action(Click::Home);
+            assert!(!app.model.home);
+            app.action(Click::New);
+            assert!(!app.model.home);
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while app.model.snapshot().unwrap().ply == 0 {
+                assert!(Instant::now() < deadline);
+                app.model.refresh().unwrap();
+                app.model.poll_engine().unwrap();
+                assert_eq!(app.model.snapshot().unwrap().status, Status::Active);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(app.model.snapshot().unwrap().ply, 1);
+            assert_eq!(app.model.snapshot().unwrap().turn, Side::Black);
+            assert!(!app.model.machine_clock_running());
+            assert!(app.model.live.as_ref().unwrap().clock.unwrap().red_ms > 0);
+            if keyboard {
+                app.keyboard(KeyCode::PageUp);
+            } else {
+                app.action(Click::Previous);
+            }
+            assert_eq!(app.model.review, Some(0));
+            app.action(Click::Live);
+            app.action(Click::Home);
+            assert!(app.model.home);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn engine_app_home_black_below_real_machine_feedback_and_hint() {
         let temp = std::env::temp_dir().join(format!(

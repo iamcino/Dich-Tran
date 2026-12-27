@@ -106,10 +106,15 @@ impl App {
                 Status::Finished => format!("Ván kết thúc: {:?}", live.winner),
             };
             status.set_label(format!(
-                "{}{}, {} nước",
+                "{}{}, {} nước{}",
                 description,
                 if live.check { "; Chiếu" } else { "" },
-                live.ply
+                live.ply,
+                if self.model.machine_clock_running() {
+                    "; Đợi máy đi xong để xem lại hoặc về trang chủ"
+                } else {
+                    ""
+                }
             ));
             if let Some(offer) = self.model.live.as_ref().and_then(|s| s.draw_offer) {
                 status.set_label(format!(

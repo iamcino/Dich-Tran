@@ -50,8 +50,11 @@ tái đấu. Đỏ đi trước trong khai cuộc thường; thế tùy chọn t
 Chỉ Host nhận `submit_best` cho search đang hoạt động khớp tuyệt đối snapshot,
 rev, model và search_id; gợi ý từ `hint` hiện nước, độ sâu và PV ngắn, không ghi ván.
 Tạm dừng, đổi rev, đổi ván, rời bàn, xem kỳ phổ hủy search; không tự gửi lại
-nước cũ. Khi trở về trực tiếp, máy chỉ tìm nếu đến lượt. Ván thi đấu tính giờ
-không tự tạm dừng. Nút Đi lại chỉ áp dụng luật phổ thông và khi đã có nước
+nước cũ. Khi trở về trực tiếp, máy chỉ tìm nếu đến lượt. Khi đồng hồ đang chạy
+cho máy, khóa xem lại và về trang chủ để không thể hủy lượt máy trong khi
+đồng hồ của máy vẫn trôi. Xem lại và về trang chủ vẫn dùng được trong lượt
+người (đồng hồ người vẫn chạy), ván không tính giờ, ván đã dừng hoặc kết thúc.
+Ván thi đấu tính giờ không tự tạm dừng. Nút Đi lại chỉ áp dụng luật phổ thông và khi đã có nước
 của mình; người không điều khiển được quân máy qua chuột, kéo, phím hay UIA.
 Tín hiệu đi/ăn/chiếu của máy theo cùng đường vật liệu/âm thanh như người.
 
