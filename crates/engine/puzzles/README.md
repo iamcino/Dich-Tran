@@ -68,7 +68,7 @@ cargo run --release -p dt-engine --bin cino-puzzle -- mine 1 1000 > thế-mới.
 - Thắng hoặc hòa nhờ hết giờ, xin thua, thỏa thuận hay đối phương phạm luật lặp cũng là `provisional`.
 - Đỏ thắng ở thế hòa là đã giải. Không vì vậy mà thành `better`, vì chỉ thắng được khi Đen đi sai.
 - `best`, `played_eval` và `quality` để trống: ở thế giải thì xét từng nước còn giữ được mục tiêu hay không, chứ không chấm theo điểm vị trí.
-- `points` theo `scoring-v1`, xem [Chấm điểm](../README.md#chấm-điểm). Trống khi chưa giải được hoặc đã xem lời giải.
+- `points` theo `scoring-v2`, xem [Chấm điểm](../README.md#chấm-điểm). Trống khi chưa giải được hoặc đã xem lời giải.
 - Hết ngân sách thì thiếu kết luận chứ không sai kết luận. Giải thế hòa trên cần khoảng 570.000 nút và 120 MB.
 
 ## Thêm một thế

@@ -2,8 +2,8 @@
   "games": 16,
   "machine": {
     "arch": "x86_64",
-    "commit": "6ce0c5dc72aa8487a41d5f07c5d10e0ddf40456a",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.60GHz",
+    "commit": "5e6eba668299ec1d3f47bc3bc4b6104ab8f825bf",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "eval_version": 1,
     "model": "baseline",
     "os": "linux",
@@ -12,7 +12,7 @@
   },
   "nodes": 100000,
   "review_version": "eval-1.review-1.puzzle-solver-1",
-  "scoring_version": "scoring-v1",
+  "scoring_version": "scoring-v2",
   "sides": [
     {
       "classes": {
@@ -25,32 +25,32 @@
         "unclear": 0
       },
       "game_quality": [
-        80,
-        91,
+        47,
+        83,
+        70,
+        47,
         84,
-        77,
-        90,
-        84,
-        87,
-        80,
-        87,
-        85,
-        81,
-        72,
-        74,
+        52,
+        55,
+        49,
         82,
-        84,
-        77
+        74,
+        59,
+        63,
+        69,
+        39,
+        55,
+        30
       ],
       "loss_p50": 0,
-      "loss_p75": 28,
-      "loss_p90": 102,
-      "loss_p95": 187,
-      "mean_loss": 33.706896551724135,
-      "mean_quality": 82.1875,
+      "loss_p75": 39,
+      "loss_p90": 113,
+      "loss_p95": 230,
+      "mean_loss": 42.004784688995215,
+      "mean_quality": 59.875,
       "moves": 638,
       "player": "easy",
-      "scored": 580
+      "scored": 418
     },
     {
       "classes": {
@@ -63,32 +63,32 @@
         "unclear": 0
       },
       "game_quality": [
-        95,
+        83,
         98,
         97,
-        84,
+        69,
         98,
+        68,
+        92,
         94,
-        98,
-        96,
-        95,
-        93,
-        95,
-        75,
-        87,
+        94,
+        88,
+        89,
+        66,
+        85,
         100,
-        97,
-        90
+        94,
+        87
       ],
       "loss_p50": 0,
-      "loss_p75": 0,
-      "loss_p90": 28,
-      "loss_p95": 61,
-      "mean_loss": 9.554076539101498,
-      "mean_quality": 93.25,
+      "loss_p75": 2,
+      "loss_p90": 37,
+      "loss_p95": 85,
+      "mean_loss": 12.132211538461538,
+      "mean_quality": 87.625,
       "moves": 644,
       "player": "medium",
-      "scored": 601
+      "scored": 416
     }
   ]
 }

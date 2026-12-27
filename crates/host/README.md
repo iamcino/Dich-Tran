@@ -149,7 +149,8 @@ let profile = host.profile(&who)?;                                      // Profi
 - Ván chỉ vào hồ sơ của người giữ đúng một ghế. Một danh tính giữ cả hai ghế thì `profile_id` trống, vì không biết nước nào của ai.
 - Hồ sơ cộng lại từ báo cáo đã lưu mỗi lần hỏi, chỉ gồm phiên bản chấm hiện tại. Mỗi ván tính một lần. Mỗi thế tính lượt cao điểm nhất. Lượt chưa đánh giá thì chưa có điểm, nên giao diện nên gọi `assess` ngay khi lượt giải xong.
 - `independent_puzzles` chỉ đếm thế tự giải được, không gợi ý và chưa xem lời giải.
-- `estimate` cần ít nhất 5 ván và 30 nước được chấm. `band` là `easy`, `medium` hoặc `hard`: mức máy có chất lượng nước đi gần nhất, không phải Elo. Tin cậy là `low` khi chưa đủ 20 ván.
+- Nước ở thế đã ngã ngũ, dính chiếu hết hoặc bắt buộc chỉ được xếp loại. Vì vậy báo cáo `complete` vẫn thường có `assessed_moves` nhỏ hơn `eligible_moves`; muốn biết đã xét hết chưa thì xem `status`. `game_quality` trống khi cả ván không có nước nào được chấm.
+- `estimate` cần ít nhất 5 ván và 30 nước được chấm. `band` là `beginner` (còn dưới mức Dễ), `easy`, `medium` hoặc `hard`: mức máy có chất lượng nước đi gần nhất, không phải Elo. `hard` chỉ có khi đủ 20 ván. Tin cậy là `low` khi chưa đủ 20 ván.
 - `facets`: khai cuộc là 20 lượt đầu, tàn cuộc là khi hai bên còn nhiều nhất bốn quân Xe, Mã, Pháo. Chiến thuật lấy từ thế thắng, phòng thủ lấy từ thế hòa.
 - Giới hạn: Host không ghi lại việc xin gợi ý và số lần hoãn trong ván thường, nên các ván đó vẫn được tính như tự chơi.
 
