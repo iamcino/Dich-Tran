@@ -286,8 +286,9 @@ fn constant_queries_do_not_delay_a_timeout() {
     let dir = Dir::new();
     let host = Host::open(dir.db()).unwrap();
     let control: TimeControl = from_value(json!({"base_s": 1, "increment_s": 0})).unwrap();
-    host.create(&id("DT01"), setup(Some(control))).unwrap();
+    // Đồng hồ của ván tính từ lúc gọi `create`, kể cả lúc ghi tệp.
     let start = std::time::Instant::now();
+    host.create(&id("DT01"), setup(Some(control))).unwrap();
     loop {
         let state = host.state(&id("DT01")).unwrap();
         if state.snapshot.status == Status::Finished {
