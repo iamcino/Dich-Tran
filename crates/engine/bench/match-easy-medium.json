@@ -1,0 +1,19 @@
+{
+  "a": "easy",
+  "a_score": 0.0625,
+  "a_wins": 0,
+  "b": "medium",
+  "b_wins": 70,
+  "draws": 10,
+  "games": 80,
+  "machine": {
+    "arch": "x86_64",
+    "commit": "34f1287a45fa24c76178db8561cf898b5666dd5a",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "eval_version": 1,
+    "model": "baseline",
+    "os": "linux",
+    "release": true,
+    "threads": 1
+  }
+}

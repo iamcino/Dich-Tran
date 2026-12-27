@@ -1,0 +1,63 @@
+{
+  "depth": 6,
+  "machine": {
+    "arch": "x86_64",
+    "commit": "34f1287a45fa24c76178db8561cf898b5666dd5a",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "eval_version": 1,
+    "model": "baseline",
+    "os": "linux",
+    "release": true,
+    "threads": 1
+  },
+  "variants": [
+    {
+      "elapsed_ms": 552,
+      "nodes": 578207,
+      "same_move": "10/10",
+      "variant": "đủ"
+    },
+    {
+      "elapsed_ms": 26176,
+      "nodes": 54972303,
+      "same_move": "7/10",
+      "variant": "không sắp nước"
+    },
+    {
+      "elapsed_ms": 859,
+      "nodes": 1321980,
+      "same_move": "7/10",
+      "variant": "không bảng chuyển vị"
+    },
+    {
+      "elapsed_ms": 2591,
+      "nodes": 4593263,
+      "same_move": "7/10",
+      "variant": "không PVS và LMR"
+    },
+    {
+      "elapsed_ms": 1387,
+      "nodes": 2558024,
+      "same_move": "8/10",
+      "variant": "không LMR"
+    },
+    {
+      "elapsed_ms": 772,
+      "nodes": 1022334,
+      "same_move": "8/10",
+      "variant": "không futility"
+    },
+    {
+      "elapsed_ms": 544,
+      "nodes": 546989,
+      "same_move": "3/10",
+      "variant": "không quiescence"
+    },
+    {
+      "elapsed_ms": 518,
+      "nodes": 494241,
+      "same_move": "9/10",
+      "variant": "không tìm thêm khi bị chiếu"
+    }
+  ]
+}

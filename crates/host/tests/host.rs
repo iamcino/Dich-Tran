@@ -921,3 +921,265 @@ fn handicaps_and_puzzles_survive_a_restart() {
         assert!(reply["failed"].is_string(), "{reply}");
     }
 }
+
+mod engine {
+    //! Ghế máy: chỉ Host cấp, chỉ nhận nước của đúng lần tìm đang chờ.
+
+    use super::*;
+    use dt_engine::{Engine, EngineJob, Level};
+    use dt_host::{EngineSeat, ENGINE_ID};
+    use dt_protocol::{EngineEvent, EngineRequest};
+    use std::sync::mpsc;
+
+    const BLACK: EngineSeat = EngineSeat {
+        side: Side::Black,
+        level: Level::Easy,
+    };
+
+    fn alone(control: Option<TimeControl>) -> Setup {
+        Setup {
+            black: id("r"),
+            ..setup(control)
+        }
+    }
+
+    fn think(engine: &Engine, job: EngineJob) -> EngineEvent {
+        let (events, inbox) = mpsc::channel();
+        engine
+            .search(job, move |event| {
+                let _ = events.send(event);
+            })
+            .unwrap();
+        inbox.iter().last().unwrap()
+    }
+
+    fn play(host: &Host, rev: u64, request: &str, mv: &str) -> Receipt {
+        host.submit(&id("r"), command("move", rev, request, Some(mv)))
+            .unwrap()
+    }
+
+    fn refused<T: std::fmt::Debug>(result: Result<T, HostError>) -> ErrorCode {
+        match result {
+            Err(HostError::Refused(code)) => code,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_person_plays_the_engine_and_the_seat_survives_a_restart() {
+        let dir = Dir::new();
+        let engine = Engine::start(1 << 20).unwrap();
+        let name = id("DT01");
+        let host = Host::open(dir.db()).unwrap();
+        let state = host.create_vs_engine(&name, alone(None), BLACK).unwrap();
+        assert_eq!(state.engine, Some(BLACK));
+        assert_eq!(state.setup.black.as_str(), ENGINE_ID);
+        assert_eq!(state.rules.pace, "standard");
+
+        for turn in 0..3u64 {
+            let rev = turn * 2;
+            assert_eq!(
+                refused(host.engine_turn(&id("r"), &name)),
+                ErrorCode::WrongTurn
+            );
+            let legal = host.state(&name).unwrap().snapshot.legal;
+            let mv = String::from(legal[turn as usize]);
+            assert!(play(&host, rev, &format!("m{turn}"), &mv).ok);
+            let job = host.engine_turn(&id("r"), &name).unwrap();
+            let best = think(&engine, job);
+            let receipt = host.submit_best(best.clone()).unwrap().unwrap();
+            assert_eq!(receipt.applied_rev, Some(rev + 2));
+            // Đã dùng thì không dùng lại được.
+            assert_eq!(host.submit_best(best).unwrap(), None);
+        }
+        assert_eq!(host.history(&name).unwrap()[1].by, Some(id(ENGINE_ID)));
+        let before = host.state(&name).unwrap().snapshot;
+        drop(host);
+
+        let host = Host::open(dir.db()).unwrap();
+        let state = host.state(&name).unwrap();
+        assert_eq!(state.engine, Some(BLACK));
+        assert_eq!(state.snapshot.board, before.board);
+        assert_eq!(host.list().unwrap()[0].engine, Some(BLACK));
+        assert_eq!(
+            refused(host.engine_turn(&id("r"), &name)),
+            ErrorCode::Paused
+        );
+        host.submit(&id("r"), command("resume", 7, "go", None))
+            .unwrap();
+        assert!(play(&host, 8, "next", &String::from(before.legal[0])).ok);
+        let job = host.engine_turn(&id("r"), &name).unwrap();
+        assert!(host.submit_best(think(&engine, job)).unwrap().unwrap().ok);
+    }
+
+    #[test]
+    fn nobody_can_use_the_engine_identity() {
+        let host = Host::start(Store::open(":memory:").unwrap()).unwrap();
+        let name = id("DT01");
+        let mut stolen = setup(None);
+        stolen.red = id(ENGINE_ID);
+        assert!(matches!(
+            host.create(&name, stolen.clone()),
+            Err(HostError::BadSetup(_))
+        ));
+        assert!(host.create_vs_engine(&name, stolen, BLACK).is_err());
+
+        let red = EngineSeat {
+            side: Side::Red,
+            level: Level::Easy,
+        };
+        host.create_vs_engine(&name, alone(None), red).unwrap();
+        for (who, error) in [
+            (ENGINE_ID, ErrorCode::Forbidden),
+            ("r", ErrorCode::WrongTurn),
+        ] {
+            let receipt = host
+                .submit(&id(who), command("move", 0, who, Some("h2e2")))
+                .unwrap();
+            assert_eq!(receipt.error, Some(error));
+        }
+        for who in [ENGINE_ID, "stranger"] {
+            assert_eq!(
+                refused(host.engine_turn(&id(who), &name)),
+                ErrorCode::Forbidden
+            );
+        }
+        // Ván không có máy thì không có lượt máy.
+        host.create(&id("DT02"), alone(None)).unwrap();
+        let asked = host.engine_turn(&id("r"), &id("DT02"));
+        assert_eq!(refused(asked), ErrorCode::Forbidden);
+    }
+
+    #[test]
+    fn a_change_of_rev_cancels_the_search_and_drops_its_answer() {
+        let engine = Engine::start(1 << 20).unwrap();
+        let host = Host::start(Store::open(":memory:").unwrap()).unwrap();
+        let name = id("DT01");
+        let mut casual = alone(None);
+        casual.allow_undo = true;
+        host.create_vs_engine(&name, casual, BLACK).unwrap();
+        assert!(play(&host, 0, "a", "h2e2").ok);
+
+        // Xin lại ở cùng rev: chỉ lần sau còn hiệu lực.
+        let old = host.engine_turn(&id("r"), &name).unwrap();
+        let old_best = think(&engine, old.clone());
+        let new = host.engine_turn(&id("r"), &name).unwrap();
+        assert!(old.cancel.is_cancelled() && !new.cancel.is_cancelled());
+        assert_eq!(host.submit_best(old_best).unwrap(), None);
+
+        // Tạm dừng và hoãn nước đều đổi rev.
+        let best = think(&engine, new.clone());
+        host.submit(&id("r"), command("pause", 1, "p", None))
+            .unwrap();
+        assert!(new.cancel.is_cancelled());
+        assert_eq!(host.submit_best(best.clone()).unwrap(), None);
+        host.submit(&id("r"), command("resume", 2, "q", None))
+            .unwrap();
+        assert_eq!(host.submit_best(best).unwrap(), None);
+
+        // Nước sai luật bị từ chối, và lần tìm đó không dùng lại được.
+        let job = host.engine_turn(&id("r"), &name).unwrap();
+        let mut wrong = think(&engine, job);
+        let right = wrong.clone();
+        if let EngineEvent::Best { mv, pv, .. } = &mut wrong {
+            *mv = Some("e9e5".parse().unwrap());
+            pv.clear();
+        }
+        let receipt = host.submit_best(wrong).unwrap().unwrap();
+        assert_eq!(receipt.error, Some(ErrorCode::IllegalMove));
+        assert_eq!(host.submit_best(right).unwrap(), None);
+
+        let job = host.engine_turn(&id("r"), &name).unwrap();
+        host.submit(&id("r"), command("undo", 3, "u", None))
+            .unwrap();
+        assert!(job.cancel.is_cancelled());
+        let state = host.state(&name).unwrap().snapshot;
+        assert_eq!((state.rev, state.ply), (4, 0));
+    }
+
+    #[test]
+    fn a_hint_never_becomes_a_move() {
+        let engine = Engine::start(1 << 20).unwrap();
+        let host = Host::start(Store::open(":memory:").unwrap()).unwrap();
+        let name = id("DT01");
+        host.create_vs_engine(&name, alone(None), BLACK).unwrap();
+        let job = host.hint(&id("r"), &name, Level::Easy).unwrap();
+        let hint = think(&engine, job.clone());
+        assert!(matches!(&hint, EngineEvent::Best { mv: Some(_), .. }));
+        assert_eq!(host.submit_best(hint).unwrap(), None);
+        assert_eq!(host.state(&name).unwrap().snapshot.rev, 0);
+        assert!(play(&host, 0, "a", "h2e2").ok);
+        assert!(job.cancel.is_cancelled());
+        let late = host.hint(&id("r"), &name, Level::Easy);
+        assert_eq!(refused(late), ErrorCode::WrongTurn);
+
+        // Hai người khác nhau thì không ai được nhờ máy.
+        host.create(&id("DT02"), setup(None)).unwrap();
+        let asked = host.hint(&id("r"), &id("DT02"), Level::Easy);
+        assert_eq!(refused(asked), ErrorCode::Forbidden);
+        host.create(&id("DT03"), alone(None)).unwrap();
+        assert!(host.hint(&id("r"), &id("DT03"), Level::Easy).is_ok());
+    }
+
+    /// Nhịp và bản cài luật phải lấy từ ván đã lưu, không lấy từ bản đang chạy.
+    #[test]
+    fn the_engine_gets_the_rules_the_match_was_created_with() {
+        let dir = Dir::new();
+        let name = id("DT01");
+        let mut rapid = alone(Some(TimeControl::RAPID));
+        rapid.ruleset = Ruleset::Cxa2020;
+        let red = EngineSeat {
+            side: Side::Red,
+            level: Level::Hard,
+        };
+        let host = Host::open(dir.db()).unwrap();
+        host.create_vs_engine(&name, rapid, red).unwrap();
+        drop(host);
+        let db = rusqlite::Connection::open(dir.db()).unwrap();
+        db.execute("UPDATE matches SET edition = 1", []).unwrap();
+        drop(db);
+
+        let host = Host::open(dir.db()).unwrap();
+        host.submit(&id("r"), command("resume", 1, "go", None))
+            .unwrap();
+        let state = host.state(&name).unwrap();
+        assert_eq!((state.rules.pace, state.rules.rule_edition), ("rapid", 1));
+        let job = host.engine_turn(&id("r"), &name).unwrap();
+        assert_eq!(job.terms.ruleset, dt_rules::Ruleset::Cxa2020);
+        assert_eq!(job.terms.pace, dt_rules::Pace::Rapid);
+        assert_eq!(job.terms.edition, 1);
+        let EngineRequest::Search {
+            state: sent,
+            limits,
+            ..
+        } = job.request
+        else {
+            panic!("phải là lệnh search");
+        };
+        assert_eq!(*sent, state.snapshot);
+        assert!(limits.time_ms.get() <= 5_000);
+    }
+
+    #[test]
+    fn cino_host_plays_a_whole_exchange() {
+        let dir = Dir::new();
+        let mut child = Headless::start(&dir);
+        let state = child.ask(&json!({
+            "op": "create", "match_id": "DT01",
+            "setup": { "red": "me", "black": "me", "ruleset": "casual-v1" },
+            "engine": { "side": "black", "level": "easy" },
+        }));
+        assert_eq!(state["setup"]["black"], ENGINE_ID);
+        let hint = child.ask(&json!({ "op": "hint", "match_id": "DT01", "level": "easy" }));
+        let mv = hint["hint"]["move"].clone();
+        let sent = child.ask(&json!({
+            "v": 1, "op": "move", "match_id": "DT01", "expected_rev": 0,
+            "request_id": "1", "move": mv,
+        }));
+        assert_eq!(sent["ok"], true);
+        let reply = child.ask(&json!({ "op": "engine_move", "match_id": "DT01" }));
+        assert_eq!(reply["receipt"]["applied_rev"], 2);
+        let again = child.ask(&json!({ "op": "engine_move", "match_id": "DT01" }));
+        assert!(again["failed"].is_string());
+    }
+}

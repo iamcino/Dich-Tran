@@ -27,6 +27,6 @@ mod wxf;
 pub use co_up::{CoUpPosition, DrawError, Drawn};
 pub use fen::FenError;
 pub use handicap::HandicapError;
-pub use outcome::{Outcome, Pace, Reason, Ruleset, UnknownRuleset, Winner};
+pub use outcome::{Outcome, Pace, Reason, Ruleset, Terms, UnknownRuleset, Winner};
 pub use position::{IllegalMove, Position, PositionError, ReplayError};
 pub use types::{Board, Color, Move, ParseMoveError, Piece, Square, parse_square};

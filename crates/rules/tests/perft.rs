@@ -69,6 +69,12 @@ fn random_games_match_the_oracle_and_undo() {
             );
             assert_eq!(pos.in_check(), oracle.in_check());
             checks += u32::from(pos.in_check());
+            assert_eq!(pos.has_legal_move(), !moves.is_empty());
+            let mut takes = moves.clone();
+            takes.retain(|mv| pos.board()[usize::from(mv.to())] != 0);
+            let mut found = Vec::new();
+            pos.captures_into(&mut found);
+            assert_eq!(found, takes);
 
             let rebuilt = Position::from_board(*pos.board(), pos.turn()).unwrap();
             assert_eq!(pos.key(), rebuilt.key());

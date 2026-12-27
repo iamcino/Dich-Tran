@@ -10,9 +10,11 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use dt_engine::{EngineJob, Level};
 use dt_protocol::{
     co_up::{CoUpHistory, CoUpSnapshot, Viewer},
-    Command, DrawOffer, ErrorCode, Id, Receipt, Side, Snapshot, Status, Winner, WireCommand,
+    Action, Command, DrawOffer, EngineEvent, ErrorCode, Id, Receipt, Side, Snapshot, Status,
+    Winner, WireCommand, V1,
 };
 use dt_storage::{Answered, Commit, Saved, Store};
 use serde::Serialize;
@@ -20,6 +22,7 @@ use serde::Serialize;
 use crate::{
     clock::SavedClock,
     co_up::{self, system_dice, CoUpSetup, CoUpState, CoUpSummary, Dice},
+    engine::{self, EngineSeat, RuleContext, Searches},
     game::{Change, Event, Game, Setup, EDITION},
 };
 
@@ -37,6 +40,8 @@ pub enum HostError {
     Corrupt(String),
     /// Cờ úp chỉ đọc qua `view*`, ván thường chỉ đọc qua `state`, `history`, `subscribe`.
     WrongView,
+    /// Ván không cho tìm nước lúc này, vì lý do ghi kèm.
+    Refused(ErrorCode),
     /// Hệ điều hành không cho số ngẫu nhiên. Chưa có gì được ghi.
     Random(String),
     /// Chưa có gì được ghi. Gửi lại đúng lệnh cũ là an toàn.
@@ -52,7 +57,8 @@ impl fmt::Display for HostError {
             HostError::BadSetup(e) => write!(f, "không tạo được ván: {e}"),
             HostError::Corrupt(e) => write!(f, "nhật ký ván bị hỏng: {e}"),
             HostError::WrongView => f.write_str("loại ván này phải đọc bằng lệnh khác"),
-            HostError::Random(e) => write!(f, "không bốc được quân: {e}"),
+            HostError::Refused(e) => write!(f, "không thể tìm nước lúc này: {e:?}"),
+            HostError::Random(e) => write!(f, "không lấy được số ngẫu nhiên: {e}"),
             HostError::Storage(e) => write!(f, "không lưu được: {e}"),
             HostError::Stopped => f.write_str("Host đã dừng"),
         }
@@ -81,6 +87,11 @@ type Result<T, E = HostError> = std::result::Result<T, E>;
 pub struct MatchState {
     pub snapshot: Snapshot,
     pub setup: Setup,
+    /// Ghế máy, nếu ván có máy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine: Option<EngineSeat>,
+    /// Phần bối cảnh luật mà snapshot v1 chưa mang.
+    pub rules: RuleContext,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock: Option<SavedClock>,
     /// Lời đề nghị hòa đang chờ trả lời, còn nguyên khi ván tạm dừng.
@@ -93,6 +104,8 @@ pub struct MatchState {
 pub struct Summary {
     pub match_id: Id,
     pub setup: Setup,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine: Option<EngineSeat>,
     pub status: Status,
     pub ply: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -150,7 +163,48 @@ impl Host {
     /// Tạo ván tại rev 0. Đồng hồ của bên đi trước chạy ngay.
     pub fn create(&self, match_id: &Id, setup: Setup) -> Result<MatchState> {
         let id = match_id.clone();
-        self.call(move |w, now| w.create(id, setup, now))
+        self.call(move |w, now| w.create(id, setup, None, now))
+    }
+
+    /// Như [`Host::create`], với một ghế do máy cầm.
+    ///
+    /// Host tự đặt danh tính [`ENGINE_ID`](crate::ENGINE_ID) vào ghế đó, thay cho danh
+    /// tính ghi trong `setup`. Không ai gửi lệnh bằng danh tính này được, nước của máy
+    /// chỉ vào ván qua [`Host::submit_best`].
+    pub fn create_vs_engine(
+        &self,
+        match_id: &Id,
+        setup: Setup,
+        seat: EngineSeat,
+    ) -> Result<MatchState> {
+        let id = match_id.clone();
+        self.call(move |w, now| w.create(id, setup, Some(seat), now))
+    }
+
+    /// Việc tìm nước cho lượt của máy, để đưa cho `dt_engine::Engine`.
+    ///
+    /// Lần tìm trước của ván này bị hủy. Khi `rev` đổi vì bất cứ lý do gì, Host cũng tự
+    /// hủy, và nơi gọi phải xin lại. `who` là người đang giữ ghế trong ván.
+    pub fn engine_turn(&self, who: &Id, match_id: &Id) -> Result<EngineJob> {
+        let (who, id) = (who.clone(), match_id.clone());
+        self.call(move |w, now| w.engine_turn(&who, &id, now))
+    }
+
+    /// Việc tìm gợi ý cho `who` ở lượt của chính người đó. Kết quả không ghi vào ván được.
+    ///
+    /// Không có gợi ý khi đối phương là một người khác.
+    pub fn hint(&self, who: &Id, match_id: &Id, level: Level) -> Result<EngineJob> {
+        let (who, id) = (who.clone(), match_id.clone());
+        self.call(move |w, now| w.hint(&who, &id, level, now))
+    }
+
+    /// Ghi nước của máy. Đưa thẳng mọi sự kiện của engine vào đây cũng được.
+    ///
+    /// `None` là sự kiện không trả lời cho lần tìm đang chờ và đã bị bỏ qua: `info`,
+    /// `cancelled`, gợi ý, kết quả cũ, hoặc kết quả đã dùng. Khi trả `Err(Storage)`,
+    /// gửi lại đúng sự kiện đó là an toàn.
+    pub fn submit_best(&self, event: EngineEvent) -> Result<Option<Receipt>> {
+        self.call(move |w, now| w.submit_best(&event, now))
     }
 
     /// Chạy một lệnh. `who` phải lấy từ phiên đã xác thực, không lấy từ nội dung lệnh.
@@ -164,7 +218,12 @@ impl Host {
     /// Như [`Host::submit`], nhận thêm lệnh đề nghị hòa và trả lời đề nghị hòa.
     pub fn submit_wire(&self, who: &Id, command: WireCommand) -> Result<Receipt> {
         let who = who.clone();
-        self.call(move |w, now| w.submit(&who, command, now))
+        self.call(move |w, now| {
+            if who.as_str() == engine::ENGINE_ID {
+                return Ok(refusal(&command, ErrorCode::Forbidden));
+            }
+            w.submit(&who, command, now)
+        })
     }
 
     pub fn state(&self, match_id: &Id) -> Result<MatchState> {
@@ -287,6 +346,8 @@ fn lock(gate: &Mutex<()>) -> MutexGuard<'_, ()> {
 
 struct Common {
     game: Game,
+    engine: Option<EngineSeat>,
+    searches: Searches,
     events: Vec<Event>,
     subscribers: Vec<SyncSender<Event>>,
 }
@@ -296,6 +357,8 @@ impl Common {
         MatchState {
             snapshot: self.game.snapshot(),
             setup: self.game.setup().clone(),
+            engine: self.engine,
+            rules: self.game.terms().into(),
             clock: self.game.saved_clock(now),
             draw_offer: self.game.draw_offer(),
         }
@@ -448,14 +511,29 @@ impl Worker {
         }
     }
 
-    fn create(&mut self, id: Id, setup: Setup, now: Instant) -> Result<MatchState> {
+    fn create(
+        &mut self,
+        id: Id,
+        setup: Setup,
+        engine: Option<EngineSeat>,
+        now: Instant,
+    ) -> Result<MatchState> {
+        let setup = engine::seat(setup, engine).map_err(HostError::BadSetup)?;
         let mut game = Game::new(id.clone(), setup).map_err(HostError::BadSetup)?;
         let setup = to_json(game.setup())?;
-        self.store
-            .create(&setup, EDITION, &game.snapshot(), wall_ms())?;
+        let seat = engine.as_ref().map(to_json).transpose()?;
+        self.store.create(
+            &setup,
+            seat.as_deref(),
+            EDITION,
+            &game.snapshot(),
+            wall_ms(),
+        )?;
         game.start_clock(now);
         let entry = Common {
             game,
+            engine,
+            searches: Searches::default(),
             events: Vec::new(),
             subscribers: Vec::new(),
         };
@@ -469,7 +547,7 @@ impl Worker {
         let mut game = co_up::Game::new(id.clone(), setup);
         let image = game.snapshot(Viewer::Public).map_err(HostError::Corrupt)?;
         self.store
-            .create(&saved, co_up::EDITION, &image, wall_ms())?;
+            .create(&saved, None, co_up::EDITION, &image, wall_ms())?;
         game.start_clock(now);
         let table = co_up::Table::new(game, Vec::new());
         let state = table
@@ -485,12 +563,7 @@ impl Worker {
             WireCommand::Game(c) => (&c.match_id, &c.request_id, c.expected_rev),
             WireCommand::Draw(c) => (&c.match_id, &c.request_id, c.expected_rev),
         };
-        let reject = |error| Receipt {
-            ok: false,
-            request_id: request_id.clone(),
-            applied_rev: None,
-            error: Some(error),
-        };
+        let reject = |error| refusal(&command, error);
         if !self.open_match(id)?.permits(who, &command) {
             return Ok(reject(ErrorCode::Forbidden));
         }
@@ -531,6 +604,69 @@ impl Worker {
         Ok(receipt)
     }
 
+    fn engine_turn(&mut self, who: &Id, id: &Id, now: Instant) -> Result<EngineJob> {
+        self.expire_match(id, now)?;
+        let entry = self.open_common(id)?;
+        let seat = entry
+            .engine
+            .filter(|_| entry.game.seated(who) && who.as_str() != engine::ENGINE_ID)
+            .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
+        engine::ready(&entry.game, seat.side)?;
+        let job = engine::job(&entry.game, seat.level, now)?;
+        entry.searches.play(&job);
+        Ok(job)
+    }
+
+    fn hint(&mut self, who: &Id, id: &Id, level: Level, now: Instant) -> Result<EngineJob> {
+        self.expire_match(id, now)?;
+        let entry = self.open_common(id)?;
+        let game = &entry.game;
+        let own = engine::own_side(game, who, entry.engine)
+            .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
+        engine::ready(game, own)?;
+        let job = engine::job(game, level, now)?;
+        entry.searches.hint(&job);
+        Ok(job)
+    }
+
+    fn submit_best(&mut self, event: &EngineEvent, now: Instant) -> Result<Option<Receipt>> {
+        let EngineEvent::Best {
+            match_id,
+            search_id,
+            rev,
+            ..
+        } = event
+        else {
+            return Ok(None);
+        };
+        let entry = self.open_common(match_id)?;
+        let snapshot = entry.game.snapshot();
+        let active = entry.searches.playing();
+        if !event.matches_active_search(&snapshot, active) {
+            return Ok(None);
+        }
+        let Some(mv) = event.candidate_for(&snapshot, active) else {
+            // Đúng lần tìm nhưng không có nước dùng được. Không cho thử lại bằng mã cũ.
+            entry.searches = Searches::default();
+            return Ok(Some(Receipt {
+                ok: false,
+                request_id: search_id.clone(),
+                applied_rev: None,
+                error: Some(ErrorCode::IllegalMove),
+            }));
+        };
+        let command = WireCommand::Game(Command {
+            v: V1,
+            match_id: match_id.clone(),
+            expected_rev: *rev,
+            request_id: search_id.clone(),
+            action: Action::Move { mv },
+        });
+        // Quyền ghế, rev và luật được kiểm lại như lệnh của người. Ghi xong thì `commit`
+        // xóa lần tìm, ghi lỗi thì còn nguyên để gửi lại.
+        self.submit(&engine::identity(), command, now).map(Some)
+    }
+
     /// Ghi một thay đổi rồi mới đổi ván trong bộ nhớ và báo cho người theo dõi.
     fn commit(
         &mut self,
@@ -561,6 +697,7 @@ impl Worker {
                     at_ms,
                 })?;
                 entry.game = game;
+                entry.searches = Searches::default();
                 entry.publish(event);
             }
             Entry::CoUp(table) => {
@@ -629,6 +766,10 @@ impl Worker {
 
     fn load_common(&mut self, id: &Id, saved: &Saved) -> Result<Entry> {
         let setup: Setup = serde_json::from_str(&saved.setup).map_err(corrupt)?;
+        let engine = parse_seat(saved.engine.as_deref()).map_err(corrupt)?;
+        if engine.is_some_and(|seat| engine::identity() != *engine::holder(&setup, seat.side)) {
+            return Err(HostError::Corrupt("ghế máy không khớp với ván".into()));
+        }
         let events: Vec<Event> = parse_events(saved)?;
         let game =
             Game::replay(id.clone(), setup, saved.edition, &events).map_err(HostError::Corrupt)?;
@@ -640,6 +781,8 @@ impl Worker {
         }
         Ok(Entry::Common(Box::new(Common {
             game,
+            engine,
+            searches: Searches::default(),
             events,
             subscribers: Vec::new(),
         })))
@@ -695,6 +838,7 @@ impl Worker {
                 Some(Summary {
                     match_id: row.match_id.try_into().ok()?,
                     setup: serde_json::from_str(&row.setup).ok()?,
+                    engine: parse_seat(row.engine.as_deref()).ok()?,
                     status: snapshot.status,
                     ply: snapshot.ply,
                     winner: snapshot.winner,
@@ -722,6 +866,23 @@ impl Worker {
                 })
             })
             .collect())
+    }
+}
+
+fn parse_seat(json: Option<&str>) -> serde_json::Result<Option<EngineSeat>> {
+    json.map(serde_json::from_str).transpose()
+}
+
+fn refusal(command: &WireCommand, error: ErrorCode) -> Receipt {
+    let request_id = match command {
+        WireCommand::Game(c) => &c.request_id,
+        WireCommand::Draw(c) => &c.request_id,
+    };
+    Receipt {
+        ok: false,
+        request_id: request_id.clone(),
+        applied_rev: None,
+        error: Some(error),
     }
 }
 
@@ -753,7 +914,7 @@ fn wall_ms() -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use dt_protocol::{co_up::CoUpRuleset, Action, Ruleset, V1};
+    use dt_protocol::{co_up::CoUpRuleset, Ruleset};
 
     use super::*;
     use crate::clock::TimeControl;
@@ -780,7 +941,7 @@ mod tests {
         };
         let t0 = Instant::now();
         let name = id("DT01");
-        worker.create(name.clone(), setup, t0).unwrap();
+        worker.create(name.clone(), setup, None, t0).unwrap();
         let end = worker.next_deadline().unwrap();
         assert_eq!(end, t0 + Duration::from_secs(300));
 

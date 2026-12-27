@@ -125,6 +125,8 @@ pub struct Commit<'a> {
 /// Dữ liệu để dựng lại một ván.
 pub struct Saved {
     pub setup: String,
+    /// Ghế máy ghi lúc tạo ván, `None` khi không có máy.
+    pub engine: Option<String>,
     /// Bản cài luật ghi lúc tạo ván.
     pub edition: u32,
     /// Ảnh trạng thái dạng JSON. Nơi gọi đối chiếu với kết quả dựng từ `events`.
@@ -137,6 +139,7 @@ pub struct Saved {
 pub struct Row {
     pub match_id: String,
     pub setup: String,
+    pub engine: Option<String>,
     pub snapshot: String,
     pub created_ms: i64,
     pub updated_ms: i64,
@@ -179,14 +182,15 @@ impl Store {
     pub fn create(
         &mut self,
         setup: &str,
+        engine: Option<&str>,
         edition: u32,
         snapshot: &dyn Image,
         at_ms: i64,
     ) -> Result<()> {
         let tx = self.write()?;
         let added = tx.execute(
-            "INSERT INTO matches (match_id, setup, rev, status, snapshot, created_ms, updated_ms, edition)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7) ON CONFLICT DO NOTHING",
+            "INSERT INTO matches (match_id, setup, rev, status, snapshot, created_ms, updated_ms, edition, engine)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8) ON CONFLICT DO NOTHING",
             params![
                 snapshot.match_id().as_str(),
                 setup,
@@ -194,7 +198,8 @@ impl Store {
                 status(snapshot.status()),
                 snapshot.to_json()?,
                 at_ms,
-                edition
+                edition,
+                engine
             ],
         )?;
         if added == 0 {
@@ -288,12 +293,12 @@ impl Store {
         let head = self
             .conn
             .query_row(
-                "SELECT setup, edition, snapshot FROM matches WHERE match_id = ?1",
+                "SELECT setup, engine, edition, snapshot FROM matches WHERE match_id = ?1",
                 [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((setup, edition, snapshot)) = head else {
+        let Some((setup, engine, edition, snapshot)) = head else {
             return Ok(None);
         };
         let events = self
@@ -303,6 +308,7 @@ impl Store {
             .collect::<Result<_, _>>()?;
         Ok(Some(Saved {
             setup,
+            engine,
             edition,
             snapshot,
             events,
@@ -314,16 +320,17 @@ impl Store {
         let rows = self
             .conn
             .prepare(
-                "SELECT match_id, setup, snapshot, created_ms, updated_ms FROM matches
+                "SELECT match_id, setup, engine, snapshot, created_ms, updated_ms FROM matches
                  ORDER BY updated_ms DESC, match_id",
             )?
             .query_map([], |row| {
                 Ok(Row {
                     match_id: row.get(0)?,
                     setup: row.get(1)?,
-                    snapshot: row.get(2)?,
-                    created_ms: row.get(3)?,
-                    updated_ms: row.get(4)?,
+                    engine: row.get(2)?,
+                    snapshot: row.get(3)?,
+                    created_ms: row.get(4)?,
+                    updated_ms: row.get(5)?,
                 })
             })?
             .collect::<Result<_, _>>()?;
