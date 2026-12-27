@@ -689,6 +689,11 @@ impl MaterialResponse {
     }
 }
 
+/// Match projected ceramic pixels and desktop hit geometry.
+pub const PIECE_RADIUS_FACTOR: f32 = 0.44;
+pub const PIECE_CENTER_LIFT_FACTOR: f32 = 0.112;
+pub const PIECE_HIT_Y_FACTOR: f32 = 0.37;
+
 /// Cached static wooden board and 14 porcelain sprites. During a drag the renderer
 /// only copies the background and sprites, then paints the changing highlights.
 #[derive(Default)]
@@ -733,7 +738,7 @@ impl BoardPainter {
         if let Some((_, _, base)) = &self.cached {
             canvas.blit(base, bounds.x.round() as i32, bounds.y.round() as i32);
         }
-        let desired = (pitch * 0.86).round() as u32;
+        let desired = (pitch * 0.94).round() as u32;
         if self.piece_size != desired || self.pieces.len() != 14 {
             self.piece_size = desired;
             self.pieces.clear();
@@ -815,8 +820,8 @@ impl BoardPainter {
             let scale = geometry.scale_at(p);
             canvas.oval_ring(
                 [p[0], p[1] - pitch * scale * 0.11],
-                pitch * scale * 0.455,
-                pitch * scale * 0.36,
+                pitch * scale * 0.48,
+                pitch * scale * 0.385,
                 (pitch * 0.035).max(1.6),
                 JADE,
             );
@@ -883,7 +888,7 @@ impl BoardPainter {
     ) {
         let scale = geometry.scale_at(p);
         let unit = geometry.pitch() * scale;
-        let rx = unit * 0.415;
+        let rx = unit * PIECE_RADIUS_FACTOR;
         let ry = rx * 0.78;
         // Contact shadow is on the board, not attached to the lifted piece.
         canvas.ellipse(
@@ -906,12 +911,14 @@ impl BoardPainter {
         }
         let compression = response.map_or(0., |(r, _)| r.press * 0.025);
         let raised = unit * lift - unit * compression;
-        let depth = unit * 0.12;
-        let center = [p[0], p[1] - raised - depth * 0.7];
+        let depth = unit * 0.16;
+        let center = [p[0], p[1] - raised - unit * PIECE_CENTER_LIFT_FACTOR];
         let side = if cell < 0 && self.dark_glaze {
             [24, 36, 62, 255]
+        } else if cell > 0 {
+            [121, 58, 37, 255]
         } else {
-            [155, 162, 169, 255]
+            [57, 69, 86, 255]
         };
         // Extruded hard ceramic wall and bright upper lip. The face above is
         // a real porcelain render warped into the viewing plane.
@@ -922,8 +929,10 @@ impl BoardPainter {
             ry,
             if cell < 0 && self.dark_glaze {
                 [68, 81, 117, 255]
+            } else if cell > 0 {
+                [198, 147, 103, 255]
             } else {
-                [213, 222, 230, 255]
+                [154, 170, 184, 255]
             },
         );
         let ix = usize::from(cell.unsigned_abs() - 1) + if cell > 0 { 7 } else { 0 };
@@ -1197,23 +1206,78 @@ fn piece_sprite(
             seed: u32::from(piece),
         },
     );
+    // Fired colored rim and fine gold inlay; the Cino glaze and contact
+    // light remain intact inside the rings. Two offset bands give the rim
+    // an actual relief rather than a flat tinted face.
+    let outline = if response.on > 0. {
+        [12, 94, 75, 255]
+    } else if red {
+        [127, 32, 21, 255]
+    } else if dark_glaze {
+        [91, 133, 171, 255]
+    } else {
+        [36, 55, 82, 255]
+    };
+    c.oval_ring(center, r * 0.93, r * 0.93, (r * 0.13).max(1.), outline);
+    c.oval_ring(
+        [center[0] - r * 0.012, center[1] - r * 0.018],
+        r * 0.87,
+        r * 0.87,
+        (r * 0.04).max(0.7),
+        [245, 204, 120, 235],
+    );
+    c.oval_ring(
+        center,
+        r * 0.80,
+        r * 0.80,
+        (r * 0.024).max(0.5),
+        if !red && dark_glaze {
+            [144, 180, 209, 180]
+        } else {
+            [120, 80, 49, 155]
+        },
+    );
     let cell = if red { piece as i8 } else { -(piece as i8) };
     let glyph = piece_glyph(cell).expect("piece index");
     let i = ((center[1] as usize) * c.width() as usize + center[0] as usize) * 4;
     let rgb = &c.rgba()[i..i + 3];
     let dark_surface =
         (u32::from(rgb[0]) * 21 + u32::from(rgb[1]) * 72 + u32::from(rgb[2]) * 7) / 100 < 120;
+    let glyph_size = size as f32 * 0.62;
+    let relief = (size as f32 * 0.018).max(0.6);
+    c.glyph(
+        han_font(),
+        glyph,
+        [center[0] + relief, center[1] + relief],
+        glyph_size,
+        if dark_surface {
+            [3, 13, 23, 220]
+        } else {
+            [91, 57, 35, 120]
+        },
+    );
+    c.glyph(
+        han_font(),
+        glyph,
+        [center[0] - relief * 0.5, center[1] - relief * 0.5],
+        glyph_size,
+        if dark_surface {
+            [198, 224, 244, 180]
+        } else {
+            [255, 249, 220, 230]
+        },
+    );
     c.glyph(
         han_font(),
         glyph,
         center,
-        size as f32 * 0.58,
+        glyph_size,
         if dark_surface {
             IVORY
         } else if red {
-            [149, 27, 17, 255]
+            [132, 20, 12, 255]
         } else {
-            [16, 26, 43, 255]
+            [14, 29, 49, 255]
         },
     );
     c
