@@ -113,6 +113,56 @@ impl App {
                 nodes.push((BOARD, group));
             }
         }
+        if let (Some(draft), Some(geo)) = (self.start_edit.as_ref(), self.setup_geo) {
+            if let Ok(board) = draft.board_draft() {
+                let mut group = Node::new(Role::Group);
+                group.set_label("Bàn chọn thế bắt đầu");
+                group.set_bounds(rect(geo.bounds()));
+                let mut squares = Vec::with_capacity(90);
+                for (i, &cell) in board.board.cells().iter().enumerate() {
+                    let sq = Square::from_index(i as u8).expect("square");
+                    let id = NodeId(SQUARE_BASE + i as u64);
+                    let mut node = Node::new(Role::Button);
+                    let [x, y] = geo.point(sq);
+                    let rx = geo.pitch() * geo.scale_at([x, y]) * 0.48;
+                    let ry = geo.vertical_pitch() * 0.48;
+                    node.set_bounds(rect(Rect {
+                        x: x - rx,
+                        y: y - ry,
+                        width: rx * 2.,
+                        height: ry * 2.,
+                    }));
+                    let legal = self.setup_selected.is_some_and(|from| {
+                        board.legal.iter().any(|m| m.from() == from && m.to() == sq)
+                    });
+                    let selectable = board.selectable.contains(&sq);
+                    let mut label =
+                        square_name(sq, cell, self.setup_selected == Some(sq), false, legal);
+                    if board.removed.contains(&sq) {
+                        label = format!("Ô {sq}, đã bỏ quân, khôi phục");
+                    } else if draft.mode == Mode::Pieces && selectable {
+                        label.push_str(", bỏ quân");
+                    } else if draft.mode == Mode::Moves && selectable && !legal {
+                        label.push_str(", có thể chấp nước");
+                    }
+                    node.set_label(label);
+                    node.add_action(AAction::Focus);
+                    if selectable || legal {
+                        node.add_action(AAction::Click);
+                    } else {
+                        node.set_disabled();
+                    }
+                    if self.setup_focus == Some(sq) && self.focus_button.is_none() {
+                        focus = id;
+                    }
+                    squares.push(id);
+                    nodes.push((id, node));
+                }
+                group.set_children(squares);
+                nodes.push((BOARD, group));
+                children.push(BOARD);
+            }
+        }
         for (i, hit) in self.hits.iter().enumerate() {
             let id = NodeId(BUTTON_BASE + hit.action as u64);
             let mut node = Node::new(if hit.action == Click::StartText {
@@ -175,6 +225,7 @@ impl App {
                 let a = hit.action;
                 self.focus_button = Some(index);
                 self.focus = None;
+                self.setup_focus = None;
                 if a == Click::StartText {
                     self.editing_start_text = true;
                     self.edit_select_all = false;
@@ -186,6 +237,7 @@ impl App {
                                 field.clear();
                             }
                             draft.append(&value);
+                            self.setup_selected = None;
                             self.model.message.clear();
                         }
                     }
@@ -196,6 +248,15 @@ impl App {
                         self.action(a);
                     }
                 }
+            }
+        } else if (SQUARE_BASE..SQUARE_BASE + 90).contains(&id) && self.start_edit.is_some() {
+            let sq = Square::from_index((id - SQUARE_BASE) as u8).expect("setup square");
+            self.setup_focus = Some(sq);
+            self.focus_button = None;
+            self.editing_start_text = false;
+            self.edit_select_all = false;
+            if request.action == AAction::Click {
+                self.setup_choose(sq);
             }
         } else if (SQUARE_BASE..SQUARE_BASE + 90).contains(&id)
             && !self.model.home

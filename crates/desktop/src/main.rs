@@ -11,10 +11,11 @@ mod starts;
 
 use brand::Brand;
 use dt_host::TimeControl;
-use dt_protocol::{Action, Ruleset, Side, Snapshot, Square, Status, Winner};
+use dt_protocol::{Action, Board, Move, Ruleset, Side, Snapshot, Square, Status, Winner};
 use dt_render::{
     BoardGeometry, BoardPainter, BoardView, Canvas, MaterialFace, MaterialPart, MaterialResponse,
-    Orientation, Rect, GOLD, INK, IVORY, JADE, MUTED,
+    Orientation, Rect, GOLD, INK, IVORY, JADE, MUTED, PIECE_CENTER_LIFT_FACTOR, PIECE_HIT_Y_FACTOR,
+    PIECE_RADIUS_FACTOR,
 };
 use fontdue::{Font, FontSettings};
 use gpu::Gpu;
@@ -75,6 +76,7 @@ enum Click {
     StartPresetThree,
     StartText,
     StartClear,
+    StartUndoMove,
     StartApply,
     StartCancel,
 }
@@ -296,6 +298,10 @@ struct App {
     show_rules: bool,
     start_draft: StartDraft,
     start_edit: Option<StartDraft>,
+    setup_geo: Option<BoardGeometry>,
+    setup_selected: Option<Square>,
+    setup_focus: Option<Square>,
+    setup_down: Option<Square>,
     editing_start_text: bool,
     edit_select_all: bool,
     modifiers: ModifiersState,
@@ -361,6 +367,8 @@ impl App {
                 Click::Rematch => self.model.rematch()?,
                 Click::StartEditor => {
                     self.start_edit = Some(self.start_draft.clone());
+                    self.setup_selected = None;
+                    self.setup_focus = None;
                     self.model.message.clear();
                     self.focus_button = None;
                 }
@@ -376,6 +384,8 @@ impl App {
                     self.editing_start_text = false;
                     self.edit_select_all = false;
                     self.focus_button = None;
+                    self.setup_selected = None;
+                    self.setup_focus = None;
                     self.model.message.clear();
                 }
                 Click::StartGiverRed | Click::StartGiverBlack => {
@@ -386,6 +396,7 @@ impl App {
                             Side::Black
                         });
                     }
+                    self.setup_selected = None;
                     self.model.message.clear();
                 }
                 Click::StartFirstDefault | Click::StartFirstRed | Click::StartFirstBlack => {
@@ -399,12 +410,20 @@ impl App {
                 }
                 Click::StartPresetTwo | Click::StartPresetThree => {
                     if let Some(draft) = self.start_edit.as_mut() {
-                        draft.moves = if action == Click::StartPresetTwo {
-                            "h2e2 h0g2".into()
+                        draft.set_move_count(if action == Click::StartPresetTwo {
+                            2
                         } else {
-                            "h2e2 h0g2 i0h0".into()
-                        };
+                            3
+                        });
                     }
+                    self.setup_selected = None;
+                    self.model.message.clear();
+                }
+                Click::StartUndoMove => {
+                    if let Some(draft) = self.start_edit.as_mut() {
+                        draft.pop_move();
+                    }
+                    self.setup_selected = None;
                     self.model.message.clear();
                 }
                 Click::StartText => {
@@ -415,6 +434,7 @@ impl App {
                     if let Some(field) = self.start_edit.as_mut().and_then(StartDraft::field_mut) {
                         field.clear();
                     }
+                    self.setup_selected = None;
                     self.model.message.clear();
                 }
                 Click::StartApply => {
@@ -471,6 +491,79 @@ impl App {
         self.layout()
             .is_some_and(|l| self.drawer_open && l.panel.contains(p))
     }
+    fn setup_hit(&self, point: [f32; 2]) -> Option<Square> {
+        let geo = self.setup_geo?;
+        let draft = self.start_edit.as_ref()?.board_draft().ok()?;
+        Self::hit_board(geo, &draft.board, Orientation::RedBelow, point)
+    }
+
+    fn setup_choose(&mut self, sq: Square) {
+        let Some(draft) = self.start_edit.as_mut() else {
+            return;
+        };
+        self.setup_focus = Some(sq);
+        self.focus_button = None;
+        let result = match draft.mode {
+            Mode::Pieces => draft.toggle_piece(sq),
+            Mode::Moves => {
+                if self.setup_selected == Some(sq) {
+                    self.setup_selected = None;
+                    Ok(())
+                } else if let Some(m) = self
+                    .setup_selected
+                    .and_then(|from| Move::new(from, sq).ok())
+                    .filter(|m| draft.board_draft().is_ok_and(|d| d.legal.contains(m)))
+                {
+                    self.setup_selected = None;
+                    draft.push_move(m)
+                } else if draft
+                    .board_draft()
+                    .is_ok_and(|d| d.selectable.contains(&sq))
+                {
+                    self.setup_selected = Some(sq);
+                    Ok(())
+                } else {
+                    self.setup_selected = None;
+                    Err("Chọn quân Đỏ chưa đi hoặc đích hợp lệ.".into())
+                }
+            }
+            _ => return,
+        };
+        if let Err(e) = result {
+            self.model.message = e;
+        } else {
+            self.model.message.clear();
+            if self.sound {
+                sound::play(sound::GameCue::Touch);
+            }
+        }
+        self.request();
+    }
+
+    fn setup_drop(&mut self, from: Square, to: Square) {
+        let Some(draft) = self.start_edit.as_mut() else {
+            return;
+        };
+        if draft.mode != Mode::Moves {
+            return;
+        }
+        let result = Move::new(from, to)
+            .map_err(|_| "Nước chấp không hợp lệ.".to_owned())
+            .and_then(|mv| draft.push_move(mv));
+        self.setup_selected = None;
+        self.setup_focus = Some(to);
+        match result {
+            Ok(()) => {
+                self.model.message.clear();
+                if self.sound {
+                    sound::play(sound::GameCue::Move);
+                }
+            }
+            Err(e) => self.model.message = e,
+        }
+        self.request();
+    }
+
     fn begin_pointer(&mut self) {
         self.focus_button = None;
         self.editing_start_text = false;
@@ -490,7 +583,19 @@ impl App {
             .find(|h| h.rect.contains(self.pointer))
             .map(|h| h.action);
         self.drag_origin = None;
+        self.setup_down = None;
         self.lift_started = None;
+        if self.pressed.is_none()
+            && self
+                .start_edit
+                .as_ref()
+                .is_some_and(|d| matches!(d.mode, Mode::Pieces | Mode::Moves))
+        {
+            self.setup_down = self.setup_hit(self.pointer);
+            if self.setup_down.is_some() && self.sound {
+                sound::play(sound::GameCue::Touch);
+            }
+        }
         if self.pressed.is_none()
             && !self.blocks_board(self.pointer)
             && !self.model.home
@@ -534,6 +639,18 @@ impl App {
                     sound::play(sound::GameCue::KeyRelease);
                 }
             }
+        } else if self.start_edit.is_some() {
+            if let (Some(from), Some(to), Some(down)) = (
+                self.setup_down,
+                self.setup_hit(self.pointer),
+                self.pointer_down,
+            ) {
+                if (down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > 5. && from != to {
+                    self.setup_drop(from, to);
+                } else if from == to {
+                    self.setup_choose(to);
+                }
+            }
         } else if let Some(down) = self.pointer_down.take() {
             if !self.model.home && !self.confirm_resign && !self.blocks_board(self.pointer) {
                 let target = self.hit_square(self.pointer);
@@ -575,31 +692,39 @@ impl App {
         self.pointer_down = None;
         self.pointer_time = None;
         self.drag_origin = None;
+        self.setup_down = None;
         self.request();
     }
     fn hit_square(&self, point: [f32; 2]) -> Option<Square> {
         let geo = self.layout()?.geo;
-        // Surface is raised above its intersection. Test the ceramic face
-        // from foreground to background before the bare board geometry.
-        if let Some(board) = self.model.board() {
-            let order: Box<dyn Iterator<Item = usize>> =
-                if self.orientation == Orientation::RedBelow {
-                    Box::new((0..90).rev())
-                } else {
-                    Box::new(0..90)
-                };
-            for i in order {
-                if board.cells()[i] == 0 {
-                    continue;
-                }
-                let sq = Square::from_index(i as u8).expect("board point");
-                let p = geo.point(sq);
-                let u = geo.pitch() * geo.scale_at(p);
-                let dx = (point[0] - p[0]) / (u * 0.415);
-                let dy = (point[1] - p[1] + u * 0.084) / (u * 0.36);
-                if dx * dx + dy * dy <= 1. {
-                    return Some(sq);
-                }
+        self.model.board().map_or_else(
+            || geo.square_at(point),
+            |board| Self::hit_board(geo, &board, self.orientation, point),
+        )
+    }
+
+    fn hit_board(
+        geo: BoardGeometry,
+        board: &Board,
+        orientation: Orientation,
+        point: [f32; 2],
+    ) -> Option<Square> {
+        let order: Box<dyn Iterator<Item = usize>> = if orientation == Orientation::RedBelow {
+            Box::new((0..90).rev())
+        } else {
+            Box::new(0..90)
+        };
+        for i in order {
+            if board.cells()[i] == 0 {
+                continue;
+            }
+            let sq = Square::from_index(i as u8).expect("board point");
+            let p = geo.point(sq);
+            let u = geo.pitch() * geo.scale_at(p);
+            let dx = (point[0] - p[0]) / (u * PIECE_RADIUS_FACTOR);
+            let dy = (point[1] - p[1] + u * PIECE_CENTER_LIFT_FACTOR) / (u * PIECE_HIT_Y_FACTOR);
+            if dx * dx + dy * dy <= 1. {
+                return Some(sq);
             }
         }
         geo.square_at(point)
@@ -609,7 +734,8 @@ impl App {
         let unit = geo.pitch() * geo.scale_at(center);
         [
             (0.5 + (p[0] - center[0]) / unit).clamp(0., 1.),
-            (0.5 + (p[1] - center[1] + unit * 0.084) / (unit * 0.78)).clamp(0., 1.),
+            (0.5 + (p[1] - center[1] + unit * PIECE_CENTER_LIFT_FACTOR) / (unit * 0.78))
+                .clamp(0., 1.),
         ]
     }
     fn selection_changed(&mut self, prior: Option<Square>, point: Option<[f32; 2]>) {
@@ -732,7 +858,9 @@ impl App {
     }
     fn keyboard(&mut self, key: KeyCode) {
         if key == KeyCode::Escape {
-            if self.start_edit.is_some() {
+            if self.start_edit.is_some() && self.setup_selected.is_some() {
+                self.setup_selected = None;
+            } else if self.start_edit.is_some() {
                 self.action(Click::StartCancel);
             } else if self.confirm_resign {
                 self.confirm_resign = false;
@@ -753,6 +881,18 @@ impl App {
         if key == KeyCode::Tab && !self.hits.is_empty() {
             self.editing_start_text = false;
             self.edit_select_all = false;
+            if self
+                .start_edit
+                .as_ref()
+                .is_some_and(|d| matches!(d.mode, Mode::Pieces | Mode::Moves))
+                && self.focus_button == Some(self.hits.len() - 1)
+            {
+                self.focus_button = None;
+                self.setup_focus = Some(Square::from_index(85).expect("square"));
+                self.request();
+                return;
+            }
+            self.setup_focus = None;
             self.focus_button = Some(self.focus_button.map_or(0, |n| (n + 1) % self.hits.len()));
             if self
                 .focus_button
@@ -775,7 +915,11 @@ impl App {
                 return;
             }
             if self.start_edit.is_some() {
-                self.action(Click::StartApply);
+                if let Some(sq) = self.setup_focus {
+                    self.setup_choose(sq);
+                } else {
+                    self.action(Click::StartApply);
+                }
                 return;
             }
             if self.model.home {
@@ -791,6 +935,23 @@ impl App {
                     self.move_feedback(&before, None);
                 }
                 self.selection_changed(prior, None);
+                self.request();
+            }
+            return;
+        }
+        if self.start_edit.is_some() && self.focus_button.is_none() {
+            let dir = match key {
+                KeyCode::ArrowLeft => Some([-1, 0]),
+                KeyCode::ArrowRight => Some([1, 0]),
+                KeyCode::ArrowUp => Some([0, -1]),
+                KeyCode::ArrowDown => Some([0, 1]),
+                _ => None,
+            };
+            if let (Some(geo), Some(dir)) = (self.setup_geo, dir) {
+                let sq = self
+                    .setup_focus
+                    .unwrap_or_else(|| Square::from_index(85).expect("square"));
+                self.setup_focus = geo.neighbor(sq, dir[0], dir[1]).or(Some(sq));
                 self.request();
             }
             return;
@@ -1210,14 +1371,33 @@ impl App {
         };
         self.faces
             .draw(c, r, MaterialPart::Card, 12. * s, false, None);
-        let x = r.x + 20. * s;
-        let available = r.width - 40. * s;
-        let preview = available >= 900. * s && r.height >= 510. * s;
-        let width = if preview { available * 0.57 } else { available };
-        let mut y = r.y + 18. * s;
+        let x = r.x + 18. * s;
+        let available = r.width - 36. * s;
+        let width = available * 0.54;
+        let px = x + width + 12. * s;
+        let pw = available - width - 12. * s;
+        let area = Rect {
+            x: px,
+            y: r.y + 16. * s,
+            width: pw,
+            height: r.height - 32. * s,
+        };
+        self.faces
+            .draw(c, area, MaterialPart::Card, 10. * s, false, None);
+        self.setup_geo = BoardGeometry::fit(
+            Rect {
+                x: px + 10. * s,
+                y: area.y + 38. * s,
+                width: pw - 20. * s,
+                height: area.height - 52. * s,
+            },
+            Orientation::RedBelow,
+        );
+        let mut y = r.y + 17. * s;
         c.text(&self.heading, "Thế bắt đầu", [x, y], 23. * s, IVORY, false);
         y += 31. * s;
-        let bw = (width - 18. * s) / 4.;
+        let cols = if width >= 490. * s { 4 } else { 2 };
+        let bw = (width - (cols - 1) as f32 * 6. * s) / cols as f32;
         for (i, (action, label, mode)) in [
             (Click::StartStandard, "Chuẩn", Mode::Standard),
             (Click::StartPieces, "Chấp quân", Mode::Pieces),
@@ -1230,10 +1410,10 @@ impl App {
             self.choice(
                 c,
                 Rect {
-                    x: x + i as f32 * (bw + 6. * s),
-                    y,
+                    x: x + (i % cols) as f32 * (bw + 6. * s),
+                    y: y + (i / cols) as f32 * 34. * s,
                     width: bw,
-                    height: 32. * s,
+                    height: 30. * s,
                 },
                 label,
                 action,
@@ -1241,11 +1421,11 @@ impl App {
                 s,
             );
         }
-        y += 44. * s;
+        y += 4usize.div_ceil(cols) as f32 * 34. * s + 8. * s;
         let half = (width - 6. * s) / 2.;
         if draft.mode == Mode::Pieces {
-            c.text(&self.font, "Bên chấp", [x, y], 15. * s, MUTED, false);
-            y += 17. * s;
+            c.text(&self.font, "Bên chấp", [x, y], 14. * s, MUTED, false);
+            y += 15. * s;
             for (i, (side, action, label)) in [
                 (Side::Red, Click::StartGiverRed, "Đỏ"),
                 (Side::Black, Click::StartGiverBlack, "Đen"),
@@ -1259,17 +1439,20 @@ impl App {
                         x: x + i as f32 * (half + 6. * s),
                         y,
                         width: half,
-                        height: 28. * s,
+                        height: 27. * s,
                     },
                     label,
                     action,
                     draft.giver == side,
                     s,
                 );
+                if let Some(hit) = self.hits.last_mut() {
+                    hit.label = format!("Bên chấp: {label}");
+                }
             }
-            y += 34. * s;
-            c.text(&self.font, "Đi trước", [x, y], 15. * s, MUTED, false);
-            y += 17. * s;
+            y += 33. * s;
+            c.text(&self.font, "Đi trước", [x, y], 14. * s, MUTED, false);
+            y += 15. * s;
             let tw = (width - 12. * s) / 3.;
             for (i, (side, action, label)) in [
                 (None, Click::StartFirstDefault, "Bên chấp"),
@@ -1285,20 +1468,23 @@ impl App {
                         x: x + i as f32 * (tw + 6. * s),
                         y,
                         width: tw,
-                        height: 28. * s,
+                        height: 27. * s,
                     },
                     label,
                     action,
                     draft.first == side,
                     s,
                 );
+                if let Some(hit) = self.hits.last_mut() {
+                    hit.label = format!("Đi trước: {label}");
+                }
             }
-            y += 36. * s;
+            y += 33. * s;
             c.text(
                 &self.font,
-                "Ô quân bỏ (ví dụ b0 h0); không được bỏ Tướng.",
+                "Bấm quân để bỏ; bấm dấu + để khôi phục.",
                 [x, y],
-                15. * s,
+                13. * s,
                 MUTED,
                 false,
             );
@@ -1309,11 +1495,11 @@ impl App {
                     x,
                     y,
                     width: half,
-                    height: 36. * s,
+                    height: 32. * s,
                 },
-                "Mẫu hai nước",
+                "Chấp 2 nước",
                 Click::StartPresetTwo,
-                draft.moves == "h2e2 h0g2",
+                draft.move_count == 2,
                 s,
             );
             self.choice(
@@ -1322,37 +1508,46 @@ impl App {
                     x: x + half + 6. * s,
                     y,
                     width: half,
-                    height: 36. * s,
+                    height: 32. * s,
                 },
-                "Mẫu ba nước",
+                "Chấp 3 nước",
                 Click::StartPresetThree,
-                draft.moves == "h2e2 h0g2 i0h0",
+                draft.move_count == 3,
                 s,
             );
-            y += 52. * s;
+            y += 43. * s;
             c.text(
                 &self.font,
-                "Đỏ đi 2–3 nước; mỗi quân một nước, không bắt, không qua sông.",
+                "Chọn quân, bấm đích hoặc kéo thả.",
                 [x, y],
-                15. * s,
+                13. * s,
+                MUTED,
+                false,
+            );
+            y += 17. * s;
+            c.text(
+                &self.font,
+                "Mỗi quân một nước; không bắt, không qua sông.",
+                [x, y],
+                13. * s,
                 MUTED,
                 false,
             );
         } else if draft.mode == Mode::Fen {
             c.text(
                 &self.font,
-                "Nhập FEN thế mới (10 hàng, 9 cột, kèm lượt w/r/b).",
+                "FEN thế mới: 10 hàng, 9 cột, kèm lượt w/r/b.",
                 [x, y],
-                15. * s,
+                13. * s,
                 MUTED,
                 false,
             );
-            y += 23. * s;
+            y += 17. * s;
             c.text(
                 &self.font,
-                "Không nhập kỳ phổ, đồng hồ hoặc số lượt cũ.",
+                "Không nhập kỳ phổ hay giờ cũ.",
                 [x, y],
-                15. * s,
+                13. * s,
                 MUTED,
                 false,
             );
@@ -1361,18 +1556,18 @@ impl App {
                 &self.font,
                 "Khai cuộc chuẩn, Đỏ đi trước.",
                 [x, y],
-                17. * s,
+                15. * s,
                 IVORY,
                 false,
             );
         }
         if draft.mode != Mode::Standard {
-            y += 19. * s;
+            y += 18. * s;
             let field = Rect {
                 x,
                 y,
                 width,
-                height: 54. * s,
+                height: 46. * s,
             };
             self.faces.draw(
                 c,
@@ -1383,11 +1578,15 @@ impl App {
                 None,
             );
             let text = if draft.field().is_empty() {
-                "Bấm để nhập hoặc dán văn bản"
+                if draft.mode == Mode::Fen {
+                    "Nhập hoặc dán FEN"
+                } else {
+                    "Tọa độ (nhập phụ)"
+                }
             } else {
                 draft.field()
             };
-            let chars = ((width - 20. * s) / (8.5 * s)).floor().max(1.) as usize;
+            let chars = ((width - 20. * s) / (7.3 * s)).floor().max(1.) as usize;
             let glyphs = text.chars().collect::<Vec<_>>();
             let lines = glyphs
                 .chunks(chars)
@@ -1397,8 +1596,8 @@ impl App {
                 c.text(
                     &self.font,
                     line,
-                    [x + 10. * s, y + 11. * s + i as f32 * 16. * s],
-                    14. * s,
+                    [x + 10. * s, y + 9. * s + i as f32 * 14. * s],
+                    13. * s,
                     if self.editing_start_text { GOLD } else { IVORY },
                     false,
                 );
@@ -1408,28 +1607,49 @@ impl App {
                 action: Click::StartText,
                 label: "Dữ liệu thế bắt đầu".into(),
             });
-            y += 64. * s;
+            y += 53. * s;
             self.button(
                 c,
                 Rect {
                     x,
                     y,
                     width: half,
-                    height: 32. * s,
+                    height: 28. * s,
                 },
-                "Xóa nội dung",
+                "Xóa",
                 Click::StartClear,
                 false,
                 s,
             );
+            if draft.mode == Mode::Moves {
+                self.button(
+                    c,
+                    Rect {
+                        x: x + half + 6. * s,
+                        y,
+                        width: half,
+                        height: 28. * s,
+                    },
+                    "Lùi một nước",
+                    Click::StartUndoMove,
+                    false,
+                    s,
+                );
+            }
         }
-        let bottom = r.y + r.height - 54. * s;
+        let bottom = r.y + r.height - 48. * s;
         if !self.model.message.is_empty() {
+            let short = self
+                .model
+                .message
+                .chars()
+                .take(((width / (6.5 * s)).floor() as usize).max(12))
+                .collect::<String>();
             c.text(
                 &self.font,
-                &self.model.message,
-                [x, bottom - 18. * s],
-                13. * s,
+                &short,
+                [x, bottom - 12. * s],
+                12. * s,
                 GOLD,
                 false,
             );
@@ -1440,7 +1660,7 @@ impl App {
                 x,
                 y: bottom,
                 width: half,
-                height: 38. * s,
+                height: 34. * s,
             },
             "Quay lại",
             Click::StartCancel,
@@ -1453,88 +1673,96 @@ impl App {
                 x: x + half + 6. * s,
                 y: bottom,
                 width: half,
-                height: 38. * s,
+                height: 34. * s,
             },
             "Áp dụng",
             Click::StartApply,
             true,
             s,
         );
-        if preview {
-            let px = x + width + 18. * s;
-            let pw = available - width - 18. * s;
-            let area = Rect {
-                x: px,
-                y: r.y + 60. * s,
-                width: pw,
-                height: r.height - 134. * s,
-            };
-            self.faces
-                .draw(c, area, MaterialPart::Card, 10. * s, false, None);
-            let setup = draft
-                .start()
-                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })
-                .and_then(|start| self.model.prepare_start(start.as_ref()));
-            if let Ok(setup) = setup {
-                let board = setup.initial_board.unwrap_or_else(|| {
-                    dt_rules::Position::initial()
-                        .board()
-                        .to_vec()
-                        .try_into()
-                        .expect("standard board")
-                });
-                let turn = setup.initial_turn.unwrap_or(Side::Red);
+        match (draft.board_draft(), self.setup_geo) {
+            (Ok(d), Some(geo)) => {
+                let label = match draft.mode {
+                    Mode::Pieces => format!("Đã bỏ {} quân", d.entered),
+                    Mode::Moves => format!("Đã chọn {}/{} nước", d.entered, draft.move_count),
+                    _ => {
+                        if d.turn == Side::Red {
+                            "Đỏ đi trước".into()
+                        } else {
+                            "Đen đi trước".into()
+                        }
+                    }
+                };
                 c.text(
                     &self.font,
-                    if turn == Side::Red {
-                        "Thế gốc · Đỏ đi trước"
-                    } else {
-                        "Thế gốc · Đen đi trước"
-                    },
-                    [area.center()[0], area.y + 22. * s],
+                    &label,
+                    [area.center()[0], area.y + 20. * s],
                     15. * s,
                     IVORY,
                     true,
                 );
-                let geometry = BoardGeometry::fit(
-                    Rect {
-                        x: px + 15. * s,
-                        y: area.y + 42. * s,
-                        width: pw - 30. * s,
-                        height: area.height - 55. * s,
-                    },
-                    Orientation::RedBelow,
-                );
-                if let Some(geometry) = geometry {
-                    self.board.paint(
-                        c,
-                        geometry,
-                        &self.font,
-                        &BoardView {
-                            board: &board,
-                            legal: &[],
-                            selected: None,
-                            focus: None,
-                            last_move: None,
-                            drag: None,
-                            animation: None,
-                            drag_lift: 0.,
-                            checked: None,
-                            selected_response: MaterialResponse::default(),
-                            pressed_response: None,
-                        },
-                    );
-                }
-            } else {
-                c.text(
+                let drag = self
+                    .setup_down
+                    .filter(|origin| {
+                        draft.mode == Mode::Moves
+                            && d.selectable.contains(origin)
+                            && self.pointer_down.is_some_and(|p| {
+                                (p[0] - self.pointer[0]).hypot(p[1] - self.pointer[1]) > 5.
+                            })
+                    })
+                    .map(|origin| (origin, self.pointer));
+                let selection = drag.map(|(sq, _)| sq).or(self.setup_selected);
+                let pressed = self
+                    .setup_down
+                    .filter(|sq| d.selectable.contains(sq))
+                    .map(|sq| {
+                        (
+                            sq,
+                            MaterialResponse {
+                                on: 1.,
+                                press: 0.85,
+                                touch: Self::material_touch(
+                                    geo,
+                                    sq,
+                                    self.pointer_down.unwrap_or(self.pointer),
+                                ),
+                            },
+                        )
+                    });
+                self.board.paint(
+                    c,
+                    geo,
                     &self.font,
-                    "Thế chưa hợp lệ",
-                    area.center(),
-                    16. * s,
-                    GOLD,
-                    true,
+                    &BoardView {
+                        board: &d.board,
+                        legal: &d.legal,
+                        selected: selection,
+                        focus: self.setup_focus,
+                        last_move: None,
+                        drag,
+                        animation: None,
+                        drag_lift: if drag.is_some() { 0.14 } else { 0. },
+                        checked: None,
+                        selected_response: MaterialResponse::selected(),
+                        pressed_response: pressed,
+                    },
                 );
+                for sq in d.removed {
+                    let p = geo.point(sq);
+                    let radius = geo.pitch() * geo.scale_at(p) * 0.36;
+                    c.ellipse(p, radius * 0.82, radius * 0.64, [28, 52, 46, 220]);
+                    c.oval_ring(p, radius, radius * 0.78, (radius * 0.10).max(1.), GOLD);
+                    c.text(&self.font, "+", p, radius * 1.10, IVORY, true);
+                }
             }
+            _ => c.text(
+                &self.font,
+                "Thế chưa hợp lệ",
+                area.center(),
+                15. * s,
+                GOLD,
+                true,
+            ),
         }
     }
 
@@ -1594,6 +1822,7 @@ impl App {
             self.edit_select_all = false;
             self.model.message.clear();
         }
+        self.setup_selected = None;
         self.request();
         true
     }
@@ -2304,6 +2533,9 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                 ..
             } => {
                 self.pointer = [x as f32, y as f32];
+                if self.setup_down.is_some() {
+                    self.request();
+                }
                 if let Some(origin) = self.drag_origin {
                     if self.drag_preview().is_some() {
                         let prior = self.model.selected;
@@ -2534,6 +2766,10 @@ impl App {
             show_rules: false,
             start_draft: StartDraft::default(),
             start_edit: None,
+            setup_geo: None,
+            setup_selected: None,
+            setup_focus: None,
+            setup_down: None,
             editing_start_text: false,
             edit_select_all: false,
             modifiers: ModifiersState::empty(),
@@ -2715,6 +2951,117 @@ mod view_tests {
             assert!(!app.model.message.is_empty());
             app.action(Click::StartCancel);
             assert_eq!(app.start_draft.mode, Mode::Pieces);
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn setup_board_direct_click_restore_select_drag_and_undo() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-start-direct-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("games.sqlite")).unwrap(), None).unwrap();
+            app.sound = false;
+            let size = PhysicalSize::new(1100, 720);
+            let small = PhysicalSize::new(760, 520);
+            let square = |s: &str| Square::from_index(dt_rules::parse_square(s).unwrap()).unwrap();
+            let click = |app: &mut App, sq: Square| {
+                app.pointer = app.setup_geo.unwrap().point(sq);
+                app.begin_pointer();
+                app.release_pointer();
+            };
+            let drag = |app: &mut App, from: Square, to: Square| {
+                let geo = app.setup_geo.unwrap();
+                app.pointer = geo.point(from);
+                app.begin_pointer();
+                app.pointer = geo.point(to);
+                app.release_pointer();
+            };
+            let out = std::env::var_os("DT_DIRECT_EVIDENCE_DIR").map(PathBuf::from);
+            if let Some(dir) = &out {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            let save = |app: &mut App, name: &str| {
+                let frame = app.render_canvas(size, 1.).unwrap();
+                if let Some(dir) = &out {
+                    frame.save_png(dir.join(format!("{name}.png"))).unwrap();
+                }
+            };
+            app.action(Click::StartEditor);
+            app.action(Click::StartPieces);
+            app.render_canvas(small, 1.).unwrap();
+            let geo = app.setup_geo.unwrap();
+            assert!(geo.bounds().width > 150.);
+            click(&mut app, square("b0"));
+            assert!(app
+                .start_edit
+                .as_ref()
+                .unwrap()
+                .board_draft()
+                .unwrap()
+                .removed
+                .contains(&square("b0")));
+            let ui =
+                app.accessibility_tree(&Layout::new(small, 1., Orientation::RedBelow).unwrap());
+            assert!(ui.nodes.iter().any(|(_, node)| node
+                .label()
+                .is_some_and(|s| s.contains("đã bỏ quân, khôi phục"))));
+            app.accessibility_action(accesskit::ActionRequest {
+                action: accesskit::Action::Click,
+                target_tree: accesskit::TreeId::ROOT,
+                target_node: accesskit::NodeId(100 + square("b0").index() as u64),
+                data: None,
+            });
+            assert!(app.start_edit.as_ref().unwrap().pieces.is_empty());
+            click(&mut app, square("e0"));
+            assert!(app.start_edit.as_ref().unwrap().pieces.is_empty());
+            click(&mut app, square("b0"));
+            click(&mut app, square("h0"));
+            save(&mut app, "direct-pieces");
+            app.action(Click::StartApply);
+            app.action(Click::New);
+            assert_eq!(app.model.snapshot().unwrap().board.cells()[82], 0);
+            app.action(Click::Home);
+            app.action(Click::StartEditor);
+            app.action(Click::StartMoves);
+            app.action(Click::StartPresetThree);
+            app.render_canvas(size, 1.).unwrap();
+            click(&mut app, square("h2"));
+            assert_eq!(app.setup_selected, Some(square("h2")));
+            assert!(app
+                .start_edit
+                .as_ref()
+                .unwrap()
+                .board_draft()
+                .unwrap()
+                .legal
+                .contains(&"h2e2".parse().unwrap()));
+            save(&mut app, "direct-move-selected");
+            click(&mut app, square("e2"));
+            drag(&mut app, square("h0"), square("g2"));
+            assert_eq!(app.start_edit.as_ref().unwrap().moves, "h2e2 h0g2");
+            drag(&mut app, square("i0"), square("h0"));
+            assert_eq!(app.start_edit.as_ref().unwrap().moves, "h2e2 h0g2 i0h0");
+            save(&mut app, "direct-moves-complete");
+            app.action(Click::StartUndoMove);
+            assert!(app.start_edit.as_ref().unwrap().start().is_err());
+            drag(&mut app, square("i0"), square("h0"));
+            app.action(Click::StartApply);
+            app.action(Click::New);
+            assert_eq!(app.model.snapshot().unwrap().turn, Side::Black);
+            assert_eq!(app.model.snapshot().unwrap().ply, 0);
+            assert!(app.model.snapshot().unwrap().history.is_empty());
+            let frame = app.render_canvas(size, 1.).unwrap();
+            if let Some(dir) = &out {
+                frame.save_png(dir.join("new-porcelain-live.png")).unwrap();
+            }
         }
         std::fs::remove_dir_all(temp).unwrap();
     }

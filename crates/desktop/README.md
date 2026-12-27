@@ -38,8 +38,11 @@ hoàn tất hoặc thời điểm khung hình thực sự xuất hiện trên m�
 ## Cờ chấp và cờ thế
 
 Bấm kiểu ván trên trang bắt đầu. Chọn khai cuộc chuẩn, chấp quân, chấp
-nước hoặc nhập FEN. Chấp quân chọn bên chấp, lượt đi đầu và các ô bỏ quân.
-Chấp nước dùng 2–3 nước tọa độ, ví dụ `h2e2 h0g2`; sau đó Đen đi ở ply 0.
+nước hoặc nhập FEN. Chấp quân chọn bên chấp, lượt đi đầu; bấm quân trên
+bàn để bỏ và bấm dấu + để khôi phục, không bỏ được Tướng hoặc quân đối
+phương. Chấp nước chọn 2 hoặc 3, chọn quân rồi bấm đích hoặc kéo thả;
+đích hợp lệ hiện ngay, có thể lùi từng nước. Ô tọa độ là cách nhập phụ.
+Sau khi đủ nước chấp, Đen đi ở ply 0; chưa đủ thì không áp dụng.
 FEN nhận bản văn vị trí và lượt; không nhập lịch sử, đồng hồ, bộ đếm.
 Trên Windows, bấm ô nhập rồi Ctrl+V để dán văn bản; Ctrl+A chọn tất cả,
 Backspace xóa. Áp dụng kiểm tra thế, không tạo ván cho tới khi bấm Bắt đầu.
