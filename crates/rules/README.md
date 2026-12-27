@@ -24,7 +24,9 @@ let result = pos.outcome(Ruleset::CasualV1);  // None khi còn đi tiếp
 | Dựng lại ván từ `history` | `Position::replay(board, turn, &moves)` |
 | Đi nước từ ngoài vào | `try_make`, lỗi thì thế cờ giữ nguyên |
 | Đi nước lấy từ `legal_moves` | `make`, bản release không kiểm tra lại |
-| Tránh cấp phát mỗi nút | `legal_moves_into(&mut moves)` |
+| Tránh cấp phát mỗi nút | `legal_moves_into(&mut moves)`, `captures_into(&mut moves)` |
+| Còn nước đi không, dừng ở nước đầu tiên | `has_legal_move` |
+| Xử theo đúng luật, nhịp và bản cài luật của ván đã lưu | `outcome_under(Terms { ruleset, pace, edition })` |
 | Khóa bàn và lượt | `key`, cố định giữa các máy, không gồm lịch sử |
 
 `legal_moves` chỉ xét cách đi của quân. Host tự trả danh sách rỗng khi ván tạm dừng, và phải xem `outcome` để dừng ván hòa. Bảng chuyển vị của Engine cần tính thêm `repetitions` và `quiet_plies`, vì `key` không chứa hai giá trị này.
