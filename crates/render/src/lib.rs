@@ -514,9 +514,10 @@ impl Canvas {
             }
         }
     }
-    /// Polished natural wood face for the game board itself. Grain runs along the
-    /// board, not as a repeated decorative stripe. Three low-frequency bands and
-    /// fine fibres model light and dark fibres under a single clear coat.
+    /// Polished natural wood face. Long fibres have uneven spacing, a
+    /// cathedral figure, broken pores and occasional curl; no tiled or
+    /// periodic stripe texture. The same deterministic grain sits beneath
+    /// the one upper-left lamp and a thin satin finish.
     fn wood(&mut self, rect: Rect, radius: f32, light: bool) {
         let base = if light {
             [213., 164., 97.]
@@ -530,6 +531,25 @@ impl Canvas {
         let y0 = rect.y.round() as i32;
         let w = rect.width.round().max(1.) as i32;
         let h = rect.height.round().max(1.) as i32;
+        // Continuous, seeded value noise. Distinct frequencies model
+        // growth, ribbon fibres and pores rather than a repeating sine.
+        let noise = |x: f32, seed: u32| {
+            let hash = |n: i32| {
+                let mut k = (n as u32).wrapping_mul(0x9e37_79b9) ^ seed;
+                k ^= k >> 16;
+                k = k.wrapping_mul(0x7feb_352d);
+                k ^= k >> 15;
+                k = k.wrapping_mul(0x846c_a68b);
+                k ^= k >> 16;
+                (k >> 8) as f32 / 16_777_215. * 2. - 1.
+            };
+            let n = x.floor() as i32;
+            let t = x - n as f32;
+            let t = t * t * (3. - 2. * t);
+            hash(n) * (1. - t) + hash(n + 1) * t
+        };
+        let fine_scale = (h as f32 / 125.).min(1.);
+
         for y in 0..h {
             for x in 0..w {
                 let dx = (radius - x as f32)
@@ -543,38 +563,45 @@ impl Canvas {
                 }
                 let u = x as f32 / w as f32;
                 let v = y as f32 / h as f32;
-                // Continuous anisotropic fibres and two small knots in
-                // board coordinates; no repeated tile or screen-space stripes.
-                // Low frequency warp bends growth rings around knot centres.
-                let k1 = ((u - 0.19).powi(2) * 6. + (v - 0.32).powi(2) * 13.).sqrt();
-                let k2 = ((u - 0.77).powi(2) * 11. + (v - 0.74).powi(2) * 20.).sqrt();
-                let warp = 0.019 * (u * 8.8 + v * 3.6).sin()
-                    + 0.012 * (u * 21.6 - v * 5.1).sin()
-                    + 0.026 * (-k1 * 7.).exp() * (k1 * 31.).sin()
-                    + 0.019 * (-k2 * 8.).exp() * (k2 * 38.).sin();
-                let fibre = v + warp;
-                let rings = (fibre * 132. + (u * 5.1).sin()).sin();
-                let latewood = rings.abs().powf(8.);
-                let fine = (fibre * 530. + (u * 23. + v * 7.).sin() * 3.).sin();
-                let pores = ((fibre * 870. + (u * 37.).sin() * 3.).sin().abs().powf(16.))
-                    * (0.5 + 0.5 * (u * 59. + v * 11.).sin());
-                let knot = 5. * (-k1 * 13.).exp() * (k1 * 76.).sin()
-                    + 3. * (-k2 * 14.).exp() * (k2 * 85.).sin();
-                let grain = rings * 6. + fine * 1.8 - latewood * 5. - pores * 3. + knot;
-                // Satin clear coat: one broad reflection of the upper-left
-                // lamp, strongest where the light grazes the board.
-                let sheen = 12. * (-((u - 0.16) * 1.7 + (v - 0.13) * 1.1).powi(2) * 2.4).exp()
-                    + 6. * (1. - u) * (1. - v);
-                let edge = (u.min(1. - u).min(v.min(1. - v)) * 27.).clamp(0., 1.);
-                let illum = sheen - 6. - 9. * (1. - edge).powi(2) - 5. * v;
-                let grain = grain + illum;
+                // Growth lines run lengthwise. An asymmetrical cathedral
+                // figure bends gently rather than repeating every few rows.
+                // Local curl diverts fibres around one small dark inclusion.
+                let du = u - 0.23;
+                let dv = v - 0.73;
+                let knot = (-du * du * 46. - dv * dv * 95.).exp();
+                let cathedral = (u - 0.40).powi(2) * (0.12 - 0.08 * v);
+                let warp = 0.035 * noise(u * 2.5 + v * 0.47, 71)
+                    + 0.012 * noise(u * 9.1 + v * 1.6, 93)
+                    + 0.024 * knot * (dv * 15.).clamp(-1., 1.);
+                let fibre = v + cathedral + warp;
+                let broad = noise(fibre * 14., 103);
+                let ribbon = noise(fibre * 47. + 0.17 * noise(u * 4., 17), 159);
+                let late = noise(fibre * 93. + 0.30 * noise(u * 6., 23), 331);
+                let filament = noise(fibre * 238. + 0.20 * noise(u * 11., 43), 517);
+                let pore = ((noise(fibre * 341., 619) - 0.33).max(0.)
+                    * (noise(u * 28. + fibre * 17., 727) + 0.2).max(0.))
+                    * fine_scale;
+                let grain = broad * 9. + ribbon * 8. - (late - 0.28).max(0.) * 15.
+                    + filament * 4.5 * fine_scale
+                    - pore * 15.
+                    - knot * (1. + 2. * (noise(fibre * 66., 811) + 1.));
+                // The finish brightens the tops of fibres but doesn't
+                // replace the grain with a broad white plastic highlight.
+                let sheen = 7. * (-((u - 0.12) * 1.9 + (v - 0.18) * 1.4).powi(2) * 2.7).exp()
+                    + 3.5 * (1. - u) * (1. - v);
+                let edge = (u.min(1. - u).min(v.min(1. - v)) * 36.).clamp(0., 1.);
+                let illumination = sheen - 3. - 7. * (1. - edge).powi(2) - 3. * v;
+                // Wood colour varies as the fibre pigments change; light
+                // is added separately, not baked into a monochrome stripe.
+                let amber = broad * 1.8 + ribbon * 1.3;
                 self.blend_pixel(
                     x0 + x,
                     y0 + y,
                     [
-                        (base[0] + grain).clamp(0., 255.) as u8,
-                        (base[1] + grain).clamp(0., 255.) as u8,
-                        (base[2] + grain * 0.75).clamp(0., 255.) as u8,
+                        (base[0] + grain * 1.10 + illumination + amber).clamp(0., 255.) as u8,
+                        (base[1] + grain * 0.88 + illumination + amber * 0.43).clamp(0., 255.)
+                            as u8,
+                        (base[2] + grain * 0.63 + illumination * 0.87).clamp(0., 255.) as u8,
                         255,
                     ],
                     255,
@@ -1955,9 +1982,15 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
             (187, 170, 139)
         } else if material == BoardMaterial::Inlaid {
             (
-                (22. + 26. * light) as u8,
-                (16. + 15. * light) as u8,
-                (15. + 15. * light) as u8,
+                (33. + 31. * light) as u8,
+                (20. + 16. * light) as u8,
+                (13. + 10. * light) as u8,
+            )
+        } else if material == BoardMaterial::Wood {
+            (
+                (107. + 46. * light) as u8,
+                (64. + 25. * light) as u8,
+                (30. + 13. * light) as u8,
             )
         } else {
             (
@@ -1976,6 +2009,49 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
             [r, g, b, 255],
         );
     }
+    // The front is a separately joined piece of hardwood, with subdued
+    // longitudinal fibres on its vertical face. Neither the tabletop grid
+    // nor its bright finish wraps onto the apron like a printed sticker.
+    if matches!(material, BoardMaterial::Wood | BoardMaterial::Inlaid) {
+        let dark = material == BoardMaterial::Inlaid;
+        for (row, offset, len, opacity) in [
+            (0.20, 0.04, 0.55, 60),
+            (0.36, 0.29, 0.67, 75),
+            (0.53, 0.09, 0.58, 55),
+            (0.71, 0.43, 0.53, 68),
+            (0.86, 0.02, 0.77, 42),
+        ] {
+            let x0 = bl[0] + p * 0.16;
+            let available = br[0] - bl[0] - p * 0.32;
+            let u = x0 + available * offset;
+            let v = u + available * len;
+            let y = bottom + depth * row;
+            let height = depth * 0.045;
+            let mid = u + (v - u) * 0.43;
+            let shade = if dark {
+                [137, 79, 40, opacity]
+            } else {
+                [53, 28, 11, opacity]
+            };
+            c.line(
+                [u, y - height],
+                [mid, y + height],
+                (p * 0.016).max(0.55),
+                shade,
+            );
+            c.line([mid, y + height], [v, y], (p * 0.014).max(0.5), shade);
+        }
+        c.line(
+            [bl[0] + p * 0.10, bottom + depth * 0.14],
+            [br[0] - p * 0.10, bottom + depth * 0.14],
+            (p * 0.022).max(0.7),
+            if dark {
+                [148, 88, 41, 120]
+            } else {
+                [210, 151, 82, 150]
+            },
+        );
+    }
     for (t, color, width) in [
         (0.10, [207, 151, 79, 235], 0.030),
         (0.23, [85, 33, 17, 255], 0.022),
@@ -1983,7 +2059,7 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
         (0.68, [126, 60, 29, 235], 0.020),
         (0.89, [39, 16, 8, 255], 0.033),
     ] {
-        if material == BoardMaterial::Paper {
+        if matches!(material, BoardMaterial::Paper | BoardMaterial::Wood) {
             continue;
         }
         c.line(
@@ -2091,6 +2167,11 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
             MaterialFace::lacquer(MaterialPart::Card, true, p * 0.25, false)
         },
     );
+    match material {
+        BoardMaterial::Wood => c.wood_tone(outer, p * 0.21, [132., 77., 37.]),
+        BoardMaterial::Inlaid => c.wood_tone(outer, p * 0.21, [83., 39., 23.]),
+        _ => {}
+    }
     let inset = (p * 0.19).max(3.);
     let inner = Rect {
         x: inset,
@@ -2116,7 +2197,7 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
         ),
         // Deep reddish-brown polished hardwood beneath the inlays, not a
         // uniform black lacquer panel. Keep shell and pale discs legible.
-        BoardMaterial::Inlaid => c.wood_tone(inner, p * 0.12, [102., 49., 29.]),
+        BoardMaterial::Inlaid => c.wood_tone(inner, p * 0.12, [116., 62., 35.]),
         BoardMaterial::Paper => c.material_face(
             inner,
             MaterialFace {

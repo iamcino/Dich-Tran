@@ -141,6 +141,17 @@ fn scoring_v2_complete_classification_does_not_mean_every_move_has_points() {
     let summary = analysis_summary(&complete, &complete.job.source, Some(&complete.job)).unwrap();
     assert_eq!(summary.quality, "Chưa đủ căn cứ chấm điểm");
     assert_eq!(summary.coverage, "0/2 nước có điểm · đã xét đủ");
+    // Reverse case: all available moves have numeric scores, but the
+    // worker's provisional state still marks the report as unfinished.
+    complete.status = ReportState::Provisional;
+    for row in &mut complete.moves {
+        row.quality = Some(100);
+    }
+    complete.assessed_moves = 2;
+    complete.game_quality = Some(100);
+    let summary = analysis_summary(&complete, &complete.job.source, Some(&complete.job)).unwrap();
+    assert_eq!(summary.quality, "Chất lượng tạm tính: 100/100");
+    assert_eq!(summary.coverage, "2/2 nước đã chấm");
 }
 
 #[test]

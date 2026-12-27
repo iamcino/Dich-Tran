@@ -2053,22 +2053,49 @@ mod tests {
     struct Temp(PathBuf);
     impl Temp {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "dt-ui-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            std::fs::create_dir(&path).unwrap();
-            Self(path)
+            // Windows can return identical wall-clock ticks for parallel
+            // test threads. Allocate exclusive directories via a per-process
+            // sequence, and never open another test's existing database.
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            loop {
+                let n = NEXT.fetch_add(1, Ordering::Relaxed);
+                let path =
+                    std::env::temp_dir().join(format!("dt-ui-{}-{stamp}-{n}", std::process::id()));
+                match std::fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("create isolated test directory {path:?}: {e}"),
+                }
+            }
         }
     }
     impl Drop for Temp {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+    #[test]
+    fn parallel_test_directories_are_exclusive_even_on_coarse_windows_clock() {
+        let dirs = std::thread::scope(|scope| {
+            let threads = (0..8)
+                .map(|_| scope.spawn(|| (0..16).map(|_| Temp::new()).collect::<Vec<_>>()))
+                .collect::<Vec<_>>();
+            threads
+                .into_iter()
+                .flat_map(|t| t.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let paths = dirs
+            .iter()
+            .map(|d| &d.0)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(paths.len(), 128);
+        assert!(paths.iter().all(|p| p.is_dir()));
     }
     #[test]
     fn tournament_setup_and_undo_gate_preserve_authoritative_revision() {
