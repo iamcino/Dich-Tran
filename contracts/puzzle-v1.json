@@ -1,0 +1,281 @@
+{
+  "fixture_only": true,
+  "public": [
+    {
+      "v": 1,
+      "key": {
+        "puzzle_id": "test-red-win",
+        "catalog_version": "fixture-m3-v1"
+      },
+      "title": "Thế kiểm thử tổng hợp (không phải danh mục phát hành)",
+      "provenance": {
+        "source_ref": "Dich-Tran synthetic rule regression",
+        "rights": "project_original",
+        "rights_ref": "repository test fixture"
+      },
+      "category": "tactic",
+      "difficulty": "easy",
+      "start": {
+        "kind": "fresh",
+        "board": [0,0,0,0,-1,0,0,0,0,5,0,0,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],
+        "turn": "red"
+      },
+      "solver_side": "red",
+      "goal": "red_win",
+      "terms": {
+        "ruleset": "casual-v1",
+        "pace": "standard",
+        "rule_edition": 2
+      },
+      "verification": "verified"
+    },
+    {
+      "v": 1,
+      "key": {
+        "puzzle_id": "test-forced-draw",
+        "catalog_version": "fixture-m3-v1"
+      },
+      "title": "Thế kiểm thử tổng hợp (không phải danh mục phát hành)",
+      "provenance": {
+        "source_ref": "Dich-Tran synthetic rule regression",
+        "rights": "project_original",
+        "rights_ref": "repository test fixture"
+      },
+      "category": "endgame",
+      "difficulty": "easy",
+      "start": {
+        "kind": "fresh",
+        "board": [0,0,0,-1,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,-7,0,0,0,0,0,0,0,0,1,0,0,0,0],
+        "turn": "red"
+      },
+      "solver_side": "red",
+      "goal": "draw",
+      "terms": {
+        "ruleset": "wxf-2018",
+        "pace": "standard",
+        "rule_edition": 2
+      },
+      "verification": "verified"
+    }
+  ],
+  "attempts": [
+    {
+      "v": 1,
+      "attempt_id": "attempt-test-red-win",
+      "attempt_rev": 1,
+      "profile_id": "local-test-profile",
+      "puzzle": {
+        "puzzle_id": "test-red-win",
+        "catalog_version": "fixture-m3-v1"
+      },
+      "mode": "self_solve",
+      "phase": "finished",
+      "goal": "red_win",
+      "solver_side": "red",
+      "terms": {
+        "ruleset": "casual-v1",
+        "pace": "standard",
+        "rule_edition": 2
+      },
+      "state": {
+        "v": 1,
+        "match_id": "match-test-red-win",
+        "rev": 1,
+        "ply": 1,
+        "status": "finished",
+        "turn": "black",
+        "board": [0,0,0,0,-1,0,0,0,0,0,0,0,0,0,5,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],
+        "history": [
+          "a8f8"
+        ],
+        "legal": [],
+        "check": false,
+        "ruleset": "casual-v1",
+        "reason": "no_moves",
+        "winner": "red",
+        "initial_board": [0,0,0,0,-1,0,0,0,0,5,0,0,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],
+        "initial_turn": "red"
+      },
+      "highest_hint": "none",
+      "solution_seen": false
+    },
+    {
+      "v": 1,
+      "attempt_id": "attempt-test-forced-draw",
+      "attempt_rev": 1,
+      "profile_id": "local-test-profile",
+      "puzzle": {
+        "puzzle_id": "test-forced-draw",
+        "catalog_version": "fixture-m3-v1"
+      },
+      "mode": "self_solve",
+      "phase": "finished",
+      "goal": "draw",
+      "solver_side": "red",
+      "terms": {
+        "ruleset": "wxf-2018",
+        "pace": "standard",
+        "rule_edition": 2
+      },
+      "state": {
+        "v": 1,
+        "match_id": "match-test-forced-draw",
+        "rev": 1,
+        "ply": 1,
+        "status": "finished",
+        "turn": "black",
+        "board": [0,0,0,-1,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0],
+        "history": [
+          "e0e1"
+        ],
+        "legal": [],
+        "check": false,
+        "ruleset": "wxf-2018",
+        "reason": "no_winning_chance",
+        "winner": "draw",
+        "initial_board": [0,0,0,-1,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,-7,0,0,0,0,0,0,0,0,1,0,0,0,0],
+        "initial_turn": "red"
+      },
+      "highest_hint": "none",
+      "solution_seen": false
+    }
+  ],
+  "study_attempt": {
+    "v": 1,
+    "attempt_id": "attempt-test-red-win",
+    "attempt_rev": 2,
+    "profile_id": "local-test-profile",
+    "puzzle": {
+      "puzzle_id": "test-red-win",
+      "catalog_version": "fixture-m3-v1"
+    },
+    "mode": "study",
+    "phase": "finished",
+    "goal": "red_win",
+    "solver_side": "red",
+    "terms": {
+      "ruleset": "casual-v1",
+      "pace": "standard",
+      "rule_edition": 2
+    },
+    "state": {
+      "v": 1,
+      "match_id": "match-test-red-win",
+      "rev": 1,
+      "ply": 1,
+      "status": "finished",
+      "turn": "black",
+      "board": [0,0,0,0,-1,0,0,0,0,0,0,0,0,0,5,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],
+      "history": [
+        "a8f8"
+      ],
+      "legal": [],
+      "check": false,
+      "ruleset": "casual-v1",
+      "reason": "no_moves",
+      "winner": "red",
+      "initial_board": [0,0,0,0,-1,0,0,0,0,5,0,0,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],
+      "initial_turn": "red"
+    },
+    "highest_hint": "none",
+    "solution_seen": true
+  },
+  "study": {
+    "v": 1,
+    "puzzle": {
+      "puzzle_id": "test-red-win",
+      "catalog_version": "fixture-m3-v1"
+    },
+    "attempt_id": "attempt-test-red-win",
+    "attempt_rev": 2,
+    "solution_version": "fixture-solution-v1",
+    "solution_sha256": "34744b3534c9d3a5f1afb7bb5351dd73edb23dd2567e1a90cf8759872d7d5e8d",
+    "lines": [
+      {
+        "moves": [
+          "b7b9"
+        ],
+        "winner": "red",
+        "explanation": "Fixture reference, Red wins in one move."
+      }
+    ]
+  },
+  "assessments": [
+    {
+      "attempt_id": "attempt-test-red-win",
+      "attempt_rev": 1,
+      "puzzle": {
+        "puzzle_id": "test-red-win",
+        "catalog_version": "fixture-m3-v1"
+      },
+      "status": "solved_verified",
+      "evidence": "proven",
+      "comparison": "equivalent",
+      "solution_version": "fixture-solution-v1",
+      "optimal_solver_moves": 1,
+      "actual_solver_moves": 1,
+      "points": 100,
+      "max_points": 100,
+      "independent_eligible": true
+    },
+    {
+      "attempt_id": "attempt-test-forced-draw",
+      "attempt_rev": 1,
+      "puzzle": {
+        "puzzle_id": "test-forced-draw",
+        "catalog_version": "fixture-m3-v1"
+      },
+      "status": "solved_verified",
+      "evidence": "observed_terminal",
+      "comparison": "matched",
+      "solution_version": "fixture-solution-v1",
+      "optimal_solver_moves": null,
+      "actual_solver_moves": 1,
+      "points": 100,
+      "max_points": 100,
+      "independent_eligible": true
+    }
+  ],
+  "start": {
+    "v": 1,
+    "puzzle": {
+      "puzzle_id": "test-red-win",
+      "catalog_version": "fixture-m3-v1"
+    },
+    "profile_id": "local-test-profile",
+    "request_id": "start-fixture-1"
+  },
+  "reveal": {
+    "v": 1,
+    "attempt_id": "attempt-test-red-win",
+    "expected_attempt_rev": 1,
+    "expected_match_rev": 1,
+    "request_id": "reveal-fixture-1",
+    "action": {
+      "op": "reveal_solution"
+    }
+  },
+  "capabilities": {
+    "v": 1,
+    "puzzles_v1": "fixture-m3-v1",
+    "analysis_v1": true,
+    "profiles_v1": true
+  },
+  "observed_completion": {
+    "attempt_id": "attempt-test-red-win",
+    "attempt_rev": 1,
+    "puzzle": {
+      "puzzle_id": "test-red-win",
+      "catalog_version": "fixture-m3-v1"
+    },
+    "status": "solved_verified",
+    "evidence": "observed_terminal",
+    "comparison": "unproven",
+    "solution_version": "fixture-solution-v1",
+    "optimal_solver_moves": null,
+    "actual_solver_moves": 1,
+    "points": 100,
+    "max_points": 100,
+    "independent_eligible": true
+  }
+}

@@ -31,3 +31,11 @@ Không giả lập bằng nhãn UI hoặc lưu trong lựa chọn tạm thời.
   round-trip, mở lại, replay, đấu lại; không thêm bộ chấm giả trong PR này.
 
 Đây là đề xuất tích hợp, chưa phải trường mà Host hiện chấp nhận.
+
+## M3 / E4-T
+
+Xem [giao ước puzzle-v1](../contracts/puzzles-v1.md) và
+[analysis-v1](../contracts/analysis-v1.md) của A1: metadata goal/attempt lưu
+bền ngoài Snapshot, Tự giải và Học lời giải tách projection, phân tích sau
+submit/finished. Các kiểu và fixture đang chờ B triển khai, không phải chế
+độ đã chạy.

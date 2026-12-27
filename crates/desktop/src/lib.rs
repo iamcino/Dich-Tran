@@ -5,3 +5,6 @@
 pub mod co_up_accessibility;
 
 pub mod co_up_model;
+
+// Read-only M3 result projections, no playable mode enabled.
+pub mod m3_presentation;

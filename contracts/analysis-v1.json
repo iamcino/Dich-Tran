@@ -1,0 +1,513 @@
+{
+  "fixture_only": true,
+  "reports": [
+    {
+      "v": 1,
+      "job": {
+        "v": 1,
+        "analysis_id": "fixture-judge-alternate",
+        "source": {
+          "kind": "puzzle",
+          "attempt": {
+            "v": 1,
+            "attempt_id": "attempt-test-red-win",
+            "attempt_rev": 1,
+            "profile_id": "local-test-profile",
+            "puzzle": {
+              "puzzle_id": "test-red-win",
+              "catalog_version": "fixture-m3-v1"
+            },
+            "mode": "self_solve",
+            "phase": "finished",
+            "goal": "red_win",
+            "solver_side": "red",
+            "terms": {
+              "ruleset": "casual-v1",
+              "pace": "standard",
+              "rule_edition": 2
+            },
+            "state": {
+              "v": 1,
+              "match_id": "match-test-red-win",
+              "rev": 1,
+              "ply": 1,
+              "status": "finished",
+              "turn": "black",
+              "board": [0,0,0,0,-1,0,0,0,0,0,0,0,0,0,5,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],
+              "history": [
+                "a8f8"
+              ],
+              "legal": [],
+              "check": false,
+              "ruleset": "casual-v1",
+              "reason": "no_moves",
+              "winner": "red",
+              "initial_board": [0,0,0,0,-1,0,0,0,0,5,0,0,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],
+              "initial_turn": "red"
+            },
+            "highest_hint": "none",
+            "solution_seen": false
+          }
+        },
+        "source_sha256": "7b2d8d6e895d5df479eede2aeb5772dbe8a54333cfc9212d77dce8e79957017e",
+        "model": "baseline",
+        "eval_version": "fixture-eval",
+        "scoring_version": "fixture-scoring",
+        "limits": {
+          "time_ms": 500,
+          "nodes": 2000,
+          "threads": 1
+        }
+      },
+      "status": "complete",
+      "moves": [
+        {
+          "ply": 1,
+          "side": "red",
+          "played": "a8f8",
+          "best": {
+            "move": "b7b9",
+            "score": {
+              "kind": "mate",
+              "value": 1
+            },
+            "bound": "exact",
+            "depth": 1,
+            "nodes": 150,
+            "elapsed_ms": 3,
+            "pv": [
+              "b7b9"
+            ]
+          },
+          "played_eval": {
+            "move": "a8f8",
+            "score": {
+              "kind": "mate",
+              "value": 1
+            },
+            "bound": "exact",
+            "depth": 1,
+            "nodes": 150,
+            "elapsed_ms": 3,
+            "pv": [
+              "a8f8"
+            ]
+          },
+          "confidence": "high",
+          "tags": [],
+          "quality": 100,
+          "class": "best"
+        }
+      ],
+      "assessed_moves": 1,
+      "eligible_moves": 1,
+      "game_quality": 100,
+      "attempt_assessment": {
+        "attempt_id": "attempt-test-red-win",
+        "attempt_rev": 1,
+        "puzzle": {
+          "puzzle_id": "test-red-win",
+          "catalog_version": "fixture-m3-v1"
+        },
+        "status": "solved_verified",
+        "evidence": "proven",
+        "comparison": "equivalent",
+        "solution_version": "fixture-solution-v1",
+        "optimal_solver_moves": 1,
+        "actual_solver_moves": 1,
+        "points": 100,
+        "max_points": 100,
+        "independent_eligible": true
+      }
+    },
+    {
+      "v": 1,
+      "job": {
+        "v": 1,
+        "analysis_id": "fixture-postgame",
+        "source": {
+          "kind": "game",
+          "state": {
+            "v": 1,
+            "match_id": "DT01",
+            "rev": 5,
+            "ply": 4,
+            "status": "finished",
+            "turn": "red",
+            "board": [-5,0,-3,-2,-1,-2,-3,-4,-5,0,0,0,0,0,0,0,0,0,0,-6,-4,0,-6,0,0,0,0,-7,0,-7,0,-7,0,-7,0,-7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,0,7,0,7,0,7,0,7,0,6,4,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,5,0,3,2,1,2,3,4,5],
+            "history": [
+              "h2e2",
+              "h7e7",
+              "b0c2",
+              "b9c7"
+            ],
+            "legal": [],
+            "check": false,
+            "ruleset": "casual-v1",
+            "winner": "red",
+            "reason": "resign"
+          },
+          "subject": "black",
+          "profile_id": "local-test-profile",
+          "terms": {
+            "ruleset": "casual-v1",
+            "pace": "standard",
+            "rule_edition": 2
+          }
+        },
+        "source_sha256": "9542b5f3e8e929bbcac6f37bc6bfbfe0fa5496b02760c98d8679dbf52d4f1780",
+        "model": "baseline",
+        "eval_version": "fixture-eval",
+        "scoring_version": "fixture-scoring",
+        "limits": {
+          "time_ms": 500,
+          "nodes": 2000,
+          "threads": 1
+        }
+      },
+      "status": "provisional",
+      "moves": [
+        {
+          "ply": 2,
+          "side": "black",
+          "played": "h7e7",
+          "best": null,
+          "played_eval": null,
+          "confidence": "unknown",
+          "tags": [],
+          "quality": null,
+          "class": "unclear"
+        }
+      ],
+      "assessed_moves": 0,
+      "eligible_moves": 2,
+      "game_quality": null,
+      "attempt_assessment": null
+    },
+    {
+      "v": 1,
+      "job": {
+        "v": 1,
+        "analysis_id": "fixture-judge-alternate",
+        "source": {
+          "kind": "puzzle",
+          "attempt": {
+            "v": 1,
+            "attempt_id": "attempt-test-red-win",
+            "attempt_rev": 1,
+            "profile_id": "local-test-profile",
+            "puzzle": {
+              "puzzle_id": "test-red-win",
+              "catalog_version": "fixture-m3-v1"
+            },
+            "mode": "self_solve",
+            "phase": "finished",
+            "goal": "red_win",
+            "solver_side": "red",
+            "terms": {
+              "ruleset": "casual-v1",
+              "pace": "standard",
+              "rule_edition": 2
+            },
+            "state": {
+              "v": 1,
+              "match_id": "match-test-red-win",
+              "rev": 1,
+              "ply": 1,
+              "status": "finished",
+              "turn": "black",
+              "board": [0,0,0,0,-1,0,0,0,0,0,0,0,0,0,5,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],
+              "history": [
+                "a8f8"
+              ],
+              "legal": [],
+              "check": false,
+              "ruleset": "casual-v1",
+              "reason": "no_moves",
+              "winner": "red",
+              "initial_board": [0,0,0,0,-1,0,0,0,0,5,0,0,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],
+              "initial_turn": "red"
+            },
+            "highest_hint": "none",
+            "solution_seen": false
+          }
+        },
+        "source_sha256": "7b2d8d6e895d5df479eede2aeb5772dbe8a54333cfc9212d77dce8e79957017e",
+        "model": "baseline",
+        "eval_version": "fixture-eval",
+        "scoring_version": "fixture-scoring",
+        "limits": {
+          "time_ms": 500,
+          "nodes": 2000,
+          "threads": 1
+        }
+      },
+      "status": "cancelled",
+      "moves": [],
+      "assessed_moves": 0,
+      "eligible_moves": 0,
+      "game_quality": null,
+      "attempt_assessment": null
+    },
+    {
+      "v": 1,
+      "job": {
+        "v": 1,
+        "analysis_id": "fixture-partially-scored",
+        "source": {
+          "kind": "game",
+          "state": {
+            "v": 1,
+            "match_id": "DT01",
+            "rev": 5,
+            "ply": 4,
+            "status": "finished",
+            "turn": "red",
+            "board": [-5,0,-3,-2,-1,-2,-3,-4,-5,0,0,0,0,0,0,0,0,0,0,-6,-4,0,-6,0,0,0,0,-7,0,-7,0,-7,0,-7,0,-7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,0,7,0,7,0,7,0,7,0,6,4,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,5,0,3,2,1,2,3,4,5],
+            "history": [
+              "h2e2",
+              "h7e7",
+              "b0c2",
+              "b9c7"
+            ],
+            "legal": [],
+            "check": false,
+            "ruleset": "casual-v1",
+            "winner": "red",
+            "reason": "resign"
+          },
+          "subject": "black",
+          "profile_id": "local-test-profile",
+          "terms": {
+            "ruleset": "casual-v1",
+            "pace": "standard",
+            "rule_edition": 2
+          }
+        },
+        "source_sha256": "9542b5f3e8e929bbcac6f37bc6bfbfe0fa5496b02760c98d8679dbf52d4f1780",
+        "model": "baseline",
+        "eval_version": "fixture-eval",
+        "scoring_version": "fixture-scoring",
+        "limits": {
+          "time_ms": 500,
+          "nodes": 2000,
+          "threads": 1
+        }
+      },
+      "status": "provisional",
+      "moves": [
+        {
+          "ply": 2,
+          "side": "black",
+          "played": "h7e7",
+          "best": {
+            "move": "h7e7",
+            "score": {
+              "kind": "cp",
+              "value": -12
+            },
+            "bound": "exact",
+            "depth": 3,
+            "nodes": 1500,
+            "elapsed_ms": 100,
+            "pv": [
+              "h7e7"
+            ]
+          },
+          "played_eval": {
+            "move": "h7e7",
+            "score": {
+              "kind": "cp",
+              "value": -12
+            },
+            "bound": "exact",
+            "depth": 3,
+            "nodes": 1500,
+            "elapsed_ms": 100,
+            "pv": [
+              "h7e7"
+            ]
+          },
+          "confidence": "medium",
+          "tags": [],
+          "quality": 100,
+          "class": "best"
+        }
+      ],
+      "assessed_moves": 1,
+      "eligible_moves": 2,
+      "game_quality": 100,
+      "attempt_assessment": null
+    },
+    {
+      "v": 1,
+      "job": {
+        "v": 1,
+        "analysis_id": "fixture-observed-completion",
+        "source": {
+          "kind": "puzzle",
+          "attempt": {
+            "v": 1,
+            "attempt_id": "attempt-test-red-win",
+            "attempt_rev": 1,
+            "profile_id": "local-test-profile",
+            "puzzle": {
+              "puzzle_id": "test-red-win",
+              "catalog_version": "fixture-m3-v1"
+            },
+            "mode": "self_solve",
+            "phase": "finished",
+            "goal": "red_win",
+            "solver_side": "red",
+            "terms": {
+              "ruleset": "casual-v1",
+              "pace": "standard",
+              "rule_edition": 2
+            },
+            "state": {
+              "v": 1,
+              "match_id": "match-test-red-win",
+              "rev": 1,
+              "ply": 1,
+              "status": "finished",
+              "turn": "black",
+              "board": [0,0,0,0,-1,0,0,0,0,0,0,0,0,0,5,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],
+              "history": [
+                "a8f8"
+              ],
+              "legal": [],
+              "check": false,
+              "ruleset": "casual-v1",
+              "reason": "no_moves",
+              "winner": "red",
+              "initial_board": [0,0,0,0,-1,0,0,0,0,5,0,0,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],
+              "initial_turn": "red"
+            },
+            "highest_hint": "none",
+            "solution_seen": false
+          }
+        },
+        "source_sha256": "7b2d8d6e895d5df479eede2aeb5772dbe8a54333cfc9212d77dce8e79957017e",
+        "model": "baseline",
+        "eval_version": "fixture-eval",
+        "scoring_version": "fixture-scoring",
+        "limits": {
+          "time_ms": 500,
+          "nodes": 2000,
+          "threads": 1
+        }
+      },
+      "status": "complete",
+      "moves": [
+        {
+          "ply": 1,
+          "side": "red",
+          "played": "a8f8",
+          "best": {
+            "move": "b7b9",
+            "score": {
+              "kind": "mate",
+              "value": 1
+            },
+            "bound": "exact",
+            "depth": 1,
+            "nodes": 150,
+            "elapsed_ms": 3,
+            "pv": [
+              "b7b9"
+            ]
+          },
+          "played_eval": {
+            "move": "a8f8",
+            "score": {
+              "kind": "mate",
+              "value": 1
+            },
+            "bound": "exact",
+            "depth": 1,
+            "nodes": 150,
+            "elapsed_ms": 3,
+            "pv": [
+              "a8f8"
+            ]
+          },
+          "confidence": "high",
+          "tags": [],
+          "quality": 100,
+          "class": "best"
+        }
+      ],
+      "assessed_moves": 1,
+      "eligible_moves": 1,
+      "game_quality": 100,
+      "attempt_assessment": {
+        "attempt_id": "attempt-test-red-win",
+        "attempt_rev": 1,
+        "puzzle": {
+          "puzzle_id": "test-red-win",
+          "catalog_version": "fixture-m3-v1"
+        },
+        "status": "solved_verified",
+        "evidence": "observed_terminal",
+        "comparison": "unproven",
+        "solution_version": "fixture-solution-v1",
+        "optimal_solver_moves": null,
+        "actual_solver_moves": 1,
+        "points": 100,
+        "max_points": 100,
+        "independent_eligible": true
+      }
+    }
+  ],
+  "profile": {
+    "v": 1,
+    "profile_id": "local-test-profile",
+    "scoring_version": "fixture-scoring",
+    "model": "baseline",
+    "eval_version": "fixture-eval",
+    "challenge_points": 100,
+    "games_assessed": 0,
+    "independent_puzzles": 1,
+    "scored_moves": 1,
+    "quality": 100,
+    "estimate": null,
+    "facets": [
+      {
+        "facet": "tactics",
+        "samples": 1,
+        "quality": 100,
+        "confidence": "low"
+      },
+      {
+        "facet": "endgame",
+        "samples": 0,
+        "quality": null,
+        "confidence": "unknown"
+      }
+    ],
+    "recommendations": [
+      {
+        "puzzle_id": "test-forced-draw",
+        "catalog_version": "fixture-m3-v1"
+      }
+    ],
+    "trend": [
+      {
+        "utc_day": 20800,
+        "games_assessed": 0,
+        "independent_puzzles": 0,
+        "scored_moves": 0,
+        "challenge_points": 0,
+        "quality": null
+      },
+      {
+        "utc_day": 20801,
+        "games_assessed": 0,
+        "independent_puzzles": 1,
+        "scored_moves": 1,
+        "challenge_points": 100,
+        "quality": 100
+      }
+    ]
+  }
+}

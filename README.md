@@ -1,12 +1,14 @@
 # Dịch Trận — Sở Hà Hán Giới
 
-Game Cờ tướng cho Windows. M1 có bản desktop chơi cục bộ hai người trên cùng máy; chưa phải bản phát hành đã nghiệm thu. Giao diện cần kiểm tra trên Windows thật và duyệt mỹ thuật. Cờ úp hai người chung máy dùng góc nhìn công khai (đang nghiệm thu). Chưa hỗ trợ đấu máy hoặc đấu mạng.
+Game Cờ tướng cho Windows. M1 có bản desktop chơi cục bộ hai người trên cùng máy; M2 đã nối engine offline và ghế máy thật. Cờ úp hai người chung máy dùng góc nhìn công khai. Chưa phải bản phát hành đã nghiệm thu: cần kiểm tra trên Windows thật và duyệt mỹ thuật. Chưa hỗ trợ đấu mạng. M3 Giải thế/phân tích đang chuẩn bị giao ước, chưa có chế độ chơi thật.
 
 ## Bắt đầu
 
 - [Phân công và mốc tích hợp](docs/teams.md)
 - [Giao ước v1 dự thảo](contracts/README.md)
 - [Kế hoạch engine](docs/Dich-Tran-Engine.md)
+- [Kế hoạch M3/E4 — Giải thế và đánh giá](docs/Dich-Tran-M3-E4.md)
+- [Thiết kế M3](docs/design-m3.md)
 - [Phiếu giao việc](docs/work/)
 
 Chạy từ thư mục gốc với Node.js 18 trở lên để kiểm tra dữ liệu mẫu.
