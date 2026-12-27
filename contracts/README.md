@@ -99,21 +99,34 @@ Hai lệnh dùng vỏ v1 hiện có, danh tính lấy từ phiên, không tự k
 
 - Kiểu `DrawAction` / `DrawCommand`, `WireCommand` giải mã cả lệnh cũ
   và hai lệnh mới, fixture `draw-negotiation.json`. `accept` bắt buộc
-  boolean. Không thêm hành vi giả vào Host cũ: `Host::submit(Command)`
-  hiện chưa xử lý draw; B nối nhánh Draw sau khi cài state machine.
+  boolean. Host tích hợp `Host::submit_wire(WireCommand::Draw(...))`;
+  `Host::submit(Command)` vẫn dành cho lệnh cũ.
 - Chỉ người ngồi ghế trong ván active được đề nghị; không có lời đề nghị
   đang chờ mới tạo. Chỉ đối phương được trả lời, không có lời chờ thì
   forbidden. Một danh tính giữ hai ghế: người đề nghị là bên đến lượt,
   câu trả lời là một xác nhận riêng cho ghế đối phương.
 - Lời đề nghị đang chờ: `DrawOffer { offered_by, offer_rev }` do Host
-  lưu bền và cung cấp trong match metadata khi B triển khai; không
-  chèn trường chưa hỗ trợ vào Snapshot v1 cũ. Lời đề nghị/reject tăng
+  lưu bền và cung cấp trong `MatchState.draw_offer`; không
+  chèn trường mới vào Snapshot v1. Lời đề nghị/reject tăng
   rev nhưng không đổi ply/board/turn hay cộng giờ. Nước hợp lệ của
   bên nhận lời đề nghị tự từ chối, lời của bên đề nghị không tự đổi lượt.
+  Hoãn nước xóa lời chờ gắn với thế vừa bị gỡ.
+- Paused/recovery giữ lời chờ; `answer_draw` mới trả `paused` cho tới khi
+  ván được tiếp tục rõ ràng. Dùng rev hiện tại sau resume. Replay request ID
+  đã nhận vẫn trả biên nhận cũ theo quy định chung.
+- CXA: không được đề nghị trong 25 hiệp đầu của khai cuộc, kể cả chấp
+  quân được coi là khai cuộc; chỉ đề nghị trong giờ của mình; bị chặn
+  khi đã đề nghị nhiều hơn đối phương. Cờ thế không biết số hiệp trước
+  khai cuộc nên không áp giới hạn 25 hiệp nếu không phải thế khai cuộc.
+- WXF: hai danh tính riêng chỉ đề nghị sau nước của mình (khi tới lượt
+  đối phương); một danh tính giữ cả hai ghế đề nghị thay bên tới lượt.
+  Không đề nghị hai lần liên tiếp khi đối phương chưa đề nghị ở giữa.
+  Xác nhận hòa theo Host, trọng tài ngoài ứng dụng không được giả lập.
 - Accept kết thúc atomically với `status=finished,winner=draw,reason=agreement`,
   legal rỗng, dừng đồng hồ và xóa lời chờ. Decline xóa lời chờ, ván
   tiếp tục. Kết thúc do luật/hết giờ cũng xóa lời chờ. Quyền, stale_rev,
   idempotency, request_id và journal theo quy định chung.
-- Các điều luật/quyền/mã lý do được chuẩn hóa tại đây; phần xử lý
-  CXA 4.3, chưa còn khả năng thắng, state machine hòa, SQLite/replay
-  thuộc đội B. A chỉ bật nút đề nghị hòa sau khi Host hỗ trợ thật.
+- Đội B triển khai CXA 4.3, hòa khi cả hai chỉ còn Tướng/Sĩ/Tượng trong
+  WXF/CXA, state machine hòa và SQLite/replay (PR 14). Bản lưu cũ giữ
+  edition luật ban đầu; bản mới nâng schema và không mở lại bằng bản cũ.
+  Không dùng chung DB kiểm thử giữa bản cũ và bản nâng schema.

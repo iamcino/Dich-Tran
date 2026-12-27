@@ -1,0 +1,17 @@
+[package]
+name = "dt-render"
+description = "Bàn cờ và chất liệu Dịch Trận"
+license-file = "../../LICENSE"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dt-protocol = { path = "../protocol" }
+cino-ui = { git = "https://github.com/iamcino/Cino-UI", rev = "ca8974986817a0c715501740a0abcb4d4b513e18", default-features = false, features = ["draw"] }
+tiny-skia = "=0.12.0"
+fontdue = "=0.9.5"
+
+[dev-dependencies]
+serde_json.workspace = true
