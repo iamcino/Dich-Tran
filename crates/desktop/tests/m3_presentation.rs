@@ -91,3 +91,20 @@ fn stale_cancelled_and_invalid_reports_have_no_presentation() {
     invalid.eligible_moves = 1;
     assert!(analysis_summary(&invalid, &invalid.job.source, Some(&invalid.job)).is_none());
 }
+
+#[test]
+fn unsuccessful_terminal_is_not_described_as_success() {
+    use dt_protocol::puzzle::{Comparison, GoalStatus};
+    let mut lost = report(4);
+    let grade = lost.attempt_assessment.as_mut().unwrap();
+    grade.status = GoalStatus::NotSolved;
+    grade.comparison = Comparison::Different;
+    grade.points = None;
+    grade.independent_eligible = false;
+    let goal = analysis_summary(&lost, &lost.job.source, Some(&lost.job))
+        .unwrap()
+        .goal
+        .unwrap();
+    assert_eq!(goal.outcome, "Chưa đạt mục tiêu");
+    assert_eq!(goal.evidence, "Kết quả ván chưa đạt mục tiêu");
+}
