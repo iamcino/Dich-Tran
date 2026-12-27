@@ -1,0 +1,56 @@
+{
+  "levels": [
+    {
+      "level": "easy",
+      "max_depth": 3,
+      "max_ms": 0.3837,
+      "median_depth": 2,
+      "min_depth": 0,
+      "node_limit": 600,
+      "p50_ms": 0.2601,
+      "p95_ms": 0.3612,
+      "positions": 80,
+      "stopped_by_time": 0,
+      "time_limit_ms": 1000,
+      "unfinished_first_depth": 5
+    },
+    {
+      "level": "medium",
+      "max_depth": 7,
+      "max_ms": 11.0901,
+      "median_depth": 5,
+      "min_depth": 3,
+      "node_limit": 20000,
+      "p50_ms": 7.1606,
+      "p95_ms": 10.6068,
+      "positions": 80,
+      "stopped_by_time": 0,
+      "time_limit_ms": 2000,
+      "unfinished_first_depth": 0
+    },
+    {
+      "level": "hard",
+      "max_depth": 13,
+      "max_ms": 1976.0287999999998,
+      "median_depth": 11,
+      "min_depth": 7,
+      "node_limit": 4000000,
+      "p50_ms": 1263.6585,
+      "p95_ms": 1853.5105999999998,
+      "positions": 80,
+      "stopped_by_time": 0,
+      "time_limit_ms": 5000,
+      "unfinished_first_depth": 0
+    }
+  ],
+  "machine": {
+    "arch": "x86_64",
+    "commit": "9d2d5774aa25e766facfc8906c7abb5142573e27",
+    "cpu": "Intel64 Family 6 Model 207 Stepping 2, GenuineIntel",
+    "eval_version": 1,
+    "model": "baseline",
+    "os": "windows",
+    "release": true,
+    "threads": 1
+  }
+}
