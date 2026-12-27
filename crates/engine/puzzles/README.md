@@ -45,6 +45,7 @@ Vị trí quân lấy ở chỗ hai bản chép trên mạng giống hệt nhau.
 
 - Nộp khi ván chưa xong luôn là `provisional`. Thế gốc nào cũng thắng chắc, nên nếu nhận thì nộp ngay cũng thành đã giải.
 - Thắng hoặc hòa nhờ hết giờ, xin thua, thỏa thuận hay đối phương phạm luật lặp cũng là `provisional`.
+- Đỏ thắng ở thế hòa là đã giải. Không vì vậy mà thành `better`, vì chỉ thắng được khi Đen đi sai.
 - `best`, `played_eval`, `quality` và `points` để trống. Điểm nước đi và điểm Giải thế là việc của `scoring-v1`.
 - Hết ngân sách thì thiếu kết luận chứ không sai kết luận. Giải thế hòa trên cần khoảng 570.000 nút và 120 MB.
 
