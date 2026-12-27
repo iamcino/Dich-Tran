@@ -4,7 +4,12 @@
 //! Khi hàm ghi trả lỗi thì chưa có gì được ghi.
 #![forbid(unsafe_code)]
 
+mod attempts;
 mod migrate;
+mod reports;
+
+pub use attempts::{Attempt, AttemptReceipt, AttemptRow, AttemptWrite};
+pub use reports::{AttemptScore, NewReport, ScoredAttempt, ScoredGame, StageSums, Versions};
 
 use std::{fmt, path::Path, time::Duration};
 
@@ -113,7 +118,17 @@ macro_rules! image {
 }
 image!(Snapshot, CoUpSnapshot);
 
+/// Ván mới tại rev 0.
+#[derive(Clone, Copy)]
+pub struct NewMatch<'a> {
+    pub setup: &'a str,
+    pub engine: Option<&'a str>,
+    pub edition: u32,
+    pub snapshot: &'a dyn Image,
+}
+
 /// Một lần ghi. `snapshot.rev` là rev mới, `event` là sự kiện đã tạo ra rev đó.
+#[derive(Clone, Copy)]
 pub struct Commit<'a> {
     pub snapshot: &'a dyn Image,
     pub event: &'a str,
@@ -179,66 +194,19 @@ impl Store {
         Ok(())
     }
 
-    pub fn create(
-        &mut self,
-        setup: &str,
-        engine: Option<&str>,
-        edition: u32,
-        snapshot: &dyn Image,
-        at_ms: i64,
-    ) -> Result<()> {
+    pub fn create(&mut self, new: &NewMatch, at_ms: i64) -> Result<()> {
         let tx = self.write()?;
-        let added = tx.execute(
-            "INSERT INTO matches (match_id, setup, rev, status, snapshot, created_ms, updated_ms, edition, engine)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8) ON CONFLICT DO NOTHING",
-            params![
-                snapshot.match_id().as_str(),
-                setup,
-                sql_rev(snapshot.rev()),
-                status(snapshot.status()),
-                snapshot.to_json()?,
-                at_ms,
-                edition,
-                engine
-            ],
-        )?;
-        if added == 0 {
-            return Err(Error::MatchExists);
-        }
+        insert_match(&tx, new, at_ms)?;
         tx.commit()?;
         Ok(())
     }
 
-    pub fn commit(&mut self, commit: &Commit) -> Result<()> {
-        let Commit {
-            snapshot,
-            event,
-            answered,
-            at_ms,
-        } = commit;
-        let id = snapshot.match_id().as_str();
-        let rev = sql_rev(snapshot.rev());
+    /// `attempt` là lượt giải đổi theo ván, như khi ván kết thúc.
+    pub fn commit(&mut self, commit: &Commit, attempt: Option<&Attempt>) -> Result<()> {
         let tx = self.write()?;
-        let updated = tx.execute(
-            "UPDATE matches SET rev = ?2, status = ?3, snapshot = ?4, updated_ms = ?5
-             WHERE match_id = ?1 AND rev = ?2 - 1",
-            params![
-                id,
-                rev,
-                status(snapshot.status()),
-                snapshot.to_json()?,
-                at_ms
-            ],
-        )?;
-        if updated == 0 {
-            return Err(Error::Conflict);
-        }
-        tx.execute(
-            "INSERT INTO events (match_id, rev, event) VALUES (?1, ?2, ?3)",
-            params![id, rev, event],
-        )?;
-        if let Some(answered) = answered {
-            insert_receipt(&tx, answered)?;
+        insert_commit(&tx, commit)?;
+        if let Some(attempt) = attempt {
+            attempts::update(&tx, attempt, commit.at_ms)?;
         }
         tx.commit()?;
         Ok(())
@@ -315,12 +283,13 @@ impl Store {
         }))
     }
 
-    /// Mọi ván, ván vừa đổi đứng trước.
+    /// Mọi ván, ván vừa đổi đứng trước. Không gồm ván của lượt giải thế, xem [`Store::attempts`].
     pub fn list(&self) -> Result<Vec<Row>> {
         let rows = self
             .conn
             .prepare(
                 "SELECT match_id, setup, engine, snapshot, created_ms, updated_ms FROM matches
+                 WHERE match_id NOT IN (SELECT match_id FROM attempts)
                  ORDER BY updated_ms DESC, match_id",
             )?
             .query_map([], |row| {
@@ -352,6 +321,66 @@ impl Store {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
+}
+
+fn insert_match(conn: &Connection, new: &NewMatch, at_ms: i64) -> Result<()> {
+    let NewMatch {
+        setup,
+        engine,
+        edition,
+        snapshot,
+    } = new;
+    let added = conn.execute(
+        "INSERT INTO matches (match_id, setup, rev, status, snapshot, created_ms, updated_ms, edition, engine)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8) ON CONFLICT DO NOTHING",
+        params![
+            snapshot.match_id().as_str(),
+            setup,
+            sql_rev(snapshot.rev()),
+            status(snapshot.status()),
+            snapshot.to_json()?,
+            at_ms,
+            edition,
+            engine
+        ],
+    )?;
+    if added == 0 {
+        return Err(Error::MatchExists);
+    }
+    Ok(())
+}
+
+fn insert_commit(conn: &Connection, commit: &Commit) -> Result<()> {
+    let Commit {
+        snapshot,
+        event,
+        answered,
+        at_ms,
+    } = commit;
+    let id = snapshot.match_id().as_str();
+    let rev = sql_rev(snapshot.rev());
+    let updated = conn.execute(
+        "UPDATE matches SET rev = ?2, status = ?3, snapshot = ?4, updated_ms = ?5
+         WHERE match_id = ?1 AND rev = ?2 - 1",
+        params![
+            id,
+            rev,
+            status(snapshot.status()),
+            snapshot.to_json()?,
+            at_ms
+        ],
+    )?;
+    if updated == 0 {
+        return Err(Error::Conflict);
+    }
+    conn.execute(
+        "INSERT INTO events (match_id, rev, event) VALUES (?1, ?2, ?3)",
+        params![id, rev, event],
+    )?;
+    if let Some(answered) = answered {
+        insert_receipt(conn, answered)?;
+    }
+    Ok(())
 }
 
 fn insert_receipt(conn: &Connection, answered: &Answered) -> Result<()> {

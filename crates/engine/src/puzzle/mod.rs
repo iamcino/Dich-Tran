@@ -3,7 +3,8 @@
 //! Chiều phụ thuộc là điều giữ cho engine không chép đáp án:
 //!
 //! - [`Forcer`] và [`Graph`] chỉ nhận thế cờ. [`assess`] chỉ nhận `AnalysisJob` của giao ước.
-//! - Lời giải nằm ở [`PuzzleSolution`], tệp riêng. Chỉ [`verify`] và [`grade`] đọc nó.
+//! - Lời giải nằm ở [`PuzzleSolution`], tệp riêng. Chỉ [`verify`], [`grade`] và
+//!   [`Library::study`] đọc nó.
 //! - [`verify_win`] và [`verify_hold`] chỉ hỏi `dt-rules`, không gọi bộ giải nào.
 
 mod assess;
@@ -11,13 +12,17 @@ mod catalog;
 mod digest;
 mod force;
 mod hold;
+mod library;
 mod proof;
 
+pub(crate) use assess::replay;
 pub use assess::*;
+pub(crate) use catalog::rules_move;
 pub use catalog::*;
 pub use digest::digest;
 pub use force::{Force, Forcer};
 pub use hold::{Graph, Worth};
+pub use library::{Library, Study};
 pub use proof::{HoldTable, ProofError, WinNode, WinSummary, verify_hold, verify_win};
 
 use std::time::Instant;

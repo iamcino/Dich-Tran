@@ -10,7 +10,7 @@ use std::{
 };
 
 use dt_protocol::{
-    EndReason, Status,
+    EndReason, Snapshot, Status,
     analysis::{
         AnalysisJob, AnalysisReport, AnalysisSource, Confidence, MoveAssessment, MoveClass,
         MoveTag, ReportState,
@@ -27,7 +27,11 @@ use super::{
     Force, Forcer, Graph, HoldTable, Proof, PuzzleSolution, WinNode, Work, Worth,
     proof::board_text, rules_terms, verify_win,
 };
-use crate::{CancelToken, service::position};
+use crate::{
+    CancelToken,
+    scoring::{SCORING_VERSION, max_points, puzzle_points},
+    service::position,
+};
 
 /// Tăng khi cách kết luận đổi. Nằm trong `eval_version` của việc đánh giá lượt giải.
 pub const SOLVER_VERSION: &str = "puzzle-solver-1";
@@ -111,7 +115,7 @@ pub fn assess(job: &AnalysisJob, cancel: &CancelToken) -> Result<Option<Findings
     let Some(terms) = rules_terms(attempt.terms) else {
         return bad("bản cài luật chưa hỗ trợ");
     };
-    let positions = replay(attempt, terms)?;
+    let positions = replay(&attempt.state, terms)?;
     let start = &positions[0];
     if start.turn() != Color::Red {
         return bad("Đỏ phải đi trước");
@@ -137,8 +141,7 @@ pub fn assess(job: &AnalysisJob, cancel: &CancelToken) -> Result<Option<Findings
 }
 
 /// Mọi thế từ thế gốc đến thế cuối, giữ nguyên lịch sử. Kết quả ván phải khớp với luật.
-fn replay(attempt: &AttemptView, terms: Terms) -> Result<Vec<Position>, AssessError> {
-    let state = &attempt.state;
+pub(crate) fn replay(state: &Snapshot, terms: Terms) -> Result<Vec<Position>, AssessError> {
     let mut pos = position(state).or_else(bad)?;
     let ruled = pos.outcome_under(terms);
     if state.status == Status::Finished {
@@ -284,7 +287,7 @@ fn checked(forcer: &mut Forcer, pos: &Position, terms: Terms, n: u32) -> bool {
 /// Đối chiếu kết luận của [`assess`] với lời giải của kho rồi lập báo cáo theo giao ước.
 /// `findings` là `None` khi việc đã bị hủy.
 ///
-/// Chưa tính điểm: `points` luôn trống cho tới khi có `scoring-v1` đã hiệu chỉnh.
+/// Có điểm khi đã giải được, chưa từng xem lời giải, và việc yêu cầu đúng [`SCORING_VERSION`].
 pub fn grade(
     job: &AnalysisJob,
     findings: Option<&Findings>,
@@ -345,6 +348,20 @@ pub fn grade(
     report.eligible_moves = (findings.verdicts.len() - forced.count()) as u32;
 
     let status = goal_status(attempt);
+    // Số trong kho đã được vét cạn khi soạn, nên vẫn dùng được khi lần này hết ngân sách sớm.
+    let shortest = match &solution.proof {
+        Proof::Win { shortest, .. } => {
+            Some(findings.shortest.map_or(*shortest, |n| n.min(*shortest)))
+        }
+        Proof::Draw { .. } => None,
+    };
+    let scored = status == GoalStatus::SolvedVerified
+        && !attempt.solution_seen
+        && job.scoring_version.as_str() == SCORING_VERSION;
+    let points = scored.then(|| {
+        let played = findings.verdicts.len() as u32;
+        puzzle_points(difficulty, shortest, played, attempt.highest_hint)
+    });
     let evidence = match status {
         GoalStatus::SolvedVerified if all_proven => GoalEvidence::Proven,
         GoalStatus::SolvedVerified | GoalStatus::NotSolved => GoalEvidence::ObservedTerminal,
@@ -358,30 +375,18 @@ pub fn grade(
         evidence,
         comparison: comparison(attempt, findings, evidence, solution)?,
         solution_version: solution.solution_version.clone(),
-        optimal_solver_moves: findings
-            .shortest
-            .and_then(|n| NonZeroU16::new(n.try_into().ok()?)),
+        optimal_solver_moves: shortest.and_then(|n| NonZeroU16::new(n.try_into().ok()?)),
         actual_solver_moves: findings
             .verdicts
             .len()
             .try_into()
             .or_else(|_| bad("lượt giải quá dài"))?,
-        points: None,
-        max_points: max_points(difficulty),
+        points,
+        max_points: NonZeroU32::new(max_points(difficulty)).expect("số dương"),
         independent_eligible: status == GoalStatus::SolvedVerified && attempt.independent(),
     });
     report.validate().or_else(bad)?;
     Ok(report)
-}
-
-/// Điểm cơ sở đề xuất trong kế hoạch M3, chờ hiệu chỉnh.
-fn max_points(difficulty: Difficulty) -> NonZeroU32 {
-    let points = match difficulty {
-        Difficulty::Easy => 100,
-        Difficulty::Medium => 200,
-        Difficulty::Hard => 300,
-    };
-    NonZeroU32::new(points).expect("số dương")
 }
 
 /// Bộ giải thế không cho điểm từng nước, chỉ nói nước đó giữ hay làm hỏng mục tiêu.

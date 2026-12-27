@@ -7,6 +7,8 @@
 //! cino-engine-bench levels                         ba mức với giới hạn thật
 //! cino-engine-bench match  <A> <B> [cặp ván]       mặc định 10, A và B là mức chơi,
 //!                                                  số nút, depth:N hoặc random
+//! cino-engine-bench review <A> <B> [cặp ván] [nút]  mặc định 4 và 100000: cho A đấu B rồi
+//!                                                  phân tích, để cân thang điểm nước đi
 //! ```
 
 use std::{
@@ -18,10 +20,14 @@ use std::{
 };
 
 use dt_engine::{
-    CancelToken, EVAL_VERSION, Engine, EngineJob, Finish, Level, Limits, MODEL, Options, Searcher,
-    evaluate,
+    CancelToken, EVAL_VERSION, Engine, EngineJob, Finish, Level, Limits, MODEL, Options,
+    REVIEW_VERSION, Searcher, evaluate, review,
+    scoring::{SCORING_VERSION, loss},
 };
-use dt_protocol::{EngineEvent, EngineRequest, Id, Snapshot};
+use dt_protocol::{
+    EngineEvent, EngineRequest, Id, Score, Side, Snapshot,
+    analysis::{AnalysisJob, MoveAssessment, MoveClass},
+};
 use dt_rules::{Color, Pace, Position, Ruleset, Terms, Winner};
 use serde_json::{Value, json};
 
@@ -44,8 +50,14 @@ fn main() -> ExitCode {
         ["levels"] => levels(),
         ["match", a, b] => play_match(a, b, 10),
         ["match", a, b, n] => numbers(&[n]).and_then(|n| play_match(a, b, n[0])),
+        ["review", a, b] => review_match(a, b, 4, 100_000),
+        ["review", a, b, n @ ..] if n.len() <= 2 => {
+            numbers(n).and_then(|n| review_match(a, b, n[0], n.get(1).copied().unwrap_or(100_000)))
+        }
         _ => {
-            eprintln!("cách dùng: cino-engine-bench speed|cancel|ablate|levels|match, xem README");
+            eprintln!(
+                "cách dùng: cino-engine-bench speed|cancel|ablate|levels|match|review, xem README"
+            );
             return ExitCode::from(2);
         }
     };
@@ -427,7 +439,9 @@ fn play_match(a: &str, b: &str, pairs: u64) -> Result<Value> {
                     let mut players = [Searcher::new(16 << 20), Searcher::new(16 << 20)];
                     (w..pairs)
                         .step_by(workers as usize)
-                        .map(|seed| [0, 1].map(|red| duel(&mut players, rivals, seed, red)))
+                        .map(|seed| {
+                            [0, 1].map(|red| duel(&mut players, rivals, opening(seed), seed, red).1)
+                        })
                         .collect::<Vec<_>>()
                 })
             })
@@ -449,17 +463,24 @@ fn play_match(a: &str, b: &str, pairs: u64) -> Result<Value> {
     }))
 }
 
-/// `Some(true)` khi người chơi 0 thắng. `red` là người cầm Đỏ.
-fn duel(players: &mut [Searcher; 2], rivals: [Player; 2], seed: u64, red: usize) -> Option<bool> {
-    let mut pos = opening(seed);
+/// Thế cuối và người thắng: `Some(true)` khi người chơi 0 thắng. `red` là người cầm Đỏ.
+fn duel(
+    players: &mut [Searcher; 2],
+    rivals: [Player; 2],
+    start: Position,
+    seed: u64,
+    red: usize,
+) -> (Position, Option<bool>) {
+    let mut pos = start;
     let mut below = random(!seed);
     while pos.ply() < LONGEST_GAME {
         if let Some(end) = pos.outcome_under(terms()) {
-            return match end.winner {
+            let winner = match end.winner {
                 Winner::Draw => None,
                 Winner::Red => Some(red == 0),
                 Winner::Black => Some(red == 1),
             };
+            return (pos, winner);
         }
         let who = if pos.turn() == Color::Red {
             red
@@ -481,7 +502,121 @@ fn duel(players: &mut [Searcher; 2], rivals: [Player; 2], seed: u64, red: usize)
             finish => unreachable!("{finish:?}"),
         }
     }
-    None
+    (pos, None)
+}
+
+/// Cho A đấu B rồi phân tích từng bên. Người mạnh hơn phải mất ít điểm hơn mỗi nước.
+fn review_match(a: &str, b: &str, pairs: u64, nodes: u64) -> Result<Value> {
+    let rivals = [player(a)?, player(b)?];
+    let games: Vec<(u64, usize)> = (0..pairs).flat_map(|s| [(s, 0), (s, 1)]).collect();
+    let workers = thread::available_parallelism().map_or(1, usize::from);
+    let reports = thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|w| {
+                let games = &games;
+                scope.spawn(move || {
+                    let mut players = [Searcher::new(16 << 20), Searcher::new(16 << 20)];
+                    games
+                        .iter()
+                        .skip(w)
+                        .step_by(workers)
+                        .map(|&(seed, red)| {
+                            let start = Position::from_fen(&opening(seed).fen())
+                                .expect("thế khai cuộc đọc lại được");
+                            let end = duel(&mut players, rivals, start.clone(), seed, red).0;
+                            [0, 1].map(|who| {
+                                let subject = if who == red { "red" } else { "black" };
+                                let job = review_job(&start, &end, subject, nodes)
+                                    .expect("ván tự đấu đúng giao ước");
+                                review(&job, &CancelToken::default(), |_, _| {})
+                                    .expect("phân tích được ván tự đấu")
+                                    .report
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("luồng phân tích không được lỗi"))
+            .collect::<Vec<_>>()
+    });
+    let side = |who: usize, name: &str| {
+        let moves = || reports.iter().flat_map(|r| &r[who].moves);
+        let mut losses: Vec<i32> = moves().filter_map(lost).collect();
+        losses.sort_unstable();
+        let at = |percent: usize| losses.get(losses.len() * percent / 100);
+        let games: Vec<_> = reports.iter().filter_map(|r| r[who].game_quality).collect();
+        let mean = games.iter().copied().map(f64::from).sum::<f64>() / games.len().max(1) as f64;
+        let classes: Vec<_> = moves().map(|m| m.class).collect();
+        let classes: serde_json::Map<_, _> = [
+            MoveClass::Best,
+            MoveClass::Good,
+            MoveClass::Inaccuracy,
+            MoveClass::Mistake,
+            MoveClass::Blunder,
+            MoveClass::Forced,
+            MoveClass::Unclear,
+        ]
+        .into_iter()
+        .map(|class| {
+            let count = classes.iter().filter(|&&c| c == class).count();
+            (format!("{class:?}").to_lowercase(), count.into())
+        })
+        .collect();
+        json!({
+            "player": name, "moves": moves().count(), "scored": losses.len(),
+            "mean_loss": f64::from(losses.iter().sum::<i32>()) / losses.len().max(1) as f64,
+            "loss_p50": at(50), "loss_p75": at(75), "loss_p90": at(90), "loss_p95": at(95),
+            "mean_quality": mean, "game_quality": games, "classes": classes,
+        })
+    };
+    Ok(json!({
+        "machine": machine(), "scoring_version": SCORING_VERSION,
+        "review_version": REVIEW_VERSION, "nodes": nodes, "games": games.len(),
+        "sides": [side(0, a), side(1, b)],
+    }))
+}
+
+/// Số điểm mất của một nước đã được cho điểm.
+fn lost(mv: &MoveAssessment) -> Option<i32> {
+    mv.quality?;
+    let (Score::Cp(best), Score::Cp(played)) =
+        (&mv.best.as_ref()?.score, &mv.played_eval.as_ref()?.score)
+    else {
+        return None;
+    };
+    let sign = if mv.side == Side::Red { 1 } else { -1 };
+    Some(loss(sign * best, sign * played))
+}
+
+fn review_job(start: &Position, end: &Position, subject: &str, nodes: u64) -> Result<AnalysisJob> {
+    let (winner, reason) = match end.outcome_under(terms()) {
+        Some(end) => (end.winner.as_str(), end.reason.as_str()),
+        None => ("draw", "agreement"),
+    };
+    let history: Vec<String> = end.moves().map(|mv| mv.to_string()).collect();
+    let state = json!({
+        "v": 1, "match_id": "bench", "rev": history.len(), "ply": history.len(),
+        "status": "finished", "turn": end.turn().as_str(), "board": end.board().to_vec(),
+        "history": history, "legal": [], "check": end.in_check(), "ruleset": "casual-v1",
+        "reason": reason, "winner": winner,
+        "initial_board": start.board().to_vec(), "initial_turn": start.turn().as_str(),
+    });
+    let source = json!({
+        "kind": "game", "state": state, "subject": subject, "profile_id": null,
+        "terms": { "ruleset": "casual-v1", "pace": "standard", "rule_edition": 1 },
+    });
+    Ok(AnalysisJob::decode(
+        json!({
+            "v": 1, "analysis_id": "bench", "source": source, "source_sha256": "0".repeat(64),
+            "model": MODEL, "eval_version": REVIEW_VERSION, "scoring_version": SCORING_VERSION,
+            "limits": { "time_ms": 600_000, "nodes": nodes, "threads": 1 },
+        })
+        .to_string()
+        .as_bytes(),
+    )?)
 }
 
 /// Sáu lượt ngẫu nhiên mà không bên nào mất quân trắng.

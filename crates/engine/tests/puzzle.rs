@@ -5,11 +5,11 @@ mod common;
 use std::{fs, path::PathBuf};
 
 use common::small_positions;
-use dt_engine::{CancelToken, puzzle::*};
+use dt_engine::{CancelToken, REVIEW_VERSION, puzzle::*, scoring::SCORING_VERSION};
 use dt_protocol::{
     Id, Ruleset, Winner,
     analysis::{AnalysisJob, AnalysisReport, AnalysisSource, ReportState},
-    puzzle::{AttemptPhase, AttemptView, Comparison, GoalEvidence, GoalStatus},
+    puzzle::{AttemptPhase, AttemptView, Comparison, GoalEvidence, GoalStatus, HintLevel},
 };
 use dt_rules::{Color, Position, Terms};
 use serde::de::DeserializeOwned;
@@ -117,7 +117,7 @@ fn job(attempt: AttemptView) -> AnalysisJob {
     };
     serde_json::from_value(json!({
         "v": 1, "analysis_id": "viec", "source_sha256": digest(&source), "source": source,
-        "model": "baseline", "eval_version": SOLVER_VERSION, "scoring_version": "none",
+        "model": "baseline", "eval_version": REVIEW_VERSION, "scoring_version": SCORING_VERSION,
         "limits": { "time_ms": 600_000, "nodes": 2_000_000, "threads": 1 },
     }))
     .unwrap()
@@ -541,12 +541,26 @@ fn assistance_is_never_an_independent_solve() {
         .iter()
         .map(|&mv| mv.into())
         .collect();
-    let mut seen = attempt(name, &history, None);
+    let seen = attempt(name, &history, None);
     assert_eq!(seen.phase, AttemptPhase::Finished);
-    seen.solution_seen = true;
-    let result = judge(seen).attempt_assessment.unwrap();
-    assert_eq!(result.status, GoalStatus::SolvedVerified);
-    assert!(!result.independent_eligible);
+    for (hint, solution_seen, points) in [
+        (HintLevel::None, false, Some(200)),
+        (HintLevel::Idea, false, Some(170)),
+        (HintLevel::Move, false, Some(120)),
+        (HintLevel::None, true, None),
+    ] {
+        let result = judge(AttemptView {
+            highest_hint: hint,
+            solution_seen,
+            ..seen.clone()
+        })
+        .attempt_assessment
+        .unwrap();
+        assert_eq!(result.status, GoalStatus::SolvedVerified);
+        assert_eq!(result.points, points);
+        let alone = hint == HintLevel::None && !solution_seen;
+        assert_eq!(result.independent_eligible, alone);
+    }
 }
 
 #[test]
@@ -601,4 +615,75 @@ fn a_slower_proven_win_is_still_solved() {
     assert_eq!(result.evidence, GoalEvidence::Proven);
     assert_eq!(result.comparison, Comparison::Different);
     assert_eq!(result.actual_solver_moves, 2);
+}
+
+/// Kho trong chương trình là kho đã kiểm, và mọi biến để học đều đi được tới hết ván.
+#[test]
+fn the_bundled_library_matches_the_files() {
+    let library = Library::bundled().unwrap();
+    let catalog = catalog();
+    assert_eq!(library.version(), &catalog.catalog_version);
+    assert_eq!(library.puzzles().len(), catalog.puzzles.len());
+    for (puzzle, entry) in library.puzzles().iter().zip(&catalog.puzzles) {
+        assert_eq!(*puzzle, catalog.public(entry).unwrap());
+        assert!(puzzle.can_start_mvp());
+        let Study {
+            view: study,
+            book_lines,
+        } = library.study(&puzzle.key, &id("luot"), 3).unwrap();
+        let solution = solution_of(entry.puzzle_id.as_str());
+        assert_eq!(study.solution_sha256, digest(&solution));
+        assert_eq!(library.solution(&puzzle.key), Some(&solution));
+        // Sách in một biến cho mỗi thế. Phần còn lại không được ghi là của sách.
+        assert_eq!(book_lines, 1);
+        assert!(study.lines.len() > book_lines);
+        assert_eq!(study.lines[0].moves, solution.book_line);
+        for (i, line) in study.lines.iter().enumerate() {
+            assert_eq!(line.explanation.contains("ách"), i < book_lines);
+        }
+        let goal = match entry.goal {
+            dt_protocol::puzzle::PuzzleGoal::RedWin => Winner::Red,
+            dt_protocol::puzzle::PuzzleGoal::Draw => Winner::Draw,
+        };
+        for line in &study.lines {
+            assert_eq!(line.winner, goal);
+        }
+        let mut other = puzzle.key.clone();
+        other.catalog_version = id("ban-khac");
+        assert!(library.puzzle(&other).is_none());
+        assert!(library.solution(&other).is_none());
+        assert!(library.study(&other, &id("luot"), 3).is_none());
+    }
+}
+
+#[test]
+fn a_library_needs_exactly_one_true_solution_per_puzzle() {
+    let solutions = || read::<Solutions>("solutions.json");
+    let refused = |solutions| Library::new(catalog(), solutions).is_err();
+    assert!(!refused(solutions()));
+
+    let mut missing = solutions();
+    missing.solutions.pop();
+    assert!(refused(missing));
+
+    let mut twice = solutions();
+    twice.solutions.push(twice.solutions[0].clone());
+    assert!(refused(twice));
+
+    let mut extra = solutions();
+    let mut stray = extra.solutions[0].clone();
+    stray.puzzle_id = id("the-la");
+    extra.solutions.push(stray);
+    assert!(refused(extra));
+
+    let mut old = solutions();
+    old.catalog_version = id("ban-khac");
+    assert!(refused(old));
+
+    let mut wrong = solutions();
+    let Proof::Win { shortest, .. } = &mut wrong.solutions[0].proof else {
+        panic!("thế đầu là thế thắng");
+    };
+    *shortest += 1;
+    assert!(refused(wrong));
 }

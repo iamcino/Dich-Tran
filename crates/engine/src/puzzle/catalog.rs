@@ -22,6 +22,8 @@ use super::{
 
 /// Dạng tệp kho của đội B. Ra ngoài thì chỉ có [`PuzzlePublic`] của giao ước.
 pub const FORMAT: &str = "dt-catalog-1";
+/// Dạng tệp lời giải.
+pub const SOLUTIONS_FORMAT: &str = "dt-solutions-1";
 
 /// Kho thế như đội B soạn. Lời giải nằm ở tệp khác.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,16 +114,33 @@ pub enum Proof {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CatalogError {
     Format(String),
+    /// Lời giải soạn cho một bản kho khác.
+    Version {
+        catalog: String,
+        solutions: String,
+    },
     Duplicate(String),
-    Source { id: String, why: &'static str },
-    Puzzle { id: String, why: String },
-    Proof { id: String, error: ProofError },
+    Source {
+        id: String,
+        why: &'static str,
+    },
+    Puzzle {
+        id: String,
+        why: String,
+    },
+    Proof {
+        id: String,
+        error: ProofError,
+    },
 }
 
 impl fmt::Display for CatalogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Format(format) => write!(f, "không đọc được dạng {format:?}"),
+            Self::Version { catalog, solutions } => {
+                write!(f, "kho là bản {catalog} mà lời giải của bản {solutions}")
+            }
             Self::Duplicate(id) => write!(f, "{id}: bị trùng"),
             Self::Source { id, why } => write!(f, "nguồn {id}: {why}"),
             Self::Puzzle { id, why } => write!(f, "{id}: {why}"),
@@ -132,7 +151,7 @@ impl fmt::Display for CatalogError {
 
 impl std::error::Error for CatalogError {}
 
-fn name(id: &Id) -> String {
+pub(super) fn name(id: &Id) -> String {
     id.as_str().to_owned()
 }
 
@@ -376,7 +395,7 @@ pub fn verify_shortest(entry: &Entry, solution: &PuzzleSolution, work: &mut Work
     Some(best == lines.iter().map(|line| line.mv.clone()).collect())
 }
 
-pub(super) fn rules_move(mv: Move) -> dt_rules::Move {
+pub(crate) fn rules_move(mv: Move) -> dt_rules::Move {
     dt_rules::Move::new(mv.from().index() as u8, mv.to().index() as u8)
         .expect("ô của giao ước luôn trong bàn")
 }

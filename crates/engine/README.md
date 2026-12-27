@@ -45,6 +45,42 @@ Giới hạn đã biết:
 - Một lần phân xử CXA có thể mất tới 0,13 giây, và lệnh hủy phải chờ xong lần đó. Chỉ xảy ra khi thế đã lặp nhiều.
 - Chưa có sách khai cuộc, bảng tàn cuộc, NNUE. Chưa đo Elo.
 
+## Chấm điểm
+
+`scoring-v2` nằm trọn trong `src/scoring.rs`, Cino duyệt ngày 2026-12-27. Đổi số nào cũng phải đổi tên phiên bản. Bản này khác `scoring-v1` ở điểm ván và mức hồ sơ; điểm Giải thế và xếp loại nước đi giữ nguyên.
+
+Điểm Giải thế: `round(B × (0,7 + 0,3 × e) × h)`.
+
+- B là 100, 200, 300 theo độ khó Dễ, Vừa, Khó.
+- e là số nước thắng ngắn nhất đã chứng minh chia cho số nước đã đi, nhiều nhất là 1. Thế hòa luôn có e = 1.
+- h là 1 khi không gợi ý, 0,85 khi gợi ý quân nên đi, 0,6 khi gợi ý cả nước. Đã xem lời giải thì không có điểm.
+
+Chất lượng nước đi trong ván thường, do `review` chấm sau khi ván xong:
+
+- Mỗi nước tìm hai lần ở cùng thế: nước tốt nhất, rồi riêng nước đã đi. So ở cùng độ sâu, mỗi lần 100.000 nút.
+- `chất lượng một nước = 100 × exp(−mất / 100)`.
+- `điểm ván = 100 × exp(−mất trung bình / 100)`, tức trung bình nhân của chất lượng từng nước. Điểm hồ sơ tính như vậy trên mọi nước của mọi ván.
+- Mất tới 10 là tốt nhất, 50 là tốt, 120 là chưa chính xác, 300 là sai, hơn nữa là sai nặng. Một Tốt là 90.
+- Chỉ xếp loại, không cho số: nước ở thế mà một bên đã hơn từ 600, và nước dính thắng chắc hay thua chắc. Nước duy nhất là `forced`. Tìm chưa sâu 4 lượt thì là `unclear`.
+
+Đo trên 836 ván của 25 kiểu người chơi mô phỏng, `eval-1`, gộp mọi đối thủ:
+
+| Người chơi | `scoring-v1` | `scoring-v2` |
+|---|---:|---:|
+| Đi bừa gặp máy | 73 | 13 |
+| Đi bừa, mọi đối thủ | 43 | 1 |
+| Một phần tư số nước là đi bừa | 76 | 31 |
+| Dễ | 82 | 59 |
+| Vừa | 95 | 90 |
+| Khó | 97 | 94 |
+
+Mức ước lượng trong hồ sơ: dưới 45 là `beginner`, tới 74 là gần mức Dễ, từ 75 là gần mức Vừa, từ 93 và đủ 20 ván là gần mức Khó. Giới hạn đã biết:
+
+- Điểm một ván dao động nhiều và còn theo đối thủ, nên hồ sơ cần ít nhất 5 ván và 30 nước được chấm mới có mức.
+- Từ khoảng 90 thang gần chạm trần: engine 40.000 nút cũng được 94 như mức Khó.
+- Chưa đối chiếu với người chơi thật.
+- Các mốc gắn với `eval-1` và 100.000 nút. Chấm bằng ít nút hơn thì điểm cao lên. Đổi một trong hai thì phải đo lại mốc.
+
 ## Đo
 
 ```sh
@@ -53,6 +89,7 @@ cargo run --release -p dt-engine --bin cino-engine-bench -- cancel 200
 cargo run --release -p dt-engine --bin cino-engine-bench -- ablate 6
 cargo run --release -p dt-engine --bin cino-engine-bench -- levels
 cargo run --release -p dt-engine --bin cino-engine-bench -- match easy medium 40
+cargo run --release -p dt-engine --bin cino-engine-bench -- review easy medium 8
 ```
 
 Bộ thế ở `fixtures/positions.json`. Kết quả gốc ở [`bench/`](bench/).

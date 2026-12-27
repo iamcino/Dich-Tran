@@ -143,8 +143,13 @@ fn share_of_clock(clock: SavedClock) -> Duration {
 
 /// Mã này cũng là `request_id` của nước máy đi, nên không được trùng cả sau khi mở lại tệp.
 fn search_id() -> Result<Id, HostError> {
+    fresh_id("search")
+}
+
+/// Mã mới, không trùng cả sau khi mở lại tệp.
+pub(crate) fn fresh_id(kind: &str) -> Result<Id, HostError> {
     let random = getrandom::u64().map_err(|e| HostError::Random(e.to_string()))?;
-    Ok(Id::try_from(format!("search-{random:016x}")).expect("mã tìm hợp lệ"))
+    Ok(Id::try_from(format!("{kind}-{random:016x}")).expect("mã sinh ra luôn hợp lệ"))
 }
 
 /// Các lần tìm đang chờ của một ván. Bỏ một lần tìm là hủy nó.

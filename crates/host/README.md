@@ -55,7 +55,7 @@ Qua `cino-host`, thêm `start` vào lệnh `create`:
 
 - Bỏ trống `first` thì bên chấp đi trước.
 - Ván chấp nước bắt đầu ở lượt Đen với `ply` là 0. Các nước chấp nằm sẵn trong thế bắt đầu, không có trong `history`, và không tính giờ của Đỏ.
-- Cờ thế kết thúc theo bộ luật của ván. Host chưa lưu mục tiêu như "Đỏ thắng" hay "Đỏ hòa".
+- Cờ thế kết thúc theo bộ luật của ván và không có mục tiêu. Thế có mục tiêu thì xem mục "Giải thế".
 - Thế sai luật hoặc đã hết ván thì không tạo được.
 
 ## Đấu với máy
@@ -88,6 +88,76 @@ Qua `cino-host`:
 {"v":1,"op":"move","match_id":"M1","expected_rev":0,"request_id":"1","move":"h2e2"}
 {"op":"engine_move","match_id":"M1"}
 {"op":"hint","match_id":"M1","level":"medium"}
+```
+
+## Giải thế
+
+Theo giao ước ở [puzzles-v1.md](../../contracts/puzzles-v1.md). Kho thế gắn vào Host lúc mở ứng dụng, chưa gắn thì `capabilities().puzzles_v1` là `None`:
+
+```rust
+host.attach_puzzles(Library::bundled()?)?;              // dt_engine::puzzle, kiểm lại mọi bằng chứng
+let puzzles = host.puzzles()?;                          // PuzzlePublic, không có gì của lời giải
+let attempt = host.start_attempt(&who, start)?;         // StartAttempt, profile_id phải trùng who
+
+// Đi quân và lượt máy vẫn như mục "Đấu với máy", với attempt.state.match_id.
+let attempt = host.attempt(&who, &attempt_id)?;         // AttemptView sau mỗi thay đổi của ván
+let reply = host.command_attempt(&who, command)?;       // AttemptCommand: receipt và AttemptView mới
+
+let job = host.attempt_hint(&who, &attempt_id)?;        // sau khi lệnh hint được nhận
+let study = host.study(&who, &attempt_id)?;             // sau khi lệnh reveal_solution được nhận
+
+let waiting = host.assess(&who, &attempt_id)?;          // lượt đã nộp hoặc đã xong
+let findings = assess(&waiting.job, &waiting.cancel)?;  // chạy trên luồng khác
+let report = host.finish_assessment(&waiting.job.analysis_id, findings)?;
+let saved = host.attempt_report(&who, &attempt_id)?;
+```
+
+- Mỗi lượt giải là một ván đấu máy riêng: người cầm Đỏ, máy cầm Đen ở mức Khó, không tính giờ, không đi lại. `list()` không kể các ván này, dùng `attempts(&who)`.
+- Ván hết thì lượt giải thành `finished` trong cùng lần ghi, và `attempt_rev` tăng một. Đi quân không tăng `attempt_rev`.
+- Lượt đã nộp, đã hủy hoặc đang học thì ván đứng yên: đi, chạy tiếp, nhận thua đều trả `forbidden`. Biên nhận của lệnh cũ vẫn trả lại được.
+- `hint` ghi mức trợ giúp trước, rồi mới xin được việc tìm. `Host::hint` từ chối ván của lượt giải, nên không có gợi ý nào không bị ghi. Mức `idea` chỉ được hiện quân nên đi, tức ô đi của nước tìm được.
+- `reveal_solution` ghi `solution_seen` trước khi `study` trả lời giải. Dấu này theo người và thế: các lượt đang giải dở khác của cùng thế bị đánh dấu ngay, và mọi lượt sau này cũng vậy. Lượt đã nộp hoặc đã xong trước đó giữ nguyên. Khi đang chơi mà xem lời giải thì `phase` vẫn là `active`, `mode` là `study`.
+- `study` trả `Study`: `view` là `StudyView`, và `book_lines` dòng đầu của `view.lines` là biến in trong sách, còn lại là phương án đã chứng minh. Sách có thể chỉ in vài nước đầu, như thế Thu binh bãi chiến, khi đó `explanation` ghi rõ là chưa phải cả lời giải.
+- `retry` tạo lượt mới từ thế gốc. Lượt cũ còn dở thì thành `cancelled`. `reply.attempt` là lượt mới.
+- Lượt giải đổi hoặc xin việc đánh giá mới thì việc đánh giá cũ bị hủy, và `finish_assessment` trả `None` cho việc cũ. Mỗi bộ phiên bản giữ một báo cáo, chấm lại thì thay chỗ.
+- Kho đổi phiên bản thì lượt giải cũ vẫn mở và đi tiếp được. Học, đánh giá và giải lại cần đúng phiên bản cũ, nếu không thì trả `UnknownPuzzle`.
+- Dấu đã xem lời giải và điểm đều tính theo mã thế, không theo phiên bản kho. Kho mới không làm quên lời giải và không cho lấy điểm lần nữa.
+
+Qua `cino-host`: `capabilities`, `puzzles`, `attempts`, `start_attempt`, `attempt`, `command_attempt`, `attempt_hint`, `study`, `assess` và `attempt_report`.
+
+```sh
+{"op":"start_attempt","start":{"v":1,"puzzle":{"puzzle_id":"song-lo-khuy-ngu","catalog_version":"catalog-1"},"profile_id":"me","request_id":"1"}}
+{"op":"command_attempt","command":{"v":1,"attempt_id":"...","expected_attempt_rev":0,"expected_match_rev":0,"request_id":"2","action":{"op":"submit"}}}
+{"op":"assess","attempt_id":"..."}
+```
+
+## Phân tích ván và hồ sơ
+
+Theo giao ước ở [analysis-v1.md](../../contracts/analysis-v1.md). Công thức và ngưỡng ở [README của engine](../engine/README.md#chấm-điểm).
+
+```rust
+let waiting = host.review_game(&who, &match_id, Side::Red)?;            // ván thường đã xong
+let done = dt_engine::review(&waiting.job, &waiting.cancel, |n, all| { /* tiến độ */ })?;
+let report = host.finish_review(done)?;                                 // luồng khác, rồi mới lưu
+let saved = host.game_report(&who, &match_id, Side::Red)?;
+let profile = host.profile(&who)?;                                      // ProfileSummary
+```
+
+- Người giữ một ghế xem được phân tích của cả hai bên. Ván của lượt giải thế và người ngoài nhận `forbidden`.
+- `review` mất cỡ một phần mười giây mỗi nước và dùng trọn một nhân. Đến lượt máy ở ván khác thì nên gọi `waiting.cancel.cancel()` trước. Báo cáo `cancelled` không được lưu.
+- Ván chỉ vào hồ sơ của người giữ đúng một ghế. Một danh tính giữ cả hai ghế thì `profile_id` trống, vì không biết nước nào của ai.
+- Hồ sơ cộng lại từ báo cáo đã lưu mỗi lần hỏi, chỉ gồm phiên bản chấm hiện tại. Mỗi ván tính một lần. Mỗi thế tính lượt cao điểm nhất. Lượt chưa đánh giá thì chưa có điểm, nên giao diện nên gọi `assess` ngay khi lượt giải xong.
+- `independent_puzzles` chỉ đếm thế tự giải được, không gợi ý và chưa xem lời giải.
+- Nước ở thế đã ngã ngũ, dính chiếu hết hoặc bắt buộc chỉ được xếp loại. Vì vậy báo cáo `complete` vẫn thường có `assessed_moves` nhỏ hơn `eligible_moves`; muốn biết đã xét hết chưa thì xem `status`. `game_quality` trống khi cả ván không có nước nào được chấm.
+- `estimate` cần ít nhất 5 ván và 30 nước được chấm. `band` là `beginner` (còn dưới mức Dễ), `easy`, `medium` hoặc `hard`: mức máy có chất lượng nước đi gần nhất, không phải Elo. `hard` chỉ có khi đủ 20 ván. Tin cậy là `low` khi chưa đủ 20 ván.
+- `facets`: khai cuộc là 20 lượt đầu, tàn cuộc là khi hai bên còn nhiều nhất bốn quân Xe, Mã, Pháo. Chiến thuật lấy từ thế thắng, phòng thủ lấy từ thế hòa.
+- Giới hạn: Host không ghi lại việc xin gợi ý và số lần hoãn trong ván thường, nên các ván đó vẫn được tính như tự chơi.
+
+Qua `cino-host`: `review_game`, `game_report` và `profile`.
+
+```sh
+{"op":"review_game","match_id":"M1","subject":"red"}
+{"op":"profile"}
 ```
 
 ## Cờ úp
@@ -126,7 +196,7 @@ Qua `cino-host`: `create_co_up`, `list_co_up`, `view`, `view_history` và `view_
 - Mở ván là chạy lại nhật ký bằng luật, kiểm số giờ từng bước, rồi đối chiếu ảnh trạng thái. Ảnh hỏng được dựng lại. Nhật ký hỏng thì chỉ ván đó báo `Corrupt`.
 - Ván đang chạy được tạm dừng khi đóng Host, hoặc ở lần mở sau nếu Host tắt đột ngột. Khi tắt đột ngột, giờ nghĩ từ nước cuối không bị trừ.
 - Mỗi ván giữ số bản cài luật lúc tạo (`edition`). Khi cách xử thay đổi, ván cũ vẫn phát lại theo cách cũ. Bản 2 thêm `early_repetition` và `no_winning_chance`.
-- Cấu trúc tệp nằm ở `migrations/`, chỉ thêm tệp mới. Bản cũ không mở tệp của bản mới hơn. `tests/upgrade.rs` nâng tệp thật do bản 1 và 2 ghi, nên khi thêm bước mới thì chép thêm một tệp mẫu của bản trước.
+- Cấu trúc tệp nằm ở `migrations/`, chỉ thêm tệp mới. Bản cũ không mở tệp của bản mới hơn, nên muốn quay về ứng dụng cũ thì phải giữ bản sao của tệp trước khi nâng cấp. Bản 4 thêm bốn bảng cho lượt giải thế, không sửa bảng cũ. `tests/upgrade.rs` nâng tệp thật do bản 1, 2 và 3 ghi, nên khi thêm bước mới thì chép thêm một tệp mẫu của bản trước.
 
 ## Quy ước lệnh
 
