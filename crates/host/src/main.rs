@@ -9,7 +9,7 @@ use std::{
     thread,
 };
 
-use dt_host::{Host, Setup};
+use dt_host::{Host, Setup, Start};
 use dt_protocol::{Command, Id, Query};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,7 +20,12 @@ type Error = Box<dyn std::error::Error>;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Local {
-    Create { match_id: Id, setup: Setup },
+    Create {
+        match_id: Id,
+        setup: Setup,
+        /// Cờ chấp hoặc cờ thế, thay cho `initial_board` và `initial_turn`.
+        start: Option<Start>,
+    },
     List {},
 }
 
@@ -58,7 +63,17 @@ fn answer(host: &Host, who: &Id, line: &str) -> Result<Value, Error> {
     let request: Value = serde_json::from_str(line)?;
     let reply = match request["op"].as_str() {
         Some("create" | "list") => match serde_json::from_value(request)? {
-            Local::Create { match_id, setup } => json!(host.create(&match_id, setup)?),
+            Local::Create {
+                match_id,
+                setup,
+                start,
+            } => {
+                let setup = match start {
+                    Some(start) => setup.starting_from(&start)?,
+                    None => setup,
+                };
+                json!(host.create(&match_id, setup)?)
+            }
             Local::List {} => json!(host.list()?),
         },
         Some("get_state" | "history" | "subscribe") => match serde_json::from_value(request)? {

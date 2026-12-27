@@ -33,6 +33,31 @@ cargo run -p dt-host --bin cino-host -- games.sqlite me
 
 Bộ luật chọn ở `setup.ruleset` lúc tạo ván: `casual-v1`, `wxf-2018` hoặc `cxa-2020`. Không đổi được giữa ván.
 
+## Cờ chấp và cờ thế
+
+`Setup::starting_from` điền `initial_board` và `initial_turn`, nên ván lưu, mở lại và phát lại như mọi thế tự chọn, không cần đổi giao ước:
+
+```rust
+let start = Start::PieceOdds { giver: Side::Red, remove: vec!["b0".into()], first: None };
+host.create(&match_id, setup.starting_from(&start)?)?;
+```
+
+Qua `cino-host`, thêm `start` vào lệnh `create`:
+
+| Kiểu | `start` |
+|---|---|
+| Đỏ chấp Mã | `{"kind":"piece_odds","giver":"red","remove":["b0"]}` |
+| Đỏ chấp hai Mã | `{"kind":"piece_odds","giver":"red","remove":["b0","h0"]}` |
+| Đỏ chấp Xe, Đen đi trước | `{"kind":"piece_odds","giver":"red","remove":["a0"],"first":"black"}` |
+| Đỏ chấp chín quân | `{"kind":"piece_odds","giver":"red","remove":["a3","c3","e3","g3","i3","c0","d0","f0","g0"]}` |
+| Đen chấp hai nước | `{"kind":"move_odds","moves":["h2e2","h0g2"]}` |
+| Cờ thế | `{"kind":"fen","fen":"4k4/R8/1R7/9/9/9/9/9/9/3K5 w"}` |
+
+- Bỏ trống `first` thì bên chấp đi trước.
+- Ván chấp nước bắt đầu ở lượt Đen với `ply` là 0. Các nước chấp nằm sẵn trong thế bắt đầu, không có trong `history`, và không tính giờ của Đỏ.
+- Cờ thế kết thúc theo bộ luật của ván. Host chưa lưu mục tiêu như "Đỏ thắng" hay "Đỏ hòa".
+- Thế sai luật hoặc đã hết ván thì không tạo được.
+
 ## Lưu và mở lại
 
 - Sự kiện, ảnh trạng thái và biên nhận ghi trong một giao dịch, xuống đĩa rồi mới trả lời. Đồng hồ nằm trong sự kiện.
