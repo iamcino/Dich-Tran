@@ -80,6 +80,17 @@ Qua `cino-host`, thêm `start` vào lệnh `create`:
    - `casual-v1` chỉ theo giao ước, không giới hạn thêm.
 5. `resume` khi ván đang chạy, hoặc hoãn khi chưa có nước của mình, trả `forbidden`.
 
+## Kiểm thử ngẫu nhiên
+
+`tests/soak.rs` chơi ngẫu nhiên nhiều ván xen kẽ, tắt đột ngột, cắt cụt WAL rồi mở lại, và so từng bước với một mô hình riêng. `dt-rules` có `tests/selfplay.rs`, so từng thế với bản luật thứ hai. Mặc định cả hai chạy ít. Trước khi phát hành hoặc sau khi sửa Host và luật thì chạy lâu hơn:
+
+```sh
+DT_SOAK=50 cargo test --release -p dt-host --test soak -- --nocapture
+DT_SOAK=1000 cargo test --release -p dt-rules --test selfplay -- --nocapture
+```
+
+Khi sai, thông báo có số hạt để chạy lại đúng ván đó.
+
 ## Chưa có
 
 - Gọi engine và kết nối cho agent.
