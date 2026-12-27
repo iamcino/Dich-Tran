@@ -54,3 +54,14 @@ cargo run --release -p dt-engine --bin cino-engine-bench -- match easy medium 40
 
 Bộ thế ở `fixtures/positions.json`. Kết quả gốc ở [`bench/`](bench/).
 
+Linux x64, Intel Xeon 2,1 GHz (máy ảo), một luồng, bảng 64 MiB, 10 thế. Chưa đo trên Windows.
+
+| Giới hạn | Nút (cả 10 thế) | Nút mỗi giây | Độ sâu | Lâu nhất |
+|---:|---:|---:|---|---:|
+| 100 ms | 1,5 triệu | 2,1 triệu | 6–8 | 100 ms |
+| 500 ms | 10,1 triệu | 2,2 triệu | 7–11 | 500 ms |
+| 2.000 ms | 36,6 triệu | 2,2 triệu | 8–12 | 2.000 ms |
+
+- RAM cao nhất của cả tiến trình: 70 MB (67 MiB).
+- Hủy 200 lần: p50 0,01 ms, p95 0,04 ms, lâu nhất 22 ms.
+- Dễ gặp Vừa, 80 ván: Vừa thắng 70, hòa 10. Vừa gặp Khó, 24 ván: Khó thắng 22, hòa 2. Hai trận này chỉ giới hạn nút, không giới hạn thời gian.

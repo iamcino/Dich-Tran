@@ -1,0 +1,772 @@
+{
+  "machine": {
+    "arch": "x86_64",
+    "commit": "34f1287a45fa24c76178db8561cf898b5666dd5a",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "eval_version": 1,
+    "model": "baseline",
+    "os": "linux",
+    "release": true,
+    "threads": 1
+  },
+  "peak_ram_bytes": 70287360,
+  "runs": [
+    {
+      "limit_ms": 100,
+      "median_depth": 7,
+      "nodes": 1501574,
+      "nodes_per_second": 2118763.0,
+      "positions": [
+        {
+          "depth": 6,
+          "elapsed_ms": 73.280008,
+          "fen": "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1",
+          "move": "h2g2",
+          "nodes": 139038,
+          "position": "khai cuộc",
+          "pv": [
+            "h2g2",
+            "c6c5",
+            "b2e2",
+            "b7g7",
+            "h0i2",
+            "g7e7",
+            "e2e6",
+            "e7e3",
+            "g2g6",
+            "e3i3"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 17
+          }
+        },
+        {
+          "depth": 6,
+          "elapsed_ms": 50.124605,
+          "fen": "rnbakabr1/9/6nc1/p1p1p3R/6p2/4c4/P1P3P1P/1C2C1N2/9/RNBAKAB2 w - - 0 1",
+          "move": "e2e6",
+          "nodes": 90508,
+          "position": "ván 1 lượt 12",
+          "pv": [
+            "e2e6",
+            "b9c7",
+            "e6h6",
+            "g7f5",
+            "b2c2",
+            "h7e7",
+            "h6e6",
+            "c7e6",
+            "i6e6"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -7
+          }
+        },
+        {
+          "depth": 7,
+          "elapsed_ms": 63.230034,
+          "fen": "r1bak1b2/4c4/2n6/p1R1n4/3c5/6p2/P1P3P1P/NC1K2N2/7r1/R1BA1AB2 w - - 0 1",
+          "move": "c6d6",
+          "nodes": 129874,
+          "position": "ván 1 lượt 30",
+          "pv": [
+            "c6d6",
+            "e6d4",
+            "d6d5",
+            "d4f3",
+            "g2e3",
+            "c7d5",
+            "a0b0",
+            "d5e3",
+            "g3g4"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -1006
+          }
+        },
+        {
+          "depth": 7,
+          "elapsed_ms": 55.331224,
+          "fen": "rnbak4/4a4/2c1b1nc1/p7p/2p1C1p2/1CP1P4/P5P1P/2N1BrN2/9/R1BAKAR2 w - - 0 1",
+          "move": "b4a4",
+          "nodes": 118190,
+          "position": "ván 2 lượt 20",
+          "pv": [
+            "b4a4",
+            "b9a7",
+            "c2b4",
+            "a9b9",
+            "b4a6",
+            "b9b6",
+            "d0e1"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 145
+          }
+        },
+        {
+          "depth": 7,
+          "elapsed_ms": 75.055456,
+          "fen": "2bak4/4a4/n1c1b1n2/r7p/2P1C1cC1/4P4/P4r2P/4B1N2/4A4/R1B1KA1R1 w - - 0 1",
+          "move": "a3a4",
+          "nodes": 148751,
+          "position": "ván 2 lượt 40",
+          "pv": [
+            "a3a4",
+            "f3g3",
+            "a4a5",
+            "a6e6",
+            "a5a6",
+            "g7h5",
+            "h0h5",
+            "g3g2",
+            "a6a7",
+            "g5c5"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -216
+          }
+        },
+        {
+          "depth": 8,
+          "elapsed_ms": 100.043114,
+          "fen": "2bak4/4a4/n3b4/P8/2P6/2R5p/9/4B4/3rA4/1cB1KA3 w - - 0 1",
+          "move": "c0a2",
+          "nodes": 246784,
+          "position": "ván 2 đang bị chiếu",
+          "pv": [
+            "c0a2",
+            "a7c8",
+            "c5c6",
+            "i4i3",
+            "c6c7",
+            "c8a9",
+            "c4b4",
+            "b0a0",
+            "a6b6"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -653
+          }
+        },
+        {
+          "depth": 8,
+          "elapsed_ms": 83.741944,
+          "fen": "2bak4/2n1a4/4b4/P8/2P6/2R5p/9/B3B4/3rA4/1c2KA3 w - - 0 1",
+          "move": "c5c6",
+          "nodes": 203721,
+          "position": "ván 2 lượt 80",
+          "pv": [
+            "c5c6",
+            "d1a1",
+            "c4b4",
+            "b0a0",
+            "b4b8",
+            "a1a2",
+            "b8c8",
+            "a2e2"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -672
+          }
+        },
+        {
+          "depth": 6,
+          "elapsed_ms": 71.254798,
+          "fen": "r1baka3/9/2c1c1n1b/3Rp1C1p/p8/n5P2/4P2rP/2N1B1C2/5N3/2BAKA2R w - - 0 1",
+          "move": "d6d5",
+          "nodes": 124219,
+          "position": "ván 3 lượt 26",
+          "pv": [
+            "d6d5",
+            "h3f3",
+            "i0i1",
+            "f3f2",
+            "d0e1",
+            "a4c3"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 21
+          }
+        },
+        {
+          "depth": 8,
+          "elapsed_ms": 74.515495,
+          "fen": "2bak4/4a4/2c3n1b/6C1p/p3N4/n1B3P1P/4c4/4B1C2/4A4/4KA1N1 w - - 0 1",
+          "move": "h0f1",
+          "nodes": 158917,
+          "position": "ván 3 lượt 50",
+          "pv": [
+            "h0f1",
+            "e3i3",
+            "e5c6",
+            "i3a3",
+            "f1e3",
+            "g7e6",
+            "e3d5",
+            "a3a0",
+            "d5c7",
+            "e6c7"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 92
+          }
+        },
+        {
+          "depth": 8,
+          "elapsed_ms": 62.12657,
+          "fen": "3k5/9/4b1c2/2N1C1C2/2b5P/6P2/9/4BA3/9/4KAB2 w - - 0 1",
+          "move": "f2e1",
+          "nodes": 141572,
+          "position": "ván 3 lượt 110",
+          "pv": [
+            "f2e1",
+            "g7f7",
+            "g6f6",
+            "f7f9",
+            "g4g5",
+            "f9f8",
+            "g5g6",
+            "f8f7"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 1700
+          }
+        }
+      ]
+    },
+    {
+      "limit_ms": 500,
+      "median_depth": 10,
+      "nodes": 10116763,
+      "nodes_per_second": 2216105.0,
+      "positions": [
+        {
+          "depth": 8,
+          "elapsed_ms": 404.7366,
+          "fen": "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1",
+          "move": "c3c4",
+          "nodes": 808242,
+          "position": "khai cuộc",
+          "pv": [
+            "c3c4",
+            "b7g7",
+            "b2c2",
+            "b9a7",
+            "h2g2",
+            "h7h3",
+            "e3e4",
+            "h9i7"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 20
+          }
+        },
+        {
+          "depth": 8,
+          "elapsed_ms": 453.593938,
+          "fen": "rnbakabr1/9/6nc1/p1p1p3R/6p2/4c4/P1P3P1P/1C2C1N2/9/RNBAKAB2 w - - 0 1",
+          "move": "d0e1",
+          "nodes": 940294,
+          "position": "ván 1 lượt 12",
+          "pv": [
+            "d0e1",
+            "h7h6",
+            "i6i4",
+            "h6h4",
+            "b0c2",
+            "b9c7",
+            "a0b0",
+            "g7f5",
+            "i4i5"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -3
+          }
+        },
+        {
+          "depth": 7,
+          "elapsed_ms": 500.0157750000001,
+          "fen": "r1bak1b2/4c4/2n6/p1R1n4/3c5/6p2/P1P3P1P/NC1K2N2/7r1/R1BA1AB2 w - - 0 1",
+          "move": "c6d6",
+          "nodes": 1049408,
+          "position": "ván 1 lượt 30",
+          "pv": [
+            "c6d6",
+            "e6d4",
+            "d6d5",
+            "d4f3",
+            "g2e3",
+            "c7d5",
+            "a0b0",
+            "d5e3",
+            "g3g4"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -1006
+          }
+        },
+        {
+          "depth": 10,
+          "elapsed_ms": 500.02612700000003,
+          "fen": "rnbak4/4a4/2c1b1nc1/p7p/2p1C1p2/1CP1P4/P5P1P/2N1BrN2/9/R1BAKAR2 w - - 0 1",
+          "move": "b4a4",
+          "nodes": 1190528,
+          "position": "ván 2 lượt 20",
+          "pv": [
+            "b4a4",
+            "b9a7",
+            "c2b4",
+            "a9b9",
+            "b4a6",
+            "b9b6",
+            "d0e1",
+            "f2f3",
+            "a4a7",
+            "c9a7"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 121
+          }
+        },
+        {
+          "depth": 9,
+          "elapsed_ms": 500.02170599999994,
+          "fen": "2bak4/4a4/n1c1b1n2/r7p/2P1C1cC1/4P4/P4r2P/4B1N2/4A4/R1B1KA1R1 w - - 0 1",
+          "move": "a3a4",
+          "nodes": 1094848,
+          "position": "ván 2 lượt 40",
+          "pv": [
+            "a3a4",
+            "f3g3",
+            "a4a5",
+            "a6e6",
+            "a5a6",
+            "g7h5",
+            "h0h5",
+            "g3g2",
+            "h5h9",
+            "e8f9",
+            "a6a7",
+            "g5c5"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -212
+          }
+        },
+        {
+          "depth": 11,
+          "elapsed_ms": 456.828776,
+          "fen": "2bak4/4a4/n3b4/P8/2P6/2R5p/9/4B4/3rA4/1cB1KA3 w - - 0 1",
+          "move": "c0a2",
+          "nodes": 1109392,
+          "position": "ván 2 đang bị chiếu",
+          "pv": [
+            "c0a2",
+            "a7c8",
+            "c5c6",
+            "d1a1",
+            "c6c7",
+            "c8a9",
+            "c4b4",
+            "a1a0",
+            "b4b9",
+            "b0f0",
+            "a2c0",
+            "f0f7",
+            "b9a9",
+            "f7c7"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -654
+          }
+        },
+        {
+          "depth": 10,
+          "elapsed_ms": 369.573843,
+          "fen": "2bak4/2n1a4/4b4/P8/2P6/2R5p/9/B3B4/3rA4/1c2KA3 w - - 0 1",
+          "move": "c5c6",
+          "nodes": 912874,
+          "position": "ván 2 lượt 80",
+          "pv": [
+            "c5c6",
+            "d1a1",
+            "c6c7",
+            "c8a9",
+            "c4b4",
+            "a1a0",
+            "b4b9",
+            "b0f0",
+            "a2c0",
+            "f0f7",
+            "b9a9",
+            "f7c7"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -654
+          }
+        },
+        {
+          "depth": 8,
+          "elapsed_ms": 500.015793,
+          "fen": "r1baka3/9/2c1c1n1b/3Rp1C1p/p8/n5P2/4P2rP/2N1B1C2/5N3/2BAKA2R w - - 0 1",
+          "move": "d6d5",
+          "nodes": 949888,
+          "position": "ván 3 lượt 26",
+          "pv": [
+            "d6d5",
+            "d9e8",
+            "d0e1",
+            "a9a7",
+            "g4g5",
+            "a4c3",
+            "d5d3",
+            "h3f3",
+            "d3c3",
+            "f3f1"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 34
+          }
+        },
+        {
+          "depth": 10,
+          "elapsed_ms": 478.791722,
+          "fen": "2bak4/4a4/2c3n1b/6C1p/p3N4/n1B3P1P/4c4/4B1C2/4A4/4KA1N1 w - - 0 1",
+          "move": "h0f1",
+          "nodes": 1072579,
+          "position": "ván 3 lượt 50",
+          "pv": [
+            "h0f1",
+            "e3i3",
+            "e5c6",
+            "i3a3",
+            "f1e3",
+            "g7e6",
+            "e3d5",
+            "c7f7",
+            "g2i2",
+            "e6g7"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 96
+          }
+        },
+        {
+          "depth": 10,
+          "elapsed_ms": 401.505329,
+          "fen": "3k5/9/4b1c2/2N1C1C2/2b5P/6P2/9/4BA3/9/4KAB2 w - - 0 1",
+          "move": "i5h5",
+          "nodes": 988710,
+          "position": "ván 3 lượt 110",
+          "pv": [
+            "i5h5",
+            "e7c9",
+            "g4g5",
+            "g7b7",
+            "c6b8",
+            "d9d8",
+            "f2e1",
+            "b7g7",
+            "g5f5",
+            "g7g8",
+            "b8a6"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 1723
+          }
+        }
+      ]
+    },
+    {
+      "limit_ms": 2000,
+      "median_depth": 11,
+      "nodes": 36614279,
+      "nodes_per_second": 2249225.0,
+      "positions": [
+        {
+          "depth": 10,
+          "elapsed_ms": 1668.2470970000002,
+          "fen": "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1",
+          "move": "h2c2",
+          "nodes": 3747363,
+          "position": "khai cuộc",
+          "pv": [
+            "h2c2",
+            "b7c7",
+            "b0a2",
+            "c7c3",
+            "b2b6",
+            "c3c5",
+            "c2c6",
+            "c5i5",
+            "h0i2",
+            "i5e5",
+            "c0e2"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 26
+          }
+        },
+        {
+          "depth": 9,
+          "elapsed_ms": 2000.017912,
+          "fen": "rnbakabr1/9/6nc1/p1p1p3R/6p2/4c4/P1P3P1P/1C2C1N2/9/RNBAKAB2 w - - 0 1",
+          "move": "d0e1",
+          "nodes": 4340864,
+          "position": "ván 1 lượt 12",
+          "pv": [
+            "d0e1",
+            "h7h6",
+            "i6i4",
+            "h6h4",
+            "b2b4",
+            "e4e5",
+            "b4a4",
+            "b9a7",
+            "g3g4",
+            "g5g4",
+            "a4h4",
+            "g4h4",
+            "g2h4"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -3
+          }
+        },
+        {
+          "depth": 8,
+          "elapsed_ms": 2000.019135,
+          "fen": "r1bak1b2/4c4/2n6/p1R1n4/3c5/6p2/P1P3P1P/NC1K2N2/7r1/R1BA1AB2 w - - 0 1",
+          "move": "c6d6",
+          "nodes": 4011904,
+          "position": "ván 1 lượt 30",
+          "pv": [
+            "c6d6",
+            "e6d4",
+            "d6d5",
+            "d4f3",
+            "g2e3",
+            "c7d5",
+            "g3g4",
+            "d5e3",
+            "d0e1",
+            "e3c4",
+            "d2d1",
+            "c4a3"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -1078
+          }
+        },
+        {
+          "depth": 11,
+          "elapsed_ms": 1505.1989959999999,
+          "fen": "rnbak4/4a4/2c1b1nc1/p7p/2p1C1p2/1CP1P4/P5P1P/2N1BrN2/9/R1BAKAR2 w - - 0 1",
+          "move": "c2e3",
+          "nodes": 3517784,
+          "position": "ván 2 lượt 20",
+          "pv": [
+            "c2e3",
+            "c5c4",
+            "e3c4",
+            "b9a7",
+            "c4d6",
+            "a9a8",
+            "b4c4",
+            "g7e6",
+            "a0b0",
+            "a7c6",
+            "d0e1"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 120
+          }
+        },
+        {
+          "depth": 9,
+          "elapsed_ms": 2000.018137,
+          "fen": "2bak4/4a4/n1c1b1n2/r7p/2P1C1cC1/4P4/P4r2P/4B1N2/4A4/R1B1KA1R1 w - - 0 1",
+          "move": "a3a4",
+          "nodes": 4632384,
+          "position": "ván 2 lượt 40",
+          "pv": [
+            "a3a4",
+            "f3g3",
+            "a4a5",
+            "a6e6",
+            "a5a6",
+            "g7h5",
+            "h0h5",
+            "g3g2",
+            "h5h9",
+            "e8f9",
+            "a6a7",
+            "g5c5"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -212
+          }
+        },
+        {
+          "depth": 12,
+          "elapsed_ms": 2000.0164900000002,
+          "fen": "2bak4/4a4/n3b4/P8/2P6/2R5p/9/4B4/3rA4/1cB1KA3 w - - 0 1",
+          "move": "c0a2",
+          "nodes": 4732480,
+          "position": "ván 2 đang bị chiếu",
+          "pv": [
+            "c0a2",
+            "a7c8",
+            "c5c6",
+            "d1a1",
+            "c6c7",
+            "c8a9",
+            "c4b4",
+            "a1a0",
+            "b4b9",
+            "b0f0",
+            "a2c0",
+            "f0f7",
+            "b9a9",
+            "f7c7"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -654
+          }
+        },
+        {
+          "depth": 12,
+          "elapsed_ms": 1302.432953,
+          "fen": "2bak4/2n1a4/4b4/P8/2P6/2R5p/9/B3B4/3rA4/1c2KA3 w - - 0 1",
+          "move": "c5c6",
+          "nodes": 3154599,
+          "position": "ván 2 lượt 80",
+          "pv": [
+            "c5c6",
+            "c8a9",
+            "a6b6",
+            "i4i3",
+            "c4b4",
+            "b0a0",
+            "a2c4",
+            "a0a8",
+            "c6c7",
+            "i3h3",
+            "b6c6",
+            "h3g3"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": -657
+          }
+        },
+        {
+          "depth": 10,
+          "elapsed_ms": 1441.089418,
+          "fen": "r1baka3/9/2c1c1n1b/3Rp1C1p/p8/n5P2/4P2rP/2N1B1C2/5N3/2BAKA2R w - - 0 1",
+          "move": "d6d5",
+          "nodes": 2901648,
+          "position": "ván 3 lượt 26",
+          "pv": [
+            "d6d5",
+            "h3f3",
+            "i0i1",
+            "a9a8",
+            "d0e1",
+            "a8f8",
+            "d5a5",
+            "f8f4",
+            "f1g3",
+            "e7e3",
+            "c2e3",
+            "f3e3"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 32
+          }
+        },
+        {
+          "depth": 11,
+          "elapsed_ms": 1014.1911029999999,
+          "fen": "2bak4/4a4/2c3n1b/6C1p/p3N4/n1B3P1P/4c4/4B1C2/4A4/4KA1N1 w - - 0 1",
+          "move": "h0f1",
+          "nodes": 2302458,
+          "position": "ván 3 lượt 50",
+          "pv": [
+            "h0f1",
+            "e3i3",
+            "e5c6",
+            "i3a3",
+            "f1e3",
+            "g7e6",
+            "e3d5",
+            "c7h7",
+            "g2g0",
+            "a3a0",
+            "c6e5"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 98
+          }
+        },
+        {
+          "depth": 11,
+          "elapsed_ms": 1347.392083,
+          "fen": "3k5/9/4b1c2/2N1C1C2/2b5P/6P2/9/4BA3/9/4KAB2 w - - 0 1",
+          "move": "f2e1",
+          "nodes": 3272795,
+          "position": "ván 3 lượt 110",
+          "pv": [
+            "f2e1",
+            "e7c9",
+            "g6f6",
+            "g7b7",
+            "g4g5",
+            "b7b5",
+            "c6b8",
+            "d9d8",
+            "i5h5",
+            "c5e7",
+            "b8c6",
+            "d8d9",
+            "g5g6"
+          ],
+          "score": {
+            "kind": "cp",
+            "value": 1731
+          }
+        }
+      ]
+    }
+  ],
+  "table_bytes": 67108864
+}
