@@ -98,7 +98,7 @@ active source/job/current profile-version, không mở chế độ. Fixture:
   vào summary; quyền đọc solution vẫn theo Host StudyView. Đây là test
   presentation trên fixture, không phải chế độ chạy thật.
 
-### A2/A3 · trạng thái phân tích (chưa bật giao diện)
+### A2/A3 · trạng thái phân tích và nối Host B2
 
 Bộ điều khiển `dt_desktop::m3_analysis_session::AnalysisSession` chỉ nhận job
 thật do Host cấp. Tách trạng thái job đang chạy khỏi báo cáo gần nhất và kết
@@ -125,3 +125,23 @@ outcome chỉ khi replay thật kết thúc. Thế Thu binh bãi chiến chỉ c
 in trong sách; không gắn winner hòa giả cho đoạn trích. Replay từ bàn gốc,
 không từ vị trí người chơi đã rẽ nhánh; chỉ đọc, không sửa kết quả/rev chính
 thức sau reveal; không hiển thị liên kết đáp án trong chế độ Tự giải/UIA.
+
+Tích hợp A2 thử trên nhánh kết hợp B2 #30: menu Giải thế chỉ hiện khi
+Host gắn thành công kho verified. Ba thế thật hiện preview bàn gốc; chọn
+Tự giải tạo attempt thật, Mở lại lấy attempt đã lưu gần nhất của từng thế.
+Nước người/máy qua Host và engine thường; chỉ lệnh hint đã được ghi mới được
+tìm, mức idea hiển thị ô quân và không có đích/PV. Nộp đóng lượt giải rồi
+đánh giá bất đồng bộ; Dừng hủy token/active ngay, tránh ghi kết luận cũ.
+Học chỉ khi bấm Học lời giải, kiểm StudyView đúng attempt/rev; B2 có
+book_lines ở ngoài wire. Desktop chạy lại từng biến bằng Rules đúng Terms từ
+bàn gốc; đoạn sách chưa đến terminal không được hiển thị winner. Đóng Study
+hoặc về Home loại bản replay khỏi UI và cây trợ năng; giải lại theo Host
+tạo attempt mới giữ sticky. B2 chưa cấp scoring và capability hồ sơ/phân
+tích ván thường, nên A không bật chúng, không suy điểm hoặc Elo. DB v4 chỉ
+dùng tệp thử riêng; giữ sao lưu trước khi nâng bản thật.
+
+QA tích hợp: test Host thật với 3 thế, replay đoạn sách Thu binh từ bàn gốc
+sau khi người giải đi nước khác, read-only và không có banner hòa; thật
+sự lưu hint, submit sớm provisional, retry sticky; kiểm App click/tương tác
+và 90 ô UIA Study disabled tại 760×520, render catalog 1100×720.
+Chưa phải nghiệm thu native Windows hoặc phê duyệt mỹ thuật.

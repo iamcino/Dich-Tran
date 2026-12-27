@@ -1,0 +1,73 @@
+{
+  "format": "dt-catalog-1",
+  "catalog_version": "catalog-1",
+  "sources": [
+    {
+      "source_id": "thich-tinh-nha-thu",
+      "title": "Thích Tình Nhã Thú",
+      "original_title": "適情雅趣",
+      "authors": "Từ Chi (徐芝) tuyển, Trần Học Lễ (陳學禮) hiệu đính",
+      "year": 1570,
+      "rights": "public_domain",
+      "rights_basis": "Sách in năm Long Khánh thứ 4 (1570), tác giả mất đã hơn 300 năm. Chỉ lấy tên thế, vị trí quân và nước đi trong sách, không lấy lời bình hay hình của bản in lại.",
+      "transcriptions": [
+        "https://sourceforge.net/projects/emacslocale/files/xiangqi/xboard-xiangqi/ (xxq-shiQingYaQu_2009-551p.pgn)",
+        "https://sourceforge.net/projects/emacslocale/files/xiangqi/ (shiqingyaqu-all-551.fen.txt.zip)"
+      ],
+      "original_scan_checked": false
+    }
+  ],
+  "puzzles": [
+    {
+      "puzzle_id": "song-lo-khuy-ngu",
+      "title": "Song lộ khuy ngư",
+      "original_title": "雙鷺窺魚",
+      "source_id": "thich-tinh-nha-thu",
+      "place": "quyển 2, ván 103",
+      "category": "tactic",
+      "difficulty": "medium",
+      "fen": "3ak3N/4aP3/8R/1rr5N/9/9/9/9/5p3/4K4 w - - 0 1",
+      "goal": "red_win",
+      "terms": {
+        "ruleset": "casual-v1",
+        "pace": "standard",
+        "rule_edition": 2
+      },
+      "verification": "verified"
+    },
+    {
+      "puzzle_id": "thu-binh-bai-chien",
+      "title": "Thu binh bãi chiến",
+      "original_title": "收兵罷戰",
+      "source_id": "thich-tinh-nha-thu",
+      "place": "quyển 6, ván 512",
+      "category": "defence",
+      "difficulty": "medium",
+      "fen": "4k4/9/9/9/9/2B6/9/1p2B1p2/5K3/9 w - - 0 1",
+      "goal": "draw",
+      "terms": {
+        "ruleset": "casual-v1",
+        "pace": "standard",
+        "rule_edition": 2
+      },
+      "verification": "verified"
+    },
+    {
+      "puzzle_id": "hong-mon-toai-dau",
+      "title": "Hồng Môn toái đẩu",
+      "original_title": "鴻門碎斗",
+      "source_id": "thich-tinh-nha-thu",
+      "place": "quyển 1, ván 68",
+      "category": "tactic",
+      "difficulty": "medium",
+      "fen": "2Ck1a3/2R1aR3/9/5N3/r8/r8/9/3C5/4p1n2/3K5 w - - 0 1",
+      "goal": "red_win",
+      "terms": {
+        "ruleset": "casual-v1",
+        "pace": "standard",
+        "rule_edition": 2
+      },
+      "verification": "verified"
+    }
+  ]
+}

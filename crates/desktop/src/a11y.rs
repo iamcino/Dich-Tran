@@ -46,7 +46,57 @@ impl App {
         let mut nodes = Vec::new();
         let mut children = Vec::new();
         let mut focus = ROOT;
-        if let Some(covered) = self.model.co_up_state() {
+        if self.puzzle_catalog_open || (self.model.home && self.model.puzzle.is_some()) {
+            let mut status = Node::new(Role::Label);
+            status.set_label(if self.puzzle_catalog_open {
+                "Danh mục Giải thế"
+            } else {
+                "Trang chủ"
+            });
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+        } else if let Some(puzzle) = self.model.puzzle.as_ref() {
+            let a = puzzle.attempt();
+            let mut status = Node::new(Role::Label);
+            status.set_live(Live::Polite);
+            let mut text = if let Some(label) = self.model.study_label() {
+                format!("Học lời giải, chỉ đọc; {label}")
+            } else {
+                format!("Giải thế; {:?}; {} nước", a.phase, a.state.ply)
+            };
+            if a.solution_seen {
+                text.push_str("; Đã xem lời giải");
+            }
+            if let Some(sq) = self.model.hint_origin {
+                text.push_str(&format!("; Gợi ý quân ở ô {sq}"));
+            }
+            if let Some(mv) = self.model.hint_move {
+                text.push_str(&format!("; Gợi ý nước {}{}", mv.from(), mv.to()));
+            }
+            if let Some(panel) = self.model.puzzle_panel() {
+                if a.ready_for_assessment() {
+                    text.push_str("; ");
+                    text.push_str(panel.standing.label());
+                    if let Some(proof) = panel.verified_goal {
+                        text.push_str("; ");
+                        text.push_str(proof.evidence);
+                    }
+                    if let Some(report) = panel.last_report {
+                        text.push_str("; ");
+                        text.push_str(&report.coverage);
+                        text.push_str("; ");
+                        text.push_str(&report.quality);
+                        if let Some(goal) = &report.goal {
+                            text.push_str("; ");
+                            text.push_str(goal.outcome);
+                        }
+                    }
+                }
+            }
+            status.set_label(text);
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+        } else if let Some(covered) = self.model.co_up_state() {
             let live = &covered.snapshot;
             let mut status = Node::new(Role::Label);
             status.set_live(Live::Polite);
@@ -198,6 +248,7 @@ impl App {
                         height: py * 2.,
                     }));
                     let checked = self.model.review.is_none()
+                        && self.model.study_board().is_none()
                         && live.check
                         && cell == if live.turn == Side::Red { 1 } else { -1 };
                     let legal = can_play
@@ -273,7 +324,7 @@ impl App {
             }
         }
         for (i, hit) in self.hits.iter().enumerate() {
-            let id = NodeId(BUTTON_BASE + hit.action as u64);
+            let id = NodeId(BUTTON_BASE + hit.action.accessibility_id());
             let mut node = Node::new(if hit.action == Click::StartText {
                 Role::TextInput
             } else {
@@ -329,7 +380,7 @@ impl App {
                 .hits
                 .iter()
                 .enumerate()
-                .find(|(_, h)| BUTTON_BASE + h.action as u64 == id)
+                .find(|(_, h)| BUTTON_BASE + h.action.accessibility_id() == id)
             {
                 let a = hit.action;
                 self.focus_button = Some(index);

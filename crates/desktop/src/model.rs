@@ -2,10 +2,17 @@
 use dt_desktop::{
     co_up_accessibility::RevealCue,
     co_up_model::{CoUpSession, Update as CoUpUpdate},
+    m3_analysis_session::{AnalysisPanel, AnalysisSession},
+    m3_puzzle_session::{catalog, PuzzleSession, StudyKind},
 };
-use dt_engine::{Engine, EngineJob, Level};
-use dt_host::{CoUpState, EngineSeat, Host, MatchState, Setup, Start, TimeControl};
+use dt_engine::{
+    puzzle::{assess, Findings, Library},
+    Engine, EngineJob, Level,
+};
+use dt_host::{Assessment, CoUpState, EngineSeat, Host, MatchState, Setup, Start, TimeControl};
 use dt_protocol::{
+    analysis::AnalysisSource,
+    puzzle::{AttemptAction, AttemptMode, AttemptPhase, HintRequestLevel, PuzzlePublic},
     Action, Board, Command, DrawAction, DrawCommand, EngineEvent, EngineRequest, Id, Move, Ruleset,
     Side, Snapshot, Square, Status, WireCommand, V1,
 };
@@ -15,10 +22,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+struct PuzzleAnalysis {
+    waiting: Assessment,
+    results: Receiver<Result<Option<Findings>, String>>,
+}
+
 struct Search {
     request: EngineRequest,
     events: Receiver<EngineEvent>,
     hint: bool,
+    idea_only: bool,
 }
 pub struct GameModel {
     engine: Option<Engine>,
@@ -26,12 +39,19 @@ pub struct GameModel {
     failed_search: Option<(Id, u64)>,
     pub engine_choice: Option<EngineSeat>,
     pub hint_move: Option<Move>,
+    pub hint_origin: Option<Square>,
     pub hint_depth: Option<u32>,
     pub hint_pv: Vec<Move>,
     pub search_depth: Option<u32>,
     host: Host,
     who: Id,
     pub live: Option<MatchState>,
+    pub puzzle: Option<PuzzleSession>,
+    pub puzzles: Vec<PuzzlePublic>,
+    puzzle_analysis: AnalysisSession,
+    puzzle_worker: Option<PuzzleAnalysis>,
+    pub study_line: usize,
+    pub study_ply: usize,
     pub co_up: Option<CoUpSession>,
     pub co_up_choice: bool,
     co_up_reveal: Option<RevealCue>,
@@ -48,6 +68,13 @@ impl GameModel {
     pub fn open(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let host = Host::open(path)?;
         let who: Id = "local-player".to_owned().try_into()?;
+        // Verify the bundled B catalog before exposing its real capability.
+        // Failure does not prevent ordinary matches from opening.
+        let puzzles = Library::bundled()
+            .ok()
+            .and_then(|library| host.attach_puzzles(library).ok())
+            .and_then(|_| catalog(&host).ok())
+            .unwrap_or_default();
         let ordinary = host.list()?;
         let covered = host.list_co_up()?;
         let latest_co_up = covered
@@ -81,12 +108,19 @@ impl GameModel {
             failed_search: None,
             engine_choice,
             hint_move: None,
+            hint_origin: None,
             hint_depth: None,
             hint_pv: Vec::new(),
             search_depth: None,
             host,
             who,
             live,
+            puzzle: None,
+            puzzles,
+            puzzle_analysis: AnalysisSession::default(),
+            puzzle_worker: None,
+            study_line: 0,
+            study_ply: 0,
             co_up,
             co_up_choice,
             co_up_reveal: None,
@@ -103,6 +137,302 @@ impl GameModel {
             ),
             request_no: 0,
         })
+    }
+
+    fn next_request_id(&mut self) -> Result<Id, Box<dyn std::error::Error>> {
+        self.request_no = self
+            .request_no
+            .checked_add(1)
+            .ok_or("request ID exhausted")?;
+        Ok(format!("{}-{}", self.request_prefix, self.request_no).try_into()?)
+    }
+    fn leave_puzzle(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.puzzle.is_none() {
+            return Ok(());
+        }
+        self.cancel_puzzle_analysis();
+        self.cancel_search();
+        if self.puzzle.as_ref().is_some_and(|p| {
+            p.attempt().mode == AttemptMode::SelfSolve
+                && p.attempt().phase == AttemptPhase::Active
+                && p.attempt().state.status == Status::Active
+        }) {
+            self.return_live();
+            self.intent(Action::Pause {})?;
+        }
+        self.puzzle = None;
+        self.live = None;
+        self.puzzle_analysis = AnalysisSession::default();
+        self.study_line = 0;
+        self.study_ply = 0;
+        Ok(())
+    }
+    fn prepare_puzzle_switch(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.machine_clock_running() {
+            return Err("Đợi máy đi xong.".into());
+        }
+        self.leave_puzzle()?;
+        self.cancel_search();
+        self.pause_co_up()?;
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|v| v.snapshot.status == Status::Active)
+        {
+            if !self.can_pause() {
+                return Err("Hãy kết thúc ván thi đấu trước.".into());
+            }
+            self.return_live();
+            self.intent(Action::Pause {})?;
+        }
+        Ok(())
+    }
+    fn install_puzzle(&mut self, puzzle: PuzzleSession) -> Result<(), Box<dyn std::error::Error>> {
+        self.live = Some(self.host.state(&puzzle.attempt().state.match_id)?);
+        self.co_up = None;
+        self.co_up_choice = false;
+        self.co_up_reveal = None;
+        self.engine_choice = self.live.as_ref().and_then(|s| s.engine);
+        self.ruleset = puzzle.attempt().terms.ruleset;
+        self.home = false;
+        self.review = None;
+        self.selected = None;
+        self.study_line = 0;
+        self.study_ply = 0;
+        self.puzzle_analysis = AnalysisSession::default();
+        self.puzzle = Some(puzzle);
+        self.message.clear();
+        self.restore_puzzle_report()?;
+        Ok(())
+    }
+    pub fn start_puzzle(&mut self, index: usize) -> Result<(), Box<dyn std::error::Error>> {
+        let entry = self.puzzles.get(index).ok_or("Thế chưa có")?.clone();
+        self.prepare_puzzle_switch()?;
+        let request = self.next_request_id()?;
+        let puzzle = PuzzleSession::start(&self.host, self.who.clone(), &entry, request)?;
+        self.install_puzzle(puzzle)
+    }
+    pub fn saved_puzzles(&self) -> Vec<dt_host::AttemptSummary> {
+        self.host.attempts(&self.who).unwrap_or_default()
+    }
+    pub fn reopen_puzzle(&mut self, id: &Id) -> Result<(), Box<dyn std::error::Error>> {
+        self.prepare_puzzle_switch()?;
+        let puzzle = PuzzleSession::reopen(&self.host, self.who.clone(), id)?;
+        self.install_puzzle(puzzle)
+    }
+    pub fn puzzle_source(&self) -> Option<AnalysisSource> {
+        Some(AnalysisSource::Puzzle {
+            attempt: Box::new(self.puzzle.as_ref()?.attempt().clone()),
+        })
+    }
+    fn restore_puzzle_report(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(source) = self.puzzle_source() else {
+            return Ok(());
+        };
+        let p = self.puzzle.as_ref().unwrap();
+        if let Some(report) = self
+            .host
+            .attempt_report(&self.who, &p.attempt().attempt_id)?
+        {
+            if self.puzzle_analysis.start(report.job.clone(), &source) {
+                self.puzzle_analysis.accept(&report, &source);
+            }
+        }
+        Ok(())
+    }
+    pub fn puzzle_panel(&self) -> Option<AnalysisPanel<'_>> {
+        // Panel owns references to presentation, not the temporary source.
+        let source = self.puzzle_source()?;
+        Some(self.puzzle_analysis.panel(&source))
+    }
+    pub fn cancel_puzzle_analysis(&mut self) {
+        self.puzzle_analysis.cancel();
+        if let Some(worker) = self.puzzle_worker.take() {
+            worker.waiting.cancel.cancel();
+            // No stale finding is eligible to be persisted.
+            let _ = self
+                .host
+                .finish_assessment(&worker.waiting.job.analysis_id, None);
+        }
+    }
+    pub fn begin_puzzle_analysis(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let p = self.puzzle.as_ref().ok_or("Chưa có lượt giải")?;
+        let source = self.puzzle_source().ok_or("Chưa có lượt giải")?;
+        if !p.attempt().ready_for_assessment() {
+            return Err("Hãy nộp lượt giải trước.".into());
+        }
+        if self.puzzle_worker.is_some() {
+            return Ok(());
+        }
+        let waiting = self.host.assess(&self.who, &p.attempt().attempt_id)?;
+        if !self.puzzle_analysis.start(waiting.job.clone(), &source) {
+            waiting.cancel.cancel();
+            let _ = self.host.finish_assessment(&waiting.job.analysis_id, None);
+            return Err("Job đánh giá không khớp lượt giải.".into());
+        }
+        let run = waiting.clone();
+        let (tx, results) = mpsc::channel();
+        if let Err(e) = std::thread::Builder::new()
+            .name("dt-puzzle-assess".into())
+            .spawn(move || {
+                let result = assess(&run.job, &run.cancel).map_err(|e| e.to_string());
+                let _ = tx.send(result);
+            })
+        {
+            waiting.cancel.cancel();
+            self.puzzle_analysis.cancel();
+            let _ = self.host.finish_assessment(&waiting.job.analysis_id, None);
+            return Err(e.into());
+        }
+        self.puzzle_worker = Some(PuzzleAnalysis { waiting, results });
+        Ok(())
+    }
+    pub fn poll_puzzle_analysis(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        let Some(worker) = self.puzzle_worker.as_ref() else {
+            return Ok(false);
+        };
+        let result = match worker.results.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return Ok(false),
+            Err(mpsc::TryRecvError::Disconnected) => Err("Luồng đánh giá đã dừng.".into()),
+        };
+        let worker = self.puzzle_worker.take().unwrap();
+        let Some(source) = self.puzzle_source() else {
+            self.puzzle_analysis.reset();
+            worker.waiting.cancel.cancel();
+            let _ = self
+                .host
+                .finish_assessment(&worker.waiting.job.analysis_id, None);
+            return Ok(false);
+        };
+        if source != worker.waiting.job.source {
+            self.puzzle_analysis.reset();
+            worker.waiting.cancel.cancel();
+            let _ = self
+                .host
+                .finish_assessment(&worker.waiting.job.analysis_id, None);
+            return Ok(false);
+        }
+        match result {
+            Ok(findings) => match self
+                .host
+                .finish_assessment(&worker.waiting.job.analysis_id, findings)
+            {
+                Ok(Some(report)) => {
+                    if self.puzzle_analysis.accept(&report, &source) {
+                        Ok(true)
+                    } else {
+                        self.puzzle_analysis.cancel();
+                        Err("Báo cáo không khớp lượt giải.".into())
+                    }
+                }
+                Ok(None) => {
+                    self.puzzle_analysis.cancel();
+                    Ok(true)
+                }
+                Err(e) => {
+                    self.puzzle_analysis.cancel();
+                    Err(e.into())
+                }
+            },
+            Err(e) => {
+                self.puzzle_analysis.cancel();
+                worker.waiting.cancel.cancel();
+                let _ = self
+                    .host
+                    .finish_assessment(&worker.waiting.job.analysis_id, None);
+                Err(e.into())
+            }
+        }
+    }
+    pub fn puzzle_action(
+        &mut self,
+        action: AttemptAction,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.cancel_search();
+        self.cancel_puzzle_analysis();
+        let retry = matches!(action, AttemptAction::Retry {});
+        let request = self.next_request_id()?;
+        let p = self.puzzle.as_mut().ok_or("Chưa có lượt giải")?;
+        let receipt = p.command(&self.host, action, request)?;
+        if retry && receipt.ok {
+            self.live = Some(self.host.state(&p.attempt().state.match_id)?);
+            self.puzzle_analysis = AnalysisSession::default();
+            self.study_line = 0;
+            self.study_ply = 0;
+            self.review = None;
+        }
+        self.finish_receipt(receipt)
+    }
+    pub fn reveal_puzzle(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.cancel_search();
+        self.cancel_puzzle_analysis();
+        let request = self.next_request_id()?;
+        let p = self.puzzle.as_mut().ok_or("Chưa có lượt giải")?;
+        if !p.reveal(&self.host, request)? {
+            return Err("Host chưa nhận yêu cầu xem lời giải.".into());
+        }
+        self.puzzle_analysis.reset();
+        self.study_line = 0;
+        self.study_ply = 0;
+        self.review = None;
+        self.selected = None;
+        self.refresh()?;
+        Ok(())
+    }
+    pub fn study_move(&mut self, delta: isize) {
+        if let Some(line) = self
+            .puzzle
+            .as_ref()
+            .and_then(|p| p.study())
+            .and_then(|s| s.lines().get(self.study_line))
+        {
+            self.study_ply = self
+                .study_ply
+                .saturating_add_signed(delta)
+                .min(line.moves.len());
+        }
+    }
+    pub fn study_select(&mut self, delta: isize) {
+        if let Some(study) = self.puzzle.as_ref().and_then(|p| p.study()) {
+            self.study_line = self
+                .study_line
+                .saturating_add_signed(delta)
+                .min(study.lines().len().saturating_sub(1));
+            self.study_ply = 0;
+        }
+    }
+    pub fn study_board(&self) -> Option<&Board> {
+        self.puzzle
+            .as_ref()?
+            .study()?
+            .lines()
+            .get(self.study_line)?
+            .board_at(self.study_ply)
+    }
+    pub fn study_label(&self) -> Option<String> {
+        let line = self
+            .puzzle
+            .as_ref()?
+            .study()?
+            .lines()
+            .get(self.study_line)?;
+        let source = match line.kind {
+            StudyKind::Book => "Biến trong sách",
+            StudyKind::VerifiedContinuation => "Biến đã kiểm chứng",
+        };
+        Some(format!(
+            "{source} · {}/{}",
+            self.study_ply,
+            line.moves.len()
+        ))
+    }
+    pub fn close_puzzle_study(&mut self) {
+        if let Some(p) = self.puzzle.as_mut() {
+            p.close_study();
+        }
+        self.study_line = 0;
+        self.study_ply = 0;
     }
     pub fn start_new(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.start_from(None)
@@ -147,17 +477,22 @@ impl GameModel {
 
     pub fn start_from(&mut self, start: Option<&Start>) -> Result<(), Box<dyn std::error::Error>> {
         if self.co_up_choice {
+            self.leave_puzzle()?;
             if start.is_some() {
                 return Err("Cờ úp chưa hỗ trợ cờ chấp hoặc cờ thế.".into());
             }
             return self.create_co_up(Some(self.time));
         }
         let setup = self.prepare_start(start)?;
+        self.leave_puzzle()?;
         self.create_match(setup, self.engine_choice)
     }
 
     /// A rematch is the exact original board/turn, not the last editor draft.
     pub fn rematch(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.puzzle.is_some() {
+            return self.puzzle_action(AttemptAction::Retry {});
+        }
         if let Some(covered) = self.co_up.as_ref() {
             let control = covered.state().setup.control;
             self.co_up_choice = true;
@@ -300,8 +635,14 @@ impl GameModel {
             return Ok(false);
         };
         let state = self.host.state(&old.snapshot.match_id)?;
-        let changed =
-            old.snapshot.rev != state.snapshot.rev || clock_seconds(old) != clock_seconds(&state);
+        let puzzle_changed = if let Some(p) = self.puzzle.as_mut() {
+            p.refresh(&self.host)?
+        } else {
+            false
+        };
+        let changed = puzzle_changed
+            || old.snapshot.rev != state.snapshot.rev
+            || clock_seconds(old) != clock_seconds(&state);
         if old.snapshot.rev != state.snapshot.rev {
             self.cancel_search();
             self.selected = None;
@@ -337,11 +678,17 @@ impl GameModel {
     }
     pub fn can_play(&self) -> bool {
         !self.home
+            && self.puzzle.as_ref().is_none_or(PuzzleSession::can_play)
             && self.review.is_none()
             && !self.machine_turn()
             && self.match_status() == Some(Status::Active)
     }
     pub fn can_pause(&self) -> bool {
+        if self.puzzle.as_ref().is_some_and(|p| {
+            p.attempt().mode != AttemptMode::SelfSolve || p.attempt().phase != AttemptPhase::Active
+        }) {
+            return false;
+        }
         self.match_status() == Some(Status::Paused)
             || self.live.as_ref().is_none_or(|s| {
                 s.engine.is_none()
@@ -358,6 +705,7 @@ impl GameModel {
             }
         }
         self.hint_move = None;
+        self.hint_origin = None;
         self.hint_depth = None;
         self.hint_pv.clear();
         self.search_depth = None;
@@ -367,6 +715,7 @@ impl GameModel {
         &mut self,
         job: EngineJob,
         hint: bool,
+        idea_only: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let request = job.request.clone();
         if self.engine.is_none() {
@@ -381,6 +730,7 @@ impl GameModel {
             request,
             events,
             hint,
+            idea_only,
         });
         Ok(())
     }
@@ -398,15 +748,35 @@ impl GameModel {
         self.can_play() && self.seat().is_some() && self.search.is_none()
     }
     pub fn request_hint(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.request_hint_level(HintRequestLevel::Move)
+    }
+    pub fn request_hint_level(
+        &mut self,
+        level: HintRequestLevel,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         if !self.can_hint() {
             return Ok(());
         }
         let id = self.snapshot().ok_or("Chưa có ván")?.match_id.clone();
-        let job = self.host.hint(&self.who, &id, Level::Medium)?;
+        let job = if self.puzzle.is_some() {
+            let request = self.next_request_id()?;
+            let Some(job) = self
+                .puzzle
+                .as_mut()
+                .unwrap()
+                .request_hint(&self.host, level, request)?
+            else {
+                return Err("Host từ chối gợi ý.".into());
+            };
+            job
+        } else {
+            self.host.hint(&self.who, &id, Level::Medium)?
+        };
         self.hint_move = None;
+        self.hint_origin = None;
         self.hint_depth = None;
         self.hint_pv.clear();
-        self.start_search(job, true)?;
+        self.start_search(job, true, level == HintRequestLevel::Idea)?;
         self.message = "Đang tìm gợi ý…".into();
         Ok(())
     }
@@ -455,6 +825,17 @@ impl GameModel {
                 self.search_depth = None;
                 let candidate = event.candidate_for(&current, Some(&search.request));
                 if search.hint {
+                    if search.idea_only {
+                        self.hint_origin = candidate.map(|mv| mv.from());
+                        self.hint_move = None;
+                        self.hint_depth = None;
+                        self.hint_pv.clear();
+                        self.message =
+                            self.hint_origin.map_or("Không có gợi ý.".into(), |sq| {
+                                format!("Gợi ý: quân ở ô {sq}")
+                            });
+                        return Ok(true);
+                    }
                     self.hint_move = candidate;
                     if candidate.is_some() {
                         if let EngineEvent::Best { depth, pv, .. } = &event {
@@ -497,7 +878,7 @@ impl GameModel {
                 .host
                 .engine_turn(&self.who, &current.match_id)
                 .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })
-                .and_then(|job| self.start_search(job, false));
+                .and_then(|job| self.start_search(job, false, false));
             if let Err(error) = result {
                 self.failed_search = Some((current.match_id.clone(), current.rev));
                 return Err(error);
@@ -525,6 +906,9 @@ impl GameModel {
     /// A local request is deliberately gated before obtaining a request ID.
     /// Host still performs the authoritative seat/rev/rules check on submit.
     pub fn offer_block(&self) -> Option<&'static str> {
+        if self.puzzle.is_some() {
+            return Some("Giải thế không đề nghị hòa.");
+        }
         let Some(live) = self.live.as_ref() else {
             return Some("Chưa có ván.");
         };
@@ -641,6 +1025,21 @@ impl GameModel {
     }
 
     pub fn intent(&mut self, action: Action) -> Result<(), Box<dyn std::error::Error>> {
+        if self.puzzle.is_some() {
+            match action {
+                Action::Move { mv } if self.can_play() => {
+                    let request = self.next_request_id()?;
+                    let receipt = self
+                        .puzzle
+                        .as_mut()
+                        .unwrap()
+                        .play(&self.host, mv, request)?;
+                    return self.finish_receipt(receipt);
+                }
+                Action::Pause {} | Action::Resume {} if self.can_pause() => {}
+                _ => return Ok(()),
+            }
+        }
         if self.co_up.is_some() {
             self.co_up_update(|session, host| session.intent(host, action))?;
             self.message.clear();
@@ -790,6 +1189,9 @@ impl GameModel {
         self.live.as_ref().map(|s| &s.snapshot)
     }
     pub fn board(&self) -> Option<Board> {
+        if let Some(board) = self.study_board() {
+            return Some(board.clone());
+        }
         let s = self.snapshot()?;
         let Some(ply) = self.review else {
             return Some(s.board.clone());
@@ -806,6 +1208,10 @@ impl GameModel {
         Board::try_from(board).ok()
     }
     pub fn review_back(&mut self) {
+        if self.study_board().is_some() {
+            self.study_move(-1);
+            return;
+        }
         if self.machine_clock_running() {
             self.message = "Đợi máy đi xong để xem lại.".into();
             return;
@@ -828,6 +1234,10 @@ impl GameModel {
         }
     }
     pub fn review_forward(&mut self) {
+        if self.study_board().is_some() {
+            self.study_move(1);
+            return;
+        }
         if let Some(session) = self.co_up.as_mut() {
             if let Some(ply) = self.review {
                 session.review_at(ply.saturating_add(1));

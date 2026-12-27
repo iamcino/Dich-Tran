@@ -271,7 +271,7 @@ fn serve(queue: &Receiver<(Task, Sink)>, table_bytes: usize) {
 }
 
 /// Dựng lại ván từ thế gốc và lịch sử, vì lặp thế và đếm lượt cần cả hai.
-fn position(state: &Snapshot) -> Result<Position, String> {
+pub(crate) fn position(state: &Snapshot) -> Result<Position, String> {
     let (board, turn) = match (&state.initial_board, state.initial_turn) {
         (Some(board), Some(turn)) => {
             let cells = board.cells().try_into().expect("Board luôn có 90 ô");

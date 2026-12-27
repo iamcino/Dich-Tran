@@ -60,6 +60,19 @@ enum Click {
     Medium,
     Hard,
     Hint,
+    PuzzleCatalog,
+    PuzzleBack,
+    PuzzleStart(usize),
+    PuzzleSaved(usize),
+    PuzzleIdea,
+    PuzzleSubmit,
+    PuzzleStudy,
+    PuzzleRetry,
+    PuzzleAnalyze,
+    PuzzleStop,
+    StudyPrevLine,
+    StudyNextLine,
+    StudyClose,
     Pause,
     Undo,
     Resign,
@@ -98,6 +111,81 @@ enum Click {
     DrawAccept,
     DrawDecline,
     DrawClose,
+}
+impl Click {
+    fn accessibility_id(self) -> u64 {
+        match self {
+            Self::New => 0,
+            Self::Continue => 1,
+            Self::Home => 2,
+            Self::Standard => 3,
+            Self::Rapid => 4,
+            Self::Blitz => 5,
+            Self::Casual => 6,
+            Self::Wxf => 7,
+            Self::Cxa => 8,
+            Self::CoUp => 9,
+            Self::Local => 10,
+            Self::VsEngine => 11,
+            Self::HumanRed => 12,
+            Self::HumanBlack => 13,
+            Self::Easy => 14,
+            Self::Medium => 15,
+            Self::Hard => 16,
+            Self::Hint => 17,
+            Self::Pause => 18,
+            Self::Undo => 19,
+            Self::Resign => 20,
+            Self::Previous => 21,
+            Self::Next => 22,
+            Self::Live => 23,
+            Self::Flip => 24,
+            Self::Glaze => 25,
+            Self::ConfirmResign => 26,
+            Self::Rematch => 27,
+            Self::CancelResign => 28,
+            Self::Drawer => 29,
+            Self::Coordinates => 30,
+            Self::ReducedMotion => 31,
+            Self::Sound => 32,
+            Self::Rules => 33,
+            Self::StartEditor => 34,
+            Self::StartStandard => 35,
+            Self::StartPieces => 36,
+            Self::StartMoves => 37,
+            Self::StartFen => 38,
+            Self::StartGiverRed => 39,
+            Self::StartGiverBlack => 40,
+            Self::StartFirstDefault => 41,
+            Self::StartFirstRed => 42,
+            Self::StartFirstBlack => 43,
+            Self::StartPresetTwo => 44,
+            Self::StartPresetThree => 45,
+            Self::StartText => 46,
+            Self::StartClear => 47,
+            Self::StartUndoMove => 48,
+            Self::StartApply => 49,
+            Self::StartCancel => 50,
+            Self::DrawPanel => 51,
+            Self::DrawOffer => 52,
+            Self::DrawAccept => 53,
+            Self::DrawDecline => 54,
+            Self::DrawClose => 55,
+            Self::PuzzleCatalog => 100,
+            Self::PuzzleBack => 101,
+            Self::PuzzleIdea => 102,
+            Self::PuzzleSubmit => 103,
+            Self::PuzzleStudy => 104,
+            Self::PuzzleRetry => 105,
+            Self::PuzzleAnalyze => 106,
+            Self::PuzzleStop => 107,
+            Self::StudyPrevLine => 108,
+            Self::StudyNextLine => 109,
+            Self::StudyClose => 110,
+            Self::PuzzleStart(i) => 10_000 + i as u64,
+            Self::PuzzleSaved(i) => 20_000 + i as u64,
+        }
+    }
 }
 #[derive(Clone)]
 struct Hit {
@@ -362,6 +450,8 @@ struct App {
     reduced_motion: bool,
     sound: bool,
     show_rules: bool,
+    puzzle_catalog_open: bool,
+    puzzle_saved: Vec<dt_protocol::Id>,
     start_draft: StartDraft,
     start_edit: Option<StartDraft>,
     setup_geo: Option<BoardGeometry>,
@@ -393,6 +483,9 @@ impl App {
         let result: Result<(), Box<dyn std::error::Error>> = (|| {
             match action {
                 Click::New => {
+                    if self.puzzle_catalog_open {
+                        return Ok(());
+                    }
                     if self.model.home {
                         if self.model.co_up_choice {
                             self.model.start_new()?;
@@ -406,6 +499,8 @@ impl App {
                             return Err("Đợi máy đi xong trước khi về trang chủ.".into());
                         }
                         self.model.return_live();
+                        self.model.close_puzzle_study();
+                        self.model.cancel_puzzle_analysis();
                         self.model.home = true;
                         self.model.cancel_search();
                     }
@@ -415,6 +510,9 @@ impl App {
                     self.model.return_live();
                 }
                 Click::Home => {
+                    self.model.close_puzzle_study();
+                    self.model.cancel_puzzle_analysis();
+                    self.puzzle_catalog_open = false;
                     if self.model.machine_clock_running() {
                         return Err("Đợi máy đi xong trước khi về trang chủ.".into());
                     }
@@ -469,6 +567,60 @@ impl App {
                     }
                 }
                 Click::Hint => self.model.request_hint()?,
+                Click::PuzzleCatalog => {
+                    if self.model.puzzles.is_empty() {
+                        return Ok(());
+                    }
+                    self.model.cancel_search();
+                    self.model.cancel_puzzle_analysis();
+                    self.model.close_puzzle_study();
+                    self.puzzle_catalog_open = true;
+                    self.model.home = true;
+                    self.model.clear_selection();
+                    self.focus_button = None;
+                }
+                Click::PuzzleBack => {
+                    self.puzzle_catalog_open = false;
+                    self.focus_button = None;
+                }
+                Click::PuzzleStart(index) => {
+                    self.model.start_puzzle(index)?;
+                    self.puzzle_catalog_open = false;
+                    self.drawer_open = false;
+                    self.focus_button = None;
+                }
+                Click::PuzzleSaved(index) => {
+                    let id = self
+                        .puzzle_saved
+                        .get(index)
+                        .ok_or("Lượt giải chưa có")?
+                        .clone();
+                    self.model.reopen_puzzle(&id)?;
+                    self.puzzle_catalog_open = false;
+                    self.drawer_open = false;
+                    self.focus_button = None;
+                }
+                Click::PuzzleIdea => self
+                    .model
+                    .request_hint_level(dt_protocol::puzzle::HintRequestLevel::Idea)?,
+                Click::PuzzleSubmit => {
+                    self.model
+                        .puzzle_action(dt_protocol::puzzle::AttemptAction::Submit {})?;
+                    self.model.begin_puzzle_analysis()?;
+                }
+                Click::PuzzleStudy => {
+                    self.model.reveal_puzzle()?;
+                    self.animation = None;
+                    self.pending_cue = None;
+                }
+                Click::PuzzleRetry => self
+                    .model
+                    .puzzle_action(dt_protocol::puzzle::AttemptAction::Retry {})?,
+                Click::PuzzleAnalyze => self.model.begin_puzzle_analysis()?,
+                Click::PuzzleStop => self.model.cancel_puzzle_analysis(),
+                Click::StudyPrevLine => self.model.study_select(-1),
+                Click::StudyNextLine => self.model.study_select(1),
+                Click::StudyClose => self.model.close_puzzle_study(),
                 Click::Pause => {
                     if self.draw_dialog {
                         self.draw_shown_offer = None;
@@ -486,7 +638,7 @@ impl App {
                 Click::Undo => {}
                 Click::Resign => self.confirm_resign = true,
                 Click::DrawPanel => {
-                    if self.model.co_up.is_some() {
+                    if self.model.co_up.is_some() || self.model.puzzle.is_some() {
                         return Ok(());
                     }
                     self.draw_dialog = true;
@@ -678,7 +830,13 @@ impl App {
             self.model.message = e.to_string();
         } else if matches!(
             action,
-            Click::New | Click::Home | Click::Continue | Click::Rematch
+            Click::New
+                | Click::Home
+                | Click::Continue
+                | Click::Rematch
+                | Click::PuzzleStart(_)
+                | Click::PuzzleSaved(_)
+                | Click::PuzzleRetry
         ) {
             self.model.message.clear();
             if !self.model.home {
@@ -1390,6 +1548,21 @@ impl App {
             [100, 69, 39, 255],
         );
         self.hits.clear();
+        if self.model.home && !self.puzzle_catalog_open && !self.model.puzzles.is_empty() {
+            self.button(
+                &mut frame,
+                Rect {
+                    x: size.width as f32 - 140. * s,
+                    y: 16. * s,
+                    width: 120. * s,
+                    height: 40. * s,
+                },
+                "Giải thế",
+                Click::PuzzleCatalog,
+                true,
+                s,
+            );
+        }
         if !self.model.home {
             let rect = Rect {
                 x: size.width as f32 - 140. * s,
@@ -1403,7 +1576,9 @@ impl App {
                 self.button(&mut frame, rect, "Trang chủ", Click::Home, false, s);
             }
         }
-        if self.start_edit.is_some() {
+        if self.puzzle_catalog_open {
+            self.draw_puzzle_catalog(&mut frame, &layout, size);
+        } else if self.start_edit.is_some() {
             self.draw_start_editor(&mut frame, &layout, size);
         } else if self.model.home {
             self.draw_home(&mut frame, &layout, size);
@@ -1567,6 +1742,462 @@ impl App {
                 1.8 * d,
                 GOLD,
             );
+        }
+    }
+
+    fn puzzle_text(
+        &self,
+        c: &mut Canvas,
+        text: &str,
+        column: [f32; 2],
+        y: &mut f32,
+        s: f32,
+        color: [u8; 4],
+    ) {
+        let [x, width] = column;
+        // Wrap measured text instead of overlaying the board or controls.
+        let size = 12. * s;
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            let candidate = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            let measured: f32 = candidate
+                .chars()
+                .map(|ch| self.font.metrics(ch, size).advance_width)
+                .sum();
+            if measured > width && !line.is_empty() {
+                c.text(&self.font, &line, [x, *y], size, color, false);
+                *y += 16. * s;
+                line = word.to_owned();
+            } else {
+                line = candidate;
+            }
+        }
+        if !line.is_empty() {
+            c.text(&self.font, &line, [x, *y], size, color, false);
+            *y += 16. * s;
+        }
+    }
+    fn draw_puzzle_catalog(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        use dt_protocol::puzzle::{Difficulty, PuzzleGoal};
+        let s = l.scale;
+        let w = size.width as f32;
+        let h = size.height as f32;
+        let r = Rect {
+            x: 20. * s,
+            y: 78. * s,
+            width: w - 40. * s,
+            height: h - 98. * s,
+        };
+        self.faces
+            .draw(c, r, MaterialPart::Card, 12. * s, false, None);
+        self.button(
+            c,
+            Rect {
+                x: r.x + 18. * s,
+                y: r.y + 15. * s,
+                width: 90. * s,
+                height: 34. * s,
+            },
+            "Quay lại",
+            Click::PuzzleBack,
+            false,
+            s,
+        );
+        c.text(
+            &self.heading,
+            "Giải thế",
+            [w / 2., r.y + 31. * s],
+            24. * s,
+            IVORY,
+            true,
+        );
+        c.text(
+            &self.font,
+            "Thế kinh điển · Tự giải, học khi muốn",
+            [w / 2., r.y + 61. * s],
+            13. * s,
+            GOLD,
+            true,
+        );
+        let entries = self.model.puzzles.clone();
+        let saved = self.model.saved_puzzles();
+        self.puzzle_saved.clear();
+
+        let wide = w / s >= 960. && h / s >= 640. && entries.len() <= 3;
+        let row_height = ((r.height - 88. * s) / entries.len().max(1) as f32).min(99. * s);
+        let card_width = (r.width - 36. * s - (entries.len().saturating_sub(1) as f32) * 12. * s)
+            / entries.len().max(1) as f32;
+        for (index, entry) in entries.iter().enumerate() {
+            let row = if wide {
+                Rect {
+                    x: r.x + 18. * s + index as f32 * (card_width + 12. * s),
+                    y: r.y + 83. * s,
+                    width: card_width,
+                    height: r.height - 106. * s,
+                }
+            } else {
+                Rect {
+                    x: r.x + 18. * s,
+                    y: r.y + 79. * s + index as f32 * row_height,
+                    width: r.width - 36. * s,
+                    height: row_height - 7. * s,
+                }
+            };
+            self.faces
+                .draw(c, row, MaterialPart::Well, 7. * s, false, None);
+            let preview = if wide {
+                Rect {
+                    x: row.x + 10. * s,
+                    y: row.y + 66. * s,
+                    width: row.width - 20. * s,
+                    height: row.height - 130. * s,
+                }
+            } else {
+                Rect {
+                    x: row.x + 6. * s,
+                    y: row.y + 5. * s,
+                    width: 86. * s,
+                    height: row.height - 10. * s,
+                }
+            };
+            if let Some(geo) = BoardGeometry::fit(preview, Orientation::RedBelow) {
+                self.board.paint(
+                    c,
+                    geo,
+                    &self.font,
+                    &BoardView {
+                        board: entry.start.board(),
+                        legal: &[],
+                        selected: None,
+                        focus: None,
+                        last_move: None,
+                        drag: None,
+                        animation: None,
+                        drag_lift: 0.,
+                        selected_response: MaterialResponse::default(),
+                        pressed_response: None,
+                        checked: None,
+                    },
+                );
+            }
+            let tx = if wide {
+                row.x + row.width / 2.
+            } else {
+                row.x + 101. * s
+            };
+            let ty = row.y + 20. * s;
+            c.text(&self.font, &entry.title, [tx, ty], 17. * s, IVORY, wide);
+            let goal = match entry.goal {
+                PuzzleGoal::RedWin => "Đỏ thắng",
+                PuzzleGoal::Draw => "Giữ hòa",
+            };
+            let difficulty = match entry.difficulty {
+                Difficulty::Easy => "Dễ",
+                Difficulty::Medium => "Vừa",
+                Difficulty::Hard => "Khó",
+            };
+            c.text(
+                &self.font,
+                &format!("{goal} · {difficulty} · đã kiểm chứng"),
+                [tx, ty + 24. * s],
+                12. * s,
+                GOLD,
+                wide,
+            );
+            let previous = saved.iter().find(|a| a.puzzle == entry.key);
+            let bw = 96. * s;
+            let button_y = if wide {
+                row.y + row.height - 47. * s
+            } else {
+                row.y + 8. * s
+            };
+            let right = if wide {
+                row.x
+                    + row.width / 2.
+                    + if previous.is_some() {
+                        bw + 3. * s
+                    } else {
+                        bw / 2.
+                    }
+            } else {
+                row.x + row.width - 12. * s
+            };
+            self.button(
+                c,
+                Rect {
+                    x: right - bw,
+                    y: button_y,
+                    width: bw,
+                    height: 35. * s,
+                },
+                "Tự giải",
+                Click::PuzzleStart(index),
+                true,
+                s,
+            );
+            if let Some(previous) = previous {
+                let i = self.puzzle_saved.len();
+                self.puzzle_saved.push(previous.attempt_id.clone());
+                self.button(
+                    c,
+                    Rect {
+                        x: right - 2. * bw - 6. * s,
+                        y: button_y,
+                        width: bw,
+                        height: 35. * s,
+                    },
+                    "Mở lại",
+                    Click::PuzzleSaved(i),
+                    false,
+                    s,
+                );
+            }
+        }
+    }
+
+    fn draw_puzzle_hud(&mut self, c: &mut Canvas, l: &Layout) {
+        use dt_desktop::m3_analysis_session::AnalysisStanding;
+        use dt_protocol::puzzle::{AttemptMode, AttemptPhase, HintLevel, PuzzleGoal};
+        let Some(p) = self.model.puzzle.as_ref() else {
+            return;
+        };
+        let attempt = p.attempt().clone();
+        let study = p.study().is_some();
+        let source_title = self
+            .model
+            .puzzles
+            .iter()
+            .find(|entry| entry.key == attempt.puzzle)
+            .map_or("Giải thế".to_owned(), |entry| entry.title.clone());
+        let goal = match attempt.goal {
+            PuzzleGoal::RedWin => "Mục tiêu: Đỏ thắng",
+            PuzzleGoal::Draw => "Mục tiêu: giữ hòa",
+        };
+        let s = l.scale;
+        let w = c.width() as f32;
+        let h = c.height() as f32;
+        let x = 20. * s;
+        let right = w - 165. * s;
+        let bw = 145. * s;
+        c.text(
+            &self.font,
+            &source_title,
+            [w / 2., 84. * s],
+            15. * s,
+            IVORY,
+            true,
+        );
+        c.text(&self.font, goal, [w / 2., 103. * s], 12. * s, GOLD, true);
+        let mode = if study {
+            "Học lời giải · chỉ đọc"
+        } else if attempt.mode == AttemptMode::Study {
+            "Đã xem lời giải"
+        } else {
+            "Tự giải · Đỏ"
+        };
+        let mut y = 87. * s;
+        self.puzzle_text(c, mode, [x, bw], &mut y, s, GOLD);
+        self.puzzle_text(
+            c,
+            match attempt.highest_hint {
+                HintLevel::None => "Chưa dùng gợi ý",
+                HintLevel::Idea => "Đã dùng gợi ý quân",
+                HintLevel::Move => "Đã dùng gợi ý nước",
+            },
+            [x, bw],
+            &mut y,
+            s,
+            MUTED,
+        );
+        if attempt.solution_seen {
+            self.puzzle_text(
+                c,
+                "Đã xem đáp án; không tính độc lập",
+                [x, bw],
+                &mut y,
+                s,
+                MUTED,
+            );
+        }
+        if !attempt.solution_seen {
+            self.puzzle_text(
+                c,
+                "Xem đáp án không tính lần giải độc lập.",
+                [x, bw],
+                &mut y,
+                s,
+                MUTED,
+            );
+        }
+        if study {
+            let label = self.model.study_label().unwrap_or_default();
+            self.puzzle_text(c, &label, [right, bw], &mut (88. * s), s, GOLD);
+            let line = self
+                .model
+                .puzzle
+                .as_ref()
+                .unwrap()
+                .study()
+                .unwrap()
+                .lines()
+                .get(self.model.study_line)
+                .unwrap();
+            let explanation = line.explanation.clone();
+            let is_excerpt = line.terminal.is_none();
+            let mut yy = 125. * s;
+            self.puzzle_text(c, &explanation, [right, bw], &mut yy, s, IVORY);
+            if is_excerpt {
+                self.puzzle_text(
+                    c,
+                    "Đoạn trích chưa kết thúc ván",
+                    [right, bw],
+                    &mut yy,
+                    s,
+                    MUTED,
+                );
+            }
+            for (i, (label, action)) in [
+                ("Nước trước", Click::Previous),
+                ("Nước sau", Click::Next),
+                ("Biến trước", Click::StudyPrevLine),
+                ("Biến sau", Click::StudyNextLine),
+                ("Đóng lời giải", Click::StudyClose),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.button(
+                    c,
+                    Rect {
+                        x,
+                        y: 170. * s + i as f32 * 42. * s,
+                        width: bw,
+                        height: 36. * s,
+                    },
+                    label,
+                    action,
+                    false,
+                    s,
+                );
+            }
+        } else {
+            let status = if attempt.phase == AttemptPhase::Finished {
+                "Ván đã kết thúc"
+            } else if attempt.phase == AttemptPhase::Submitted {
+                "Đã nộp lượt giải"
+            } else if attempt.phase == AttemptPhase::Cancelled {
+                "Đã hủy lượt giải"
+            } else if attempt.mode == AttemptMode::Study {
+                "Lượt giải đã đóng"
+            } else if attempt.state.status == Status::Paused {
+                "Đã tạm dừng"
+            } else if self.model.machine_turn() {
+                "Máy đang nghĩ…"
+            } else {
+                "Bạn đến lượt"
+            };
+            c.text(
+                &self.font,
+                status,
+                [w / 2., h - 28. * s],
+                14. * s,
+                GOLD,
+                true,
+            );
+            let mut buttons = Vec::new();
+            if self.model.can_hint() {
+                buttons.push(("Gợi ý quân", Click::PuzzleIdea));
+                buttons.push(("Gợi ý nước", Click::Hint));
+            }
+            if attempt.phase == AttemptPhase::Active && attempt.mode == AttemptMode::SelfSolve {
+                if attempt.state.status == Status::Paused {
+                    buttons.push(("Tiếp tục", Click::Pause));
+                }
+                buttons.push(("Nộp bài", Click::PuzzleSubmit));
+            }
+            buttons.push(("Học lời giải", Click::PuzzleStudy));
+            buttons.push(("Giải lại", Click::PuzzleRetry));
+            for (i, (label, action)) in buttons.into_iter().enumerate() {
+                self.button(
+                    c,
+                    Rect {
+                        x,
+                        y: 170. * s + i as f32 * 42. * s,
+                        width: bw,
+                        height: 36. * s,
+                    },
+                    label,
+                    action,
+                    false,
+                    s,
+                );
+            }
+            let panel = self
+                .model
+                .puzzle_panel()
+                .map(|v| (v.standing, v.last_report.cloned(), v.verified_goal.cloned()));
+            let mut yy = 90. * s;
+            if let Some((standing, report, proof)) = panel {
+                if attempt.ready_for_assessment() {
+                    self.puzzle_text(c, standing.label(), [right, bw], &mut yy, s, GOLD);
+                    if let Some(proof) = proof {
+                        self.puzzle_text(c, proof.outcome, [right, bw], &mut yy, s, IVORY);
+                        self.puzzle_text(c, proof.evidence, [right, bw], &mut yy, s, MUTED);
+                    }
+                    if let Some(report) = report {
+                        self.puzzle_text(c, &report.coverage, [right, bw], &mut yy, s, IVORY);
+                        self.puzzle_text(c, &report.quality, [right, bw], &mut yy, s, MUTED);
+                        if let Some(grade) = report.goal {
+                            self.puzzle_text(c, grade.outcome, [right, bw], &mut yy, s, GOLD);
+                            self.puzzle_text(c, grade.comparison, [right, bw], &mut yy, s, MUTED);
+                            self.puzzle_text(c, &grade.points, [right, bw], &mut yy, s, MUTED);
+                        }
+                    }
+                    let (label, action) = if standing == AnalysisStanding::Running {
+                        ("Dừng phân tích", Click::PuzzleStop)
+                    } else {
+                        ("Phân tích", Click::PuzzleAnalyze)
+                    };
+                    self.button(
+                        c,
+                        Rect {
+                            x: right,
+                            y: h - 55. * s,
+                            width: bw,
+                            height: 36. * s,
+                        },
+                        label,
+                        action,
+                        false,
+                        s,
+                    );
+                }
+            }
+            if let Some(sq) = self.model.hint_origin {
+                self.puzzle_text(
+                    c,
+                    &format!("Gợi ý: quân ở ô {sq}"),
+                    [right, bw],
+                    &mut yy,
+                    s,
+                    GOLD,
+                );
+            } else if let Some(mv) = self.model.hint_move {
+                self.puzzle_text(
+                    c,
+                    &format!("Gợi ý: {}{}", mv.from(), mv.to()),
+                    [right, bw],
+                    &mut yy,
+                    s,
+                    GOLD,
+                );
+            } else if self.model.hint_pending() {
+                self.puzzle_text(c, "Đang tìm gợi ý…", [right, bw], &mut yy, s, GOLD);
+            }
         }
     }
     fn draw_home(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
@@ -2609,7 +3240,9 @@ impl App {
             DisplayBoard::Standard(b) => b.cells(),
             DisplayBoard::Covered(b) => b.cells(),
         };
-        let last_move = if let Some(n) = self.model.review {
+        let last_move = if self.model.study_board().is_some() {
+            None
+        } else if let Some(n) = self.model.review {
             snapshot
                 .history
                 .get(n.saturating_sub(1))
@@ -2629,7 +3262,10 @@ impl App {
                 .map(|t| (t.elapsed().as_secs_f32() / 0.09).clamp(0., 1.))
                 .unwrap_or(0.)
         };
-        let checked = if snapshot.check && self.model.review.is_none() {
+        let checked = if snapshot.check
+            && self.model.review.is_none()
+            && self.model.study_board().is_none()
+        {
             let code = if snapshot.turn == Side::Red { 1 } else { -1 };
             cells
                 .iter()
@@ -2669,6 +3305,10 @@ impl App {
                     });
                 self.board.paint_co_up(c, l.geo, &view!(b), flip);
             }
+        }
+        if self.model.puzzle.is_some() {
+            self.draw_puzzle_hud(c, l);
+            return;
         }
         let w = c.width() as f32;
         let h = c.height() as f32;
@@ -3605,6 +4245,14 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                 }
                 Ok(false) => {}
             }
+            match self.model.poll_puzzle_analysis() {
+                Ok(true) => self.request(),
+                Ok(false) => {}
+                Err(e) => {
+                    self.model.message = e.to_string();
+                    self.request();
+                }
+            }
             let prior = self.model.snapshot().cloned();
             // Keep committed transit/settle feedback intact before the next move.
             if self.animation.is_none() {
@@ -3790,6 +4438,8 @@ impl App {
             reduced_motion: false,
             sound: true,
             show_rules: false,
+            puzzle_catalog_open: false,
+            puzzle_saved: Vec::new(),
             start_draft: StartDraft::default(),
             start_edit: None,
             setup_geo: None,
@@ -4709,6 +5359,193 @@ mod view_tests {
             assert!(app.hits.iter().any(|h| h.action == Click::Continue));
             app.action(Click::Continue);
             assert_eq!(app.orientation, Orientation::BlackBelow);
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn m3_real_catalog_study_and_analysis_through_app_actions() {
+        use dt_desktop::m3_analysis_session::AnalysisStanding;
+        use dt_protocol::puzzle::{AttemptMode, AttemptPhase, HintLevel};
+        let temp = std::env::temp_dir().join(format!(
+            "dt-m3-app-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let size = PhysicalSize::new(760, 520);
+        let save = |canvas: Canvas, name: &str| {
+            if let Some(dir) = std::env::var_os("DT_M3_PREVIEW_DIR") {
+                canvas
+                    .save_png(PathBuf::from(dir).join(format!("{name}.png")))
+                    .unwrap();
+            }
+        };
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("games.sqlite")).unwrap(), None).unwrap();
+            app.render_canvas(size, 1.).unwrap();
+            assert!(app.hits.iter().any(|h| h.action == Click::PuzzleCatalog));
+            app.action(Click::PuzzleCatalog);
+            save(app.render_canvas(size, 1.).unwrap(), "m3-catalog-compact");
+            save(
+                app.render_canvas(PhysicalSize::new(1100, 720), 1.).unwrap(),
+                "m3-catalog-wide",
+            );
+            assert_eq!(
+                app.hits
+                    .iter()
+                    .filter(|h| matches!(h.action, Click::PuzzleStart(_)))
+                    .count(),
+                3
+            );
+            let idx = app
+                .model
+                .puzzles
+                .iter()
+                .position(|p| p.key.puzzle_id.as_str() == "thu-binh-bai-chien")
+                .unwrap();
+            app.action(Click::PuzzleStart(idx));
+            assert!(app.model.puzzle.is_some(), "{}", app.model.message);
+            let root = app.model.board().unwrap();
+            save(app.render_canvas(size, 1.).unwrap(), "m3-solve-compact");
+            let layout = Layout::new(size, 1., app.orientation).unwrap();
+            let bounds = layout.geo.bounds();
+            for hit in &app.hits {
+                let r = hit.rect;
+                assert!(
+                    r.x + r.width <= bounds.x
+                        || bounds.x + bounds.width <= r.x
+                        || r.y + r.height <= bounds.y
+                        || bounds.y + bounds.height <= r.y,
+                    "hit {:?} obscures board",
+                    hit.action
+                );
+            }
+            assert!(app.model.puzzle.as_ref().unwrap().study().is_none());
+            assert!(!app.hits.iter().any(|h| h.action == Click::StudyNextLine));
+            let other = app
+                .model
+                .legal_moves()
+                .iter()
+                .find(|mv| **mv != "e2c0".parse().unwrap())
+                .copied()
+                .unwrap();
+            app.board_intent(other.from(), None);
+            app.board_intent(other.to(), None);
+            assert_ne!(app.model.snapshot().unwrap().board, root);
+            app.action(Click::PuzzleStudy);
+            assert_eq!(
+                app.model.puzzle.as_ref().unwrap().attempt().mode,
+                AttemptMode::Study,
+                "{}",
+                app.model.message
+            );
+            let frozen = app.model.puzzle.as_ref().unwrap().attempt().clone();
+            assert_eq!(app.model.board().unwrap(), root);
+            app.action(Click::Next);
+            assert_eq!(app.model.study_ply, 1);
+            assert!(app.model.study_board().is_some());
+            let line = app
+                .model
+                .puzzle
+                .as_ref()
+                .unwrap()
+                .study()
+                .unwrap()
+                .lines()
+                .first()
+                .unwrap();
+            assert_eq!(line.terminal, None);
+            assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &frozen);
+            assert!(!app.model.can_play());
+            save(
+                app.render_canvas(size, 1.).unwrap(),
+                "m3-book-excerpt-compact",
+            );
+            let tree = app.accessibility_tree(&layout);
+            assert_eq!(
+                tree.nodes
+                    .iter()
+                    .filter(|(id, n)| (100..190).contains(&id.0) && n.is_disabled())
+                    .count(),
+                90
+            );
+            app.action(Click::StudyClose);
+            assert!(app.model.study_board().is_none());
+            app.action(Click::Home);
+            app.action(Click::PuzzleCatalog);
+            app.render_canvas(size, 1.).unwrap();
+            assert!(app
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, Click::PuzzleSaved(_))));
+            let saved = app
+                .puzzle_saved
+                .iter()
+                .position(|id| *id == frozen.attempt_id)
+                .unwrap();
+            app.action(Click::PuzzleSaved(saved));
+            assert!(app.model.study_board().is_none());
+            assert_eq!(
+                app.model.puzzle.as_ref().unwrap().attempt().attempt_id,
+                frozen.attempt_id
+            );
+            app.action(Click::PuzzleRetry);
+            let retry = app.model.puzzle.as_ref().unwrap().attempt();
+            assert!(retry.solution_seen && !retry.independent());
+            assert_eq!(app.model.board().unwrap(), root);
+            app.action(Click::Home);
+            app.action(Click::PuzzleCatalog);
+            let win = app
+                .model
+                .puzzles
+                .iter()
+                .position(|p| p.key.puzzle_id.as_str() == "song-lo-khuy-ngu")
+                .unwrap();
+            app.action(Click::PuzzleStart(win));
+            app.action(Click::PuzzleIdea);
+            assert_eq!(
+                app.model.puzzle.as_ref().unwrap().attempt().highest_hint,
+                HintLevel::Idea
+            );
+            let deadline = Instant::now() + Duration::from_secs(9);
+            while app.model.hint_pending() {
+                app.model.poll_engine().unwrap();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(app.model.hint_origin.is_some());
+            assert!(app.model.hint_move.is_none() && app.model.hint_pv.is_empty());
+            save(app.render_canvas(size, 1.).unwrap(), "m3-idea-compact");
+            app.action(Click::PuzzleSubmit);
+            assert_eq!(
+                app.model.puzzle.as_ref().unwrap().attempt().phase,
+                AttemptPhase::Submitted
+            );
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while app.model.puzzle_panel().unwrap().standing == AnalysisStanding::Running {
+                app.model.poll_puzzle_analysis().unwrap();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let panel = app.model.puzzle_panel().unwrap();
+            let grade = panel.last_report.as_ref().unwrap().goal.as_ref().unwrap();
+            assert_eq!(grade.outcome, "Chưa đủ căn cứ");
+            assert_eq!(grade.points, "Chưa có điểm");
+            save(
+                app.render_canvas(size, 1.).unwrap(),
+                "m3-provisional-compact",
+            );
+            app.action(Click::PuzzleAnalyze);
+            app.action(Click::PuzzleStop);
+            assert_eq!(
+                app.model.puzzle_panel().unwrap().standing,
+                AnalysisStanding::Cancelled
+            );
+            assert!(app.model.puzzle_panel().unwrap().last_report.is_some());
         }
         std::fs::remove_dir_all(temp).unwrap();
     }

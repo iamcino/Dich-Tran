@@ -6,6 +6,7 @@
 
 mod eval;
 mod level;
+pub mod puzzle;
 mod search;
 mod service;
 mod table;

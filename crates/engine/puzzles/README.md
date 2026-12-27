@@ -1,0 +1,63 @@
+# Kho thế
+
+Nội dung của chế độ Giải thế, do đội B giữ. Kiểu dữ liệu đưa ra ngoài theo giao ước [puzzle-v1](../../../contracts/puzzles-v1.md) và [analysis-v1](../../../contracts/analysis-v1.md). Ứng dụng đọc kho qua `Library::bundled()` rồi gắn vào Host, xem mục "Giải thế" của [dt-host](../../host/README.md).
+
+| Tệp | Nội dung | Ai được đọc |
+|---|---|---|
+| `catalog.json` | Nguồn, quyền, thế cờ, mục tiêu | Mọi nơi. Ra giao diện qua `Catalog::public` |
+| `solutions.json` | Lời giải và bằng chứng | Chỉ phần kiểm, phần đối chiếu và chế độ Học lời giải |
+| `samples.json` | 10 `AnalysisReport` mẫu do mã thật tính ra | Đội A, để ghép thử |
+
+## Ba thế đầu
+
+| Thế | Mục tiêu | Điều đã chứng minh |
+|---|---|---|
+| Song lộ khuy ngư (雙鷺窺魚) | Đỏ thắng | Nhanh nhất 4 nước, chỉ một nước đầu đạt được |
+| Thu binh bãi chiến (收兵罷戰) | Hòa | Không bên nào thua được nếu đi đúng. Đỏ có 5 nước đầu, 3 nước thua |
+| Hồng Môn toái đẩu (鴻門碎斗) | Đỏ thắng | Nhanh nhất 4 nước, có hai nước đầu khác nhau cùng đạt |
+
+- Hai thế thắng đúng với cả ba bộ luật. Thế hòa chỉ chứng minh cho `casual-v1`, vì hai bộ luật thi đấu còn xử chiếu dai và đuổi dai.
+- Độ khó là đề xuất, chưa đo trên người chơi.
+
+## Nguồn và quyền
+
+Cả ba thế ở *Thích Tình Nhã Thú* (適情雅趣), in năm 1570, đã hết thời hạn bảo hộ. Kho chỉ lấy tên thế, vị trí quân và nước đi trong sách. Không lấy lời bình hay hình của các bản in lại.
+
+Vị trí quân lấy ở chỗ hai bản chép trên mạng giống hệt nhau. Hai bản này khác nhau ở 37 trong 551 thế, nên thế nào lệch thì không nhận. **Chưa so với ảnh chụp sách gốc**, vì vậy `original_scan_checked` là `false`.
+
+## Bằng chứng
+
+- **Thắng**: cây có đủ mọi nước đáp hợp lệ của Đen, nhánh nào cũng dẫn tới Đen hết nước. `verify` đi lại cây bằng `dt-rules`, không gọi bộ giải.
+- **Nhanh nhất**: không có cây nào để kiểm, nên `verify_shortest` vét cạn lại. Test so với một bản vét cạn viết riêng.
+- **Hòa**: hai bảng giữ, mỗi bên một bảng, trả lời mọi thế có thể gặp. Theo bảng thì bên đó không bao giờ hết nước, nên ván chỉ có thể lặp hoặc đủ 120 lượt.
+
+## Đánh giá một lượt giải
+
+`assess` nhận `AnalysisJob` và tự tìm, không nhận lời giải. Sau đó `grade` mới đối chiếu với kho và lập `AnalysisReport`.
+
+| `comparison` | Khi nào |
+|---|---|
+| `matched` | Mọi nước của Đỏ đều nằm trong lời giải của kho |
+| `equivalent` | Nằm ngoài, nhưng nước nào cũng được chứng minh là tốt ngang |
+| `better` | Bộ giải chứng minh được đường ngắn hơn số ghi trong kho. Khi đó kho cần sửa |
+| `different` | Vẫn thắng chắc nhưng chậm hơn, hoặc đã đi nước thua |
+| `unproven` | Chưa đủ căn cứ |
+
+- Nộp khi ván chưa xong luôn là `provisional`. Thế gốc nào cũng thắng chắc, nên nếu nhận thì nộp ngay cũng thành đã giải.
+- Thắng hoặc hòa nhờ hết giờ, xin thua, thỏa thuận hay đối phương phạm luật lặp cũng là `provisional`.
+- Đỏ thắng ở thế hòa là đã giải. Không vì vậy mà thành `better`, vì chỉ thắng được khi Đen đi sai.
+- `best`, `played_eval`, `quality` và `points` để trống. Điểm nước đi và điểm Giải thế là việc của `scoring-v1`.
+- Hết ngân sách thì thiếu kết luận chứ không sai kết luận. Giải thế hòa trên cần khoảng 570.000 nút và 120 MB.
+
+## Thêm một thế
+
+1. Thêm nguồn và thế vào `catalog.json`, thêm mục có `book_line` vào `solutions.json`.
+2. Chạy các lệnh dưới, rồi `cargo test -p dt-engine`.
+
+```sh
+cargo run --release -p dt-engine --bin cino-puzzle -- build crates/engine/puzzles
+cargo run --release -p dt-engine --bin cino-puzzle -- check crates/engine/puzzles
+cargo run --release -p dt-engine --bin cino-puzzle -- samples crates/engine/puzzles
+```
+
+Sửa một thế đã phát hành thì phải tăng `catalog_version`.
