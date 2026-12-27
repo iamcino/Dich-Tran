@@ -36,6 +36,8 @@ struct Known {
 /// `Win` không chịu điều này khi cây đã được kiểm lại.
 pub struct Forcer<'a> {
     side: Color,
+    /// Bên công chỉ được đi nước chiếu.
+    checks_only: bool,
     work: &'a mut Work,
     known: HashMap<u64, Known>,
     /// Nước đỡ từng bác được đòn ở thế này, thử trước cho nhanh.
@@ -46,9 +48,20 @@ impl<'a> Forcer<'a> {
     pub fn new(side: Color, work: &'a mut Work) -> Self {
         Self {
             side,
+            checks_only: false,
             work,
             known: HashMap::new(),
             refutations: HashMap::new(),
+        }
+    }
+
+    /// Chỉ tìm đường thắng mà nước nào của bên công cũng chiếu. Đi sâu hơn hẳn [`Self::new`],
+    /// nhưng số nước tìm được chỉ ít nhất trong các đường chiếu liên tục, và không thấy đường
+    /// không có nghĩa là không thắng được bằng nước lặng.
+    pub fn checking(side: Color, work: &'a mut Work) -> Self {
+        Self {
+            checks_only: true,
+            ..Self::new(side, work)
         }
     }
 
@@ -78,7 +91,12 @@ impl<'a> Forcer<'a> {
     pub fn moves(&mut self, pos: &Position, limit: u32) -> Vec<(Move, Force)> {
         assert_eq!(pos.turn(), self.side, "phải là lượt bên công");
         let mut pos = pos.clone();
-        pos.legal_moves()
+        let moves = if self.checks_only {
+            checks(&mut pos)
+        } else {
+            pos.legal_moves()
+        };
+        moves
             .into_iter()
             .map(|mv| {
                 pos.make(mv);
@@ -137,7 +155,12 @@ impl<'a> Forcer<'a> {
         let Force::Win(n) = self.solve(pos, limit) else {
             return None;
         };
-        for mv in ordered(pos) {
+        let moves = if self.checks_only {
+            checks(pos)
+        } else {
+            ordered(pos)
+        };
+        for mv in moves {
             pos.make(mv);
             let won = self.defend(pos, n - 1);
             pos.unmake();
@@ -163,7 +186,9 @@ impl<'a> Forcer<'a> {
         }
         let mut won = false;
         // Còn một nước thì chỉ cần hỏi "hết nước chưa", sắp nước tốn hơn là thử hết.
-        let moves = if n == 1 {
+        let moves = if self.checks_only {
+            checks(pos)
+        } else if n == 1 {
             pos.legal_moves()
         } else {
             ordered(pos)
@@ -216,6 +241,18 @@ impl<'a> Forcer<'a> {
         }
         true
     }
+}
+
+/// Chỉ các nước chiếu.
+fn checks(pos: &mut Position) -> Vec<Move> {
+    let mut moves = pos.legal_moves();
+    moves.retain(|&mv| {
+        pos.make(mv);
+        let checks = pos.in_check();
+        pos.unmake();
+        checks
+    });
+    moves
 }
 
 /// Nước chiếu trước, rồi nước bắt quân, rồi các nước khác.
