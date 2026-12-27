@@ -1,0 +1,78 @@
+//! Giải thế: kho thế, bộ giải, bằng chứng và phần đánh giá lượt giải.
+//!
+//! Chiều phụ thuộc là điều giữ cho engine không chép đáp án:
+//!
+//! - [`Forcer`] và [`Graph`] chỉ nhận thế cờ. [`assess`] chỉ nhận `AnalysisJob` của giao ước.
+//! - Lời giải nằm ở [`PuzzleSolution`], tệp riêng. Chỉ [`verify`] và [`grade`] đọc nó.
+//! - [`verify_win`] và [`verify_hold`] chỉ hỏi `dt-rules`, không gọi bộ giải nào.
+
+mod assess;
+mod catalog;
+mod digest;
+mod force;
+mod hold;
+mod proof;
+
+pub use assess::*;
+pub use catalog::*;
+pub use digest::digest;
+pub use force::{Force, Forcer};
+pub use hold::{Graph, Worth};
+pub use proof::{HoldTable, ProofError, WinNode, WinSummary, verify_hold, verify_win};
+
+use std::time::Instant;
+
+use crate::CancelToken;
+
+/// Ngân sách của một việc giải: số nút, hạn chót nếu có, và cờ hủy.
+///
+/// Khi hạn chót không chạm tới thì cùng đầu vào luôn cho cùng kết luận.
+#[derive(Debug)]
+pub struct Work {
+    left: u64,
+    used: u64,
+    deadline: Option<Instant>,
+    cancel: CancelToken,
+    stopped: bool,
+}
+
+impl Work {
+    pub fn new(nodes: u64, cancel: CancelToken) -> Self {
+        Self {
+            left: nodes,
+            used: 0,
+            deadline: None,
+            cancel,
+            stopped: false,
+        }
+    }
+
+    pub fn until(mut self, deadline: Instant) -> Self {
+        self.deadline = Some(deadline);
+        self
+    }
+
+    pub fn used(&self) -> u64 {
+        self.used
+    }
+
+    /// Đã hết ngân sách hoặc bị hủy.
+    pub fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// Ghi một nút. `false` khi phải dừng, và từ đó luôn là `false`.
+    fn step(&mut self) -> bool {
+        let late = self.used.is_multiple_of(256)
+            && self
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline);
+        if self.stopped || self.left == 0 || late || self.cancel.is_cancelled() {
+            self.stopped = true;
+            return false;
+        }
+        self.left -= 1;
+        self.used += 1;
+        true
+    }
+}
