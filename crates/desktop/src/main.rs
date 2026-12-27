@@ -5009,8 +5009,7 @@ impl App {
         );
     }
     fn draw_capture_tray(&mut self, c: &mut Canvas, r: Rect, side: Side, cells: &[i8], s: f32) {
-        self.faces
-            .draw(c, r, MaterialPart::Well, 5. * s, false, None);
+        self.board.paint_capture_drawer(c, r, s);
         let name = if side == Side::Red {
             "Đỏ bắt"
         } else {
@@ -5040,7 +5039,7 @@ impl App {
                     x: r.x + 4. * s,
                     y: r.y + 24. * s,
                     width: r.width - 8. * s,
-                    height: r.height - 27. * s,
+                    height: r.height - 32. * s,
                 },
                 cells,
             );

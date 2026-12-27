@@ -518,6 +518,14 @@ impl Canvas {
     /// board, not as a repeated decorative stripe. Three low-frequency bands and
     /// fine fibres model light and dark fibres under a single clear coat.
     fn wood(&mut self, rect: Rect, radius: f32, light: bool) {
+        let base = if light {
+            [213., 164., 97.]
+        } else {
+            [175., 119., 66.]
+        };
+        self.wood_tone(rect, radius, base);
+    }
+    fn wood_tone(&mut self, rect: Rect, radius: f32, base: [f32; 3]) {
         let x0 = rect.x.round() as i32;
         let y0 = rect.y.round() as i32;
         let w = rect.width.round().max(1.) as i32;
@@ -560,11 +568,6 @@ impl Canvas {
                 let edge = (u.min(1. - u).min(v.min(1. - v)) * 27.).clamp(0., 1.);
                 let illum = sheen - 6. - 9. * (1. - edge).powi(2) - 5. * v;
                 let grain = grain + illum;
-                let base = if light {
-                    [213., 164., 97.]
-                } else {
-                    [175., 119., 66.]
-                };
                 self.blend_pixel(
                     x0 + x,
                     y0 + y,
@@ -1012,6 +1015,74 @@ impl BoardPainter {
             self.pressed_piece = None;
             self.layers = None;
         }
+    }
+    /// Low pull-out wooden drawer with a deep well and a solid front lip.
+    /// Board material colors carry into the frame; labels remain on the well.
+    pub fn paint_capture_drawer(&self, c: &mut Canvas, r: Rect, scale: f32) {
+        let lip = (5. * scale).max(3.);
+        c.rounded(r, 4. * scale, [32, 17, 10, 255]);
+        let tone = match self.materials.board {
+            BoardMaterial::Wood => [150., 90., 44.],
+            BoardMaterial::Paper => [128., 91., 61.],
+            BoardMaterial::Lacquer => [68., 30., 18.],
+            BoardMaterial::Inlaid => [99., 45., 29.],
+        };
+        // Bounded thin frame: a solid wooden rim and matte interior. The
+        // small vessel is drawn every frame, so use a few shaped highlights
+        // rather than regenerating per-pixel grain on each clock tick.
+        let finish = |gain: f32| {
+            [
+                (tone[0] * gain) as u8,
+                (tone[1] * gain) as u8,
+                (tone[2] * gain) as u8,
+                255,
+            ]
+        };
+        c.rounded(r, 4. * scale, finish(1.0));
+        c.line(
+            [r.x + lip, r.y + scale],
+            [r.x + r.width - lip, r.y + scale],
+            scale.max(1.),
+            finish(1.35),
+        );
+        c.line(
+            [r.x + scale, r.y + lip],
+            [r.x + scale, r.y + r.height - lip],
+            scale.max(1.),
+            finish(1.22),
+        );
+        let well = Rect {
+            x: r.x + lip,
+            y: r.y + lip * 0.6,
+            width: r.width - 2. * lip,
+            height: r.height - lip * 2.0,
+        };
+        c.rounded(well, 2. * scale, [37, 21, 14, 255]);
+        c.line(
+            [well.x, well.y],
+            [well.x + well.width, well.y],
+            scale.max(1.),
+            [12, 7, 4, 255],
+        );
+        c.line(
+            [r.x + lip, r.y + r.height - lip * 0.9],
+            [r.x + r.width - lip, r.y + r.height - lip * 0.9],
+            scale.max(1.),
+            [177, 117, 59, 190],
+        );
+        let pull_y = r.y + r.height - lip * 0.45;
+        c.ellipse(
+            [r.center()[0], pull_y],
+            5. * scale,
+            1.6 * scale,
+            [20, 13, 9, 255],
+        );
+        c.ellipse(
+            [r.center()[0] - scale * 0.4, pull_y - scale * 0.3],
+            4. * scale,
+            1.3 * scale,
+            [174, 132, 65, 245],
+        );
     }
     /// Arrange only captured public tokens in a shallow vessel supplied by
     /// the desktop. It uses the same fired/carved material as the live disc,
@@ -1903,6 +1974,21 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
             (p * 0.012).max(0.7),
             [235, 238, 218, 200],
         );
+        // An original sparse inlay vine on the apron, outside play.
+        let py = bottom + depth * 0.61;
+        for k in -4..=4 {
+            let x = cx + k as f32 * p * 0.47;
+            let dy = if k % 2 == 0 { -1. } else { 1. } * p * 0.038;
+            c.polygon(
+                &[
+                    [x - p * 0.15, py],
+                    [x, py + dy - p * 0.033],
+                    [x + p * 0.15, py],
+                    [x, py + dy + p * 0.033],
+                ],
+                [173, 207, 182, 240],
+            );
+        }
     }
     for y in 0..(bottom.ceil() as u32).min(c.height()) {
         let sy = (y as f32 / BoardGeometry::VERTICAL).min(flat_h as f32 - 1.);
@@ -1992,10 +2078,13 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
     );
     match material {
         BoardMaterial::Wood => c.wood(inner, p * 0.15, true),
-        BoardMaterial::Lacquer | BoardMaterial::Inlaid => c.material_face(
+        BoardMaterial::Lacquer => c.material_face(
             inner,
             MaterialFace::lacquer(MaterialPart::Well, true, p * 0.12, false),
         ),
+        // Deep reddish-brown polished hardwood beneath the inlays, not a
+        // uniform black lacquer panel. Keep shell and pale discs legible.
+        BoardMaterial::Inlaid => c.wood_tone(inner, p * 0.12, [102., 49., 29.]),
         BoardMaterial::Paper => c.material_face(
             inner,
             MaterialFace {
@@ -2032,39 +2121,19 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
     let x = p * 0.67;
     let y = p * 0.67;
     if material == BoardMaterial::Inlaid {
-        // The 'Sở Hà' is a single lowered, solid cut-shell band. Keep the
-        // two rank lines and edge columns completely intact.
-        let river = Rect {
-            x: x + p * 0.14,
-            y: y + p * 4.11,
-            width: p * 7.72,
-            height: p * 0.78,
-        };
-        c.rounded(
-            Rect {
-                x: river.x - 2.,
-                y: river.y - 2.,
-                width: river.width + 4.,
-                height: river.height + 4.,
-            },
-            p * 0.035,
-            [16, 20, 19, 255],
-        );
-        c.nacre_patch(river);
-        c.line(
-            [river.x + 1., river.y],
-            [river.x + river.width - 1., river.y],
-            (p * 0.022).max(1.),
-            [237, 240, 224, 220],
-        );
-        c.line(
-            [river.x + 1., river.y + river.height],
-            [river.x + river.width - 1., river.y + river.height],
-            (p * 0.025).max(1.),
-            [54, 73, 65, 220],
-        );
+        // Like a carved Vietnamese hardwood board, the river continues
+        // the natural grain. Two fine flush shell fillets mark its edges;
+        // neither a luminous strip nor a new playing intersection.
+        for row in [4.11, 4.87] {
+            c.nacre_patch(Rect {
+                x: x + p * 0.19,
+                y: y + p * row,
+                width: p * 7.62,
+                height: (p * 0.026).max(1.),
+            });
+        }
         // One original mountain-and-water vignette between the two
-        // inscriptions. Fine grooves are cut into the shell, not ink glow.
+        // inscriptions. Separate small shell shards lie flush in hardwood.
         // Leave the glyph grounds clear; no bridge or fake intersections.
         let scene_y = y + p * 4.5;
         let scene_x = x + p * 4.0;
@@ -2077,15 +2146,20 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
             [scene_x + p * 0.38, scene_y - p * 0.12],
             [scene_x + p * 0.80, scene_y + p * 0.20],
         ];
-        c.polygon(&mountain, [79, 119, 103, 85]);
+        c.polygon(&mountain, [183, 207, 185, 230]);
         for edge in mountain.windows(2) {
-            c.line(edge[0], edge[1], (p * 0.018).max(0.65), [61, 91, 82, 145]);
+            c.line(
+                edge[0],
+                edge[1],
+                (p * 0.018).max(0.65),
+                [235, 238, 212, 210],
+            );
         }
         c.line(
             [scene_x - p * 0.68, scene_y + p * 0.25],
             [scene_x + p * 0.67, scene_y + p * 0.25],
             (p * 0.012).max(0.6),
-            [101, 139, 121, 115],
+            [182, 211, 194, 205],
         );
         // Fine shell hairlines follow the outer frame, outside all 90
         // playing intersections. The grooves remain visible in the light.
@@ -2212,7 +2286,7 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
             [x + col * p, y + 4.5 * p],
             p * 0.64,
             if material == BoardMaterial::Inlaid {
-                [38, 48, 42, 255]
+                [237, 232, 204, 255]
             } else {
                 line
             },
