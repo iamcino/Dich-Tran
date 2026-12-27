@@ -33,3 +33,12 @@ Tỷ lệ là ước lượng công sức toàn dự án, không phải số ng�
 Mỗi nhóm mở nhánh riêng, gửi PR nhỏ có bằng chứng theo phiếu. Chỉ A sửa Cargo.toml gốc, Cargo.lock và hợp đồng sau khi người tiêu thụ duyệt. Bất đồng về luật do B lập thế cờ tối thiểu để chủ sản phẩm quyết định. Mỗi ngày báo phần đã chạy, điều còn giả lập và phụ thuộc đang chờ. Không chấp nhận ảnh mẫu thay bằng chứng chạy thật.
 
 Các quyết định cần xác nhận trước phát hành gồm bộ luật thi đấu nếu có, cấu hình máy đo, ngân sách huấn luyện và cách triển khai endpoint HTTPS cho cloud. Giai đoạn đầu dùng casual-v1, mạng tắt và dữ liệu cục bộ.
+
+## M3/E4 theo phân công hai đội hiện hành
+
+Xem [plan M3/E4](Dich-Tran-M3-E4.md). Cino đã chốt bổ sung Giải thế,
+Học lời giải và engine đánh giá người chơi. Đội A: giao ước, workspace,
+renderer, desktop, CI và QA. Đội B: Rules, Host, SQLite, Search/Trainer.
+E4-T bổ sung solver/đối chiếu/đánh giá độc lập; E4-N NNUE tùy chọn và
+nhánh G-MCP vẫn độc lập theo kế hoạch gốc. A1/B1 có thể chạy song song;
+Host/engine API thật của B và test contract là tiền đề bật UI ở A2/A3.

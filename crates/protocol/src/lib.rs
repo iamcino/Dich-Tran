@@ -8,7 +8,9 @@ use std::{
 
 pub use serde_json::{from_slice, to_vec};
 
+pub mod analysis;
 pub mod co_up;
+pub mod puzzle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]

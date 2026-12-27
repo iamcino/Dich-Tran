@@ -68,3 +68,48 @@ assert.deepEqual(cb.unseen.red,[2,2,1,2,2,4]);
 assert.deepEqual(cr.board,cb.board);
 assert.deepEqual(cr.legal,cb.legal);
 console.log('OK co-up v2 projected golden views (Host integration pending)');
+
+// M3 structural fixtures only; actual Rules and typed edge validation run in Rust.
+const pf=JSON.parse(fs.readFileSync(new URL('puzzle-v1.json',import.meta.url)));
+const af=JSON.parse(fs.readFileSync(new URL('analysis-v1.json',import.meta.url)));
+assert(pf.fixture_only && af.fixture_only);
+const privateKeys=new Set(['solution','solution_version','solution_sha256','lines','reference_move','proof_tree']);
+function assertNoSolution(o){
+ if(o===null || typeof o!=='object') return;
+ for(const [k,v] of Object.entries(o)){assert(!privateKeys.has(k),`unexpected secret field ${k}`);assertNoSolution(v);}
+}
+for(let i=0;i<pf.public.length;i++){
+ const p=pf.public[i],a=pf.attempts[i],g=pf.assessments[i];
+ assertNoSolution(p);assertNoSolution(a);
+ assert.equal(p.v,1);assert.equal(p.start.board.length,90);assert.equal(p.start.kind,'fresh');
+ assert(p.start.board.every(n=>Number.isInteger(n)&&n>=-7&&n<=7));
+ assert.deepEqual(p.key,a.puzzle);assert.deepEqual(p.terms,a.terms);
+ assert.equal(p.verification,'verified');assert.equal(pf.capabilities.puzzles_v1,p.key.catalog_version);
+ assert.equal(a.state.ruleset,a.terms.ruleset);assert.deepEqual(a.state.initial_board,p.start.board);
+ assert.equal(a.state.initial_turn,p.start.turn);assert.equal(a.state.ply,a.state.history.length);
+ const b=p.start.board.slice();
+ for(const m of a.state.history){b[idx(m.slice(2))]=b[idx(m.slice(0,2))];b[idx(m.slice(0,2))]=0;}
+ assert.deepEqual(b,a.state.board);
+ assert.equal(g.actual_solver_moves,1);assert.equal(g.attempt_id,a.attempt_id);
+ assert.equal(g.attempt_rev,a.attempt_rev);assert(g.points<=g.max_points);
+}
+assert.equal(pf.study_attempt.mode,'study');assert(pf.study_attempt.solution_seen);
+assert.equal(pf.study.attempt_rev,pf.study_attempt.attempt_rev);
+assert.deepEqual(pf.study.puzzle,pf.study_attempt.puzzle);
+assert.notDeepEqual(pf.study.lines[0].moves,pf.attempts[0].state.history);
+assert.equal(pf.assessments[0].comparison,'equivalent');
+assert.equal(pf.attempts[1].state.reason,'no_winning_chance');
+assert.equal(pf.reveal.action.op,'reveal_solution');
+for(const r of af.reports){
+ assert.equal(r.v,1);assertNoSolution(r.job);
+ assert.equal(r.assessed_moves,r.moves.filter(m=>m.quality!==null).length);
+ const source=r.job.source.kind==='puzzle'?r.job.source.attempt.state:r.job.source.state;
+ for(const m of r.moves){assert.equal(m.played,source.history[m.ply-1]);}
+ if(r.status==='cancelled'){assert.equal(r.moves.length,0);assert.equal(r.game_quality,null);assert.equal(r.attempt_assessment,null);}
+}
+assert.equal(af.reports[1].status,'provisional');
+assert.equal(af.reports[1].game_quality,null);
+assert.equal(af.profile.estimate,null);
+assert.equal(af.profile.scored_moves,1);
+assert(af.profile.trend[0].utc_day<af.profile.trend[1].utc_day);
+console.log('OK M3 puzzle/analysis structural fixture (synthetic; Host/engine integration pending)');

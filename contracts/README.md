@@ -137,3 +137,11 @@ Hai lệnh dùng vỏ v1 hiện có, danh tính lấy từ phiên, không tự k
 Xem [giao ước cờ úp v2](co-up-v2.md) và fixture [co-up-views.json](co-up-views.json).
 Không đổi Snapshot/Board/Ruleset v1. Lệnh Move/Receipt giữ v1; Host
 xác thực người xem rồi mới chiếu trạng thái. Dùng module dt_protocol::co_up.
+
+## M3/E4-T · Giao ước đề xuất A1 (chưa có Host triển khai)
+
+- [Giải thế / puzzle-v1](puzzles-v1.md): capability, catalog public, attempt
+  metadata, reveal có chủ đích, đối chiếu mục tiêu và điểm có chứng cứ.
+- [Phân tích / analysis-v1](analysis-v1.md): job chỉ đọc gắn immutable source,
+  chấm từng nước có độ bao phủ/độ tin cậy, hồ sơ local. Không đổi Snapshot,
+  Command v1 hoặc co-up v2; không bật chế độ bằng fixture.
