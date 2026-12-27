@@ -145,6 +145,93 @@ fn search_limits_and_binding() {
 }
 
 #[test]
+fn exact_active_search_binds_snapshot_model_and_reply_kind() {
+    let current = snapshot(0);
+    let request: EngineRequest = from_value(json!({
+        "op":"search", "search_id":"s1", "match_id":"DT01", "rev":0,
+        "state":states()[0], "limits":{"time_ms":500,"nodes":100000,"threads":1},
+        "model":"baseline"
+    }))
+    .unwrap();
+    let best = json!({"op":"best","search_id":"s1","match_id":"DT01","rev":0,"move":"h2e2",
+        "score":{"kind":"cp","value":12},"pv":["h2e2"],"depth":3,"nodes":9800,
+        "elapsed_ms":70,"model":"baseline"});
+    let event: EngineEvent = from_value(best.clone()).unwrap();
+    assert!(event.matches_active_search(&current, Some(&request)));
+    assert_eq!(
+        event.candidate_for(&current, Some(&request)),
+        Some("h2e2".parse().unwrap())
+    );
+    assert!(
+        event.candidate_for(&current, None).is_none(),
+        "cancel removes active request instantly"
+    );
+
+    let wrong_model: EngineEvent = from_value({
+        let mut r = best.clone();
+        r["model"] = json!("different");
+        r
+    })
+    .unwrap();
+    assert!(!wrong_model.matches_active_search(&current, Some(&request)));
+    assert!(wrong_model
+        .candidate_for(&current, Some(&request))
+        .is_none());
+    let mut wrong_pv = best.clone();
+    wrong_pv["pv"] = json!(["a3a4"]);
+    assert!(from_value::<EngineEvent>(wrong_pv)
+        .unwrap()
+        .candidate_for(&current, Some(&request))
+        .is_none());
+
+    let mut info = best.clone();
+    info["op"] = json!("info");
+    info.as_object_mut().unwrap().remove("move");
+    let info: EngineEvent = from_value(info).unwrap();
+    assert!(info.matches_active_search(&current, Some(&request)));
+    assert!(
+        info.candidate_for(&current, Some(&request)).is_none(),
+        "info never moves"
+    );
+    let cancelled = EngineEvent::Cancelled {
+        search_id: "s1".to_owned().try_into().unwrap(),
+    };
+    assert!(!cancelled.matches_active_search(&current, Some(&request)));
+    let cancel = EngineRequest::Cancel {
+        search_id: "s1".to_owned().try_into().unwrap(),
+    };
+    assert!(event.candidate_for(&current, Some(&cancel)).is_none());
+
+    // Rev can change without ply or board changing (pause/resume, draw metadata).
+    let mut next = current.clone();
+    next.rev += 1;
+    assert!(event.candidate_for(&next, Some(&request)).is_none());
+    next = current.clone();
+    next.ruleset = Ruleset::Cxa2020;
+    assert!(
+        event.candidate_for(&next, Some(&request)).is_none(),
+        "same key but different state"
+    );
+    next = current.clone();
+    next.status = Status::Paused;
+    next.legal.clear();
+    assert!(event.candidate_for(&next, Some(&request)).is_none());
+
+    let mut new_request = to_value(&request).unwrap();
+    new_request["search_id"] = json!("s2");
+    assert!(event
+        .candidate_for(&current, Some(&from_value(new_request).unwrap()))
+        .is_none());
+    let mut fallback = best.clone();
+    fallback["pv"] = json!([]);
+    fallback["depth"] = json!(0);
+    assert!(from_value::<EngineEvent>(fallback)
+        .unwrap()
+        .candidate_for(&current, Some(&request))
+        .is_some());
+}
+
+#[test]
 fn v1_ruleset_and_end_reason_codes() {
     let data: Value = from_slice(include_bytes!("../../../contracts/rulesets.json")).unwrap();
     assert_eq!(data["v"], 1);

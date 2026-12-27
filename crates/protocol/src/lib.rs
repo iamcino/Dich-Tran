@@ -424,6 +424,72 @@ pub enum EngineEvent {
     },
 }
 impl EngineEvent {
+    /// Match a reply to the exact immutable search request still active at the
+    /// consumer. This also binds the model, not just the revision and search ID.
+    /// Cancellation is represented by `None` immediately, before the engine
+    /// acknowledges it. Cancelled events cannot be interpreted as info or best.
+    pub fn matches_active_search(
+        &self,
+        current: &Snapshot,
+        active: Option<&EngineRequest>,
+    ) -> bool {
+        let Some(EngineRequest::Search {
+            search_id,
+            match_id,
+            rev,
+            state,
+            model,
+            ..
+        }) = active
+        else {
+            return false;
+        };
+        if current.status != Status::Active
+            || active.is_none_or(|r| r.validate().is_err())
+            || state.as_ref() != current
+        {
+            return false;
+        }
+        match self {
+            Self::Best {
+                search_id: sid,
+                match_id: mid,
+                rev: r,
+                model: m,
+                ..
+            }
+            | Self::Info {
+                search_id: sid,
+                match_id: mid,
+                rev: r,
+                model: m,
+                ..
+            } => sid == search_id && mid == match_id && r == rev && m == model,
+            Self::Cancelled { .. } => false,
+        }
+    }
+
+    /// Only one candidate from the exact active request. The caller consumes
+    /// that request before submitting and Host performs the final rev, seat
+    /// and Rules check. A supplied PV must start with the candidate.
+    pub fn candidate_for(
+        &self,
+        current: &Snapshot,
+        active: Option<&EngineRequest>,
+    ) -> Option<Move> {
+        if !self.matches_active_search(current, active) {
+            return None;
+        }
+        let EngineRequest::Search { search_id, .. } = active? else {
+            return None;
+        };
+        let mv = self.candidate(current, search_id)?;
+        match self {
+            Self::Best { pv, .. } if pv.first().is_none_or(|first| *first == mv) => Some(mv),
+            _ => None,
+        }
+    }
+
     /// Filter late results before the host rechecks legality and commits atomically.
     pub fn candidate(&self, s: &Snapshot, active: &Id) -> Option<Move> {
         match self {
