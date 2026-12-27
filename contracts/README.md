@@ -117,3 +117,10 @@ Hai lệnh dùng vỏ v1 hiện có, danh tính lấy từ phiên, không tự k
 - Các điều luật/quyền/mã lý do được chuẩn hóa tại đây; phần xử lý
   CXA 4.3, chưa còn khả năng thắng, state machine hòa, SQLite/replay
   thuộc đội B. A chỉ bật nút đề nghị hòa sau khi Host hỗ trợ thật.
+
+
+## Cờ úp · v2 riêng
+
+Xem [giao ước cờ úp v2](co-up-v2.md) và fixture [co-up-views.json](co-up-views.json).
+Không đổi Snapshot/Board/Ruleset v1. Lệnh Move/Receipt giữ v1; Host
+xác thực người xem rồi mới chiếu trạng thái. Dùng module dt_protocol::co_up.
