@@ -89,6 +89,8 @@ enum Click {
     PuzzleIdea,
     PuzzleSubmit,
     PuzzleStudy,
+    PuzzleConfirmAccept,
+    PuzzleConfirmCancel,
     PuzzleRetry,
     PuzzleAnalyze,
     PuzzleStop,
@@ -223,6 +225,8 @@ impl Click {
             Self::PuzzleIdea => 102,
             Self::PuzzleSubmit => 103,
             Self::PuzzleStudy => 104,
+            Self::PuzzleConfirmAccept => 160,
+            Self::PuzzleConfirmCancel => 161,
             Self::PuzzleRetry => 105,
             Self::PuzzleAnalyze => 106,
             Self::PuzzleStop => 107,
@@ -517,6 +521,47 @@ enum TrainingModal {
     Game,
     Profile,
 }
+/// The irreversible reveal and early submission are deliberate choices,
+/// tied to the exact Host attempt displayed when the question was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PuzzleCaution {
+    Reveal,
+    SubmitEarly,
+}
+#[derive(Clone)]
+struct PuzzleConfirm {
+    kind: PuzzleCaution,
+    attempt_id: dt_protocol::Id,
+    attempt_rev: u64,
+    state_rev: u64,
+}
+impl PuzzleConfirm {
+    fn matches(&self, attempt: &dt_protocol::puzzle::AttemptView) -> bool {
+        self.attempt_id == attempt.attempt_id
+            && self.attempt_rev == attempt.attempt_rev
+            && self.state_rev == attempt.state.rev
+    }
+    fn copy(&self) -> (&'static str, [&'static str; 2], &'static str) {
+        match self.kind {
+            PuzzleCaution::Reveal => (
+                "Học lời giải?",
+                [
+                    "Xem lời giải sẽ ghi dấu đã học.",
+                    "Thế này không còn được tính tự giải độc lập.",
+                ],
+                "Mở lời giải",
+            ),
+            PuzzleCaution::SubmitEarly => (
+                "Nộp khi chưa kết thúc?",
+                [
+                    "Lượt giải vẫn đang diễn ra.",
+                    "Nộp lúc này không tính là đã giải.",
+                ],
+                "Nộp sớm",
+            ),
+        }
+    }
+}
 // Host trend timestamps are UTC days; present deterministically without a
 // local clock or timezone conversion changing the recorded sample date.
 fn utc_day_date(day: u32) -> String {
@@ -549,6 +594,7 @@ struct App {
     home_options: bool,
     home_setup: bool,
     training_modal: Option<TrainingModal>,
+    puzzle_confirm: Option<PuzzleConfirm>,
     review_page: usize,
     review_detail: Option<usize>,
     profile_data: Option<dt_protocol::analysis::ProfileSummary>,
@@ -633,6 +679,7 @@ impl App {
         if !self.model.can_play()
             || self.materials_open
             || self.training_modal.is_some()
+            || self.puzzle_confirm.is_some()
             || self.confirm_resign
         {
             return CursorIcon::Default;
@@ -699,6 +746,14 @@ impl App {
     }
     fn action(&mut self, action: Click) {
         self.capture_fx = None;
+        if self.puzzle_confirm.is_some()
+            && !matches!(
+                action,
+                Click::PuzzleConfirmAccept | Click::PuzzleConfirmCancel
+            )
+        {
+            return;
+        }
         // Stale pointer/keyboard/accessibility hits from beneath a training
         // dialog cannot navigate away or mutate a ván.
         if self.training_modal.is_some()
@@ -979,14 +1034,62 @@ impl App {
                     .model
                     .request_hint_level(dt_protocol::puzzle::HintRequestLevel::Idea)?,
                 Click::PuzzleSubmit => {
-                    self.model
-                        .puzzle_action(dt_protocol::puzzle::AttemptAction::Submit {})?;
-                    self.model.begin_puzzle_analysis()?;
+                    if self.model.puzzle.as_ref().is_some_and(|p| {
+                        p.attempt().phase == dt_protocol::puzzle::AttemptPhase::Active
+                    }) {
+                        self.open_puzzle_confirm(PuzzleCaution::SubmitEarly);
+                    } else {
+                        self.model
+                            .puzzle_action(dt_protocol::puzzle::AttemptAction::Submit {})?;
+                        self.model.begin_puzzle_analysis()?;
+                    }
                 }
                 Click::PuzzleStudy => {
-                    self.model.reveal_puzzle()?;
-                    self.animation = None;
-                    self.pending_cue = None;
+                    if self
+                        .model
+                        .puzzle
+                        .as_ref()
+                        .is_some_and(|p| !p.attempt().solution_seen)
+                    {
+                        self.open_puzzle_confirm(PuzzleCaution::Reveal);
+                    } else {
+                        self.model.reveal_puzzle()?;
+                        self.animation = None;
+                        self.pending_cue = None;
+                    }
+                }
+                Click::PuzzleConfirmCancel => {
+                    self.puzzle_confirm = None;
+                    self.focus_button = None;
+                    self.hits.clear();
+                }
+                Click::PuzzleConfirmAccept => {
+                    let Some(confirm) = self.puzzle_confirm.take() else {
+                        return Ok(());
+                    };
+                    self.focus_button = None;
+                    self.hits.clear();
+                    if !self
+                        .model
+                        .puzzle
+                        .as_ref()
+                        .is_some_and(|p| confirm.matches(p.attempt()))
+                    {
+                        self.model.message = "Lượt giải đã đổi; hãy xem lại rồi chọn lại.".into();
+                        return Ok(());
+                    }
+                    match confirm.kind {
+                        PuzzleCaution::Reveal => {
+                            self.model.reveal_puzzle()?;
+                            self.animation = None;
+                            self.pending_cue = None;
+                        }
+                        PuzzleCaution::SubmitEarly => {
+                            self.model
+                                .puzzle_action(dt_protocol::puzzle::AttemptAction::Submit {})?;
+                            self.model.begin_puzzle_analysis()?;
+                        }
+                    }
                 }
                 Click::PuzzleRetry => self
                     .model
@@ -1286,6 +1389,7 @@ impl App {
     fn blocks_board(&self, p: [f32; 2]) -> bool {
         self.materials_open
             || self.training_modal.is_some()
+            || self.puzzle_confirm.is_some()
             || self.draw_dialog
             || self
                 .layout()
@@ -1744,6 +1848,7 @@ impl App {
     fn board_intent(&mut self, square: Square, drag: Option<(Square, [f32; 2])>) {
         if self.materials_open
             || self.training_modal.is_some()
+            || self.puzzle_confirm.is_some()
             || self.model.home
             || self.confirm_resign
             || self.draw_dialog
@@ -1974,6 +2079,10 @@ impl App {
     }
     fn keyboard(&mut self, key: KeyCode) {
         self.hover_fx = None;
+        if self.puzzle_confirm.is_some() && key == KeyCode::Escape {
+            self.action(Click::PuzzleConfirmCancel);
+            return;
+        }
         if self.training_modal.is_some() && key == KeyCode::Escape {
             self.action(Click::TrainingClose);
             return;
@@ -2059,7 +2168,11 @@ impl App {
                 self.action(action);
                 return;
             }
-            if self.materials_open || self.training_modal.is_some() || self.draw_dialog {
+            if self.materials_open
+                || self.training_modal.is_some()
+                || self.puzzle_confirm.is_some()
+                || self.draw_dialog
+            {
                 return;
             }
             if self.start_edit.is_some() {
@@ -2101,6 +2214,7 @@ impl App {
         }
         if self.materials_open
             || self.training_modal.is_some()
+            || self.puzzle_confirm.is_some()
             || self.model.home
             || self.drawer_open
             || self.draw_dialog
@@ -2257,6 +2371,9 @@ impl App {
         if self.training_modal.is_some() {
             self.hits.clear();
             self.draw_training_modal(&mut frame, &layout, size);
+        }
+        if self.puzzle_confirm.is_some() {
+            self.draw_puzzle_confirm(&mut frame, &layout, size);
         }
         Ok(frame)
     }
@@ -2521,6 +2638,122 @@ impl App {
             None => String::new(),
         }
     }
+    fn open_puzzle_confirm(&mut self, kind: PuzzleCaution) {
+        if let Some(puzzle) = self.model.puzzle.as_ref() {
+            let a = puzzle.attempt();
+            self.puzzle_confirm = Some(PuzzleConfirm {
+                kind,
+                attempt_id: a.attempt_id.clone(),
+                attempt_rev: a.attempt_rev,
+                state_rev: a.state.rev,
+            });
+            self.focus_button = None;
+            self.focus = None;
+            self.hits.clear();
+        }
+    }
+    fn puzzle_confirm_status(&self) -> String {
+        let Some(confirm) = self.puzzle_confirm.as_ref() else {
+            return String::new();
+        };
+        if !self
+            .model
+            .puzzle
+            .as_ref()
+            .is_some_and(|p| confirm.matches(p.attempt()))
+        {
+            return "Lượt giải đã đổi. Quay lại để xem thế hiện tại.".into();
+        }
+        let (title, lines, _) = confirm.copy();
+        format!("{title} {} {}", lines[0], lines[1])
+    }
+    fn draw_puzzle_confirm(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        let Some(confirm) = self.puzzle_confirm.as_ref() else {
+            return;
+        };
+        let valid = self
+            .model
+            .puzzle
+            .as_ref()
+            .is_some_and(|p| confirm.matches(p.attempt()));
+        let (title, lines, accept) = confirm.copy();
+        let s = l.scale;
+        let width = (size.width as f32 - 40. * s).min(460. * s);
+        let height = 200. * s;
+        let r = Rect {
+            x: (size.width as f32 - width) / 2.,
+            y: (size.height as f32 - height) / 2.,
+            width,
+            height,
+        };
+        c.rounded(
+            Rect {
+                x: 0.,
+                y: 0.,
+                width: size.width as f32,
+                height: size.height as f32,
+            },
+            0.,
+            [7, 4, 2, 145],
+        );
+        self.hits.clear();
+        self.focus = None;
+        self.faces
+            .draw(c, r, MaterialPart::Card, 12. * s, false, None);
+        let x = r.x + 22. * s;
+        c.text(
+            &self.heading,
+            title,
+            [x, r.y + 30. * s],
+            23. * s,
+            IVORY,
+            false,
+        );
+        let words = if valid {
+            lines
+        } else {
+            ["Lượt giải đã đổi.", "Quay lại để xem thế hiện tại."]
+        };
+        for (i, line) in words.into_iter().enumerate() {
+            c.text(
+                &self.font,
+                line,
+                [x, r.y + (76. + i as f32 * 27.) * s],
+                16. * s,
+                IVORY,
+                false,
+            );
+        }
+        let w = (r.width - 54. * s) / 2.;
+        let cancel_rect = Rect {
+            x,
+            y: r.y + 136. * s,
+            width: w,
+            height: 48. * s,
+        };
+        let ok_rect = Rect {
+            x: x + w + 10. * s,
+            ..cancel_rect
+        };
+        if self.focus_button.is_none() || (!valid && self.focus_button != Some(0)) {
+            self.focus_button = Some(0);
+        }
+        // Safe action is Vượng and receives focus first.
+        self.button(
+            c,
+            cancel_rect,
+            "Quay lại",
+            Click::PuzzleConfirmCancel,
+            true,
+            s,
+        );
+        if valid {
+            self.button(c, ok_rect, accept, Click::PuzzleConfirmAccept, false, s);
+        } else {
+            self.disabled_key(c, ok_rect, accept, s);
+        }
+    }
+
     fn draw_training_modal(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
         use dt_protocol::analysis::{Bound, Confidence, MoveClass, MoveTag, SkillFacet};
         let s = l.scale;
@@ -3635,14 +3868,7 @@ impl App {
             if attempt.state.status == Status::Paused {
                 row(self, c, &mut by, "Tiếp tục", Click::Pause, true);
             }
-            row(
-                self,
-                c,
-                &mut by,
-                "Nộp lượt giải",
-                Click::PuzzleSubmit,
-                false,
-            );
+            row(self, c, &mut by, "Nộp sớm", Click::PuzzleSubmit, false);
         }
         if attempt.phase == AttemptPhase::Finished && !attempt.ready_for_assessment() {
             row(self, c, &mut by, "Nộp lượt giải", Click::PuzzleSubmit, true);
@@ -6440,6 +6666,7 @@ impl App {
             home_options: false,
             home_setup: false,
             training_modal: None,
+            puzzle_confirm: None,
             review_page: 0,
             review_detail: None,
             profile_data: None,
@@ -7488,8 +7715,11 @@ mod view_tests {
             app.action(Click::HumanBlack);
             app.action(Click::Easy);
             app.action(Click::Cxa);
+            // Real clock, but give debug renderer and parallel CI workers
+            // scheduling headroom. A wrongly cancelled engine still misses
+            // the stricter completion deadline and fails the test.
             app.model.time = TimeControl {
-                base_s: std::num::NonZeroU32::new(5).unwrap(),
+                base_s: std::num::NonZeroU32::new(30).unwrap(),
                 increment_s: 0,
             };
             app.action(Click::New);
@@ -7519,7 +7749,7 @@ mod view_tests {
             assert!(!app.model.home);
             app.action(Click::New);
             assert!(!app.model.home);
-            let deadline = Instant::now() + Duration::from_secs(8);
+            let deadline = Instant::now() + Duration::from_secs(20);
             while app.model.snapshot().unwrap().ply == 0 {
                 assert!(Instant::now() < deadline);
                 app.model.refresh().unwrap();
@@ -8002,6 +8232,54 @@ mod view_tests {
         }
     }
     #[test]
+    fn puzzle_caution_cannot_apply_to_a_new_attempt() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-puzzle-caution-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let mut app = App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
+        app.sound = false;
+        app.action(Click::PuzzleCatalog);
+        app.action(Click::PuzzleStart(0));
+        let old = app
+            .model
+            .puzzle
+            .as_ref()
+            .unwrap()
+            .attempt()
+            .attempt_id
+            .clone();
+        app.action(Click::PuzzleStudy);
+        assert!(app.puzzle_confirm.is_some());
+        // Concurrent committed retry replaces the attempt; no old approval
+        // can open the solution against the new receipt.
+        app.model
+            .puzzle_action(dt_protocol::puzzle::AttemptAction::Retry {})
+            .unwrap();
+        let new = app.model.puzzle.as_ref().unwrap().attempt().clone();
+        assert_ne!(old, new.attempt_id);
+        let size = PhysicalSize::new(760, 520);
+        app.render_canvas(size, 1.).unwrap();
+        assert_eq!(app.hits.len(), 1);
+        assert!(!app
+            .hits
+            .iter()
+            .any(|h| h.action == Click::PuzzleConfirmAccept));
+        app.action(Click::PuzzleConfirmAccept); // stale direct action, even without hit
+        assert!(app.puzzle_confirm.is_none());
+        assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &new);
+        assert!(!new.solution_seen);
+        assert!(app.model.puzzle.as_ref().unwrap().study().is_none());
+        drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
     fn m3_real_catalog_study_and_analysis_through_app_actions() {
         use dt_desktop::m3_analysis_session::AnalysisStanding;
         use dt_protocol::puzzle::{AttemptMode, AttemptPhase, HintLevel};
@@ -8078,7 +8356,29 @@ mod view_tests {
             app.board_intent(other.from(), None);
             app.board_intent(other.to(), None);
             assert_ne!(app.model.snapshot().unwrap().board, root);
+            let before_reveal = app.model.puzzle.as_ref().unwrap().attempt().clone();
             app.action(Click::PuzzleStudy);
+            assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &before_reveal);
+            assert!(app.model.puzzle.as_ref().unwrap().study().is_none());
+            save(app.render_canvas(size, 1.).unwrap(), "m3-confirm-study");
+            assert_eq!(app.hits.len(), 2);
+            assert_eq!(app.hits[0].action, Click::PuzzleConfirmCancel);
+            let tree = app.accessibility_tree(&layout);
+            assert!(tree.nodes.iter().any(|(_, node)| node
+                .label()
+                .is_some_and(|label| label.contains("không còn được tính tự giải độc lập"))));
+            assert!(!tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Bàn cờ 9 cột, 10 hàng")));
+            app.action(Click::Home); // old pointer/accessibility hit must do nothing
+            assert!(!app.model.home);
+            app.keyboard(KeyCode::Enter); // default focused action is safe
+            assert!(app.puzzle_confirm.is_none());
+            assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &before_reveal);
+            app.action(Click::PuzzleStudy);
+            app.render_canvas(size, 1.).unwrap();
+            app.action(Click::PuzzleConfirmAccept);
             assert_eq!(
                 app.model.puzzle.as_ref().unwrap().attempt().mode,
                 AttemptMode::Study,
@@ -8167,7 +8467,16 @@ mod view_tests {
             assert!(app.model.hint_origin.is_some());
             assert!(app.model.hint_move.is_none() && app.model.hint_pv.is_empty());
             save(app.render_canvas(size, 1.).unwrap(), "m3-idea-compact");
+            let before_submit = app.model.puzzle.as_ref().unwrap().attempt().clone();
             app.action(Click::PuzzleSubmit);
+            assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &before_submit);
+            save(app.render_canvas(size, 1.).unwrap(), "m3-confirm-submit");
+            app.keyboard(KeyCode::Escape);
+            assert!(app.puzzle_confirm.is_none());
+            assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &before_submit);
+            app.action(Click::PuzzleSubmit);
+            app.render_canvas(size, 1.).unwrap();
+            app.action(Click::PuzzleConfirmAccept);
             assert_eq!(
                 app.model.puzzle.as_ref().unwrap().attempt().phase,
                 AttemptPhase::Submitted

@@ -48,7 +48,13 @@ impl App {
         let mut nodes = Vec::new();
         let mut children = Vec::new();
         let mut focus = ROOT;
-        if self.training_modal.is_some() {
+        if self.puzzle_confirm.is_some() {
+            let mut status = Node::new(Role::Label);
+            status.set_live(Live::Polite);
+            status.set_label(self.puzzle_confirm_status());
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+        } else if self.training_modal.is_some() {
             let mut status = Node::new(Role::Label);
             status.set_live(Live::Polite);
             status.set_label(self.training_status());
@@ -207,6 +213,7 @@ impl App {
         }
         if !self.materials_open
             && self.training_modal.is_none()
+            && self.puzzle_confirm.is_none()
             && !self.model.home
             && !self.draw_dialog
             && !self.drawer_open
@@ -246,6 +253,7 @@ impl App {
         }
         if !(self.materials_open
             || self.training_modal.is_some()
+            || self.puzzle_confirm.is_some()
             || self.model.home
             || self.drawer_open
             || self.draw_dialog)
@@ -339,7 +347,7 @@ impl App {
                 nodes.push((BOARD, group));
             }
         }
-        if !self.materials_open && self.training_modal.is_none() {
+        if !self.materials_open && self.training_modal.is_none() && self.puzzle_confirm.is_none() {
             if let (Some(draft), Some(geo)) = (self.start_edit.as_ref(), self.setup_geo) {
                 if let Ok(board) = draft.board_draft() {
                     let mut group = Node::new(Role::Group);
@@ -487,6 +495,7 @@ impl App {
                 self.setup_choose(sq);
             }
         } else if (SQUARE_BASE..SQUARE_BASE + 90).contains(&id)
+            && self.puzzle_confirm.is_none()
             && !self.model.home
             && !self.draw_dialog
             && self.layout().is_some_and(|_| !self.drawer_open)

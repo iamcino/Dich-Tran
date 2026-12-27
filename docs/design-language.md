@@ -256,3 +256,6 @@ Hai khay thu quân nằm cạnh kỳ án, dưới thông tin bên bắt quân. K
 
 #### Vân gỗ và cấu kiện (góp ý Cino 22:05)
 Mặt gỗ dùng các dải thớ không chu kỳ, vân rộng kiểu cathedral, chỗ xoáy cục bộ, sợi và lỗ li ti ngắt quãng; không lặp sọc sin. Sắc ấm từng thớ tách khỏi ánh phản xạ satin của một nguồn sáng. Khung gỗ tối hơn mặt, yếm là cấu kiện ghép riêng với thớ dọc và đường tiếp giáp, không kéo đường kẻ ô xuống thành bàn. Vân sinh thủ tục xác định theo vật liệu, cache cùng geometry; không dùng ảnh gỗ thương mại, không làm yếu đường ô, chữ, cue hợp lệ hoặc hit geometry.
+
+### Phanh trước hành động không thể hoàn tác trong Giải thế
+Lần đầu mở lời giải có xác nhận riêng, nói rõ dấu đã học là sticky theo hồ sơ/thế và không còn được tính tự giải độc lập. Nộp từ ván còn hoạt động có xác nhận riêng và nói không được tính là đã giải; ván đã kết thúc nộp trực tiếp. Nút Vượng và focus mặc định là Quay lại, mở lời giải/nộp sớm là hành động phụ có chủ đích. Điểm bấm bên dưới, bàn, keyboard và trợ năng không thể gửi lệnh qua lớp xác nhận. Chỉ gửi lệnh tới Host khi người chơi chọn xác nhận và attempt ID + revision + state revision còn khớp; nếu ván thay đổi, xem lại rồi mới yêu cầu lại. Không tự bỏ thời gian, không tự xem đáp án, không giải bằng UI, không thay nghiệp vụ Host.
