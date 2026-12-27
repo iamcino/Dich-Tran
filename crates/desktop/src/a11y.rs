@@ -99,15 +99,22 @@ impl App {
                 "Đen"
             };
             let description = match live.status {
+                Status::Active if self.model.engine_failed() => "Máy lỗi, chưa ghi nước".into(),
+                Status::Active if self.model.machine_turn() => format!("Máy {side} đang nghĩ"),
                 Status::Active => format!("{side} đến lượt"),
                 Status::Paused => "Đã tạm dừng".into(),
                 Status::Finished => format!("Ván kết thúc: {:?}", live.winner),
             };
             status.set_label(format!(
-                "{}{}, {} nước",
+                "{}{}, {} nước{}",
                 description,
                 if live.check { "; Chiếu" } else { "" },
-                live.ply
+                live.ply,
+                if self.model.machine_clock_running() {
+                    "; Đợi máy đi xong để xem lại hoặc về trang chủ"
+                } else {
+                    ""
+                }
             ));
             if let Some(offer) = self.model.live.as_ref().and_then(|s| s.draw_offer) {
                 status.set_label(format!(
@@ -119,6 +126,9 @@ impl App {
                     },
                     description
                 ));
+            }
+            if let Some(mv) = self.model.hint_move {
+                status.set_label(format!("{description}; Gợi ý: {}{}", mv.from(), mv.to()));
             }
             nodes.push((STATUS, status));
             children.push(STATUS);
@@ -173,7 +183,7 @@ impl App {
                 group.set_bounds(rect(layout.geo.bounds()));
                 let mut squares = Vec::with_capacity(90);
                 let selected = self.model.selected;
-                let can_play = self.model.review.is_none() && live.status == Status::Active;
+                let can_play = self.model.can_play();
                 for (i, &cell) in board.cells().iter().enumerate() {
                     let sq = Square::from_index(i as u8).expect("board cell");
                     let id = NodeId(SQUARE_BASE + i as u64);

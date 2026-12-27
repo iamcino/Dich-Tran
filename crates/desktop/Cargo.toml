@@ -12,6 +12,7 @@ name = "Dich-Tran"
 path = "src/main.rs"
 
 [dependencies]
+dt-engine = { path = "../engine" }
 dt-host = { path = "../host" }
 dt-protocol = { path = "../protocol" }
 dt-render = { path = "../render" }
