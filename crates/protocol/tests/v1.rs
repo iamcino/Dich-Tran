@@ -167,13 +167,10 @@ fn v1_ruleset_and_end_reason_codes() {
         let term = &data["end_reasons"][reason.as_str()];
         assert!(term == "draw" || term == "decisive");
         let mut state = snapshot(4);
-        state.ruleset = if matches!(
-            reason,
-            EndReason::PerpetualCheck | EndReason::PerpetualChase
-        ) {
-            Ruleset::Wxf2018
-        } else {
-            Ruleset::CasualV1
+        state.ruleset = match reason {
+            EndReason::EarlyRepetition => Ruleset::Cxa2020,
+            EndReason::PerpetualCheck | EndReason::PerpetualChase => Ruleset::Wxf2018,
+            _ => Ruleset::CasualV1,
         };
         state.status = Status::Finished;
         state.legal.clear();
@@ -278,4 +275,72 @@ fn tournament_outcomes_match_wire_contract() {
         };
         assert_eq!(Snapshot::decode(&to_vec(&s).unwrap()).unwrap(), s);
     }
+}
+
+#[test]
+fn draw_negotiation_wire_roundtrip_is_strict_without_breaking_legacy_host() {
+    let f: Value = from_slice(include_bytes!("../../../contracts/draw-negotiation.json")).unwrap();
+    for (key, expected) in [
+        ("offer", DrawAction::OfferDraw {}),
+        ("accept", DrawAction::AnswerDraw { accept: true }),
+        ("decline", DrawAction::AnswerDraw { accept: false }),
+    ] {
+        let row = f[key].clone();
+        let command: DrawCommand = from_value(row.clone()).unwrap();
+        assert_eq!(command.action, expected);
+        assert_eq!(to_value(&command).unwrap(), row);
+        assert_eq!(
+            from_value::<WireCommand>(row.clone()).unwrap(),
+            WireCommand::Draw(command)
+        );
+        assert!(
+            from_value::<Command>(row).is_err(),
+            "old Host must reject unsupported draw command"
+        );
+    }
+    let pending: DrawOffer = from_value(f["pending"].clone()).unwrap();
+    assert_eq!(pending.offered_by, Side::Red);
+    assert_eq!(pending.offer_rev, 5);
+    let legacy = json!({"v":1,"op":"move","match_id":"DT01","expected_rev":0,"request_id":"sample-01","move":"h2e2"});
+    assert!(matches!(
+        from_value::<WireCommand>(legacy).unwrap(),
+        WireCommand::Game(_)
+    ));
+    let mut bad = f["accept"].clone();
+    bad.as_object_mut().unwrap().remove("accept");
+    assert!(from_value::<WireCommand>(bad).is_err());
+    let mut bad = f["accept"].clone();
+    bad["accept"] = json!("true");
+    assert!(from_value::<WireCommand>(bad).is_err());
+    let mut bad = f["offer"].clone();
+    bad["accept"] = json!(true);
+    assert!(from_value::<WireCommand>(bad).is_err());
+    let mut bad = f["offer"].clone();
+    bad["side"] = json!("red");
+    assert!(from_value::<WireCommand>(bad).is_err());
+}
+
+#[test]
+fn new_end_reasons_require_the_correct_winner_and_ruleset() {
+    let mut s = snapshot(4);
+    s.status = Status::Finished;
+    s.legal.clear();
+    s.reason = Some("early_repetition".into());
+    s.ruleset = Ruleset::Cxa2020;
+    s.winner = Some(Winner::Black);
+    assert!(s.validate().is_ok());
+    s.winner = Some(Winner::Red);
+    assert!(s.validate().is_err());
+    s.winner = Some(Winner::Black);
+    s.ruleset = Ruleset::Wxf2018;
+    assert!(s.validate().is_err());
+    for code in ["no_winning_chance", "agreement"] {
+        s.reason = Some(code.into());
+        assert!(s.validate().is_err());
+        s.winner = Some(Winner::Draw);
+        assert!(s.validate().is_ok());
+        s.winner = Some(Winner::Black);
+    }
+    s.reason = Some("future_reason".into());
+    assert!(s.validate().is_ok());
 }

@@ -53,11 +53,15 @@ mặc định vẫn là `casual-v1`. Từ v1, đội A chấp nhận thêm hai m
 |---|---|
 | `casual-v1` | Luật phổ thông, mặc định M1, không đổi thuật toán |
 | `wxf-2018` | World Xiangqi Rules 2018 |
-| `cxa-2020` | Luật Trung Quốc 2020 dành cho cờ tiêu chuẩn |
+| `cxa-2020` | Luật Trung Quốc 2020; tính cờ nhanh theo đồng hồ |
 
-Host gọi đúng `dt_rules::Position::outcome` theo mã đã lưu. Không dùng
-`cxa-2020` để tuyên bố tuân thủ luật riêng cờ nhanh; xem các giới hạn đã
-công bố trong `crates/rules/README.md`. Không tự hạ mã lạ xuống casual-v1.
+Sau khi PR #11 được nhập, Host gọi `dt_rules::Position::outcome_at` theo mã
+đã lưu và nhịp ván. Với CXA, thời gian cơ bản mỗi bên ≤ 15 phút dùng
+nhịp cờ nhanh (gồm Nhanh 10+5 và Chớp 5+3); lớn hơn dùng nhịp tiêu
+chuẩn. WXF không dùng ngưỡng riêng CXA. Không tự hạ mã lạ xuống
+casual-v1. Ván WXF/CXA luôn `allow_undo=false`; ván thi đấu có đồng
+hồ với hai danh tính khác nhau không tự pause (forbidden, chỉ trọng tài),
+ván cục bộ một danh tính giữ hai ghế vẫn được pause.
 
 Mã lý do chuẩn khi `status=finished`:
 
@@ -67,6 +71,9 @@ Mã lý do chuẩn khi `status=finished`:
 | `repetition`, `no_capture` | `draw` |
 | `perpetual_check`, `perpetual_chase` | Bên không phạm luật, chỉ WXF/CXA |
 | `timeout`, `resign` | Bên còn lại |
+| `early_repetition` | `black`, chỉ CXA 4.3: trong 25 hiệp đầu, lặp không ai phạm, Đỏ không đổi nước sau yêu cầu |
+| `no_winning_chance` | `draw`, hai bên hết khả năng thắng |
+| `agreement` | `draw`, lời đề nghị hòa được đối phương chấp thuận |
 
 `rulesets.json` là fixture mã; `dt_protocol::Ruleset` và `EndReason`
 đối chiếu nó. Trường wire `reason` vẫn là chuỗi để đọc lại ván cũ hoặc
@@ -75,3 +82,38 @@ mã mới chưa biết; render lý do lạ bằng thông báo trung tính. Lý d
 DT01 casual-v1 và lệnh JSON v1 cũ không thay đổi. Client cũ không nhận
 được mã luật mới phải báo không hỗ trợ, không tự suy diễn. Khi chưa hỗ
 trợ chọn hai bộ luật, chỉ khởi tạo casual-v1.
+
+
+## Mở rộng giao ước: đề nghị hòa (đội B triển khai Host)
+
+Ba lý do mới có mã Rust `EndReason`. `Snapshot::validate` kiểm
+`early_repetition` chỉ CXA và thắng Đen, hai lý do hòa phải winner draw.
+Không đổi kết quả ván cũ, không tự diễn giải code chưa biết.
+
+Hai lệnh dùng vỏ v1 hiện có, danh tính lấy từ phiên, không tự khai bên:
+
+```json
+{"v":1,"op":"offer_draw","match_id":"DT01","expected_rev":4,"request_id":"draw-offer-01"}
+{"v":1,"op":"answer_draw","match_id":"DT01","expected_rev":5,"request_id":"draw-answer-01","accept":true}
+```
+
+- Kiểu `DrawAction` / `DrawCommand`, `WireCommand` giải mã cả lệnh cũ
+  và hai lệnh mới, fixture `draw-negotiation.json`. `accept` bắt buộc
+  boolean. Không thêm hành vi giả vào Host cũ: `Host::submit(Command)`
+  hiện chưa xử lý draw; B nối nhánh Draw sau khi cài state machine.
+- Chỉ người ngồi ghế trong ván active được đề nghị; không có lời đề nghị
+  đang chờ mới tạo. Chỉ đối phương được trả lời, không có lời chờ thì
+  forbidden. Một danh tính giữ hai ghế: người đề nghị là bên đến lượt,
+  câu trả lời là một xác nhận riêng cho ghế đối phương.
+- Lời đề nghị đang chờ: `DrawOffer { offered_by, offer_rev }` do Host
+  lưu bền và cung cấp trong match metadata khi B triển khai; không
+  chèn trường chưa hỗ trợ vào Snapshot v1 cũ. Lời đề nghị/reject tăng
+  rev nhưng không đổi ply/board/turn hay cộng giờ. Nước hợp lệ của
+  bên nhận lời đề nghị tự từ chối, lời của bên đề nghị không tự đổi lượt.
+- Accept kết thúc atomically với `status=finished,winner=draw,reason=agreement`,
+  legal rỗng, dừng đồng hồ và xóa lời chờ. Decline xóa lời chờ, ván
+  tiếp tục. Kết thúc do luật/hết giờ cũng xóa lời chờ. Quyền, stale_rev,
+  idempotency, request_id và journal theo quy định chung.
+- Các điều luật/quyền/mã lý do được chuẩn hóa tại đây; phần xử lý
+  CXA 4.3, chưa còn khả năng thắng, state machine hòa, SQLite/replay
+  thuộc đội B. A chỉ bật nút đề nghị hòa sau khi Host hỗ trợ thật.
