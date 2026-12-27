@@ -1084,78 +1084,110 @@ impl BoardPainter {
             [174, 132, 65, 245],
         );
     }
-    /// Arrange only captured public tokens in a shallow vessel supplied by
-    /// the desktop. It uses the same fired/carved material as the live disc,
-    /// with a small contact shadow and no invented identity for sealed discs.
-    pub fn paint_capture_discs(&mut self, canvas: &mut Canvas, r: Rect, cells: &[i8]) {
-        if cells.is_empty() {
-            return;
+    /// A slot is computed from the full committed capture count, including
+    /// a token in transit. The other tokens must not jump when it settles.
+    pub fn capture_slot(r: Rect, count: usize, index: usize) -> Option<([f32; 2], f32)> {
+        if index >= count {
+            return None;
         }
-        let columns = cells.len().div_ceil(2).clamp(4, 8);
-        let rows = cells.len().div_ceil(columns).max(1);
+        let columns = count.div_ceil(2).clamp(4, 8);
+        let rows = count.div_ceil(columns).max(1);
         let slot = ((r.width - 4.) / columns as f32)
             .min(r.height / rows as f32)
             .min(30.);
         if slot < 4. {
+            return None;
+        }
+        Some((
+            [
+                r.x + 2. + (index % columns) as f32 * slot + slot / 2.,
+                r.y + (index / columns) as f32 * slot + slot / 2.,
+            ],
+            slot,
+        ))
+    }
+    /// Draw public capture tokens, omitting only the one in transit. A
+    /// sealed token is material code 8, never the concealed identity.
+    pub fn paint_capture_discs(
+        &mut self,
+        canvas: &mut Canvas,
+        r: Rect,
+        cells: &[i8],
+        omit_last: bool,
+    ) {
+        for (i, &cell) in cells.iter().enumerate() {
+            if omit_last && i + 1 == cells.len() {
+                continue;
+            }
+            if let Some((point, slot)) = Self::capture_slot(r, cells.len(), i) {
+                self.paint_capture_token(canvas, cell, point, slot, 0.);
+            }
+        }
+    }
+    /// A single public material token in flight or at rest. The shadow
+    /// stays on its reference plane while the solid disc is lifted.
+    pub fn paint_capture_token(
+        &mut self,
+        canvas: &mut Canvas,
+        cell: i8,
+        point: [f32; 2],
+        slot: f32,
+        lift: f32,
+    ) {
+        let code = cell.unsigned_abs();
+        if !(1..=8).contains(&code) || slot < 4. {
             return;
         }
         let size = self.piece_size.max(slot.round() as u32).max(8);
-        for (i, &cell) in cells.iter().take(columns * rows).enumerate() {
-            let code = cell.unsigned_abs();
-            if !(1..=8).contains(&code) {
-                continue;
-            }
-            let p = [
-                r.x + 2. + (i % columns) as f32 * slot + slot / 2.,
-                r.y + (i / columns) as f32 * slot + slot / 2.,
-            ];
-            let fallback;
-            let sprite = if code == 8 {
-                if self.hidden_pieces.is_none() {
-                    self.hidden_pieces = Some([false, true].map(|red| {
-                        piece_sprite(
-                            size,
-                            red,
-                            8,
-                            self.dark_glaze,
-                            self.materials.piece,
-                            MaterialResponse::default(),
-                        )
-                    }));
-                }
-                &self.hidden_pieces.as_ref().unwrap()[usize::from(cell > 0)]
-            } else {
-                let ix = usize::from(code - 1) + if cell > 0 { 7 } else { 0 };
-                if let Some(sprite) = self.pieces.get(ix) {
-                    sprite
-                } else {
-                    fallback = piece_sprite(
+        let fallback;
+        let sprite = if code == 8 {
+            if self.hidden_pieces.is_none() {
+                self.hidden_pieces = Some([false, true].map(|red| {
+                    piece_sprite(
                         size,
-                        cell > 0,
-                        code,
+                        red,
+                        8,
                         self.dark_glaze,
                         self.materials.piece,
                         MaterialResponse::default(),
-                    );
-                    &fallback
-                }
-            };
-            canvas.ellipse(
-                [p[0] + slot * 0.06, p[1] + slot * 0.15],
-                slot * 0.41,
-                slot * 0.23,
-                [17, 9, 5, 150],
-            );
-            canvas.blit_scaled(
-                sprite,
-                Rect {
-                    x: p[0] - slot * 0.58,
-                    y: p[1] - slot * 0.44,
-                    width: slot * 1.16,
-                    height: slot * 0.88,
-                },
-            );
-        }
+                    )
+                }));
+            }
+            &self.hidden_pieces.as_ref().unwrap()[usize::from(cell > 0)]
+        } else {
+            let ix = usize::from(code - 1) + if cell > 0 { 7 } else { 0 };
+            if let Some(sprite) = self.pieces.get(ix) {
+                sprite
+            } else {
+                fallback = piece_sprite(
+                    size,
+                    cell > 0,
+                    code,
+                    self.dark_glaze,
+                    self.materials.piece,
+                    MaterialResponse::default(),
+                );
+                &fallback
+            }
+        };
+        canvas.ellipse(
+            [
+                point[0] + slot * 0.06 + lift * 0.12,
+                point[1] + slot * 0.15 + lift * 0.15,
+            ],
+            slot * (0.41 + (lift / slot).min(1.) * 0.09),
+            slot * 0.23,
+            [17, 9, 5, (150. - (lift / slot * 50.).min(80.)) as u8],
+        );
+        canvas.blit_scaled(
+            sprite,
+            Rect {
+                x: point[0] - slot * 0.58,
+                y: point[1] - slot * 0.44 - lift,
+                width: slot * 1.16,
+                height: slot * 0.88,
+            },
+        );
     }
     pub fn paint(
         &mut self,

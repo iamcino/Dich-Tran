@@ -426,6 +426,50 @@ impl MoveFx {
         )
     }
 }
+/// A presentation-only transfer from the committed target into the
+/// capturer's public vessel. Keyed to the exact receipt, never replayed.
+struct CaptureFx {
+    match_id: dt_protocol::Id,
+    rev: u64,
+    ply: u32,
+    viewer: Option<dt_protocol::co_up::Viewer>,
+    square: Square,
+    side: Side,
+    cell: i8,
+    started: Instant,
+    material: PieceMaterial,
+}
+impl CaptureFx {
+    fn duration(&self) -> Duration {
+        let (raise, travel, settle, _) = self.material.motion();
+        Duration::from_millis(raise + travel + settle)
+    }
+    fn pose(
+        &self,
+        geo: BoardGeometry,
+        target: [f32; 2],
+        slot: f32,
+        now: Instant,
+    ) -> ([f32; 2], f32, f32) {
+        let ms = now.saturating_duration_since(self.started).as_secs_f32() * 1000.;
+        let (raise, travel, settle, height) = self.material.motion();
+        let (raise, travel, settle) = (raise as f32, travel as f32, settle as f32);
+        let curve = |v: f32| {
+            let t = v.clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let t = curve((ms - raise) / travel);
+        let lift =
+            geo.pitch() * height * curve(ms / raise) * (1. - curve((ms - raise - travel) / settle));
+        let from = geo.point(self.square);
+        let start_slot = geo.pitch() * geo.scale_at(from) * 0.87;
+        let point = [
+            from[0] + (target[0] - from[0]) * t,
+            from[1] + (target[1] - from[1]) * t,
+        ];
+        (point, start_slot + (slot - start_slot) * t, lift)
+    }
+}
 /// The actual Host-committed reveal follows the transit pose. A stale cue
 /// cannot be rendered or heard after changing the live revision or display.
 struct CoUpMotionKey {
@@ -518,6 +562,7 @@ struct App {
     pointer_down: Option<[f32; 2]>,
     pointer_time: Option<Instant>,
     animation: Option<MoveFx>,
+    capture_fx: Option<CaptureFx>,
     co_up_fx: Option<CoUpFx>,
     co_up_motion_key: Option<CoUpMotionKey>,
     co_up_notice: Option<RevealCue>,
@@ -573,6 +618,7 @@ impl App {
             }
         }
         self.animation = None;
+        self.capture_fx = None;
         self.co_up_fx = None;
         self.co_up_motion_key = None;
         self.hover_fx = None;
@@ -652,6 +698,7 @@ impl App {
         }
     }
     fn action(&mut self, action: Click) {
+        self.capture_fx = None;
         // Stale pointer/keyboard/accessibility hits from beneath a training
         // dialog cannot navigate away or mutate a ván.
         if self.training_modal.is_some()
@@ -1393,6 +1440,7 @@ impl App {
         self.request();
     }
     fn begin_pointer(&mut self) {
+        self.capture_fx = None;
         self.focus_button = None;
         self.hover_fx = None;
         self.editing_start_text = false;
@@ -1703,6 +1751,7 @@ impl App {
         {
             return;
         }
+        self.capture_fx = None;
         let before = self.model.snapshot().cloned();
         let before_co_up = self.model.co_up_state().map(|s| s.snapshot.clone());
         let result = if let Some((from, _)) = drag {
@@ -1723,7 +1772,10 @@ impl App {
         let Some(after) = self.model.snapshot() else {
             return;
         };
-        if after.rev <= before.rev || after.ply != before.ply + 1 {
+        if after.match_id != before.match_id
+            || after.rev <= before.rev
+            || before.ply.checked_add(1) != Some(after.ply)
+        {
             return;
         }
         let Some(&mv) = after.history.last() else {
@@ -1747,15 +1799,48 @@ impl App {
             }
         }
 
+        self.capture_fx = None;
         if !self.reduced_motion {
+            let now = Instant::now();
+            let victim = before.board.cells()[mv.to().index()];
+            if victim != 0 {
+                self.capture_fx = Some(CaptureFx {
+                    match_id: after.match_id.clone(),
+                    rev: after.rev,
+                    ply: after.ply,
+                    viewer: None,
+                    square: mv.to(),
+                    side: before.turn,
+                    cell: victim,
+                    started: now,
+                    material: self.board.materials().piece,
+                });
+            }
             self.animation = Some(MoveFx {
                 from: mv.from(),
                 to: mv.to(),
-                started: Instant::now(),
+                started: now,
                 drop_point,
                 material: self.board.materials().piece,
             });
         }
+    }
+    fn valid_capture_fx(&self, fx: &CaptureFx) -> bool {
+        !self.reduced_motion
+            && !self.model.home
+            && self.model.review.is_none()
+            && self.model.study_board().is_none()
+            && match fx.viewer {
+                Some(viewer) => self.model.co_up_state().is_some_and(|s| {
+                    s.snapshot.match_id == fx.match_id
+                        && s.snapshot.rev == fx.rev
+                        && s.snapshot.ply == fx.ply
+                        && s.snapshot.viewer == viewer
+                }),
+                None => self.model.snapshot().is_some_and(|s| {
+                    s.match_id == fx.match_id && s.rev == fx.rev && s.ply == fx.ply
+                }),
+            }
     }
     fn valid_co_up_cue(&self, cue: &RevealCue) -> bool {
         !self.model.home
@@ -1830,6 +1915,7 @@ impl App {
         let mv = ply.mv;
         let motion_key = CoUpMotionKey::from_state(after);
         self.co_up_notice = cue.clone();
+        self.capture_fx = None;
         self.co_up_motion_key = None;
         self.co_up_fx = None;
         self.animation = None;
@@ -1840,6 +1926,28 @@ impl App {
             }
         } else {
             let now = Instant::now();
+            if adjacent && ply.captured.is_some() {
+                let side = before.unwrap().turn;
+                let trays = self.model.capture_trays();
+                let cells = if side == Side::Red {
+                    &trays.red
+                } else {
+                    &trays.black
+                };
+                if let Some(&cell) = cells.last() {
+                    self.capture_fx = Some(CaptureFx {
+                        match_id: after.match_id.clone(),
+                        rev: after.rev,
+                        ply: after.ply,
+                        viewer: Some(after.viewer),
+                        square: mv.to(),
+                        side,
+                        cell,
+                        started: now,
+                        material: self.board.materials().piece,
+                    });
+                }
+            }
             let movement = MoveFx {
                 from: mv.from(),
                 to: mv.to(),
@@ -3362,7 +3470,7 @@ impl App {
         }
     }
 
-    fn draw_puzzle_hud(&mut self, c: &mut Canvas, l: &Layout) {
+    fn draw_puzzle_hud(&mut self, c: &mut Canvas, l: &Layout, now: Instant) {
         use dt_desktop::m3_analysis_session::AnalysisStanding;
         use dt_protocol::puzzle::{AttemptMode, AttemptPhase, HintLevel, PuzzleGoal};
         let Some(p) = self.model.puzzle.as_ref() else {
@@ -3472,7 +3580,8 @@ impl App {
                 },
                 Side::Red,
                 &captured.red,
-                s,
+                l,
+                now,
             );
             self.draw_capture_tray(
                 c,
@@ -3484,7 +3593,8 @@ impl App {
                 },
                 Side::Black,
                 &captured.black,
-                s,
+                l,
+                now,
             );
         }
         let mut by = 82. * s;
@@ -5008,7 +5118,16 @@ impl App {
             s,
         );
     }
-    fn draw_capture_tray(&mut self, c: &mut Canvas, r: Rect, side: Side, cells: &[i8], s: f32) {
+    fn draw_capture_tray(
+        &mut self,
+        c: &mut Canvas,
+        r: Rect,
+        side: Side,
+        cells: &[i8],
+        l: &Layout,
+        now: Instant,
+    ) {
+        let s = l.scale;
         self.board.paint_capture_drawer(c, r, s);
         let name = if side == Side::Red {
             "Đỏ bắt"
@@ -5033,16 +5152,32 @@ impl App {
                 true,
             );
         } else {
-            self.board.paint_capture_discs(
-                c,
-                Rect {
-                    x: r.x + 4. * s,
-                    y: r.y + 24. * s,
-                    width: r.width - 8. * s,
-                    height: r.height - 32. * s,
-                },
-                cells,
-            );
+            let well = Rect {
+                x: r.x + 4. * s,
+                y: r.y + 24. * s,
+                width: r.width - 8. * s,
+                height: r.height - 32. * s,
+            };
+            let flight = self
+                .capture_fx
+                .as_ref()
+                .filter(|fx| {
+                    self.valid_capture_fx(fx)
+                        && fx.side == side
+                        && cells.last() == Some(&fx.cell)
+                        && now.saturating_duration_since(fx.started) < fx.duration()
+                })
+                .and_then(|fx| {
+                    let (target, slot) =
+                        BoardPainter::capture_slot(well, cells.len(), cells.len() - 1)?;
+                    let (point, size, lift) = fx.pose(l.geo, target, slot, now);
+                    Some((fx.cell, point, size, lift))
+                });
+            self.board
+                .paint_capture_discs(c, well, cells, flight.is_some());
+            if let Some((cell, point, size, lift)) = flight {
+                self.board.paint_capture_token(c, cell, point, size, lift);
+            }
         }
     }
     fn draw_game(&mut self, c: &mut Canvas, l: &Layout, now: Instant) {
@@ -5202,7 +5337,7 @@ impl App {
             }
         }
         if self.model.puzzle.is_some() {
-            self.draw_puzzle_hud(c, l);
+            self.draw_puzzle_hud(c, l, now);
             return;
         }
         let w = c.width() as f32;
@@ -5341,7 +5476,8 @@ impl App {
                 },
                 side,
                 cells,
-                s,
+                l,
+                now,
             );
         }
         let info = if snapshot.status == Status::Finished {
@@ -6171,9 +6307,15 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
         if !flip && self.co_up_fx.take().is_some() {
             ended = true;
         }
-        let motion = transit || flip;
+        let capture = self.capture_fx.as_ref().is_some_and(|fx| {
+            self.valid_capture_fx(fx) && now.saturating_duration_since(fx.started) < fx.duration()
+        });
+        if !capture && self.capture_fx.take().is_some() {
+            ended = true;
+        }
+        let motion = transit || flip || capture;
         if ended {
-            if !motion {
+            if !transit && !flip {
                 self.co_up_motion_key = None;
                 if let Some(cue) = self.pending_cue.take() {
                     if self.sound {
@@ -6311,6 +6453,7 @@ impl App {
             pointer_down: None,
             pointer_time: None,
             animation: None,
+            capture_fx: None,
             co_up_fx: None,
             co_up_motion_key: None,
             co_up_notice: None,
@@ -6411,9 +6554,37 @@ mod view_tests {
         });
         let size = PhysicalSize::new(760, 520);
         let mv: Move = "e1e5".parse().unwrap();
-        app.model.drag_to(mv.from(), mv.to()).unwrap();
+        let layout = Layout::new(size, 1., app.orientation).unwrap();
+        // An invalid move cannot start a receipt-bound flight.
+        app.board_intent(mv.from(), Some((mv.to(), layout.geo.point(mv.from()))));
+        assert!(app.capture_fx.is_none());
+        app.board_intent(mv.to(), Some((mv.from(), layout.geo.point(mv.to()))));
         let original = app.model.snapshot().unwrap().clone();
-        let pic = app.render_canvas(size, 1.).unwrap();
+        let fx = app.capture_fx.as_ref().expect("accepted capture transfer");
+        assert_eq!(fx.cell, -7);
+        assert_eq!(fx.side, Side::Red);
+        assert!(app.valid_capture_fx(fx));
+        let started = fx.started;
+        let duration = fx.duration();
+        let target = [42., 309.];
+        let (point, slot, lift) = fx.pose(layout.geo, target, 18., started + duration);
+        assert_eq!(point, target);
+        assert_eq!(slot, 18.);
+        assert_eq!(lift, 0.);
+        let early = app
+            .render_canvas_at(size, 1., started + Duration::from_millis(105))
+            .unwrap();
+        let pic = app.render_canvas_at(size, 1., started + duration).unwrap();
+        assert!(
+            early.rgba() != pic.rgba(),
+            "real flight and settled frame differ"
+        );
+        if let Some(dir) = std::env::var_os("DT_CAPTURE_EVIDENCE_DIR") {
+            std::fs::create_dir_all(&dir).unwrap();
+            early
+                .save_png(PathBuf::from(dir).join("capture-transit.png"))
+                .unwrap();
+        }
         let tree = app.accessibility_tree(&Layout::new(size, 1., app.orientation).unwrap());
         assert!(tree.nodes.iter().any(|(_, node)| node
             .label()
@@ -6424,8 +6595,15 @@ mod view_tests {
             pic.save_png(PathBuf::from(dir).join("captured-inlaid.png"))
                 .unwrap();
         }
-        app.model.review_back();
+        app.action(Click::Previous);
+        assert!(
+            app.capture_fx.is_none(),
+            "review cancels transfer, never replays"
+        );
         assert!(app.model.capture_trays().red.is_empty());
+        app.model.return_live();
+        assert!(app.capture_fx.is_none());
+        assert_eq!(app.model.capture_trays().red, vec![-7]);
         assert_eq!(app.model.snapshot().unwrap(), &original);
         drop(app);
         std::fs::remove_dir_all(temp).unwrap();
@@ -7171,6 +7349,7 @@ mod view_tests {
             app.action(Click::ReducedMotion);
             assert!(app.co_up_fx.is_none() && app.animation.is_none());
             assert!(app.model.take_co_up_reveal().is_none());
+            app.action(Click::ReducedMotion);
             // Drag enters the same shared App path as mouse release, with
             // the real black cannon capture accepted by the Host.
             let from = sq("h7");
@@ -7181,8 +7360,22 @@ mod view_tests {
             assert!(state.plies[1].captured.unwrap().was_dark);
             assert!(state.plies[1].captured.unwrap().piece.is_none());
             assert!(app.co_up_notice.as_ref().unwrap().matches_snapshot(&state));
-            assert!(app.co_up_fx.is_none() && app.animation.is_none());
+            let fx = app
+                .capture_fx
+                .as_ref()
+                .expect("public sealed capture transfer");
+            assert_eq!(fx.cell, 8);
+            assert_eq!(fx.side, Side::Black);
+            assert!(app.valid_capture_fx(fx));
+            let started = fx.started;
+            let mid = app
+                .render_canvas_at(size, 1., started + Duration::from_millis(105))
+                .unwrap();
+            save(&mid, "co-up-public-capture-transit");
+            app.action(Click::ReducedMotion);
+            assert!(app.co_up_fx.is_none() && app.animation.is_none() && app.capture_fx.is_none());
             let frame = app.render_canvas(size, 1.).unwrap();
+            assert!(mid.rgba() != frame.rgba());
             save(&frame, "co-up-public-capture");
             app.action(Click::Drawer);
             let drawer = app.render_canvas(PhysicalSize::new(760, 520), 1.).unwrap();
