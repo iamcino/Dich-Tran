@@ -7,7 +7,7 @@ Bàn cờ là vật chính, không phải dashboard trang trí.
 3. Họ chọn quân/đích nhiều lần mỗi ván, xem kỳ phổ hoặc tạm dừng ít hơn.
 4. Họ sợ đi sai lượt, mất nước đã lưu, hoặc mất giờ khi đóng ứng dụng.
 
-Dùng tài liệu Cino UI đúng commit ca89749: docs/agents.md, docs/core.md,
+Bản M1 gốc dùng Cino UI ca89749; chuẩn cập nhật theo [ngôn ngữ thiết kế](design-language.md) (0.20.4, cc66cef): docs/agents.md, docs/core.md,
 docs/design-system.md, tools/skills/cino-ui-design và cino-ui-material;
 themes/porcelain/theory.md, themes/materials/porcelain.md,
 themes/materials/lacquer.md. Không sửa kit upstream.
@@ -27,8 +27,7 @@ themes/materials/lacquer.md. Không sửa kit upstream.
 - Bàn phím có focus rõ, chữ trạng thái đi kèm màu. Xem lại dùng con trỏ
   riêng, không đổi bàn live. Không hiệu ứng lặp lúc đứng yên. Chữ Hán
   là font subset OFL mang theo bản cài, không phụ thuộc mạng.
-- Khi mở preview, font body đối chiếu Linux có thể khác Segoe UI trên
-  Windows; cần đo ánh sáng/tương phản từ ảnh Windows thực. Các ảnh
+- Typography cập nhật dùng font subset tĩnh đi kèm, thống nhất Windows/Linux. Cần đo ánh sáng/tương phản từ ảnh Windows thực. Các ảnh
   headless chưa phải ảnh DPI máy thật, chưa tính GPU/frame budget.
 
 Phản hồi Cino 04:15–04:17: dùng đúng 14 chữ truyền thống theo nguồn
@@ -38,7 +37,7 @@ Bản sáng/tối và lựa chọn material còn cần nghiệm thu với owner.
 
 ## Bàn giao gói mới 04:31
 Đọc 00-DOC-TRUOC.md, views/04,05,08,09 trong ZIP owner giao. Giữ tiêu đề
-serif, body Segoe UI khi có, Inter fallback, dùng đúng Men-Su. Pháo h2 có
+serif, dùng đúng Men-Su. Body Segoe UI/Inter trước đây được thay theo đề xuất Thư Tịch/Hán Khải ở design-language.md. Pháo h2 có
 11 chấm trống và đúng một vòng quanh Mã h9; không chấm h7/h8. Duel dùng bảng phụ dạng ngăn kéo ở mọi kích thước, đồng hồ hai đầu bàn và đủ 90 giao điểm ở hai hướng. Cú nhấc 90 ms, đi 180 ms, đặt 60 ms và chế độ
 giảm chuyển động. Chỉ phản hồi sau Host xác nhận. Ký pháp tiếng Việt
 mặc định, tọa độ tùy chọn. Âm thanh vật liệu bật mặc định, có tùy chọn tắt; không có nhạc nền. Trình đọc màn hình dùng

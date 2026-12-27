@@ -12,15 +12,15 @@ mod starts;
 use brand::Brand;
 use dt_desktop::co_up_accessibility::RevealCue;
 use dt_engine::Level;
-use dt_host::{EngineSeat, TimeControl};
+use dt_host::TimeControl;
 use dt_protocol::co_up::CoUpSnapshot;
 use dt_protocol::{
     Action, Board, DrawAction, DrawOffer, Move, Ruleset, Side, Snapshot, Square, Status, Winner,
 };
 use dt_render::{
-    BoardGeometry, BoardPainter, BoardView, Canvas, CoUpFlip, MaterialFace, MaterialPart,
-    MaterialResponse, Orientation, Rect, GOLD, INK, IVORY, JADE, MUTED, PIECE_CENTER_LIFT_FACTOR,
-    PIECE_HIT_Y_FACTOR, PIECE_RADIUS_FACTOR,
+    BoardGeometry, BoardMaterial, BoardPainter, BoardView, Canvas, CoUpFlip, MaterialFace,
+    MaterialPair, MaterialPart, MaterialResponse, Orientation, PieceMaterial, Rect, GOLD, INK,
+    IVORY, JADE, MUTED, PIECE_CENTER_LIFT_FACTOR, PIECE_HIT_Y_FACTOR, PIECE_RADIUS_FACTOR,
 };
 use fontdue::{Font, FontSettings};
 use gpu::Gpu;
@@ -34,10 +34,10 @@ use std::{
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{ElementState, MouseButton, WindowEvent},
+    event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, ModifiersState, PhysicalKey},
-    window::{Icon, Window, WindowId},
+    window::{CursorIcon, Icon, Window, WindowId},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +45,9 @@ enum Click {
     New,
     Continue,
     Home,
+    HomeOptions,
+    HomeSetupBack,
+    Untimed,
     Standard,
     Rapid,
     Blitz,
@@ -54,12 +57,47 @@ enum Click {
     CoUp,
     Local,
     VsEngine,
+    QuickPlay,
+    MachineOptions,
+    AutoLevel,
     HumanRed,
     HumanBlack,
     Easy,
     Medium,
     Hard,
     Hint,
+    GameReview,
+    ReviewRed,
+    ReviewBlack,
+    ReviewAnalyze,
+    ReviewStop,
+    ReviewPagePrev,
+    ReviewPageNext,
+    ReviewDetails(usize),
+    ReviewDetailsBack,
+    ReviewInspect(usize),
+    Profile,
+    ProfilePuzzle(usize),
+    TrainingClose,
+    PuzzleCatalog,
+    PuzzleBack,
+    PuzzlePagePrev,
+    PuzzlePageNext,
+    PuzzleFilter(Option<dt_protocol::puzzle::Difficulty>),
+    PuzzleSelect(usize),
+    PuzzleStart(usize),
+    PuzzleSaved(usize),
+    PuzzleIdea,
+    PuzzleSubmit,
+    PuzzleStudy,
+    PuzzleConfirmAccept,
+    PuzzleConfirmCancel,
+    PuzzleRetry,
+    PuzzleAnalyze,
+    PuzzleStop,
+    StudyPrevLine,
+    StudyNextLine,
+    StudyClose,
     Pause,
     Undo,
     Resign,
@@ -68,6 +106,10 @@ enum Click {
     Live,
     Flip,
     Glaze,
+    Materials,
+    MaterialsClose,
+    BoardChoice(BoardMaterial),
+    PieceChoice(PieceMaterial),
     ConfirmResign,
     Rematch,
     CancelResign,
@@ -99,12 +141,124 @@ enum Click {
     DrawDecline,
     DrawClose,
 }
+impl Click {
+    fn accessibility_id(self) -> u64 {
+        match self {
+            Self::New => 0,
+            Self::Continue => 1,
+            Self::HomeOptions => 150,
+            Self::HomeSetupBack => 156,
+            Self::MachineOptions => 157,
+            Self::Untimed => 153,
+            Self::QuickPlay => 154,
+            Self::AutoLevel => 155,
+            Self::Home => 2,
+            Self::Standard => 3,
+            Self::Rapid => 4,
+            Self::Blitz => 5,
+            Self::Casual => 6,
+            Self::Wxf => 7,
+            Self::Cxa => 8,
+            Self::CoUp => 9,
+            Self::Local => 10,
+            Self::VsEngine => 11,
+            Self::HumanRed => 12,
+            Self::HumanBlack => 13,
+            Self::Easy => 14,
+            Self::Medium => 15,
+            Self::Hard => 16,
+            Self::Hint => 17,
+            Self::Pause => 18,
+            Self::Undo => 19,
+            Self::Resign => 20,
+            Self::Previous => 21,
+            Self::Next => 22,
+            Self::Live => 23,
+            Self::Flip => 24,
+            Self::Glaze => 25,
+            Self::ConfirmResign => 26,
+            Self::Rematch => 27,
+            Self::CancelResign => 28,
+            Self::Drawer => 29,
+            Self::Coordinates => 30,
+            Self::ReducedMotion => 31,
+            Self::Sound => 32,
+            Self::Rules => 33,
+            Self::StartEditor => 34,
+            Self::StartStandard => 35,
+            Self::StartPieces => 36,
+            Self::StartMoves => 37,
+            Self::StartFen => 38,
+            Self::StartGiverRed => 39,
+            Self::StartGiverBlack => 40,
+            Self::StartFirstDefault => 41,
+            Self::StartFirstRed => 42,
+            Self::StartFirstBlack => 43,
+            Self::StartPresetTwo => 44,
+            Self::StartPresetThree => 45,
+            Self::StartText => 46,
+            Self::StartClear => 47,
+            Self::StartUndoMove => 48,
+            Self::StartApply => 49,
+            Self::StartCancel => 50,
+            Self::DrawPanel => 51,
+            Self::DrawOffer => 52,
+            Self::DrawAccept => 53,
+            Self::DrawDecline => 54,
+            Self::DrawClose => 55,
+            Self::GameReview => 140,
+            Self::ReviewRed => 141,
+            Self::ReviewBlack => 142,
+            Self::ReviewAnalyze => 143,
+            Self::ReviewStop => 144,
+            Self::ReviewPagePrev => 145,
+            Self::ReviewPageNext => 146,
+            Self::Profile => 147,
+            Self::TrainingClose => 148,
+            Self::ReviewInspect(i) => 50_000 + i as u64,
+            Self::ReviewDetails(i) => 70_000 + i as u64,
+            Self::ReviewDetailsBack => 149,
+            Self::ProfilePuzzle(i) => 60_000 + i as u64,
+            Self::PuzzleCatalog => 100,
+            Self::PuzzleBack => 101,
+            Self::PuzzlePagePrev => 151,
+            Self::PuzzlePageNext => 152,
+            Self::PuzzleFilter(filter) => {
+                162 + match filter {
+                    None => 0,
+                    Some(dt_protocol::puzzle::Difficulty::Easy) => 1,
+                    Some(dt_protocol::puzzle::Difficulty::Medium) => 2,
+                    Some(dt_protocol::puzzle::Difficulty::Hard) => 3,
+                }
+            }
+            Self::PuzzleIdea => 102,
+            Self::PuzzleSubmit => 103,
+            Self::PuzzleStudy => 104,
+            Self::PuzzleConfirmAccept => 160,
+            Self::PuzzleConfirmCancel => 161,
+            Self::PuzzleRetry => 105,
+            Self::PuzzleAnalyze => 106,
+            Self::PuzzleStop => 107,
+            Self::StudyPrevLine => 108,
+            Self::StudyNextLine => 109,
+            Self::StudyClose => 110,
+            Self::Materials => 130,
+            Self::MaterialsClose => 131,
+            Self::BoardChoice(m) => 40_000 + m as u64,
+            Self::PieceChoice(m) => 41_000 + m as u64,
+            Self::PuzzleSelect(i) => 30_000 + i as u64,
+            Self::PuzzleStart(i) => 10_000 + i as u64,
+            Self::PuzzleSaved(i) => 20_000 + i as u64,
+        }
+    }
+}
 #[derive(Clone)]
 struct Hit {
     rect: Rect,
     action: Click,
     label: String,
 }
+#[derive(Clone, Copy)]
 struct Layout {
     scale: f32,
     panel: Rect,
@@ -130,10 +284,10 @@ impl Layout {
         // The physical table is the anchor of Duel. A drawer overlays the
         // table edge when explicitly opened; its open state never reflows it.
         let board_area = Rect {
-            x: margin,
-            y: 112. * s,
-            width: w - 2. * margin,
-            height: h - 214. * s,
+            x: 176. * s,
+            y: 76. * s,
+            width: w - 352. * s,
+            height: h - 152. * s,
         };
         let geo = BoardGeometry::fit(board_area, orientation)?;
         Some(Self {
@@ -235,46 +389,98 @@ struct MoveFx {
     to: Square,
     started: Instant,
     drop_point: Option<[f32; 2]>,
+    material: PieceMaterial,
 }
 impl MoveFx {
     fn duration(&self) -> Duration {
+        let (lift, travel, settle, _) = self.material.motion();
         Duration::from_millis(if self.drop_point.is_some() && self.from != self.to {
-            60
+            settle
         } else {
-            240
+            lift + travel + settle
         })
     }
     fn position(&self, geo: BoardGeometry, now: Instant) -> ([f32; 2], f32) {
         let from = self.drop_point.unwrap_or_else(|| geo.point(self.from));
         let to = geo.point(self.to);
         let ms = now.saturating_duration_since(self.started).as_secs_f32() * 1000.;
-        let travel = if self.drop_point.is_some() && self.from != self.to {
-            60.
-        } else {
-            180.
+        let (raise, travel, settle, height) = self.material.motion();
+        let (raise, travel, settle) = (raise as f32, travel as f32, settle as f32);
+        // Click: lift first, travel at a held height, then settle. A
+        // direct drag is already raised and has only the final set.
+        let curve = |t: f32| {
+            let t = t.clamp(0., 1.);
+            t * t * (3. - 2. * t)
         };
-        let t = (ms / travel).clamp(0., 1.);
-        let ease = 1. - (1. - t).powi(3);
-        let lift = if self.drop_point.is_some() && self.from != self.to {
-            (1. - t) * 0.34
+        let transit_end = raise + travel;
+        let (t, lift) = if self.drop_point.is_some() && self.from != self.to {
+            let t = curve(ms / settle);
+            (t, height * (1. - t))
         } else if self.drop_point.is_some() {
-            if ms <= travel {
-                0.34 - 0.27 * t
-            } else {
-                0.07 * (1. - ((ms - travel) / 60.).clamp(0., 1.))
-            }
-        } else if ms <= travel {
-            (std::f32::consts::PI * t).sin() * 0.22 + 0.055 * t
+            let t = curve(ms / transit_end);
+            (
+                t,
+                height * (1. - 0.28 * t) * (1. - curve((ms - transit_end) / settle)),
+            )
+        } else if ms < raise {
+            (0., height * curve(ms / raise))
+        } else if ms < transit_end {
+            (curve((ms - raise) / travel), height)
         } else {
-            0.055 * (1. - ((ms - travel) / 60.).clamp(0., 1.))
+            (1., height * (1. - curve((ms - transit_end) / settle)))
         };
+
         (
             [
-                from[0] + (to[0] - from[0]) * ease,
-                from[1] + (to[1] - from[1]) * ease,
+                from[0] + (to[0] - from[0]) * t,
+                from[1] + (to[1] - from[1]) * t,
             ],
             lift,
         )
+    }
+}
+/// A presentation-only transfer from the committed target into the
+/// capturer's public vessel. Keyed to the exact receipt, never replayed.
+struct CaptureFx {
+    match_id: dt_protocol::Id,
+    rev: u64,
+    ply: u32,
+    viewer: Option<dt_protocol::co_up::Viewer>,
+    square: Square,
+    side: Side,
+    cell: i8,
+    started: Instant,
+    material: PieceMaterial,
+}
+impl CaptureFx {
+    fn duration(&self) -> Duration {
+        let (raise, travel, settle, _) = self.material.motion();
+        Duration::from_millis(raise + travel + settle)
+    }
+    fn pose(
+        &self,
+        geo: BoardGeometry,
+        target: [f32; 2],
+        slot: f32,
+        now: Instant,
+    ) -> ([f32; 2], f32, f32) {
+        let ms = now.saturating_duration_since(self.started).as_secs_f32() * 1000.;
+        let (raise, travel, settle, height) = self.material.motion();
+        let (raise, travel, settle) = (raise as f32, travel as f32, settle as f32);
+        let curve = |v: f32| {
+            let t = v.clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let t = curve((ms - raise) / travel);
+        let lift =
+            geo.pitch() * height * curve(ms / raise) * (1. - curve((ms - raise - travel) / settle));
+        let from = geo.point(self.square);
+        let start_slot = geo.pitch() * geo.scale_at(from) * 0.87;
+        let point = [
+            from[0] + (target[0] - from[0]) * t,
+            from[1] + (target[1] - from[1]) * t,
+        ];
+        (point, start_slot + (slot - start_slot) * t, lift)
     }
 }
 /// The actual Host-committed reveal follows the transit pose. A stale cue
@@ -319,6 +525,67 @@ impl CoUpFx {
         CoUpFlip::from_committed_ply(state.plies.last()?, progress.clamp(0., 1.))
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrainingModal {
+    Game,
+    Profile,
+}
+/// The irreversible reveal and early submission are deliberate choices,
+/// tied to the exact Host attempt displayed when the question was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PuzzleCaution {
+    Reveal,
+    SubmitEarly,
+}
+#[derive(Clone)]
+struct PuzzleConfirm {
+    kind: PuzzleCaution,
+    attempt_id: dt_protocol::Id,
+    attempt_rev: u64,
+    state_rev: u64,
+}
+impl PuzzleConfirm {
+    fn matches(&self, attempt: &dt_protocol::puzzle::AttemptView) -> bool {
+        self.attempt_id == attempt.attempt_id
+            && self.attempt_rev == attempt.attempt_rev
+            && self.state_rev == attempt.state.rev
+    }
+    fn copy(&self) -> (&'static str, [&'static str; 2], &'static str) {
+        match self.kind {
+            PuzzleCaution::Reveal => (
+                "Học lời giải?",
+                [
+                    "Xem lời giải sẽ ghi dấu đã học.",
+                    "Thế này không còn được tính tự giải độc lập.",
+                ],
+                "Mở lời giải",
+            ),
+            PuzzleCaution::SubmitEarly => (
+                "Nộp khi chưa kết thúc?",
+                [
+                    "Lượt giải vẫn đang diễn ra.",
+                    "Nộp lúc này không tính là đã giải.",
+                ],
+                "Nộp sớm",
+            ),
+        }
+    }
+}
+// Host trend timestamps are UTC days; present deterministically without a
+// local clock or timezone conversion changing the recorded sample date.
+fn utc_day_date(day: u32) -> String {
+    let z = i64::from(day) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + i64::from(m <= 2);
+    format!("{d:02}/{m:02}/{year:04}")
+}
 struct App {
     model: GameModel,
     font: Font,
@@ -331,20 +598,34 @@ struct App {
     a11y_active: bool,
     proxy: Option<winit::event_loop::EventLoopProxy<accesskit_winit::Event>>,
     board: BoardPainter,
+    material_preview: BoardPainter,
+    materials_open: bool,
+    home_options: bool,
+    home_setup: bool,
+    training_modal: Option<TrainingModal>,
+    puzzle_confirm: Option<PuzzleConfirm>,
+    review_page: usize,
+    review_detail: Option<usize>,
+    profile_data: Option<dt_protocol::analysis::ProfileSummary>,
+    learning_status_seen: Option<String>,
     ambient: Option<Canvas>,
     faces: Faces,
     orientation: Orientation,
     dark_glaze: bool,
     pointer: [f32; 2],
+    touch_id: Option<u64>,
+    layout_snapshot: Option<Layout>,
     pointer_down: Option<[f32; 2]>,
     pointer_time: Option<Instant>,
     animation: Option<MoveFx>,
+    capture_fx: Option<CaptureFx>,
     co_up_fx: Option<CoUpFx>,
     co_up_motion_key: Option<CoUpMotionKey>,
     co_up_notice: Option<RevealCue>,
     pressed: Option<Click>,
     drag_origin: Option<Square>,
     select_fx: Option<(Square, Instant, [f32; 2])>,
+    hover_fx: Option<(Square, Instant)>,
     off_fx: Option<(Square, Instant, [f32; 2])>,
     button_release: Option<(Click, Instant, [f32; 2])>,
     pending_cue: Option<sound::GameCue>,
@@ -362,6 +643,11 @@ struct App {
     reduced_motion: bool,
     sound: bool,
     show_rules: bool,
+    puzzle_catalog_open: bool,
+    puzzle_selected: usize,
+    puzzle_filter: Option<dt_protocol::puzzle::Difficulty>,
+    puzzle_scroll: f32,
+    puzzle_saved: Vec<dt_protocol::Id>,
     start_draft: StartDraft,
     start_edit: Option<StartDraft>,
     setup_geo: Option<BoardGeometry>,
@@ -378,6 +664,84 @@ struct App {
     started: Instant,
 }
 impl App {
+    fn play_material(&self, cue: sound::GameCue) {
+        sound::play_for(cue, self.board.materials());
+    }
+    fn choose_materials(&mut self, pair: MaterialPair) {
+        // Complete any audible contact with the former material before
+        // changing the physical pair. Model and Host state do not change.
+        if let Some(cue) = self.pending_cue.take() {
+            if self.sound {
+                self.play_material(cue);
+            }
+        }
+        self.animation = None;
+        self.capture_fx = None;
+        self.co_up_fx = None;
+        self.co_up_motion_key = None;
+        self.hover_fx = None;
+        self.board.set_materials(pair);
+        self.material_preview.set_materials(pair);
+        self.request();
+    }
+    fn board_cursor_at(&self, square: Option<Square>) -> CursorIcon {
+        if self.drag_origin.is_some() || self.setup_down.is_some() {
+            return CursorIcon::Grabbing;
+        }
+        if !self.model.can_play()
+            || self.materials_open
+            || self.training_modal.is_some()
+            || self.puzzle_confirm.is_some()
+            || self.confirm_resign
+        {
+            return CursorIcon::Default;
+        }
+        if let Some(sq) = square {
+            if self.model.selected.is_some_and(|from| {
+                self.model
+                    .legal_moves()
+                    .iter()
+                    .any(|m| m.from() == from && m.to() == sq)
+            }) {
+                return CursorIcon::Pointer;
+            }
+            if self.model.legal_moves().iter().any(|m| m.from() == sq) {
+                return CursorIcon::Grab;
+            }
+        }
+        CursorIcon::Default
+    }
+
+    fn cursor_for_pointer(&self) {
+        if let Some(window) = &self.window {
+            let icon = if self.drag_origin.is_some() || self.setup_down.is_some() {
+                CursorIcon::Grabbing
+            } else if self.hits.iter().any(|h| h.rect.contains(self.pointer)) {
+                CursorIcon::Pointer
+            } else if self.start_edit.is_some() && !self.materials_open {
+                if self.setup_hit(self.pointer).is_some_and(|sq| {
+                    self.start_edit
+                        .as_ref()
+                        .and_then(|d| d.board_draft().ok())
+                        .is_some_and(|d| {
+                            d.selectable.contains(&sq)
+                                || self.setup_selected.is_some_and(|from| {
+                                    d.legal.iter().any(|m| m.from() == from && m.to() == sq)
+                                })
+                        })
+                }) {
+                    CursorIcon::Grab
+                } else {
+                    CursorIcon::Default
+                }
+            } else if !self.blocks_board(self.pointer) {
+                self.board_cursor_at(self.hit_square(self.pointer))
+            } else {
+                CursorIcon::Default
+            };
+            window.set_cursor(icon);
+        }
+    }
     fn request(&self) {
         if !self.occluded {
             if let Some(w) = &self.window {
@@ -386,13 +750,48 @@ impl App {
         }
     }
     fn layout(&self) -> Option<Layout> {
-        let w = self.window.as_ref()?;
-        Layout::new(w.inner_size(), w.scale_factor(), self.orientation)
+        if let Some(w) = self.window.as_ref() {
+            Layout::new(w.inner_size(), w.scale_factor(), self.orientation)
+        } else {
+            self.layout_snapshot
+        }
     }
     fn action(&mut self, action: Click) {
+        self.capture_fx = None;
+        if self.puzzle_confirm.is_some()
+            && !matches!(
+                action,
+                Click::PuzzleConfirmAccept | Click::PuzzleConfirmCancel
+            )
+        {
+            return;
+        }
+        // Stale pointer/keyboard/accessibility hits from beneath a training
+        // dialog cannot navigate away or mutate a ván.
+        if self.training_modal.is_some()
+            && !matches!(
+                action,
+                Click::ReviewRed
+                    | Click::ReviewBlack
+                    | Click::ReviewAnalyze
+                    | Click::ReviewStop
+                    | Click::ReviewPagePrev
+                    | Click::ReviewPageNext
+                    | Click::ReviewDetails(_)
+                    | Click::ReviewDetailsBack
+                    | Click::ReviewInspect(_)
+                    | Click::ProfilePuzzle(_)
+                    | Click::TrainingClose
+            )
+        {
+            return;
+        }
         let result: Result<(), Box<dyn std::error::Error>> = (|| {
             match action {
                 Click::New => {
+                    if self.puzzle_catalog_open {
+                        return Ok(());
+                    }
                     if self.model.home {
                         if self.model.co_up_choice {
                             self.model.start_new()?;
@@ -406,6 +805,9 @@ impl App {
                             return Err("Đợi máy đi xong trước khi về trang chủ.".into());
                         }
                         self.model.return_live();
+                        self.model.close_puzzle_study();
+                        self.model.cancel_puzzle_analysis();
+                        self.model.cancel_game_review();
                         self.model.home = true;
                         self.model.cancel_search();
                     }
@@ -415,6 +817,10 @@ impl App {
                     self.model.return_live();
                 }
                 Click::Home => {
+                    self.model.close_puzzle_study();
+                    self.model.cancel_puzzle_analysis();
+                    self.model.cancel_game_review();
+                    self.puzzle_catalog_open = false;
                     if self.model.machine_clock_running() {
                         return Err("Đợi máy đi xong trước khi về trang chủ.".into());
                     }
@@ -422,9 +828,25 @@ impl App {
                     self.model.home = true;
                     self.model.cancel_search();
                 }
-                Click::Standard => self.model.time = TimeControl::STANDARD,
-                Click::Rapid => self.model.time = TimeControl::RAPID,
-                Click::Blitz => self.model.time = TimeControl::BLITZ,
+                Click::HomeSetupBack => {
+                    self.home_setup = false;
+                    self.home_options = false;
+                    self.focus_button = None;
+                }
+                Click::HomeOptions => {
+                    self.home_setup = true;
+                    self.home_options = !self.home_options;
+                    self.focus_button = None;
+                }
+                Click::Untimed => self.model.untimed_choice = true,
+                Click::Standard | Click::Rapid | Click::Blitz => {
+                    self.model.untimed_choice = false;
+                    self.model.time = match action {
+                        Click::Standard => TimeControl::STANDARD,
+                        Click::Rapid => TimeControl::RAPID,
+                        _ => TimeControl::BLITZ,
+                    };
+                }
                 Click::Casual => {
                     self.model.co_up_choice = false;
                     self.model.ruleset = Ruleset::CasualV1;
@@ -438,18 +860,24 @@ impl App {
                     self.model.ruleset = Ruleset::Cxa2020;
                 }
                 Click::CoUp => {
+                    self.home_setup = true;
+                    self.model.remember_machine_settings();
                     self.model.engine_choice = None;
                     self.model.co_up_choice = true;
                     self.start_edit = None;
                 }
-                Click::Local => self.model.engine_choice = None,
-                Click::VsEngine => {
+                Click::Local => {
+                    self.home_setup = true;
+                    self.model.remember_machine_settings();
+                    self.model.engine_choice = None;
                     self.model.co_up_choice = false;
-                    self.model.engine_choice.get_or_insert(EngineSeat {
-                        side: Side::Black,
-                        level: Level::Medium,
-                    });
                 }
+                Click::VsEngine | Click::MachineOptions => {
+                    self.home_setup = true;
+                    self.model.choose_machine();
+                }
+                Click::QuickPlay => self.model.quick_play()?,
+                Click::AutoLevel => self.model.choose_adaptive(true),
                 Click::HumanRed | Click::HumanBlack => {
                     if let Some(seat) = self.model.engine_choice.as_mut() {
                         seat.side = if action == Click::HumanRed {
@@ -467,8 +895,225 @@ impl App {
                             _ => Level::Medium,
                         };
                     }
+                    self.model.choose_adaptive(false);
                 }
                 Click::Hint => self.model.request_hint()?,
+                Click::GameReview => {
+                    if self.model.can_review_game() {
+                        let subject = self.model.human_side().unwrap_or(self.model.review_subject);
+                        self.model.load_game_review(subject)?;
+                        self.training_modal = Some(TrainingModal::Game);
+                        self.hits.clear();
+                        self.model.message.clear();
+                        self.review_page = 0;
+                        self.review_detail = None;
+                        self.focus_button = None;
+                        self.focus = None;
+                    }
+                }
+                Click::ReviewRed | Click::ReviewBlack => {
+                    let subject = if action == Click::ReviewRed {
+                        Side::Red
+                    } else {
+                        Side::Black
+                    };
+                    self.model.load_game_review(subject)?;
+                    self.review_page = 0;
+                    self.review_detail = None;
+                }
+                Click::ReviewAnalyze => {
+                    self.review_detail = None;
+                    self.model.begin_game_review()?;
+                }
+                Click::ReviewStop => self.model.cancel_game_review(),
+                Click::ReviewPagePrev => self.review_page = self.review_page.saturating_sub(1),
+                Click::ReviewPageNext => {
+                    if self
+                        .model
+                        .game_report
+                        .as_ref()
+                        .is_some_and(|r| (self.review_page + 1) * 3 < r.moves.len())
+                    {
+                        self.review_page += 1;
+                    }
+                }
+                Click::ReviewDetails(i) => {
+                    if self
+                        .model
+                        .game_report
+                        .as_ref()
+                        .is_some_and(|r| i < r.moves.len())
+                    {
+                        self.review_detail = Some(i);
+                        self.focus_button = None;
+                    }
+                }
+                Click::ReviewDetailsBack => {
+                    self.review_detail = None;
+                    self.focus_button = None;
+                }
+                Click::ReviewInspect(i) => {
+                    if let Some(row) = self.model.game_report.as_ref().and_then(|r| r.moves.get(i))
+                    {
+                        self.model.review = Some(row.ply.saturating_sub(1) as usize);
+                        self.model.clear_selection();
+                        self.model.cancel_game_review();
+                        self.training_modal = None;
+                        self.focus_button = None;
+                        self.drawer_open = true;
+                    }
+                }
+                Click::Profile => {
+                    if self.model.home && self.model.profile_available {
+                        self.profile_data = Some(self.model.training_profile()?);
+                        self.training_modal = Some(TrainingModal::Profile);
+                        self.hits.clear();
+                        self.model.message.clear();
+                        self.focus_button = None;
+                    }
+                }
+                Click::ProfilePuzzle(i) => {
+                    if self.profile_data.as_ref().is_some_and(|profile| {
+                        self.model
+                            .puzzles
+                            .get(i)
+                            .is_some_and(|p| profile.recommendations.contains(&p.key))
+                    }) {
+                        self.training_modal = None;
+                        self.profile_data = None;
+                        self.puzzle_catalog_open = true;
+                        self.puzzle_selected = i;
+                        self.puzzle_filter = None;
+                        self.focus_button = None;
+                    }
+                }
+                Click::TrainingClose => {
+                    self.model.cancel_game_review();
+                    self.training_modal = None;
+                    self.profile_data = None;
+                    self.focus_button = None;
+                }
+                Click::PuzzleCatalog => {
+                    if self.model.puzzles.is_empty() {
+                        return Ok(());
+                    }
+                    self.model.cancel_search();
+                    self.model.cancel_puzzle_analysis();
+                    self.model.cancel_game_review();
+                    self.model.close_puzzle_study();
+                    self.puzzle_catalog_open = true;
+                    self.model.home = true;
+                    self.model.clear_selection();
+                    self.focus_button = None;
+                }
+                Click::PuzzleBack => {
+                    self.puzzle_catalog_open = false;
+                    self.focus_button = None;
+                }
+                Click::PuzzlePagePrev => self.catalog_page_by(-1),
+                Click::PuzzlePageNext => self.catalog_page_by(1),
+                Click::PuzzleFilter(filter) => {
+                    self.puzzle_filter = filter;
+                    if let Some(&first) = self.catalog_indices().first() {
+                        self.puzzle_selected = first;
+                    }
+                    self.puzzle_scroll = 0.;
+                    self.focus_button = None;
+                }
+                Click::PuzzleSelect(index) => {
+                    if self.model.puzzles.get(index).is_some_and(|entry| {
+                        self.puzzle_filter
+                            .is_none_or(|filter| entry.difficulty == filter)
+                    }) {
+                        self.puzzle_selected = index;
+                    }
+                }
+                Click::PuzzleStart(index) => {
+                    self.model.start_puzzle(index)?;
+                    self.puzzle_catalog_open = false;
+                    self.drawer_open = false;
+                    self.focus_button = None;
+                }
+                Click::PuzzleSaved(index) => {
+                    let id = self
+                        .puzzle_saved
+                        .get(index)
+                        .ok_or("Lượt giải chưa có")?
+                        .clone();
+                    self.model.reopen_puzzle(&id)?;
+                    self.puzzle_catalog_open = false;
+                    self.drawer_open = false;
+                    self.focus_button = None;
+                }
+                Click::PuzzleIdea => self
+                    .model
+                    .request_hint_level(dt_protocol::puzzle::HintRequestLevel::Idea)?,
+                Click::PuzzleSubmit => {
+                    if self.model.puzzle.as_ref().is_some_and(|p| {
+                        p.attempt().phase == dt_protocol::puzzle::AttemptPhase::Active
+                    }) {
+                        self.open_puzzle_confirm(PuzzleCaution::SubmitEarly);
+                    } else {
+                        self.model
+                            .puzzle_action(dt_protocol::puzzle::AttemptAction::Submit {})?;
+                        self.model.begin_puzzle_analysis()?;
+                    }
+                }
+                Click::PuzzleStudy => {
+                    if self
+                        .model
+                        .puzzle
+                        .as_ref()
+                        .is_some_and(|p| !p.attempt().solution_seen)
+                    {
+                        self.open_puzzle_confirm(PuzzleCaution::Reveal);
+                    } else {
+                        self.model.reveal_puzzle()?;
+                        self.animation = None;
+                        self.pending_cue = None;
+                    }
+                }
+                Click::PuzzleConfirmCancel => {
+                    self.puzzle_confirm = None;
+                    self.focus_button = None;
+                    self.hits.clear();
+                }
+                Click::PuzzleConfirmAccept => {
+                    let Some(confirm) = self.puzzle_confirm.take() else {
+                        return Ok(());
+                    };
+                    self.focus_button = None;
+                    self.hits.clear();
+                    if !self
+                        .model
+                        .puzzle
+                        .as_ref()
+                        .is_some_and(|p| confirm.matches(p.attempt()))
+                    {
+                        self.model.message = "Lượt giải đã đổi; hãy xem lại rồi chọn lại.".into();
+                        return Ok(());
+                    }
+                    match confirm.kind {
+                        PuzzleCaution::Reveal => {
+                            self.model.reveal_puzzle()?;
+                            self.animation = None;
+                            self.pending_cue = None;
+                        }
+                        PuzzleCaution::SubmitEarly => {
+                            self.model
+                                .puzzle_action(dt_protocol::puzzle::AttemptAction::Submit {})?;
+                            self.model.begin_puzzle_analysis()?;
+                        }
+                    }
+                }
+                Click::PuzzleRetry => self
+                    .model
+                    .puzzle_action(dt_protocol::puzzle::AttemptAction::Retry {})?,
+                Click::PuzzleAnalyze => self.model.begin_puzzle_analysis()?,
+                Click::PuzzleStop => self.model.cancel_puzzle_analysis(),
+                Click::StudyPrevLine => self.model.study_select(-1),
+                Click::StudyNextLine => self.model.study_select(1),
+                Click::StudyClose => self.model.close_puzzle_study(),
                 Click::Pause => {
                     if self.draw_dialog {
                         self.draw_shown_offer = None;
@@ -486,7 +1131,7 @@ impl App {
                 Click::Undo => {}
                 Click::Resign => self.confirm_resign = true,
                 Click::DrawPanel => {
-                    if self.model.co_up.is_some() {
+                    if self.model.co_up.is_some() || self.model.puzzle.is_some() {
                         return Ok(());
                     }
                     self.draw_dialog = true;
@@ -659,7 +1304,7 @@ impl App {
                         if interrupted {
                             if let Some(cue) = self.pending_cue.take() {
                                 if self.sound {
-                                    sound::play(cue);
+                                    self.play_material(cue);
                                 }
                             }
                         }
@@ -667,20 +1312,73 @@ impl App {
                 }
                 Click::Sound => self.sound = !self.sound,
                 Click::Rules => self.show_rules = !self.show_rules,
+                Click::Materials => {
+                    self.materials_open = true;
+                    self.focus_button = None;
+                    self.hover_fx = None;
+                }
+                Click::MaterialsClose => {
+                    self.materials_open = false;
+                    self.focus_button = None;
+                }
+                Click::BoardChoice(board) => {
+                    if self.materials_open {
+                        let mut p = self.board.materials();
+                        p.board = board;
+                        self.choose_materials(p);
+                    }
+                }
+                Click::PieceChoice(piece) => {
+                    if self.materials_open {
+                        let mut p = self.board.materials();
+                        p.piece = piece;
+                        self.choose_materials(p);
+                    }
+                }
                 Click::Glaze => {
                     self.dark_glaze = !self.dark_glaze;
                     self.board.dark_glaze(self.dark_glaze);
+                    self.material_preview.dark_glaze(self.dark_glaze);
                 }
             }
             Ok(())
         })();
+        if result.is_ok()
+            && matches!(
+                action,
+                Click::Untimed
+                    | Click::Standard
+                    | Click::Rapid
+                    | Click::Blitz
+                    | Click::Casual
+                    | Click::Wxf
+                    | Click::Cxa
+                    | Click::HumanRed
+                    | Click::HumanBlack
+                    | Click::Easy
+                    | Click::Medium
+                    | Click::Hard
+                    | Click::AutoLevel
+            )
+        {
+            self.model.remember_machine_settings();
+        }
         if let Err(e) = result {
             self.model.message = e.to_string();
         } else if matches!(
             action,
-            Click::New | Click::Home | Click::Continue | Click::Rematch
+            Click::New
+                | Click::QuickPlay
+                | Click::Home
+                | Click::Continue
+                | Click::Rematch
+                | Click::PuzzleStart(_)
+                | Click::PuzzleSaved(_)
+                | Click::PuzzleRetry
         ) {
             self.model.message.clear();
+            self.home_options = false;
+            self.home_setup = false;
             if !self.model.home {
                 self.orientation = if self.model.human_side() == Some(Side::Black) {
                     Orientation::BlackBelow
@@ -704,7 +1402,10 @@ impl App {
         self.request();
     }
     fn blocks_board(&self, p: [f32; 2]) -> bool {
-        self.draw_dialog
+        self.materials_open
+            || self.training_modal.is_some()
+            || self.puzzle_confirm.is_some()
+            || self.draw_dialog
             || self
                 .layout()
                 .is_some_and(|l| self.drawer_open && l.panel.contains(p))
@@ -752,7 +1453,7 @@ impl App {
         } else {
             self.model.message.clear();
             if self.sound {
-                sound::play(sound::GameCue::Touch);
+                self.play_material(sound::GameCue::Touch);
             }
         }
         self.request();
@@ -774,7 +1475,7 @@ impl App {
             Ok(()) => {
                 self.model.message.clear();
                 if self.sound {
-                    sound::play(sound::GameCue::Move);
+                    self.play_material(sound::GameCue::Move);
                 }
             }
             Err(e) => self.model.message = e,
@@ -782,8 +1483,85 @@ impl App {
         self.request();
     }
 
+    fn pointer_moved(&mut self, point: [f32; 2]) {
+        self.pointer = point;
+        let hovered = if self.touch_id.is_none()
+            && self.drag_origin.is_none()
+            && !self.model.home
+            && self.model.can_play()
+            && !self.confirm_resign
+            && self.start_edit.is_none()
+            && !self.blocks_board(self.pointer)
+        {
+            self.hit_square(self.pointer)
+                .filter(|sq| self.model.legal_moves().iter().any(|m| m.from() == *sq))
+        } else {
+            None
+        };
+        if self.hover_fx.map(|(sq, _)| sq) != hovered {
+            self.hover_fx = hovered.map(|sq| (sq, Instant::now()));
+            self.request();
+        }
+        self.cursor_for_pointer();
+        if self.setup_down.is_some() {
+            self.request();
+        }
+        if let Some(origin) = self.drag_origin {
+            if self.drag_preview().is_some() {
+                let prior = self.model.selected;
+                self.model.selected = Some(origin);
+                self.selection_changed(prior, self.pointer_down);
+                if self.lift_started.is_none() {
+                    self.lift_started = Some(Instant::now());
+                    if self.sound {
+                        self.play_material(sound::GameCue::Lift);
+                    }
+                }
+            }
+            self.request();
+        }
+    }
+    // Single direct touch shares the exact mouse/keyboard intent path. Extra
+    // fingers and cancelled gestures cannot create a Host command.
+    fn touch_pointer(&mut self, id: u64, phase: TouchPhase, point: [f32; 2]) {
+        match phase {
+            TouchPhase::Started if self.touch_id.is_none() && self.pointer_down.is_none() => {
+                self.touch_id = Some(id);
+                self.pointer_moved(point);
+                self.begin_pointer();
+            }
+            TouchPhase::Moved if self.touch_id == Some(id) => self.pointer_moved(point),
+            TouchPhase::Ended if self.touch_id == Some(id) => {
+                self.pointer_moved(point);
+                self.release_pointer();
+                self.touch_id = None;
+            }
+            TouchPhase::Cancelled if self.touch_id == Some(id) => self.cancel_pointer(),
+            _ => {}
+        }
+    }
+    fn cancel_pointer(&mut self) {
+        if self.touch_id.is_none() && self.pointer_down.is_none() && self.pressed.is_none() {
+            return;
+        }
+        self.touch_id = None;
+        self.pointer_down = None;
+        self.pointer_time = None;
+        self.pressed = None;
+        self.button_release = None;
+        self.setup_down = None;
+        if self.drag_origin.take().is_some() {
+            self.model.clear_selection();
+        }
+        self.lift_started = None;
+        self.hover_fx = None;
+        self.select_fx = None;
+        self.request();
+    }
     fn begin_pointer(&mut self) {
+        self.capture_fx = None;
         self.focus_button = None;
+        self.hover_fx = None;
         self.editing_start_text = false;
         self.edit_select_all = false;
         self.pointer_down = Some(self.pointer);
@@ -794,7 +1572,7 @@ impl App {
         if interrupted {
             if let Some(cue) = self.pending_cue.take() {
                 if self.sound {
-                    sound::play(cue);
+                    self.play_material(cue);
                 }
             }
         }
@@ -814,27 +1592,28 @@ impl App {
         {
             self.setup_down = self.setup_hit(self.pointer);
             if self.setup_down.is_some() && self.sound {
-                sound::play(sound::GameCue::Touch);
+                self.play_material(sound::GameCue::Touch);
             }
         }
         if self.pressed.is_none()
             && !self.blocks_board(self.pointer)
-            && !self.model.home
+            && self.model.can_play()
             && !self.confirm_resign
-            && self.model.review.is_none()
+            && self.start_edit.is_none()
         {
             if let Some(sq) = self.hit_square(self.pointer) {
                 if self.model.legal_moves().iter().any(|m| m.from() == sq) {
                     self.drag_origin = Some(sq);
                     if self.sound {
-                        sound::play(sound::GameCue::Touch);
+                        self.play_material(sound::GameCue::Touch);
                     }
                 }
             }
         }
         if self.pressed.is_some() && self.sound {
-            sound::play(sound::GameCue::KeyPress);
+            self.play_material(sound::GameCue::KeyPress);
         }
+        self.cursor_for_pointer();
         self.request();
     }
     fn release_pointer(&mut self) {
@@ -853,7 +1632,7 @@ impl App {
             if Some(pressed) == released {
                 self.action(pressed);
                 if self.sound {
-                    sound::play(sound::GameCue::KeyRelease);
+                    self.play_material(sound::GameCue::KeyRelease);
                 }
             }
         } else if self.start_edit.is_some() {
@@ -872,8 +1651,9 @@ impl App {
             if !self.model.home && !self.confirm_resign && !self.blocks_board(self.pointer) {
                 let target = self.hit_square(self.pointer);
                 if let Some(sq) = target {
-                    let moved = (down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > 5.;
-                    if moved {
+                    let moved = (down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1])
+                        > self.drag_threshold();
+                    if moved && self.drag_origin != Some(sq) {
                         if let Some(from) = self.drag_origin {
                             self.board_intent(sq, Some((from, self.pointer)));
                         }
@@ -891,6 +1671,7 @@ impl App {
                 to: from,
                 started: Instant::now(),
                 drop_point: Some(self.pointer),
+                material: self.board.materials().piece,
             });
             if self.sound {
                 self.pending_cue = Some(sound::GameCue::Move);
@@ -902,6 +1683,7 @@ impl App {
         self.pointer_time = None;
         self.drag_origin = None;
         self.setup_down = None;
+        self.cursor_for_pointer();
         self.request();
     }
     fn hit_square(&self, point: [f32; 2]) -> Option<Square> {
@@ -982,6 +1764,7 @@ impl App {
         &self,
         geo: BoardGeometry,
     ) -> (MaterialResponse, Option<(Square, MaterialResponse)>) {
+        let (press_ms, on_ms, off_ms) = self.board.materials().piece.touch_timings();
         let elapsed = |t: Instant, duration: f32| {
             (t.elapsed().as_secs_f32() * 1000. / duration).clamp(0., 1.)
         };
@@ -993,9 +1776,10 @@ impl App {
                     on: if self.reduced_motion {
                         1.
                     } else {
-                        elapsed(t, 190.)
+                        elapsed(t, on_ms as f32)
                     },
                     press: 0.,
+                    hover: 0.,
                     touch,
                 }
             });
@@ -1010,44 +1794,84 @@ impl App {
                         on: if self.model.selected == Some(sq) {
                             selected.on
                         } else {
-                            elapsed(t, 190.)
+                            elapsed(t, on_ms as f32)
                         },
                         press: if self.reduced_motion {
                             1.
                         } else {
-                            elapsed(t, 60.)
+                            elapsed(t, press_ms as f32)
                         },
+                        hover: 0.,
                         touch: Self::material_touch(geo, sq, point),
                     },
                 )
             });
         let off = self
             .off_fx
-            .filter(|(_, t, _)| !self.reduced_motion && elapsed(*t, 170.) < 1.)
+            .filter(|(_, t, _)| !self.reduced_motion && elapsed(*t, off_ms as f32) < 1.)
             .map(|(sq, t, touch)| {
                 (
                     sq,
                     MaterialResponse {
-                        on: 1. - elapsed(t, 170.),
+                        on: 1. - elapsed(t, off_ms as f32),
                         press: 0.,
+                        hover: 0.,
                         touch,
                     },
                 )
             });
-        (selected, pressed.or(off))
+        let hover = self
+            .hover_fx
+            .filter(|(sq, _)| {
+                self.model.can_play()
+                    && self.model.legal_moves().iter().any(|m| m.from() == *sq)
+                    && self.model.selected != Some(*sq)
+            })
+            .map(|(sq, t)| {
+                (
+                    sq,
+                    MaterialResponse {
+                        on: 0.,
+                        press: 0.,
+                        hover: if self.reduced_motion {
+                            1.
+                        } else {
+                            elapsed(t, 90.)
+                        },
+                        touch: [0.5, 0.5],
+                    },
+                )
+            });
+        (selected, pressed.or(off).or(hover))
+    }
+    fn drag_threshold(&self) -> f32 {
+        let scale = self.layout().map_or(1., |l| l.scale);
+        if self.touch_id.is_some() {
+            12. * scale
+        } else {
+            8. * scale
+        }
     }
     fn drag_preview(&self) -> Option<(Square, [f32; 2])> {
         let from = self.drag_origin?;
         let down = self.pointer_down?;
-        ((down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > 5.)
+        ((down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > self.drag_threshold())
             .then_some((from, self.pointer))
     }
     /// Shared board input for mouse, keyboard and AccessKit. Only a Host
     /// accepted state transition produces movement/reveal feedback.
     fn board_intent(&mut self, square: Square, drag: Option<(Square, [f32; 2])>) {
-        if self.model.home || self.confirm_resign || self.draw_dialog || self.start_edit.is_some() {
+        if self.materials_open
+            || self.training_modal.is_some()
+            || self.puzzle_confirm.is_some()
+            || self.model.home
+            || self.confirm_resign
+            || self.draw_dialog
+            || self.start_edit.is_some()
+        {
             return;
         }
+        self.capture_fx = None;
         let before = self.model.snapshot().cloned();
         let before_co_up = self.model.co_up_state().map(|s| s.snapshot.clone());
         let result = if let Some((from, _)) = drag {
@@ -1068,7 +1892,10 @@ impl App {
         let Some(after) = self.model.snapshot() else {
             return;
         };
-        if after.rev <= before.rev || after.ply != before.ply + 1 {
+        if after.match_id != before.match_id
+            || after.rev <= before.rev
+            || before.ply.checked_add(1) != Some(after.ply)
+        {
             return;
         }
         let Some(&mv) = after.history.last() else {
@@ -1083,20 +1910,57 @@ impl App {
         };
         if self.sound {
             if self.reduced_motion {
-                sound::play(cue);
+                self.play_material(cue);
             } else {
                 self.pending_cue = Some(cue);
+                if drop_point.is_none() {
+                    self.play_material(sound::GameCue::Lift);
+                }
             }
         }
 
+        self.capture_fx = None;
         if !self.reduced_motion {
+            let now = Instant::now();
+            let victim = before.board.cells()[mv.to().index()];
+            if victim != 0 {
+                self.capture_fx = Some(CaptureFx {
+                    match_id: after.match_id.clone(),
+                    rev: after.rev,
+                    ply: after.ply,
+                    viewer: None,
+                    square: mv.to(),
+                    side: before.turn,
+                    cell: victim,
+                    started: now,
+                    material: self.board.materials().piece,
+                });
+            }
             self.animation = Some(MoveFx {
                 from: mv.from(),
                 to: mv.to(),
-                started: Instant::now(),
+                started: now,
                 drop_point,
+                material: self.board.materials().piece,
             });
         }
+    }
+    fn valid_capture_fx(&self, fx: &CaptureFx) -> bool {
+        !self.reduced_motion
+            && !self.model.home
+            && self.model.review.is_none()
+            && self.model.study_board().is_none()
+            && match fx.viewer {
+                Some(viewer) => self.model.co_up_state().is_some_and(|s| {
+                    s.snapshot.match_id == fx.match_id
+                        && s.snapshot.rev == fx.rev
+                        && s.snapshot.ply == fx.ply
+                        && s.snapshot.viewer == viewer
+                }),
+                None => self.model.snapshot().is_some_and(|s| {
+                    s.match_id == fx.match_id && s.rev == fx.rev && s.ply == fx.ply
+                }),
+            }
     }
     fn valid_co_up_cue(&self, cue: &RevealCue) -> bool {
         !self.model.home
@@ -1171,21 +2035,45 @@ impl App {
         let mv = ply.mv;
         let motion_key = CoUpMotionKey::from_state(after);
         self.co_up_notice = cue.clone();
+        self.capture_fx = None;
         self.co_up_motion_key = None;
         self.co_up_fx = None;
         self.animation = None;
         self.pending_cue = None;
         if self.reduced_motion {
             if self.sound {
-                sound::play(sound_cue);
+                self.play_material(sound_cue);
             }
         } else {
             let now = Instant::now();
+            if adjacent && ply.captured.is_some() {
+                let side = before.unwrap().turn;
+                let trays = self.model.capture_trays();
+                let cells = if side == Side::Red {
+                    &trays.red
+                } else {
+                    &trays.black
+                };
+                if let Some(&cell) = cells.last() {
+                    self.capture_fx = Some(CaptureFx {
+                        match_id: after.match_id.clone(),
+                        rev: after.rev,
+                        ply: after.ply,
+                        viewer: Some(after.viewer),
+                        square: mv.to(),
+                        side,
+                        cell,
+                        started: now,
+                        material: self.board.materials().piece,
+                    });
+                }
+            }
             let movement = MoveFx {
                 from: mv.from(),
                 to: mv.to(),
                 started: now,
                 drop_point,
+                material: self.board.materials().piece,
             };
             if let Some(cue) = cue {
                 self.co_up_fx = Some(CoUpFx {
@@ -1198,11 +2086,69 @@ impl App {
             self.co_up_motion_key = Some(motion_key);
             if self.sound {
                 self.pending_cue = Some(sound_cue);
+                if drop_point.is_none() {
+                    self.play_material(sound::GameCue::Lift);
+                }
             }
         }
     }
     fn keyboard(&mut self, key: KeyCode) {
+        self.hover_fx = None;
+        if self.puzzle_catalog_open && self.training_modal.is_none() && !self.materials_open {
+            match key {
+                KeyCode::PageUp => {
+                    self.catalog_page_by(-1);
+                    return;
+                }
+                KeyCode::PageDown => {
+                    self.catalog_page_by(1);
+                    return;
+                }
+                KeyCode::Home | KeyCode::End => {
+                    let entries = self.catalog_indices();
+                    if !entries.is_empty() {
+                        self.puzzle_selected = if key == KeyCode::Home {
+                            entries[0]
+                        } else {
+                            entries[(entries.len() - 1) / 3 * 3]
+                        };
+                        self.focus_button = None;
+                        self.request();
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if self.puzzle_confirm.is_some() && key == KeyCode::Escape {
+            self.action(Click::PuzzleConfirmCancel);
+            return;
+        }
+        if self.training_modal.is_some() && key == KeyCode::Escape {
+            self.action(Click::TrainingClose);
+            return;
+        }
+        if self.materials_open && key == KeyCode::Escape {
+            self.action(Click::MaterialsClose);
+            return;
+        }
         if key == KeyCode::Escape {
+            if self.home_options
+                && self.model.home
+                && self.start_edit.is_none()
+                && !self.puzzle_catalog_open
+            {
+                self.action(Click::HomeOptions);
+                return;
+            }
+            if self.home_setup
+                && self.model.home
+                && self.start_edit.is_none()
+                && !self.puzzle_catalog_open
+            {
+                self.action(Click::HomeSetupBack);
+                return;
+            }
             if self.start_edit.is_some() && self.setup_selected.is_some() {
                 self.setup_selected = None;
             } else if self.start_edit.is_some() {
@@ -1263,7 +2209,11 @@ impl App {
                 self.action(action);
                 return;
             }
-            if self.draw_dialog {
+            if self.materials_open
+                || self.training_modal.is_some()
+                || self.puzzle_confirm.is_some()
+                || self.draw_dialog
+            {
                 return;
             }
             if self.start_edit.is_some() {
@@ -1303,7 +2253,13 @@ impl App {
             }
             return;
         }
-        if self.model.home || self.drawer_open || self.draw_dialog {
+        if self.materials_open
+            || self.training_modal.is_some()
+            || self.puzzle_confirm.is_some()
+            || self.model.home
+            || self.drawer_open
+            || self.draw_dialog
+        {
             return;
         }
         let dir = match key {
@@ -1342,6 +2298,7 @@ impl App {
         now: Instant,
     ) -> Result<Canvas, String> {
         let layout = Layout::new(size, dpi, self.orientation).ok_or("window too small")?;
+        self.layout_snapshot = Some(layout);
         let mut frame = Canvas::new(size.width, size.height).ok_or("frame allocation")?;
         if self
             .ambient
@@ -1356,10 +2313,11 @@ impl App {
             frame.blit(ambient, 0, 0);
         }
         let s = layout.scale;
+        let brand_icon = &self.brand.small;
         frame.image_rgba(
-            &self.brand.small.rgba,
-            self.brand.small.width,
-            self.brand.small.height,
+            &brand_icon.rgba,
+            brand_icon.width,
+            brand_icon.height,
             Rect {
                 x: 20. * s,
                 y: 12. * s,
@@ -1375,14 +2333,16 @@ impl App {
             IVORY,
             false,
         );
-        frame.text(
-            &self.font,
-            "Sở Hà · Hán Giới",
-            [265. * s, 36. * s],
-            14. * s,
-            GOLD,
-            false,
-        );
+        if !self.model.home || size.width as f32 / s >= 920. {
+            frame.text(
+                &self.font,
+                "Sở Hà · Hán Giới",
+                [265. * s, 36. * s],
+                14. * s,
+                GOLD,
+                false,
+            );
+        }
         frame.line(
             [20. * s, 66. * s],
             [size.width as f32 - 20. * s, 66. * s],
@@ -1390,12 +2350,42 @@ impl App {
             [100, 69, 39, 255],
         );
         self.hits.clear();
+        if self.model.home && !self.puzzle_catalog_open && self.model.profile_available {
+            self.button(
+                &mut frame,
+                Rect {
+                    x: size.width as f32 - 270. * s,
+                    y: 10. * s,
+                    width: 120. * s,
+                    height: 48. * s,
+                },
+                "Hồ sơ",
+                Click::Profile,
+                false,
+                s,
+            );
+        }
+        if self.model.home && !self.puzzle_catalog_open {
+            self.button(
+                &mut frame,
+                Rect {
+                    x: size.width as f32 - 140. * s,
+                    y: 10. * s,
+                    width: 120. * s,
+                    height: 48. * s,
+                },
+                "Chất liệu",
+                Click::Materials,
+                false,
+                s,
+            );
+        }
         if !self.model.home {
             let rect = Rect {
                 x: size.width as f32 - 140. * s,
-                y: 16. * s,
+                y: 10. * s,
                 width: 120. * s,
-                height: 40. * s,
+                height: 48. * s,
             };
             if self.model.machine_clock_running() {
                 self.disabled_key(&mut frame, rect, "Trang chủ", s);
@@ -1403,7 +2393,9 @@ impl App {
                 self.button(&mut frame, rect, "Trang chủ", Click::Home, false, s);
             }
         }
-        if self.start_edit.is_some() {
+        if self.puzzle_catalog_open {
+            self.draw_puzzle_catalog(&mut frame, &layout, size);
+        } else if self.start_edit.is_some() {
             self.draw_start_editor(&mut frame, &layout, size);
         } else if self.model.home {
             self.draw_home(&mut frame, &layout, size);
@@ -1412,6 +2404,17 @@ impl App {
             if self.draw_dialog {
                 self.draw_draw_dialog(&mut frame, &layout, size);
             }
+        }
+        if self.materials_open {
+            self.hits.clear();
+            self.draw_material_selector(&mut frame, &layout, size);
+        }
+        if self.training_modal.is_some() {
+            self.hits.clear();
+            self.draw_training_modal(&mut frame, &layout, size);
+        }
+        if self.puzzle_confirm.is_some() {
+            self.draw_puzzle_confirm(&mut frame, &layout, size);
         }
         Ok(frame)
     }
@@ -1459,17 +2462,9 @@ impl App {
             true,
         );
     }
-    fn button(
-        &mut self,
-        c: &mut Canvas,
-        r: Rect,
-        label: &str,
-        action: Click,
-        primary: bool,
-        s: f32,
-    ) {
+    fn material_press_pose(&self, r: Rect, action: Click) -> Option<(f32, f32, f32, f32)> {
         let pressed = self.pressed == Some(action);
-        let pose = if pressed {
+        if pressed {
             let p = self.pointer_down.unwrap_or(self.pointer);
             let pressure = if self.reduced_motion {
                 1.
@@ -1501,26 +2496,82 @@ impl App {
                 })
         } else {
             None
-        };
+        }
+    }
+    fn button(
+        &mut self,
+        c: &mut Canvas,
+        r: Rect,
+        label: &str,
+        action: Click,
+        primary: bool,
+        s: f32,
+    ) {
+        let pose = self.material_press_pose(r, action);
         let key_focus = self.focus_button == Some(self.hits.len());
         self.faces
             .draw(c, r, MaterialPart::Key, 7. * s, primary, pose);
         // The four rules share one row. Fit long names within the material
         // rim at narrow widths rather than clipping or touching neighbours.
-        let nominal = 14. * s;
-        let advance = label
-            .chars()
-            .map(|ch| self.font.metrics(ch, nominal).advance_width)
-            .sum::<f32>();
-        let size = nominal * ((r.width - 12. * s).max(1.) / advance.max(1.)).min(1.);
-        c.text(
-            &self.font,
-            label,
-            r.center(),
-            size,
-            if primary { INK } else { IVORY },
-            true,
-        );
+        let comfortably_sized = r.height >= 44. * s;
+        let nominal = if comfortably_sized { 17. * s } else { 14. * s };
+        let minimum = if comfortably_sized { 14. * s } else { 12. * s };
+        let available = (r.width - 12. * s).max(1.);
+        let measure = |text: &str, size: f32| {
+            text.chars()
+                .map(|ch| self.heading.metrics(ch, size).advance_width)
+                .sum::<f32>()
+        };
+        let text_color = if primary { INK } else { IVORY };
+        if measure(label, nominal) <= available {
+            c.text(&self.heading, label, r.center(), nominal, text_color, true);
+        } else if measure(label, minimum) <= available {
+            c.text(&self.heading, label, r.center(), minimum, text_color, true);
+        } else {
+            // Keep logical captions at 12px. Wrap at a word boundary on
+            // taller keys, otherwise show an explicit ellipsis; the full
+            // text is retained by the accessibility node.
+            let mut split = None;
+            if r.height >= 32. * s {
+                for (i, _) in label.match_indices(' ') {
+                    let (a, b) = label.split_at(i);
+                    if measure(a, minimum) <= available && measure(b.trim(), minimum) <= available {
+                        split = Some((a, b.trim()));
+                        break;
+                    }
+                }
+            }
+            if let Some((a, b)) = split {
+                let [cx, cy] = r.center();
+                c.text(
+                    &self.heading,
+                    a,
+                    [cx, cy - minimum * 0.6],
+                    minimum,
+                    text_color,
+                    true,
+                );
+                c.text(
+                    &self.heading,
+                    b,
+                    [cx, cy + minimum * 0.6],
+                    minimum,
+                    text_color,
+                    true,
+                );
+            } else {
+                let mut shown = String::new();
+                for ch in label.chars() {
+                    let next = format!("{shown}{ch}…");
+                    if measure(&next, minimum) > available {
+                        break;
+                    }
+                    shown.push(ch);
+                }
+                shown.push('…');
+                c.text(&self.heading, &shown, r.center(), minimum, text_color, true);
+            }
+        }
         if key_focus {
             let x = r.x;
             let y = r.y;
@@ -1532,7 +2583,7 @@ impl App {
                 ([x + w, y + h], [x, y + h]),
                 ([x, y + h], [x, y]),
             ] {
-                c.line(a, b, 2. * s, GOLD);
+                c.line(a, b, 2. * s, IVORY);
             }
         }
         self.hits.push(Hit {
@@ -1569,280 +2620,2160 @@ impl App {
             );
         }
     }
-    fn draw_home(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+
+    fn training_status(&self) -> String {
+        use dt_desktop::m3_presentation::profile_presentation;
+        match self.training_modal {
+            Some(TrainingModal::Game) => {
+                let Some(panel) = self.model.game_panel() else {
+                    return "Chưa có ván để phân tích".into();
+                };
+                let mut status = panel.standing.label().to_owned();
+                if let Some((n, all)) = self.model.review_progress {
+                    status.push_str(&format!("; Đã xét {n}/{all} nước"));
+                }
+                if let Some(report) = panel.last_report {
+                    status.push_str(&format!(
+                        "; {}; {}; {}",
+                        report.coverage, report.quality, report.limitation
+                    ));
+                }
+                if let Some(row) = self
+                    .review_detail
+                    .and_then(|i| self.model.game_report.as_ref()?.moves.get(i))
+                {
+                    status.push_str(&format!(
+                        "; Nước {}: {}, {}",
+                        row.ply,
+                        String::from(row.played),
+                        row.quality
+                            .map_or("chưa chấm".into(), |q| format!("{q}/100"))
+                    ));
+                    if let Some(best) = row.best.as_ref() {
+                        status.push_str(&format!("; Máy chọn {}", String::from(best.mv)));
+                    }
+                }
+                status
+            }
+            Some(TrainingModal::Profile) => self
+                .profile_data
+                .as_ref()
+                .and_then(|p| {
+                    profile_presentation(
+                        p,
+                        &p.profile_id,
+                        &p.scoring_version,
+                        &p.model,
+                        &p.eval_version,
+                    )
+                })
+                .map_or_else(
+                    || "Chưa có hồ sơ".into(),
+                    |p| {
+                        format!(
+                            "{}; {}; {}; {}",
+                            p.challenge_points, p.quality, p.estimate, p.sample
+                        )
+                    },
+                ),
+            None => String::new(),
+        }
+    }
+    fn open_puzzle_confirm(&mut self, kind: PuzzleCaution) {
+        if let Some(puzzle) = self.model.puzzle.as_ref() {
+            let a = puzzle.attempt();
+            self.puzzle_confirm = Some(PuzzleConfirm {
+                kind,
+                attempt_id: a.attempt_id.clone(),
+                attempt_rev: a.attempt_rev,
+                state_rev: a.state.rev,
+            });
+            self.focus_button = None;
+            self.focus = None;
+            self.hits.clear();
+        }
+    }
+    fn puzzle_confirm_status(&self) -> String {
+        let Some(confirm) = self.puzzle_confirm.as_ref() else {
+            return String::new();
+        };
+        if !self
+            .model
+            .puzzle
+            .as_ref()
+            .is_some_and(|p| confirm.matches(p.attempt()))
+        {
+            return "Lượt giải đã đổi. Quay lại để xem thế hiện tại.".into();
+        }
+        let (title, lines, _) = confirm.copy();
+        format!("{title} {} {}", lines[0], lines[1])
+    }
+    fn draw_puzzle_confirm(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        let Some(confirm) = self.puzzle_confirm.as_ref() else {
+            return;
+        };
+        let valid = self
+            .model
+            .puzzle
+            .as_ref()
+            .is_some_and(|p| confirm.matches(p.attempt()));
+        let (title, lines, accept) = confirm.copy();
+        let s = l.scale;
+        let width = (size.width as f32 - 40. * s).min(460. * s);
+        let height = 200. * s;
+        let r = Rect {
+            x: (size.width as f32 - width) / 2.,
+            y: (size.height as f32 - height) / 2.,
+            width,
+            height,
+        };
+        c.rounded(
+            Rect {
+                x: 0.,
+                y: 0.,
+                width: size.width as f32,
+                height: size.height as f32,
+            },
+            0.,
+            [7, 4, 2, 145],
+        );
+        self.hits.clear();
+        self.focus = None;
+        self.faces
+            .draw(c, r, MaterialPart::Card, 12. * s, false, None);
+        let x = r.x + 22. * s;
+        c.text(
+            &self.heading,
+            title,
+            [x, r.y + 30. * s],
+            23. * s,
+            IVORY,
+            false,
+        );
+        let words = if valid {
+            lines
+        } else {
+            ["Lượt giải đã đổi.", "Quay lại để xem thế hiện tại."]
+        };
+        for (i, line) in words.into_iter().enumerate() {
+            c.text(
+                &self.font,
+                line,
+                [x, r.y + (76. + i as f32 * 27.) * s],
+                16. * s,
+                IVORY,
+                false,
+            );
+        }
+        let w = (r.width - 54. * s) / 2.;
+        let cancel_rect = Rect {
+            x,
+            y: r.y + 136. * s,
+            width: w,
+            height: 48. * s,
+        };
+        let ok_rect = Rect {
+            x: x + w + 10. * s,
+            ..cancel_rect
+        };
+        if self.focus_button.is_none() || (!valid && self.focus_button != Some(0)) {
+            self.focus_button = Some(0);
+        }
+        // Safe action is Vượng and receives focus first.
+        self.button(
+            c,
+            cancel_rect,
+            "Quay lại",
+            Click::PuzzleConfirmCancel,
+            true,
+            s,
+        );
+        if valid {
+            self.button(c, ok_rect, accept, Click::PuzzleConfirmAccept, false, s);
+        } else {
+            self.disabled_key(c, ok_rect, accept, s);
+        }
+    }
+
+    fn draw_training_modal(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        use dt_protocol::analysis::{Bound, Confidence, MoveClass, MoveTag, SkillFacet};
         let s = l.scale;
         let w = size.width as f32;
+        let h = size.height as f32;
         let r = Rect {
             x: 20. * s,
-            y: 82. * s,
+            y: 76. * s,
             width: w - 40. * s,
-            height: size.height as f32 - 102. * s,
+            height: h - 96. * s,
         };
         self.faces
             .draw(c, r, MaterialPart::Card, 12. * s, false, None);
-        let center = [r.x + r.width * 0.26, r.y + r.height * 0.25];
-        let icon = r.height.min(r.width * 0.36) * 0.47;
-        c.image_rgba(
-            &self.brand.large.rgba,
-            self.brand.large.width,
-            self.brand.large.height,
-            Rect {
-                x: center[0] - icon / 2.,
-                y: center[1] - icon / 2.,
-                width: icon,
-                height: icon,
-            },
-        );
+        let x = r.x + 22. * s;
+        let y = r.y;
+        let button = |x: f32, y: f32, width: f32| Rect {
+            x,
+            y,
+            width: width * s,
+            height: 46. * s,
+        };
+        let confidence = |v| match v {
+            Confidence::High => "cao",
+            Confidence::Medium => "vừa",
+            Confidence::Low => "thấp",
+            Confidence::Unknown => "chưa rõ",
+        };
+        let title = if self.training_modal == Some(TrainingModal::Game) {
+            "Kỳ phổ · Phân tích ván"
+        } else {
+            "Hồ sơ luyện tập"
+        };
         c.text(
-            &self.font,
-            "Một bàn cờ, một cõi sơn hà.",
-            [center[0], center[1] + icon / 2. + 25. * s],
-            18. * s,
+            &self.heading,
+            title,
+            [w / 2., y + 25. * s],
+            22. * s,
             IVORY,
             true,
         );
-        let lx = r.x + 20. * s;
-        let lw = r.width * 0.46;
-        let half = (lw - 6. * s) / 2.;
-        let mode_y = r.y + r.height - 171. * s;
-        let seat = self.model.engine_choice;
-        for (i, (action, label, chosen)) in [
-            (Click::Local, "Hai người", seat.is_none()),
-            (Click::VsEngine, "Đấu máy", seat.is_some()),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            self.choice(
-                c,
-                Rect {
-                    x: lx + i as f32 * (half + 6. * s),
-                    y: mode_y,
-                    width: half,
-                    height: 34. * s,
-                },
-                label,
-                action,
-                chosen,
-                s,
-            );
-        }
-        if let Some(seat) = seat {
-            for (i, (action, label, chosen)) in [
-                (Click::HumanRed, "Cầm Đỏ", seat.side == Side::Black),
-                (Click::HumanBlack, "Cầm Đen", seat.side == Side::Red),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                self.choice(
-                    c,
-                    Rect {
-                        x: lx + i as f32 * (half + 6. * s),
-                        y: mode_y + 39. * s,
-                        width: half,
-                        height: 34. * s,
-                    },
-                    label,
-                    action,
-                    chosen,
-                    s,
-                );
-            }
-            let third = (lw - 12. * s) / 3.;
-            for (i, (action, label, level)) in [
-                (Click::Easy, "Dễ", Level::Easy),
-                (Click::Medium, "Vừa", Level::Medium),
-                (Click::Hard, "Khó", Level::Hard),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                self.choice(
-                    c,
-                    Rect {
-                        x: lx + i as f32 * (third + 6. * s),
-                        y: mode_y + 78. * s,
-                        width: third,
-                        height: 34. * s,
-                    },
-                    label,
-                    action,
-                    seat.level == level,
-                    s,
-                );
-            }
-        }
-        if !self.model.co_up_choice {
-            self.button(
-                c,
-                Rect {
-                    x: r.x + 20. * s,
-                    y: r.y + r.height - 56. * s,
-                    width: r.width * 0.46,
-                    height: 38. * s,
-                },
-                self.start_draft.label(),
-                Click::StartEditor,
-                false,
-                s,
-            );
-        } else {
-            c.text(
-                &self.font,
-                "Cờ úp · thế chuẩn",
-                [r.x + r.width * 0.25, r.y + r.height - 36. * s],
-                14. * s,
-                GOLD,
-                true,
-            );
-        }
-        let x = r.x + r.width * 0.52;
-        let rw = r.x + r.width - 30. * s - x;
-        let mut y = r.y + 35. * s;
-        c.text(
-            &self.font,
-            if self.model.engine_choice.is_some() {
-                "Đấu với máy"
-            } else {
-                "Hai người cùng máy"
-            },
-            [x, y],
-            26. * s,
-            IVORY,
-            false,
-        );
-        y += 40. * s;
-        if let Some(id) = self
-            .model
-            .co_up_state()
-            .map(|s| &s.snapshot.match_id)
-            .or_else(|| self.model.snapshot().map(|s| &s.match_id))
-        {
-            let label = format!("Tiếp tục {}", id.as_str());
-            self.button(
-                c,
-                Rect {
-                    x,
-                    y,
-                    width: rw,
-                    height: 43. * s,
-                },
-                &label,
-                Click::Continue,
-                false,
-                s,
-            );
-            y += 64. * s;
-        }
-        c.text(&self.font, "Thời gian", [x, y], 15. * s, MUTED, false);
-        y += 18. * s;
-        for (action, label, control) in [
-            (
-                Click::Standard,
-                "Tiêu chuẩn · 60 + 30",
-                TimeControl::STANDARD,
-            ),
-            (Click::Rapid, "Nhanh · 10 + 5", TimeControl::RAPID),
-            (Click::Blitz, "Chớp · 5 + 3", TimeControl::BLITZ),
-        ] {
-            self.choice(
-                c,
-                Rect {
-                    x,
-                    y,
-                    width: rw,
-                    height: 38. * s,
-                },
-                label,
-                action,
-                self.model.time == control,
-                s,
-            );
-            y += 44. * s;
-        }
-        c.text(
-            &self.font,
-            "Bộ luật",
-            [x, y + 8. * s],
-            15. * s,
-            MUTED,
-            false,
-        );
-        y += 24. * s;
-        let bw = (rw - 18. * s) / 4.;
-        for (i, (action, label, rule)) in [
-            (Click::Casual, "Phổ thông", Some(Ruleset::CasualV1)),
-            (Click::Wxf, "WXF 2018", Some(Ruleset::Wxf2018)),
-            (Click::Cxa, "CXA 2020", Some(Ruleset::Cxa2020)),
-            (Click::CoUp, "Cờ úp", None),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            self.choice(
-                c,
-                Rect {
-                    x: x + i as f32 * (bw + 6. * s),
-                    y,
-                    width: bw,
-                    height: 38. * s,
-                },
-                label,
-                action,
-                if let Some(rule) = rule {
-                    !self.model.co_up_choice && self.model.ruleset == rule
-                } else {
-                    self.model.co_up_choice
-                },
-                s,
-            );
-        }
-        y += 61. * s;
-        if self.model.co_up_choice {
-            c.text(
-                &self.font,
-                "Chỉ hiện thông tin công khai.",
-                [x, y - 12. * s],
-                13. * s,
-                MUTED,
-                false,
-            );
-        } else if self.model.ruleset == Ruleset::Cxa2020 {
-            c.text(
-                &self.font,
-                if self.model.time.is_rapid() {
-                    "CXA: luật cờ nhanh."
-                } else {
-                    "CXA: luật cờ tiêu chuẩn."
-                },
-                [x, y - 12. * s],
-                13. * s,
-                MUTED,
-                false,
-            );
-        }
         self.button(
             c,
-            Rect {
-                x,
-                y,
-                width: rw,
-                height: 44. * s,
-            },
-            "Bắt đầu ván",
-            Click::New,
+            button(r.x + r.width - 118. * s, r.y + r.height - 58. * s, 96.),
+            "Đóng",
+            Click::TrainingClose,
             true,
             s,
         );
         if !self.model.message.is_empty() {
             c.text(
                 &self.font,
-                &self.model.message.chars().take(50).collect::<String>(),
-                [lx, mode_y - 12. * s],
-                12. * s,
+                &self.model.message,
+                [x, r.y + r.height - 58. * s],
+                11. * s,
+                [222, 126, 100, 255],
+                false,
+            );
+        }
+        if self.training_modal == Some(TrainingModal::Game) {
+            let subject = self.model.review_subject;
+            for (i, (side, label, action)) in [
+                (Side::Red, "Đỏ", Click::ReviewRed),
+                (Side::Black, "Đen", Click::ReviewBlack),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.choice(
+                    c,
+                    button(x + i as f32 * 88. * s, y + 45. * s, 80.),
+                    label,
+                    action,
+                    subject == side,
+                    s,
+                );
+            }
+            let panel = self.model.game_panel();
+            let running = panel.as_ref().is_some_and(|p| {
+                p.standing == dt_desktop::m3_analysis_session::AnalysisStanding::Running
+            });
+            let status = panel
+                .as_ref()
+                .map_or("Chưa phân tích", |p| p.standing.label());
+            let summary = panel.and_then(|p| p.last_report.cloned());
+            c.text(
+                &self.font,
+                status,
+                [x + 184. * s, y + 68. * s],
+                14. * s,
                 GOLD,
                 false,
+            );
+            self.button(
+                c,
+                button(r.x + r.width - 158. * s, y + 45. * s, 136.),
+                if running { "Dừng" } else { "Phân tích" },
+                if running {
+                    Click::ReviewStop
+                } else {
+                    Click::ReviewAnalyze
+                },
+                !running,
+                s,
+            );
+            if let Some((n, all)) = self.model.review_progress {
+                c.text(
+                    &self.font,
+                    &format!("Tiến độ xét nước: {n}/{all}"),
+                    [x, y + 102. * s],
+                    14. * s,
+                    JADE,
+                    false,
+                );
+            }
+            let (quality, coverage, limitation) = summary.map_or(
+                (
+                    "Chưa có kết quả".into(),
+                    "".into(),
+                    "Chỉ phân tích ván đã kết thúc.",
+                ),
+                |v| (v.quality, v.coverage, v.limitation),
+            );
+            c.text(
+                &self.heading,
+                &quality,
+                [x, y + 124. * s],
+                18. * s,
+                IVORY,
+                false,
+            );
+            c.text(
+                &self.font,
+                &coverage,
+                [r.x + r.width * 0.53, y + 124. * s],
+                15. * s,
+                GOLD,
+                false,
+            );
+            c.text(
+                &self.font,
+                limitation,
+                [x, y + 148. * s],
+                12. * s,
+                MUTED,
+                false,
+            );
+            let rows = self
+                .model
+                .game_report
+                .as_ref()
+                .map(|v| v.moves.clone())
+                .unwrap_or_default();
+            let has_profile = self.model.game_report.as_ref().is_some_and(|v| {
+                matches!(
+                    &v.job.source,
+                    dt_protocol::analysis::AnalysisSource::Game {
+                        profile_id: Some(_),
+                        ..
+                    }
+                )
+            });
+            c.text(
+                &self.font,
+                if has_profile {
+                    "Ghế định danh: Host có thể cập nhật hồ sơ."
+                } else {
+                    "Hai người chung danh tính / ghế máy: không gán điểm cá nhân."
+                },
+                [x, y + 169. * s],
+                12. * s,
+                MUTED,
+                false,
+            );
+            if let Some((index, row)) = self.review_detail.and_then(|i| rows.get(i).map(|r| (i, r)))
+            {
+                c.text(
+                    &self.heading,
+                    &format!("Nước #{} · {}", row.ply, String::from(row.played)),
+                    [x, y + 194. * s],
+                    17. * s,
+                    IVORY,
+                    false,
+                );
+                let tags = row
+                    .tags
+                    .iter()
+                    .map(|t| match t {
+                        MoveTag::FoundMate => "Tìm thấy sát cục",
+                        MoveTag::MissedMate => "Bỏ lỡ sát cục",
+                        MoveTag::GoodDefence => "Phòng thủ tốt",
+                        MoveTag::TurningPoint => "Bước ngoặt",
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                c.text(
+                    &self.font,
+                    if tags.is_empty() {
+                        "Không có nhận xét đặc biệt."
+                    } else {
+                        &tags
+                    },
+                    [x, y + 219. * s],
+                    13. * s,
+                    GOLD,
+                    false,
+                );
+                for (n, (label, eval)) in [
+                    ("Đã đi", row.played_eval.as_ref()),
+                    ("Máy chọn", row.best.as_ref()),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let yy = y + (246. + n as f32 * 54.) * s;
+                    let desc = eval.map_or("Chưa có đánh giá".into(), |e| {
+                        let score = match e.score {
+                            dt_protocol::Score::Cp(v) => format!("{v:+} cp (Đỏ)"),
+                            dt_protocol::Score::Mate(v) => format!("Sát cục {v:+} (Đỏ)"),
+                        };
+                        let bound = match e.bound {
+                            Bound::Exact => "điểm",
+                            Bound::Lower => "cận dưới",
+                            Bound::Upper => "cận trên",
+                        };
+                        format!("{} · {bound} {score} · sâu {}", String::from(e.mv), e.depth)
+                    });
+                    c.text(
+                        &self.font,
+                        &format!("{label}: {desc}"),
+                        [x, yy],
+                        14. * s,
+                        IVORY,
+                        false,
+                    );
+                    if let Some(e) = eval {
+                        let pv =
+                            e.pv.iter()
+                                .take(7)
+                                .map(|&mv| String::from(mv))
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                        c.text(
+                            &self.font,
+                            &format!("Biến máy: {pv}"),
+                            [x, yy + 22. * s],
+                            13. * s,
+                            MUTED,
+                            false,
+                        );
+                    }
+                }
+                self.button(
+                    c,
+                    button(x, r.y + r.height - 58. * s, 90.),
+                    "Danh sách",
+                    Click::ReviewDetailsBack,
+                    false,
+                    s,
+                );
+                self.button(
+                    c,
+                    button(x + 100. * s, r.y + r.height - 58. * s, 180.),
+                    "Xem thế trước nước",
+                    Click::ReviewInspect(index),
+                    false,
+                    s,
+                );
+                return;
+            }
+            for (i, row) in rows.iter().enumerate().skip(self.review_page * 3).take(3) {
+                let ry = y + (190. + (i % 3) as f32 * 50.) * s;
+                let class = match row.class {
+                    MoveClass::Best => "Tốt nhất",
+                    MoveClass::Good => "Tốt",
+                    MoveClass::Inaccuracy => "Thiếu chính xác",
+                    MoveClass::Mistake => "Sai lầm",
+                    MoveClass::Blunder => "Sai lầm lớn",
+                    MoveClass::Forced => "Bắt buộc",
+                    MoveClass::Unclear => "Chưa rõ",
+                };
+                let actual = format!("#{} · {}", row.ply, String::from(row.played));
+                let best = row.best.as_ref().map_or("—".into(), |b| String::from(b.mv));
+                let points = row.quality.map_or("—".into(), |q| format!("{q}/100"));
+                self.button(
+                    c,
+                    button(x, ry, 132.),
+                    &actual,
+                    Click::ReviewDetails(i),
+                    false,
+                    s,
+                );
+                c.text(
+                    &self.font,
+                    &format!("{class} · {points}"),
+                    [x + 145. * s, ry + 23. * s],
+                    16. * s,
+                    IVORY,
+                    false,
+                );
+                c.text(
+                    &self.font,
+                    &format!("Máy xét: {best} · tin cậy {}", confidence(row.confidence)),
+                    [r.x + r.width * 0.57, ry + 23. * s],
+                    13. * s,
+                    GOLD,
+                    false,
+                );
+            }
+            if rows.is_empty() {
+                c.text(
+                    &self.font,
+                    "Không có nước được nhận xét để hiển thị.",
+                    [x, y + 220. * s],
+                    14. * s,
+                    MUTED,
+                    false,
+                );
+            }
+            if self.review_page > 0 {
+                self.button(
+                    c,
+                    button(x, r.y + r.height - 58. * s, 80.),
+                    "Trước",
+                    Click::ReviewPagePrev,
+                    false,
+                    s,
+                );
+            }
+            if (self.review_page + 1) * 3 < rows.len() {
+                self.button(
+                    c,
+                    button(x + 90. * s, r.y + r.height - 58. * s, 80.),
+                    "Sau",
+                    Click::ReviewPageNext,
+                    false,
+                    s,
+                );
+            }
+        } else if let Some(profile) = self.profile_data.clone() {
+            let Some(p) = dt_desktop::m3_presentation::profile_presentation(
+                &profile,
+                &profile.profile_id,
+                &profile.scoring_version,
+                &profile.model,
+                &profile.eval_version,
+            ) else {
+                return;
+            };
+            let rx = r.x + r.width * 0.53;
+            c.text(
+                &self.heading,
+                &p.challenge_points,
+                [x, y + 62. * s],
+                22. * s,
+                GOLD,
+                false,
+            );
+            c.text(
+                &self.font,
+                &p.quality,
+                [x, y + 93. * s],
+                16. * s,
+                IVORY,
+                false,
+            );
+            c.text(
+                &self.font,
+                &p.estimate,
+                [x, y + 120. * s],
+                14. * s,
+                IVORY,
+                false,
+            );
+            c.text(
+                &self.font,
+                &p.sample,
+                [x, y + 146. * s],
+                12. * s,
+                MUTED,
+                false,
+            );
+            c.text(
+                &self.heading,
+                "Năng lực theo mẫu",
+                [x, y + 183. * s],
+                17. * s,
+                GOLD,
+                false,
+            );
+            for (i, facet) in profile.facets.iter().take(5).enumerate() {
+                let label = match facet.facet {
+                    SkillFacet::Opening => "Khai cuộc",
+                    SkillFacet::Middlegame => "Trung cuộc",
+                    SkillFacet::Endgame => "Tàn cuộc",
+                    SkillFacet::Tactics => "Chiến thuật",
+                    SkillFacet::Defence => "Phòng thủ",
+                };
+                let quality = facet.quality.map_or("—".into(), |q| format!("{q}/100"));
+                c.text(
+                    &self.font,
+                    &format!(
+                        "{label}: {quality} · {} mẫu · {}",
+                        facet.samples,
+                        confidence(facet.confidence)
+                    ),
+                    [x, y + (212. + 27. * i as f32) * s],
+                    13. * s,
+                    IVORY,
+                    false,
+                );
+            }
+            c.text(
+                &self.heading,
+                "Tiến trình",
+                [rx, y + 183. * s],
+                17. * s,
+                GOLD,
+                false,
+            );
+            if let Some(sample) = profile.trend.last() {
+                c.text(
+                    &self.font,
+                    &format!(
+                        "{} UTC · {} nước · {} điểm",
+                        utc_day_date(sample.utc_day),
+                        sample.scored_moves,
+                        sample.challenge_points
+                    ),
+                    [rx, y + 212. * s],
+                    16. * s,
+                    IVORY,
+                    false,
+                );
+                if let Some(first) = profile
+                    .trend
+                    .first()
+                    .filter(|f| f.utc_day != sample.utc_day)
+                {
+                    c.text(
+                        &self.font,
+                        &format!(
+                            "Từ {} · {} nước · {} điểm",
+                            utc_day_date(first.utc_day),
+                            first.scored_moves,
+                            first.challenge_points
+                        ),
+                        [rx, y + 235. * s],
+                        12. * s,
+                        MUTED,
+                        false,
+                    );
+                }
+            } else {
+                c.text(
+                    &self.font,
+                    "Chưa có dữ liệu theo ngày.",
+                    [rx, y + 212. * s],
+                    13. * s,
+                    MUTED,
+                    false,
+                );
+            }
+            c.text(
+                &self.heading,
+                "Gợi ý luyện tập",
+                [rx, y + 250. * s],
+                17. * s,
+                GOLD,
+                false,
+            );
+            let recs: Vec<_> = profile
+                .recommendations
+                .iter()
+                .filter_map(|key| self.model.puzzles.iter().position(|p| &p.key == key))
+                .take(2)
+                .collect();
+            if recs.is_empty() {
+                c.text(
+                    &self.font,
+                    "Chưa có đề xuất phù hợp.",
+                    [rx, y + 281. * s],
+                    13. * s,
+                    MUTED,
+                    false,
+                );
+            }
+            for (n, i) in recs.into_iter().enumerate() {
+                let title = self.model.puzzles[i].title.clone();
+                self.button(
+                    c,
+                    Rect {
+                        x: rx,
+                        y: y + (264. + 49. * n as f32) * s,
+                        width: r.x + r.width - rx - 22. * s,
+                        height: 46. * s,
+                    },
+                    &title,
+                    Click::ProfilePuzzle(i),
+                    false,
+                    s,
+                );
+            }
+            c.text(
+                &self.font,
+                "Điểm luyện tập cục bộ, không phải Elo thi đấu.",
+                [x, r.y + r.height - 24. * s],
+                12. * s,
+                MUTED,
+                false,
+            );
+        }
+    }
+
+    fn draw_material_selector(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        let s = l.scale;
+        let w = size.width as f32;
+        let h = size.height as f32;
+        // Preview belongs to a separate material painter; no game mutation.
+        let r = Rect {
+            x: 20. * s,
+            y: 76. * s,
+            width: w - 40. * s,
+            height: h - 96. * s,
+        };
+        self.faces
+            .draw(c, r, MaterialPart::Card, 12. * s, false, None);
+        c.text(
+            &self.heading,
+            "Chọn bàn và quân cờ",
+            [w / 2., r.y + 26. * s],
+            22. * s,
+            IVORY,
+            true,
+        );
+        let left = Rect {
+            x: r.x + 14. * s,
+            y: r.y + 52. * s,
+            width: r.width * 0.48,
+            height: r.height - 113. * s,
+        };
+        let preview = self.model.board().unwrap_or_else(|| {
+            Board::try_from(dt_rules::Position::initial().board().to_vec()).expect("initial board")
+        });
+        let pair = self.board.materials();
+        self.material_preview.set_materials(pair);
+        if let Some(geo) = BoardGeometry::fit(left, Orientation::RedBelow) {
+            self.material_preview.paint(
+                c,
+                geo,
+                &self.font,
+                &BoardView {
+                    board: &preview,
+                    legal: &[],
+                    selected: None,
+                    focus: None,
+                    last_move: None,
+                    drag: None,
+                    animation: None,
+                    drag_lift: 0.,
+                    checked: None,
+                    selected_response: MaterialResponse::default(),
+                    pressed_response: None,
+                },
+            );
+        }
+        c.text(
+            &self.font,
+            &format!("{} · {}", pair.board.label(), pair.piece.label()),
+            [left.x + left.width / 2., r.y + r.height - 35. * s],
+            14. * s,
+            GOLD,
+            true,
+        );
+        let x = r.x + r.width * 0.53;
+        let bw = r.width * 0.44;
+        let mut y = r.y + 60. * s;
+        c.text(&self.heading, "Bàn cờ", [x, y], 17. * s, IVORY, false);
+        y += 22. * s;
+        let bwidth = (bw - 12. * s) / BoardMaterial::ALL.len() as f32;
+        for (i, m) in BoardMaterial::ALL.into_iter().enumerate() {
+            self.choice(
+                c,
+                Rect {
+                    x: x + i as f32 * (bwidth + 4. * s),
+                    y,
+                    width: bwidth,
+                    height: 48. * s,
+                },
+                m.label(),
+                Click::BoardChoice(m),
+                pair.board == m,
+                s,
+            );
+        }
+        y += 63. * s;
+        c.text(&self.heading, "Quân cờ", [x, y], 17. * s, IVORY, false);
+        y += 22. * s;
+        let pwidth = (bw - 5. * s) / 2.;
+        for (i, m) in PieceMaterial::ALL.into_iter().enumerate() {
+            self.choice(
+                c,
+                Rect {
+                    x: x + (i % 2) as f32 * (pwidth + 5. * s),
+                    y: y + (i / 2) as f32 * 54. * s,
+                    width: pwidth,
+                    height: 48. * s,
+                },
+                m.label(),
+                Click::PieceChoice(m),
+                pair.piece == m,
+                s,
+            );
+        }
+        y += 111. * s;
+        if pair.piece == PieceMaterial::Porcelain {
+            self.choice(
+                c,
+                Rect {
+                    x,
+                    y,
+                    width: bw,
+                    height: 48. * s,
+                },
+                "Men đêm (Đen)",
+                Click::Glaze,
+                self.dark_glaze,
+                s,
+            );
+        }
+        c.text(
+            &self.font,
+            "Đổi chất liệu, không đổi thế cờ.",
+            [x, r.y + r.height - 78. * s],
+            14. * s,
+            [218, 201, 171, 255],
+            false,
+        );
+        self.button(
+            c,
+            Rect {
+                x: r.x + r.width - 115. * s,
+                y: r.y + r.height - 60. * s,
+                width: 100. * s,
+                height: 48. * s,
+            },
+            "Xong",
+            Click::MaterialsClose,
+            true,
+            s,
+        );
+    }
+    fn puzzle_text(
+        &self,
+        c: &mut Canvas,
+        text: &str,
+        column: [f32; 2],
+        y: &mut f32,
+        s: f32,
+        color: [u8; 4],
+    ) {
+        let [x, width] = column;
+        // Wrap measured text instead of overlaying the board or controls.
+        let size = 12. * s;
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            let candidate = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            let measured: f32 = candidate
+                .chars()
+                .map(|ch| self.font.metrics(ch, size).advance_width)
+                .sum();
+            if measured > width && !line.is_empty() {
+                c.text(&self.font, &line, [x, *y], size, color, false);
+                *y += 16. * s;
+                line = word.to_owned();
+            } else {
+                line = candidate;
+            }
+        }
+        if !line.is_empty() {
+            c.text(&self.font, &line, [x, *y], size, color, false);
+            *y += 16. * s;
+        }
+    }
+    fn rail_text(
+        &self,
+        c: &mut Canvas,
+        text: &str,
+        column: [f32; 2],
+        y: &mut f32,
+        s: f32,
+        color: [u8; 4],
+    ) {
+        let [x, width] = column;
+        let size = 16. * s;
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            let next = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            let measured = next
+                .chars()
+                .map(|ch| self.font.metrics(ch, size).advance_width)
+                .sum::<f32>();
+            if measured > width && !line.is_empty() {
+                c.text(&self.font, &line, [x, *y], size, color, false);
+                *y += 21. * s;
+                line = word.to_owned();
+            } else {
+                line = next;
+            }
+        }
+        if !line.is_empty() {
+            c.text(&self.font, &line, [x, *y], size, color, false);
+            *y += 21. * s;
+        }
+    }
+    fn catalog_indices(&self) -> Vec<usize> {
+        self.model
+            .puzzles
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                self.puzzle_filter
+                    .is_none_or(|f| p.difficulty == f)
+                    .then_some(i)
+            })
+            .collect()
+    }
+    fn catalog_page_by(&mut self, delta: isize) {
+        let entries = self.catalog_indices();
+        if entries.is_empty() {
+            return;
+        }
+        let current = entries
+            .iter()
+            .position(|&i| i == self.puzzle_selected)
+            .unwrap_or(0);
+        let page = (current / 3)
+            .saturating_add_signed(delta)
+            .min((entries.len() - 1) / 3);
+        self.puzzle_selected = entries[page * 3];
+        self.focus_button = None;
+        self.request();
+    }
+    fn catalog_scroll(&mut self, delta: MouseScrollDelta) {
+        if !self.puzzle_catalog_open || self.training_modal.is_some() || self.materials_open {
+            return;
+        }
+        let amount = match delta {
+            MouseScrollDelta::LineDelta(_, y) => y * 60.,
+            MouseScrollDelta::PixelDelta(p) => p.y as f32,
+        };
+        self.puzzle_scroll += amount;
+        let steps = (self.puzzle_scroll / 60.).trunc() as isize;
+        if steps != 0 {
+            self.puzzle_scroll -= steps as f32 * 60.;
+            self.catalog_page_by(-steps.clamp(-10, 10));
+        }
+    }
+    fn draw_puzzle_catalog(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        use dt_protocol::puzzle::{Difficulty, PuzzleGoal};
+        let s = l.scale;
+        let w = size.width as f32;
+        let h = size.height as f32;
+        let r = Rect {
+            x: 20. * s,
+            y: 76. * s,
+            width: w - 40. * s,
+            height: h - 96. * s,
+        };
+        self.faces
+            .draw(c, r, MaterialPart::Card, 12. * s, false, None);
+        let x = r.x + 22. * s;
+        let lw = (r.width - 66. * s) * 0.45;
+        let rx = x + lw + 22. * s;
+        let rw = r.x + r.width - 22. * s - rx;
+        c.text(
+            &self.heading,
+            "Giải thế cờ",
+            [x, r.y + 30. * s],
+            25. * s,
+            IVORY,
+            false,
+        );
+        let filter_width = (lw - 12. * s) / 4.;
+        for (n, (filter, label)) in [
+            (None, "Tất cả"),
+            (Some(Difficulty::Easy), "Dễ"),
+            (Some(Difficulty::Medium), "Vừa"),
+            (Some(Difficulty::Hard), "Khó"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.choice(
+                c,
+                Rect {
+                    x: x + n as f32 * (filter_width + 4. * s),
+                    y: r.y + 49. * s,
+                    width: filter_width,
+                    height: 44. * s,
+                },
+                label,
+                Click::PuzzleFilter(filter),
+                self.puzzle_filter == filter,
+                s,
+            );
+        }
+        self.button(
+            c,
+            Rect {
+                x: w - 152. * s,
+                y: 10. * s,
+                width: 132. * s,
+                height: 48. * s,
+            },
+            "Trang chủ",
+            Click::PuzzleBack,
+            false,
+            s,
+        );
+        // Keep global indices, clone only the three visible public entries
+        // and the selected preview; never clone all 1,039 boards per frame.
+        let entries = self.catalog_indices();
+        let saved = self.model.saved_puzzles();
+        self.puzzle_saved.clear();
+        if entries.is_empty() {
+            c.text(
+                &self.heading,
+                "Không có thế ở mức này",
+                [w / 2., h / 2.],
+                20. * s,
+                IVORY,
+                true,
+            );
+            return;
+        }
+        let selected_position = entries
+            .iter()
+            .position(|&i| i == self.puzzle_selected)
+            .unwrap_or(0);
+        self.puzzle_selected = entries[selected_position];
+        let page = selected_position / 3;
+        for (row_ix, &i) in entries.iter().skip(page * 3).take(3).enumerate() {
+            let entry = self.model.puzzles[i].clone();
+            let goal = match entry.goal {
+                PuzzleGoal::RedWin => "Đỏ thắng",
+                PuzzleGoal::Draw => "Giữ hòa",
+            };
+            let difficulty = match entry.difficulty {
+                Difficulty::Easy => "Dễ",
+                Difficulty::Medium => "Vừa",
+                Difficulty::Hard => "Khó",
+            };
+            let row = Rect {
+                x,
+                y: r.y + (104. + 76. * row_ix as f32) * s,
+                width: lw,
+                height: 68. * s,
+            };
+            self.home_mode_tile(
+                c,
+                row,
+                (&entry.title, &format!("{goal} · {difficulty}")),
+                Click::PuzzleSelect(i),
+                self.puzzle_selected == i,
+                s,
+            );
+        }
+        let bottom = r.y + r.height;
+        if page > 0 {
+            self.button(
+                c,
+                Rect {
+                    x,
+                    y: bottom - 64. * s,
+                    width: 98. * s,
+                    height: 48. * s,
+                },
+                "Trước",
+                Click::PuzzlePagePrev,
+                false,
+                s,
+            );
+        }
+        if (page + 1) * 3 < entries.len() {
+            self.button(
+                c,
+                Rect {
+                    x: x + lw - 98. * s,
+                    y: bottom - 64. * s,
+                    width: 98. * s,
+                    height: 48. * s,
+                },
+                "Sau",
+                Click::PuzzlePageNext,
+                false,
+                s,
+            );
+        }
+        c.text(
+            &self.font,
+            &format!("{}/{}", selected_position + 1, entries.len()),
+            [x + lw / 2., bottom - 39. * s],
+            16. * s,
+            IVORY,
+            true,
+        );
+        c.line(
+            [rx - 11. * s, r.y + 20. * s],
+            [rx - 11. * s, bottom - 20. * s],
+            1.,
+            [100, 69, 39, 255],
+        );
+        let entry = self.model.puzzles[self.puzzle_selected].clone();
+        let goal = match entry.goal {
+            PuzzleGoal::RedWin => "Mục tiêu: Đỏ thắng",
+            PuzzleGoal::Draw => "Mục tiêu: giữ hòa",
+        };
+        c.text(
+            &self.heading,
+            &entry.title,
+            [rx, r.y + 30. * s],
+            23. * s,
+            IVORY,
+            false,
+        );
+        c.text(&self.font, goal, [rx, r.y + 61. * s], 17. * s, GOLD, false);
+        let preview = Rect {
+            x: rx,
+            y: r.y + 75. * s,
+            width: rw,
+            height: r.height - 201. * s,
+        };
+        if let Some(geo) = BoardGeometry::fit(preview, Orientation::RedBelow) {
+            self.material_preview.paint(
+                c,
+                geo,
+                &self.font,
+                &BoardView {
+                    board: entry.start.board(),
+                    legal: &[],
+                    selected: None,
+                    focus: None,
+                    last_move: None,
+                    drag: None,
+                    animation: None,
+                    drag_lift: 0.,
+                    selected_response: MaterialResponse::default(),
+                    pressed_response: None,
+                    checked: None,
+                },
+            );
+        }
+        c.text(
+            &self.font,
+            "Tự giải trước; học lời giải khi muốn.",
+            [rx, bottom - 76. * s],
+            14. * s,
+            [218, 201, 171, 255],
+            false,
+        );
+        let previous = saved.iter().find(|a| a.puzzle == entry.key);
+        if let Some(previous) = previous {
+            self.puzzle_saved.push(previous.attempt_id.clone());
+            let half = (rw - 8. * s) / 2.;
+            self.button(
+                c,
+                Rect {
+                    x: rx,
+                    y: bottom - 64. * s,
+                    width: half,
+                    height: 48. * s,
+                },
+                "Mở lượt cũ",
+                Click::PuzzleSaved(0),
+                false,
+                s,
+            );
+            self.button(
+                c,
+                Rect {
+                    x: rx + half + 8. * s,
+                    y: bottom - 64. * s,
+                    width: half,
+                    height: 48. * s,
+                },
+                "Tự giải",
+                Click::PuzzleStart(self.puzzle_selected),
+                true,
+                s,
+            );
+        } else {
+            self.button(
+                c,
+                Rect {
+                    x: rx,
+                    y: bottom - 64. * s,
+                    width: rw,
+                    height: 48. * s,
+                },
+                "Tự giải",
+                Click::PuzzleStart(self.puzzle_selected),
+                true,
+                s,
+            );
+        }
+    }
+
+    fn draw_puzzle_hud(&mut self, c: &mut Canvas, l: &Layout, now: Instant) {
+        use dt_desktop::m3_analysis_session::AnalysisStanding;
+        use dt_protocol::puzzle::{AttemptMode, AttemptPhase, HintLevel, PuzzleGoal};
+        let Some(p) = self.model.puzzle.as_ref() else {
+            return;
+        };
+        let attempt = p.attempt().clone();
+        let study = p.study().is_some();
+        let title = self
+            .model
+            .puzzles
+            .iter()
+            .find(|entry| entry.key == attempt.puzzle)
+            .map_or("Giải thế".to_owned(), |entry| entry.title.clone());
+        let s = l.scale;
+        let w = c.width() as f32;
+        let h = c.height() as f32;
+        let rail = 150. * s;
+        let left = 20. * s;
+        let right = w - 20. * s - rail;
+        let mut yy = 86. * s;
+        self.rail_text(
+            c,
+            if study {
+                "Học lời giải"
+            } else {
+                "Giải thế cờ"
+            },
+            [left, rail],
+            &mut yy,
+            s,
+            GOLD,
+        );
+        self.rail_text(c, &title, [left, rail], &mut yy, s, IVORY);
+        yy += 8. * s;
+        self.rail_text(
+            c,
+            match attempt.goal {
+                PuzzleGoal::RedWin => "Đỏ cần thắng",
+                PuzzleGoal::Draw => "Đỏ cần hòa",
+            },
+            [left, rail],
+            &mut yy,
+            s,
+            GOLD,
+        );
+        let status = if study {
+            "Chỉ xem, không đi quân"
+        } else if attempt.phase == AttemptPhase::Finished {
+            "Đã kết thúc"
+        } else if attempt.phase == AttemptPhase::Submitted {
+            "Đã nộp lượt giải"
+        } else if attempt.phase == AttemptPhase::Cancelled {
+            "Đã hủy"
+        } else if attempt.state.status == Status::Paused {
+            "Tạm dừng"
+        } else if self.model.machine_turn() {
+            "Máy đang nghĩ"
+        } else {
+            "Bạn đến lượt"
+        };
+        self.rail_text(c, status, [left, rail], &mut yy, s, IVORY);
+        if study {
+            if let Some(label) = self.model.study_label() {
+                self.rail_text(c, &label, [left, rail], &mut yy, s, IVORY);
+            }
+        } else {
+            let hint = match attempt.highest_hint {
+                HintLevel::None => "Chưa dùng gợi ý",
+                HintLevel::Idea => "Đã gợi ý quân",
+                HintLevel::Move => "Đã gợi ý nước",
+            };
+            self.rail_text(c, hint, [left, rail], &mut yy, s, [218, 201, 171, 255]);
+            if attempt.solution_seen {
+                self.rail_text(
+                    c,
+                    "Đã học đáp án. Không tính độc lập.",
+                    [left, rail],
+                    &mut yy,
+                    s,
+                    GOLD,
+                );
+            }
+        }
+        self.button(
+            c,
+            Rect {
+                x: left,
+                y: h - 66. * s,
+                width: rail,
+                height: 48. * s,
+            },
+            "Chất liệu",
+            Click::Materials,
+            false,
+            s,
+        );
+        if !study {
+            let captured = self.model.capture_trays();
+            let tray_width = (w - 352. * s - 8. * s) / 2.;
+            self.draw_capture_tray(
+                c,
+                Rect {
+                    x: 176. * s,
+                    y: h - 64. * s,
+                    width: tray_width,
+                    height: 50. * s,
+                },
+                Side::Red,
+                &captured.red,
+                l,
+                now,
+            );
+            self.draw_capture_tray(
+                c,
+                Rect {
+                    x: 184. * s + tray_width,
+                    y: h - 64. * s,
+                    width: tray_width,
+                    height: 50. * s,
+                },
+                Side::Black,
+                &captured.black,
+                l,
+                now,
+            );
+        }
+        let mut by = 82. * s;
+        let row = |app: &mut Self,
+                   c: &mut Canvas,
+                   y: &mut f32,
+                   label: &str,
+                   action: Click,
+                   primary: bool| {
+            app.button(
+                c,
+                Rect {
+                    x: right,
+                    y: *y,
+                    width: rail,
+                    height: 48. * s,
+                },
+                label,
+                action,
+                primary,
+                s,
+            );
+            *y += 57. * s;
+        };
+        if study {
+            row(self, c, &mut by, "Nước trước", Click::Previous, false);
+            row(self, c, &mut by, "Nước sau", Click::Next, true);
+            row(self, c, &mut by, "Biến trước", Click::StudyPrevLine, false);
+            row(self, c, &mut by, "Biến sau", Click::StudyNextLine, false);
+            row(self, c, &mut by, "Thoát lời giải", Click::StudyClose, false);
+            return;
+        }
+        if self.model.can_hint() {
+            row(self, c, &mut by, "Gợi ý quân", Click::PuzzleIdea, false);
+            row(self, c, &mut by, "Gợi ý nước", Click::Hint, false);
+        }
+        if attempt.phase == AttemptPhase::Active && attempt.mode == AttemptMode::SelfSolve {
+            if attempt.state.status == Status::Paused {
+                row(self, c, &mut by, "Tiếp tục", Click::Pause, true);
+            }
+            row(self, c, &mut by, "Nộp sớm", Click::PuzzleSubmit, false);
+        }
+        if attempt.phase == AttemptPhase::Finished && !attempt.ready_for_assessment() {
+            row(self, c, &mut by, "Nộp lượt giải", Click::PuzzleSubmit, true);
+        }
+        row(self, c, &mut by, "Học lời giải", Click::PuzzleStudy, false);
+        row(self, c, &mut by, "Giải lại", Click::PuzzleRetry, false);
+        if let Some(panel) = self.model.puzzle_panel() {
+            if attempt.ready_for_assessment() {
+                let running = panel.standing == AnalysisStanding::Running;
+                let report = panel.last_report.cloned();
+                let standing = panel.standing.label();
+                self.button(
+                    c,
+                    Rect {
+                        x: right,
+                        y: h - 66. * s,
+                        width: rail,
+                        height: 48. * s,
+                    },
+                    if running {
+                        "Dừng chấm"
+                    } else {
+                        "Phân tích"
+                    },
+                    if running {
+                        Click::PuzzleStop
+                    } else {
+                        Click::PuzzleAnalyze
+                    },
+                    !running,
+                    s,
+                );
+                self.rail_text(c, standing, [right, rail], &mut by, s, GOLD);
+                if let Some(report) = report {
+                    self.rail_text(c, &report.coverage, [right, rail], &mut by, s, IVORY);
+                    self.rail_text(c, &report.quality, [right, rail], &mut by, s, IVORY);
+                    if let Some(grade) = report.goal {
+                        self.rail_text(c, grade.outcome, [right, rail], &mut by, s, GOLD);
+                        self.rail_text(c, &grade.points, [right, rail], &mut by, s, IVORY);
+                        self.rail_text(
+                            c,
+                            grade.comparison,
+                            [right, rail],
+                            &mut by,
+                            s,
+                            [218, 201, 171, 255],
+                        );
+                    }
+                }
+                return;
+            }
+        }
+        if let Some(sq) = self.model.hint_origin {
+            self.rail_text(
+                c,
+                &format!("Gợi ý quân: {sq}"),
+                [right, rail],
+                &mut by,
+                s,
+                GOLD,
+            );
+        } else if let Some(mv) = self.model.hint_move {
+            self.rail_text(
+                c,
+                &format!("Gợi ý: {}{}", mv.from(), mv.to()),
+                [right, rail],
+                &mut by,
+                s,
+                GOLD,
+            );
+        } else if self.model.hint_pending() {
+            self.rail_text(c, "Đang tìm gợi ý…", [right, rail], &mut by, s, GOLD);
+        }
+        if !attempt.solution_seen && yy < h - 130. * s {
+            self.rail_text(
+                c,
+                "Xem lời giải sẽ không tính tự giải độc lập.",
+                [left, rail],
+                &mut yy,
+                s,
+                [218, 201, 171, 255],
+            );
+        }
+    }
+    fn home_mode_tile(
+        &mut self,
+        c: &mut Canvas,
+        r: Rect,
+        labels: (&str, &str),
+        action: Click,
+        chosen: bool,
+        s: f32,
+    ) {
+        let (title, subtitle) = labels;
+        let pose = self.material_press_pose(r, action);
+        // Tướng: a chosen direction is ready, not the one solid Vượng
+        // action. In-place lacquer press still uses actual material.
+        self.faces
+            .draw(c, r, MaterialPart::Key, 4. * s, false, pose);
+        let text = IVORY;
+        let detail = [228, 210, 177, 255];
+        let short = r.height < 60. * s;
+        c.text(
+            &self.heading,
+            title,
+            [r.x + 18. * s, r.y + if short { 16. * s } else { 24. * s }],
+            if short { 17. * s } else { 21. * s },
+            text,
+            false,
+        );
+        c.text(
+            &self.font,
+            subtitle,
+            [
+                r.x + 18. * s,
+                r.y + r.height - if short { 13. * s } else { 18. * s },
+            ],
+            if short { 14. * s } else { 15. * s },
+            detail,
+            false,
+        );
+        if chosen && action != Click::QuickPlay {
+            c.line(
+                [r.x + 3. * s, r.y + 3. * s],
+                [r.x + 3. * s, r.y + r.height - 3. * s],
+                2. * s,
+                GOLD,
+            );
+            let mark = [r.x + r.width - 32. * s, r.y + 22. * s];
+            c.line(mark, [mark[0] + 5. * s, mark[1] + 5. * s], 2.5 * s, GOLD);
+            c.line(
+                [mark[0] + 5. * s, mark[1] + 5. * s],
+                [mark[0] + 14. * s, mark[1] - 5. * s],
+                2.5 * s,
+                GOLD,
+            );
+        }
+        if self.focus_button == Some(self.hits.len()) {
+            c.line([r.x, r.y], [r.x + r.width, r.y], 3. * s, IVORY);
+            c.line(
+                [r.x, r.y + r.height],
+                [r.x + r.width, r.y + r.height],
+                3. * s,
+                IVORY,
+            );
+        }
+        self.hits.push(Hit {
+            rect: r,
+            action,
+            label: format!(
+                "{title}. {subtitle}{}",
+                if chosen && action != Click::QuickPlay {
+                    ". Đã chọn"
+                } else {
+                    ""
+                }
+            ),
+        });
+    }
+    fn hall_slip(&mut self, c: &mut Canvas, r: Rect, title: &str, action: Click, s: f32) {
+        let pose = self.material_press_pose(r, action);
+        let focus = self.focus_button == Some(self.hits.len());
+        if pose.is_some()
+            || self.pointer.into_iter().all(f32::is_finite) && r.contains(self.pointer)
+        {
+            self.faces
+                .draw(c, r, MaterialPart::Key, 3. * s, false, pose);
+        }
+        c.text(
+            &self.heading,
+            title,
+            [r.x + 7. * s, r.center()[1]],
+            18. * s,
+            IVORY,
+            false,
+        );
+        c.line(
+            [r.x + 6. * s, r.y + r.height - 3. * s],
+            [r.x + r.width - 6. * s, r.y + r.height - 3. * s],
+            1. * s,
+            [112, 77, 41, 255],
+        );
+        if focus {
+            c.line([r.x, r.y], [r.x + r.width, r.y], 2. * s, IVORY);
+            c.line(
+                [r.x, r.y + r.height],
+                [r.x + r.width, r.y + r.height],
+                2. * s,
+                IVORY,
+            );
+        }
+        self.hits.push(Hit {
+            rect: r,
+            action,
+            label: title.to_owned(),
+        });
+    }
+    fn draw_home(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        if self.home_setup || self.home_options {
+            self.draw_home_setup(c, l, size);
+            return;
+        }
+        let s = l.scale;
+        let w = size.width as f32;
+        let h = size.height as f32;
+        let left = 20. * s;
+        let right = w - 170. * s;
+        let rail = 150. * s;
+        // The kỳ án IS the screen's object, not another dashboard card.
+        // A real material board stands in the middle of the same room as play.
+        // It is deliberately a read-only preview: no pending move, no legal dots.
+        let board = Board::try_from(dt_rules::Position::initial().board().to_vec())
+            .expect("standard board");
+        self.material_preview.set_materials(self.board.materials());
+        self.material_preview.paint(
+            c,
+            l.geo,
+            &self.font,
+            &BoardView {
+                board: &board,
+                legal: &[],
+                selected: None,
+                focus: None,
+                last_move: None,
+                drag: None,
+                animation: None,
+                drag_lift: 0.,
+                checked: None,
+                selected_response: MaterialResponse::default(),
+                pressed_response: None,
+            },
+        );
+        c.text(
+            &self.font,
+            "Bàn cờ đang chờ",
+            [w / 2., h - 35. * s],
+            15. * s,
+            [218, 201, 171, 255],
+            true,
+        );
+        c.text(
+            &self.heading,
+            "Kỳ đài",
+            [left, 92. * s],
+            24. * s,
+            IVORY,
+            false,
+        );
+        c.text(
+            &self.font,
+            "Chọn lối chơi",
+            [left, 122. * s],
+            15. * s,
+            [218, 201, 171, 255],
+            false,
+        );
+        for (i, (label, action)) in [
+            ("Đấu máy", Click::VsEngine),
+            ("Hai người", Click::Local),
+            ("Cờ úp", Click::CoUp),
+            ("Giải thế", Click::PuzzleCatalog),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if action == Click::PuzzleCatalog && self.model.puzzles.is_empty() {
+                continue;
+            }
+            self.hall_slip(
+                c,
+                Rect {
+                    x: left,
+                    y: (145. + 57. * i as f32) * s,
+                    width: rail,
+                    height: 48. * s,
+                },
+                label,
+                action,
+                s,
+            );
+        }
+        let mut y = 91. * s;
+        self.rail_text(c, "Một ván với máy", [right, rail], &mut y, s, GOLD);
+        y += 7. * s;
+        self.rail_text(
+            c,
+            &self.model.quick_description(),
+            [right, rail],
+            &mut y,
+            s,
+            IVORY,
+        );
+        if self.model.auto_reviewing() {
+            y += 8. * s;
+            self.rail_text(c, "Đang chấm ván trước.", [right, rail], &mut y, s, GOLD);
+        }
+        self.hall_slip(
+            c,
+            Rect {
+                x: right,
+                y: 220. * s,
+                width: rail,
+                height: 48. * s,
+            },
+            "Tùy chỉnh",
+            Click::MachineOptions,
+            s,
+        );
+        if let Some(status) = self.model.learning_status() {
+            let mut yy = 292. * s;
+            self.rail_text(c, &status, [right, rail], &mut yy, s, MUTED);
+        }
+        let resumable = self
+            .model
+            .match_status()
+            .is_some_and(|v| v == Status::Active || v == Status::Paused);
+        let saved = self.model.co_up_state().is_some() || self.model.snapshot().is_some();
+        if saved {
+            let rect = Rect {
+                x: right,
+                y: h - 124. * s,
+                width: rail,
+                height: 48. * s,
+            };
+            if resumable {
+                self.button(c, rect, "Tiếp tục ván", Click::Continue, true, s);
+            } else {
+                self.hall_slip(c, rect, "Xem ván cũ", Click::Continue, s);
+            }
+        }
+        // Vượng: exactly one solid action. A paused/living game takes
+        // precedence; Quick Play remains a quiet accessible alternative.
+        self.button(
+            c,
+            Rect {
+                x: right,
+                y: h - 67. * s,
+                width: rail,
+                height: 50. * s,
+            },
+            "Chơi nhanh",
+            Click::QuickPlay,
+            !resumable,
+            s,
+        );
+        if let Some(hit) = self.hits.last_mut() {
+            hit.label = format!("Chơi nhanh. {}", self.model.quick_description());
+        }
+    }
+    fn draw_home_setup(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        let s = l.scale;
+        let w = size.width as f32;
+        let r = Rect {
+            x: 20. * s,
+            y: 76. * s,
+            width: w - 40. * s,
+            height: size.height as f32 - 96. * s,
+        };
+        self.faces
+            .draw(c, r, MaterialPart::Card, 12. * s, false, None);
+        let x = r.x + 22. * s;
+        let y = r.y;
+        let gap = 22. * s;
+        let lw = (r.width - 66. * s) * 0.46;
+        let rx = x + lw + gap;
+        let rw = r.x + r.width - 22. * s - rx;
+        let key = |x: f32, y: f32, width: f32, height: f32| Rect {
+            x,
+            y,
+            width,
+            height: height * s,
+        };
+        let seat = self.model.engine_choice;
+        let bottom = r.y + r.height;
+        if self.home_options {
+            c.text(
+                &self.heading,
+                "Tùy chọn ván cờ",
+                [x, y + 30. * s],
+                23. * s,
+                IVORY,
+                false,
+            );
+            c.text(
+                &self.font,
+                "Thời gian mỗi bên",
+                [x, y + 65. * s],
+                17. * s,
+                IVORY,
+                false,
+            );
+            for (i, (action, label, control)) in [
+                (Click::Untimed, "Không giới hạn", None),
+                (
+                    Click::Standard,
+                    "60 phút + 30 giây",
+                    Some(TimeControl::STANDARD),
+                ),
+                (Click::Rapid, "10 phút + 5 giây", Some(TimeControl::RAPID)),
+                (Click::Blitz, "5 phút + 3 giây", Some(TimeControl::BLITZ)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.choice(
+                    c,
+                    key(x, y + (82. + 54. * i as f32) * s, lw, 48.),
+                    label,
+                    action,
+                    self.model.chosen_control() == control,
+                    s,
+                );
+            }
+            c.text(
+                &self.font,
+                "Luật chơi",
+                [rx, y + 65. * s],
+                17. * s,
+                IVORY,
+                false,
+            );
+            let choices = [
+                (Click::Casual, "Phổ thông", Ruleset::CasualV1),
+                (Click::Wxf, "WXF 2018", Ruleset::Wxf2018),
+                (Click::Cxa, "CXA 2020", Ruleset::Cxa2020),
+            ];
+            if self.model.co_up_choice {
+                c.text(
+                    &self.font,
+                    "Cờ úp dùng luật riêng.",
+                    [rx, y + 106. * s],
+                    17. * s,
+                    GOLD,
+                    false,
+                );
+            } else {
+                for (i, (action, label, rule)) in choices.into_iter().enumerate() {
+                    self.choice(
+                        c,
+                        key(rx, y + (82. + 54. * i as f32) * s, rw, 48.),
+                        label,
+                        action,
+                        self.model.ruleset == rule,
+                        s,
+                    );
+                }
+                if self.model.ruleset == Ruleset::Cxa2020 {
+                    c.text(
+                        &self.font,
+                        if self
+                            .model
+                            .chosen_control()
+                            .is_some_and(TimeControl::is_rapid)
+                        {
+                            "Áp dụng luật cờ nhanh."
+                        } else {
+                            "Áp dụng luật tiêu chuẩn."
+                        },
+                        [rx, y + 252. * s],
+                        15. * s,
+                        GOLD,
+                        false,
+                    );
+                }
+            }
+            c.text(
+                &self.font,
+                "Bạn có thể đổi các tùy chọn trước mỗi ván.",
+                [x, bottom - 85. * s],
+                15. * s,
+                MUTED,
+                false,
+            );
+            self.button(
+                c,
+                key(rx, bottom - 64. * s, rw, 52.),
+                "Xong",
+                Click::HomeOptions,
+                true,
+                s,
+            );
+            return;
+        }
+        c.text(
+            &self.heading,
+            "Chơi cờ",
+            [x, y + 30. * s],
+            25. * s,
+            IVORY,
+            false,
+        );
+        c.text(
+            &self.font,
+            "Chọn cách bạn muốn chơi",
+            [x, y + 61. * s],
+            17. * s,
+            [228, 210, 177, 255],
+            false,
+        );
+        let modes = [
+            (
+                "Hai người",
+                "Cùng chơi trên một máy",
+                Click::Local,
+                seat.is_none() && !self.model.co_up_choice,
+            ),
+            (
+                "Đấu máy",
+                "Luyện tập với máy offline",
+                Click::VsEngine,
+                seat.is_some() && !self.model.co_up_choice,
+            ),
+            (
+                "Cờ úp",
+                "Hai người · quân úp",
+                Click::CoUp,
+                self.model.co_up_choice,
+            ),
+        ];
+        for (i, (title, subtitle, action, chosen)) in modes.into_iter().enumerate() {
+            self.home_mode_tile(
+                c,
+                key(x, y + (76. + 77. * i as f32) * s, lw, 67.),
+                (title, subtitle),
+                action,
+                chosen,
+                s,
+            );
+        }
+        self.hall_slip(
+            c,
+            key(x, bottom - 120. * s, lw, 48.),
+            "Về kỳ đài",
+            Click::HomeSetupBack,
+            s,
+        );
+        if self.model.puzzles.is_empty() {
+            c.text(
+                &self.font,
+                "Đỏ thường đi trước.",
+                [x, bottom - 42. * s],
+                15. * s,
+                GOLD,
+                false,
+            );
+        } else {
+            self.hall_slip(
+                c,
+                key(x, bottom - 66. * s, lw, 52.),
+                "Giải thế cờ",
+                Click::PuzzleCatalog,
+                s,
+            );
+        }
+        c.line(
+            [rx - 11. * s, y + 20. * s],
+            [rx - 11. * s, bottom - 20. * s],
+            1. * s,
+            [100, 69, 39, 255],
+        );
+        let title = if self.model.co_up_choice {
+            "Cờ úp"
+        } else if seat.is_some() {
+            "Đấu máy"
+        } else {
+            "Hai người"
+        };
+        c.text(
+            &self.heading,
+            title,
+            [rx, y + 30. * s],
+            25. * s,
+            IVORY,
+            false,
+        );
+        let mut yy = y + 56. * s;
+        if let Some(seat) = seat.filter(|_| !self.model.co_up_choice) {
+            c.text(
+                &self.font,
+                "Bạn cầm bên nào?",
+                [rx, yy + 9. * s],
+                16. * s,
+                IVORY,
+                false,
+            );
+            yy += 18. * s;
+            let half = (rw - 8. * s) / 2.;
+            for (i, (action, label, chosen)) in [
+                (Click::HumanRed, "Đỏ", seat.side == Side::Black),
+                (Click::HumanBlack, "Đen", seat.side == Side::Red),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.choice(
+                    c,
+                    key(rx + i as f32 * (half + 8. * s), yy, half, 48.),
+                    label,
+                    action,
+                    chosen,
+                    s,
+                );
+            }
+            yy += 67. * s;
+            c.text(&self.font, "Độ khó", [rx, yy], 16. * s, IVORY, false);
+            yy += 14. * s;
+            let quarter = (rw - 18. * s) / 4.;
+            for (i, (action, label, chosen)) in [
+                (
+                    Click::Easy,
+                    "Dễ",
+                    !self.model.adaptive_choice && seat.level == Level::Easy,
+                ),
+                (
+                    Click::Medium,
+                    "Vừa",
+                    !self.model.adaptive_choice && seat.level == Level::Medium,
+                ),
+                (
+                    Click::Hard,
+                    "Khó",
+                    !self.model.adaptive_choice && seat.level == Level::Hard,
+                ),
+                (Click::AutoLevel, "Tự động", self.model.adaptive_choice),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.choice(
+                    c,
+                    key(rx + i as f32 * (quarter + 6. * s), yy, quarter, 48.),
+                    label,
+                    action,
+                    chosen,
+                    s,
+                );
+            }
+            yy += 61. * s;
+        } else {
+            c.text(
+                &self.font,
+                if self.model.co_up_choice {
+                    "Chạm quân úp để đi và lật."
+                } else {
+                    "Đỏ đi trước, thay phiên nhau."
+                },
+                [rx, yy + 12. * s],
+                16. * s,
+                IVORY,
+                false,
+            );
+            c.text(
+                &self.font,
+                if self.model.co_up_choice {
+                    "Không xem danh tính quân chưa lật."
+                } else {
+                    "Chọn quân, rồi chọn ô muốn đến."
+                },
+                [rx, yy + 42. * s],
+                15. * s,
+                MUTED,
+                false,
+            );
+            yy += 65. * s;
+        }
+        let time = if self.model.untimed_choice {
+            "Không giờ"
+        } else if self.model.time == TimeControl::STANDARD {
+            "60 phút"
+        } else if self.model.time == TimeControl::BLITZ {
+            "5 phút"
+        } else {
+            "10 phút"
+        };
+        let rule = if self.model.co_up_choice {
+            "Cờ úp"
+        } else {
+            match self.model.ruleset {
+                Ruleset::CasualV1 => "Phổ thông",
+                Ruleset::Wxf2018 => "WXF",
+                Ruleset::Cxa2020 => "CXA",
+            }
+        };
+        let half = (rw - 8. * s) / 2.;
+        if !self.model.co_up_choice {
+            self.button(
+                c,
+                key(rx, yy, half, 48.),
+                "Chấp · cờ thế",
+                Click::StartEditor,
+                false,
+                s,
+            );
+        }
+        self.button(
+            c,
+            key(
+                if self.model.co_up_choice {
+                    rx
+                } else {
+                    rx + half + 8. * s
+                },
+                yy,
+                if self.model.co_up_choice { rw } else { half },
+                48.,
+            ),
+            "Thời gian · luật",
+            Click::HomeOptions,
+            false,
+            s,
+        );
+        c.text(
+            &self.font,
+            &format!("{time} · {rule}"),
+            [
+                if self.model.co_up_choice {
+                    rx
+                } else {
+                    rx + half + 8. * s
+                },
+                yy + 61. * s,
+            ],
+            14. * s,
+            GOLD,
+            false,
+        );
+        if self.model.adaptive_choice && seat.is_some() {
+            let note = match self.model.adaptive_level() {
+                Some(Level::Easy) => "Tự động: mức Dễ theo hồ sơ",
+                Some(Level::Medium) => "Tự động: mức Vừa theo hồ sơ",
+                Some(Level::Hard) => "Tự động: Khó (trần hiện tại)",
+                None => "Tự động: chưa đủ mẫu, dùng mức gần nhất",
+            };
+            c.text(&self.font, note, [rx, yy + 76. * s], 12. * s, GOLD, false);
+        }
+        if !self.model.co_up_choice && self.start_draft.mode != Mode::Standard {
+            c.text(
+                &self.font,
+                self.start_draft.label(),
+                [rx, yy + 61. * s],
+                14. * s,
+                GOLD,
+                false,
+            );
+        }
+        if seat.is_none() && bottom - 130. * s > yy + 70. * s {
+            let icon = (bottom - 130. * s - (yy + 70. * s)).min(100. * s);
+            if icon > 50. * s {
+                c.image_rgba(
+                    &self.brand.large.rgba,
+                    self.brand.large.width,
+                    self.brand.large.height,
+                    Rect {
+                        x: rx + rw / 2. - icon / 2.,
+                        y: yy + 70. * s,
+                        width: icon,
+                        height: icon,
+                    },
+                );
+            }
+        }
+        if self.model.auto_reviewing() {
+            c.text(
+                &self.font,
+                "Máy đang chấm ván trước…",
+                [rx, bottom - 129. * s],
+                13. * s,
+                GOLD,
+                false,
+            );
+        }
+        let has_saved = self.model.co_up_state().is_some() || self.model.snapshot().is_some();
+        if has_saved {
+            self.button(
+                c,
+                key(rx, bottom - 120. * s, rw, 48.),
+                "Tiếp tục ván đã lưu",
+                Click::Continue,
+                false,
+                s,
+            );
+        }
+        self.button(
+            c,
+            key(rx, bottom - 64. * s, rw, 52.),
+            "Bắt đầu ván mới",
+            Click::New,
+            true,
+            s,
+        );
+        if !self.model.message.is_empty() {
+            self.puzzle_text(
+                c,
+                &self.model.message.clone(),
+                [x, lw],
+                &mut (bottom - 88. * s),
+                s,
+                GOLD,
             );
         }
     }
@@ -2209,6 +5140,7 @@ impl App {
                             MaterialResponse {
                                 on: 1.,
                                 press: 0.85,
+                                hover: 0.,
                                 touch: Self::material_touch(
                                     geo,
                                     sq,
@@ -2523,6 +5455,68 @@ impl App {
             s,
         );
     }
+    fn draw_capture_tray(
+        &mut self,
+        c: &mut Canvas,
+        r: Rect,
+        side: Side,
+        cells: &[i8],
+        l: &Layout,
+        now: Instant,
+    ) {
+        let s = l.scale;
+        self.board.paint_capture_drawer(c, r, s);
+        let name = if side == Side::Red {
+            "Đỏ bắt"
+        } else {
+            "Đen bắt"
+        };
+        c.text(
+            &self.heading,
+            &format!("{name} · {}", cells.len()),
+            [r.x + 10. * s, r.y + 14. * s],
+            14. * s,
+            IVORY,
+            false,
+        );
+        if cells.is_empty() {
+            c.text(
+                &self.font,
+                "Khay trống",
+                [r.center()[0], r.y + r.height * 0.66],
+                13. * s,
+                [192, 171, 139, 255],
+                true,
+            );
+        } else {
+            let well = Rect {
+                x: r.x + 4. * s,
+                y: r.y + 24. * s,
+                width: r.width - 8. * s,
+                height: r.height - 32. * s,
+            };
+            let flight = self
+                .capture_fx
+                .as_ref()
+                .filter(|fx| {
+                    self.valid_capture_fx(fx)
+                        && fx.side == side
+                        && cells.last() == Some(&fx.cell)
+                        && now.saturating_duration_since(fx.started) < fx.duration()
+                })
+                .and_then(|fx| {
+                    let (target, slot) =
+                        BoardPainter::capture_slot(well, cells.len(), cells.len() - 1)?;
+                    let (point, size, lift) = fx.pose(l.geo, target, slot, now);
+                    Some((fx.cell, point, size, lift))
+                });
+            self.board
+                .paint_capture_discs(c, well, cells, flight.is_some());
+            if let Some((cell, point, size, lift)) = flight {
+                self.board.paint_capture_token(c, cell, point, size, lift);
+            }
+        }
+    }
     fn draw_game(&mut self, c: &mut Canvas, l: &Layout, now: Instant) {
         struct Presentation {
             match_id: dt_protocol::Id,
@@ -2609,7 +5603,9 @@ impl App {
             DisplayBoard::Standard(b) => b.cells(),
             DisplayBoard::Covered(b) => b.cells(),
         };
-        let last_move = if let Some(n) = self.model.review {
+        let last_move = if self.model.study_board().is_some() {
+            None
+        } else if let Some(n) = self.model.review {
             snapshot
                 .history
                 .get(n.saturating_sub(1))
@@ -2626,10 +5622,17 @@ impl App {
             0.
         } else {
             self.lift_started
-                .map(|t| (t.elapsed().as_secs_f32() / 0.09).clamp(0., 1.))
+                .map(|t| {
+                    (t.elapsed().as_secs_f32()
+                        / (self.board.materials().piece.motion().0 as f32 / 1000.))
+                        .clamp(0., 1.)
+                })
                 .unwrap_or(0.)
         };
-        let checked = if snapshot.check && self.model.review.is_none() {
+        let checked = if snapshot.check
+            && self.model.review.is_none()
+            && self.model.study_board().is_none()
+        {
             let code = if snapshot.turn == Side::Red { 1 } else { -1 };
             cells
                 .iter()
@@ -2670,305 +5673,284 @@ impl App {
                 self.board.paint_co_up(c, l.geo, &view!(b), flip);
             }
         }
+        if self.model.puzzle.is_some() {
+            self.draw_puzzle_hud(c, l, now);
+            return;
+        }
         let w = c.width() as f32;
         let h = c.height() as f32;
         let (red, black) = clocks.unwrap_or((0, 0));
-        let top_side = if self.orientation == Orientation::RedBelow {
+        let rail = 150. * s;
+        let left = 20. * s;
+        let right = w - 20. * s - rail;
+        let top = if self.orientation == Orientation::RedBelow {
             Side::Black
         } else {
             Side::Red
         };
-        let sides = [
-            top_side,
-            if top_side == Side::Red {
+        for (i, side) in [
+            top,
+            if top == Side::Red {
                 Side::Black
             } else {
                 Side::Red
             },
-        ];
-        for (i, side) in sides.into_iter().enumerate() {
-            let y = if i == 0 { 71. * s } else { h - 94. * s };
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = if i == 0 { 82. * s } else { h - 166. * s };
             let rect = Rect {
-                x: w / 2. - 135. * s,
+                x: left,
                 y,
-                width: 270. * s,
-                height: 40. * s,
+                width: rail,
+                height: 94. * s,
             };
-            self.faces
-                .draw(c, rect, MaterialPart::Well, 7. * s, false, None);
             let active = snapshot.status == Status::Active && snapshot.turn == side;
+            self.faces
+                .draw(c, rect, MaterialPart::Well, 9. * s, false, None);
             let color = if side == Side::Red {
-                [217, 95, 73, 255]
+                [242, 98, 75, 255]
             } else {
-                [171, 190, 208, 255]
+                [177, 214, 238, 255]
             };
-            c.ellipse([rect.x + 18. * s, y + 20. * s], 5. * s, 5. * s, color);
+            c.ellipse([rect.x + 15. * s, y + 19. * s], 6. * s, 6. * s, color);
+            let label = match (self.model.seat(), side) {
+                (Some(seat), Side::Red) if seat.side == Side::Red => "Máy Đỏ",
+                (Some(seat), Side::Black) if seat.side == Side::Black => "Máy Đen",
+                (Some(_), Side::Red) => "Bạn Đỏ",
+                (Some(_), Side::Black) => "Bạn Đen",
+                (_, Side::Red) => "Bên Đỏ",
+                (_, Side::Black) => "Bên Đen",
+            };
             c.text(
-                &self.font,
-                match (self.model.seat(), side) {
-                    (Some(seat), Side::Red) if seat.side == Side::Red => "Máy Đỏ",
-                    (Some(seat), Side::Black) if seat.side == Side::Black => "Máy Đen",
-                    (Some(_), Side::Red) => "Bạn Đỏ",
-                    (Some(_), Side::Black) => "Bạn Đen",
-                    (_, Side::Red) => "Đỏ",
-                    (_, Side::Black) => "Đen",
-                },
-                [rect.x + 33. * s, y + 20. * s],
-                15. * s,
+                &self.heading,
+                label,
+                [rect.x + 29. * s, y + 19. * s],
+                17. * s,
                 IVORY,
-                false,
-            );
-            c.text(
-                &self.font,
-                if active && self.model.engine_failed() {
-                    "Lỗi"
-                } else if active && self.model.machine_turn() {
-                    "Đang nghĩ"
-                } else if active {
-                    "Đến lượt"
-                } else {
-                    "Chờ"
-                },
-                [rect.x + 110. * s, y + 20. * s],
-                12. * s,
-                if active { JADE } else { MUTED },
                 false,
             );
             let time = if side == Side::Red { red } else { black };
+            let clock = if clocks.is_some() {
+                format!("{:02}:{:02}", time / 60, time % 60)
+            } else {
+                "Không tính giờ".into()
+            };
             c.text(
-                &self.numbers,
-                &format!("{:02}:{:02}", time / 60, time % 60),
-                [rect.x + 217. * s, y + 20. * s],
-                22. * s,
+                if clocks.is_some() {
+                    &self.numbers
+                } else {
+                    &self.font
+                },
+                &clock,
+                [rect.center()[0], y + 48. * s],
+                if clocks.is_some() { 28. * s } else { 16. * s },
                 IVORY,
                 true,
             );
-        }
-        if snapshot.ruleset.is_none() {
-            c.text(
-                &self.font,
-                "Cờ úp · Công khai",
-                [20. * s, 85. * s],
-                13. * s,
-                GOLD,
-                false,
-            );
-            if let Some(live) = self
-                .model
-                .co_up_state()
-                .filter(|_| self.model.review.is_none())
-            {
-                let red: u16 = live.snapshot.unseen.red.iter().map(|&n| u16::from(n)).sum();
-                let black: u16 = live
-                    .snapshot
-                    .unseen
-                    .black
-                    .iter()
-                    .map(|&n| u16::from(n))
-                    .sum();
-                c.text(
-                    &self.font,
-                    &format!("Chưa rõ: Đỏ {red} · Đen {black}"),
-                    [20. * s, 102. * s],
-                    11. * s,
-                    MUTED,
-                    false,
-                );
-            }
-        } else if snapshot.status != Status::Finished {
-            let label = match draw_offer {
-                Some(offer) if offer.offered_by == Side::Red => "Đỏ mời hòa",
-                Some(_) => "Đen mời hòa",
-                None => "Đề nghị hòa",
+            let label = if snapshot.status == Status::Finished {
+                "Đã kết thúc"
+            } else if snapshot.status == Status::Paused {
+                "Tạm dừng"
+            } else if active && snapshot.check {
+                "Đang bị chiếu"
+            } else if active && self.model.engine_failed() {
+                "Máy gặp lỗi"
+            } else if active && self.model.machine_turn() {
+                "Máy đang nghĩ"
+            } else if active {
+                "Đến lượt đi"
+            } else {
+                "Chờ lượt"
             };
-            self.button(
-                c,
-                Rect {
-                    x: 20. * s,
-                    y: 73. * s,
-                    width: 145. * s,
-                    height: 36. * s,
-                },
+            c.text(
+                &self.heading,
                 label,
-                Click::DrawPanel,
-                draw_offer.is_some(),
-                s,
-            );
-        }
-        if let Some(seat) = self.model.seat() {
-            let level = match seat.level {
-                Level::Easy => "Dễ",
-                Level::Medium => "Vừa",
-                Level::Hard => "Khó",
-            };
-            c.text(
-                &self.font,
-                &if let Some(depth) = self.model.search_depth {
-                    format!("Máy · {level} · sâu {depth}")
+                [rect.center()[0], y + 78. * s],
+                15. * s,
+                if active {
+                    [222, 247, 214, 255]
                 } else {
-                    format!("Máy · {level}")
+                    [216, 199, 174, 255]
                 },
-                [w - 165. * s, 115. * s],
-                12. * s,
-                MUTED,
-                false,
+                true,
             );
+            if active {
+                c.line(
+                    [rect.x, rect.y],
+                    [rect.x + rect.width, rect.y],
+                    3. * s,
+                    color,
+                );
+                c.line(
+                    [rect.x, rect.y + rect.height],
+                    [rect.x + rect.width, rect.y + rect.height],
+                    3. * s,
+                    color,
+                );
+            }
         }
-        if self.model.can_hint() {
-            self.button(
+        let captured = self.model.capture_trays();
+        let bottom_side = if top == Side::Red {
+            Side::Black
+        } else {
+            Side::Red
+        };
+        for (side, y) in [(top, 182. * s), (bottom_side, h - 246. * s)] {
+            let cells = if side == Side::Red {
+                &captured.red
+            } else {
+                &captured.black
+            };
+            self.draw_capture_tray(
                 c,
                 Rect {
-                    x: w - 165. * s,
-                    y: 73. * s,
-                    width: 145. * s,
-                    height: 36. * s,
+                    x: left,
+                    y,
+                    width: rail,
+                    height: 72. * s,
                 },
-                "Gợi ý",
-                Click::Hint,
-                false,
-                s,
+                side,
+                cells,
+                l,
+                now,
             );
         }
-        if self.model.hint_pending() {
-            c.text(
-                &self.font,
-                "Đang tìm gợi ý…",
-                [w - 165. * s, 135. * s],
-                13. * s,
-                GOLD,
-                false,
-            );
-        }
-        if let Some(mv) = self.model.hint_move {
-            c.text(
-                &self.font,
-                &format!("Gợi ý: {}{}", mv.from(), mv.to()),
-                [w - 165. * s, 135. * s],
-                13. * s,
-                GOLD,
-                false,
-            );
-            if let Some(depth) = self.model.hint_depth {
-                let pv = self
-                    .model
-                    .hint_pv
-                    .iter()
-                    .take(3)
-                    .map(|&m| String::from(m))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                c.text(
-                    &self.font,
-                    &format!("Sâu {depth}"),
-                    [w - 165. * s, 153. * s],
-                    11. * s,
-                    MUTED,
-                    false,
-                );
-                c.text(
-                    &self.font,
-                    &pv,
-                    [w - 165. * s, 170. * s],
-                    11. * s,
-                    MUTED,
-                    false,
-                );
+        let info = if snapshot.status == Status::Finished {
+            match snapshot.winner {
+                Some(Winner::Red) => "Đỏ thắng",
+                Some(Winner::Black) => "Đen thắng",
+                _ => "Hòa cờ",
             }
-        }
-        let status = if let Some(p) = self.model.review {
-            format!("Đang xem {p}/{}", snapshot.ply)
+        } else if snapshot.check {
+            "Đang bị chiếu"
+        } else if self.model.review.is_some() {
+            "Xem lại ván"
+        } else if snapshot.status == Status::Paused {
+            "Đã tạm dừng"
+        } else if self.model.machine_turn() {
+            "Máy đang nghĩ"
+        } else if self.model.selected.is_some() {
+            "Chọn ô đến"
         } else {
-            match snapshot.status {
-                Status::Paused => "Đã tạm dừng".into(),
-                Status::Finished => match snapshot.winner {
-                    Some(Winner::Red) => "Đỏ thắng".into(),
-                    Some(Winner::Black) => "Đen thắng".into(),
-                    _ => "Hòa".into(),
-                },
-                Status::Active if self.model.engine_failed() => "Máy lỗi · chưa ghi nước".into(),
-                Status::Active if self.model.machine_turn() => "Máy đang nghĩ…".into(),
-                Status::Active if snapshot.check => "Đang bị chiếu".into(),
-                Status::Active => {
-                    format!("Ván {} · {} nước", snapshot.match_id.as_str(), snapshot.ply)
-                }
-            }
+            "Chọn quân"
         };
         c.text(
-            &self.font,
-            &status,
-            [w / 2., h - 27. * s],
-            14. * s,
+            &self.heading,
+            info,
+            [w / 2., h - 43. * s],
+            18. * s,
             GOLD,
             true,
         );
+        if self.model.auto_reviewing() {
+            c.text(
+                &self.font,
+                "Máy đang đánh giá ván.",
+                [w / 2., h - 20. * s],
+                15. * s,
+                IVORY,
+                true,
+            );
+        } else if snapshot.status == Status::Active
+            && !self.model.machine_turn()
+            && self.model.review.is_none()
+        {
+            let msg = if self.model.selected.is_some() {
+                "Các chấm là nước hợp lệ."
+            } else {
+                "Chạm quân, rồi chạm ô muốn tới."
+            };
+            c.text(&self.font, msg, [w / 2., h - 20. * s], 15. * s, IVORY, true);
+        }
+        let mut yy = 82. * s;
+        let mut button_row =
+            |app: &mut Self, c: &mut Canvas, label: &str, action: Click, primary: bool| {
+                app.button(
+                    c,
+                    Rect {
+                        x: right,
+                        y: yy,
+                        width: rail,
+                        height: 48. * s,
+                    },
+                    label,
+                    action,
+                    primary,
+                    s,
+                );
+                yy += 57. * s;
+            };
+        if !self.drawer_open {
+            if snapshot.status == Status::Finished {
+                if self.model.can_review_game() {
+                    button_row(self, c, "Phân tích ván", Click::GameReview, false);
+                }
+                button_row(self, c, "Chơi lại", Click::Rematch, true);
+            } else if self.model.review.is_some() {
+                button_row(self, c, "Về ván đang chơi", Click::Live, true);
+            } else {
+                if self.model.can_hint() {
+                    button_row(self, c, "Gợi ý", Click::Hint, false);
+                }
+                if self.model.can_undo() {
+                    button_row(self, c, "Đi lại", Click::Undo, false);
+                }
+                if self.model.can_pause() {
+                    button_row(
+                        self,
+                        c,
+                        if snapshot.status == Status::Paused {
+                            "Tiếp tục"
+                        } else {
+                            "Tạm dừng"
+                        },
+                        Click::Pause,
+                        snapshot.status == Status::Paused,
+                    );
+                }
+                if snapshot.ruleset.is_some() {
+                    let label = match draw_offer {
+                        Some(offer) if offer.offered_by == Side::Red => "Đỏ mời hòa",
+                        Some(_) => "Đen mời hòa",
+                        None => "Đề nghị hòa",
+                    };
+                    button_row(self, c, label, Click::DrawPanel, draw_offer.is_some());
+                }
+            }
+            if self.model.hint_pending() {
+                self.rail_text(c, "Đang tìm gợi ý…", [right, rail], &mut yy, s, GOLD);
+            }
+            if let Some(mv) = self.model.hint_move {
+                self.rail_text(
+                    c,
+                    &format!("Gợi ý: {}{}", mv.from(), mv.to()),
+                    [right, rail],
+                    &mut yy,
+                    s,
+                    GOLD,
+                );
+            }
+        }
         self.button(
             c,
             Rect {
-                x: w - 152. * s,
-                y: h - 55. * s,
-                width: 132. * s,
-                height: 36. * s,
+                x: right,
+                y: h - 66. * s,
+                width: rail,
+                height: 48. * s,
             },
             if self.drawer_open {
                 "Đóng"
             } else {
-                "Kỳ phổ · Cài đặt"
+                "Xem thêm"
             },
             Click::Drawer,
             false,
             s,
         );
         if !self.drawer_open {
-            if snapshot.status != Status::Finished
-                && self.model.review.is_none()
-                && self.model.can_pause()
-            {
-                self.button(
-                    c,
-                    Rect {
-                        x: 20. * s,
-                        y: h - 55. * s,
-                        width: 105. * s,
-                        height: 36. * s,
-                    },
-                    if snapshot.status == Status::Paused {
-                        "Tiếp tục"
-                    } else {
-                        "Tạm dừng"
-                    },
-                    Click::Pause,
-                    snapshot.status == Status::Paused,
-                    s,
-                );
-            } else if snapshot.status == Status::Finished {
-                self.button(
-                    c,
-                    Rect {
-                        x: 20. * s,
-                        y: h - 55. * s,
-                        width: 105. * s,
-                        height: 36. * s,
-                    },
-                    "Tái đấu",
-                    Click::Rematch,
-                    true,
-                    s,
-                );
-            } else if self.model.review.is_some() {
-                self.button(
-                    c,
-                    Rect {
-                        x: 20. * s,
-                        y: h - 55. * s,
-                        width: 105. * s,
-                        height: 36. * s,
-                    },
-                    "Trực tiếp",
-                    Click::Live,
-                    true,
-                    s,
-                );
-            }
             return;
         }
         let r = l.panel;
@@ -3289,7 +6271,7 @@ impl App {
                     "Đảo bàn"
                 },
             ),
-            (Click::Glaze, "Đổi men"),
+            (Click::Materials, "Chất liệu"),
             (
                 Click::Rules,
                 if self.show_rules {
@@ -3416,7 +6398,7 @@ impl App {
                 &self.font,
                 &footer.chars().take(42).collect::<String>(),
                 [x, r.y + r.height - 10. * s],
-                11. * s,
+                12. * s,
                 GOLD,
                 false,
             );
@@ -3497,23 +6479,23 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
             WindowEvent::CursorMoved {
                 position: PhysicalPosition { x, y },
                 ..
-            } => {
-                self.pointer = [x as f32, y as f32];
-                if self.setup_down.is_some() {
-                    self.request();
+            } if self.touch_id.is_none() => {
+                self.pointer_moved([x as f32, y as f32]);
+            }
+            WindowEvent::MouseWheel { delta, .. } => self.catalog_scroll(delta),
+            WindowEvent::Touch(touch) => {
+                self.touch_pointer(
+                    touch.id,
+                    touch.phase,
+                    [touch.location.x as f32, touch.location.y as f32],
+                );
+            }
+            WindowEvent::Focused(false) => self.cancel_pointer(),
+            WindowEvent::CursorLeft { .. } => {
+                if let Some(window) = &self.window {
+                    window.set_cursor(CursorIcon::Default);
                 }
-                if let Some(origin) = self.drag_origin {
-                    if self.drag_preview().is_some() {
-                        let prior = self.model.selected;
-                        self.model.selected = Some(origin);
-                        self.selection_changed(prior, self.pointer_down);
-                        if self.lift_started.is_none() {
-                            self.lift_started = Some(Instant::now());
-                            if self.sound {
-                                sound::play(sound::GameCue::Lift);
-                            }
-                        }
-                    }
+                if self.hover_fx.take().is_some() {
                     self.request();
                 }
             }
@@ -3521,7 +6503,7 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                 state,
                 button: MouseButton::Left,
                 ..
-            } => match state {
+            } if self.touch_id.is_none() => match state {
                 ElementState::Pressed => self.begin_pointer(),
                 ElementState::Released => self.release_pointer(),
             },
@@ -3591,6 +6573,13 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
             if self.retry_frame {
                 self.request();
             }
+            if self.model.home {
+                let status = self.model.learning_status();
+                if status != self.learning_status_seen {
+                    self.learning_status_seen = status;
+                    self.request();
+                }
+            }
             let before = self.model.co_up_state().map(|s| s.snapshot.clone());
             match self.model.refresh() {
                 Ok(true) => {
@@ -3604,6 +6593,30 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                     self.request();
                 }
                 Ok(false) => {}
+            }
+            match self.model.poll_puzzle_analysis() {
+                Ok(true) => self.request(),
+                Ok(false) => {}
+                Err(e) => {
+                    self.model.message = e.to_string();
+                    self.request();
+                }
+            }
+            match self.model.poll_game_review() {
+                Ok(true) => self.request(),
+                Ok(false) => {}
+                Err(e) => {
+                    self.model.message = e.to_string();
+                    self.request();
+                }
+            }
+            match self.model.poll_background_review() {
+                Ok(true) => self.request(),
+                Ok(false) => {}
+                Err(e) => {
+                    self.model.message = e.to_string();
+                    self.request();
+                }
             }
             let prior = self.model.snapshot().cloned();
             // Keep committed transit/settle feedback intact before the next move.
@@ -3639,27 +6652,43 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
         if !flip && self.co_up_fx.take().is_some() {
             ended = true;
         }
-        let motion = transit || flip;
+        let capture = self.capture_fx.as_ref().is_some_and(|fx| {
+            self.valid_capture_fx(fx) && now.saturating_duration_since(fx.started) < fx.duration()
+        });
+        if !capture && self.capture_fx.take().is_some() {
+            ended = true;
+        }
+        let motion = transit || flip || capture;
         if ended {
-            if !motion {
+            if !transit && !flip {
                 self.co_up_motion_key = None;
                 if let Some(cue) = self.pending_cue.take() {
                     if self.sound {
-                        sound::play(cue);
+                        self.play_material(cue);
                     }
                 }
             }
             self.request();
         }
+        let (_, piece_on, piece_off) = self.board.materials().piece.touch_timings();
         let material_motion = !self.reduced_motion
-            && (self.pointer_time.is_some_and(|t| {
-                t.elapsed().as_millis() < if self.pressed.is_some() { 420 } else { 190 }
-            }) || self
-                .select_fx
-                .is_some_and(|(_, t, _)| t.elapsed().as_millis() < 190)
+            && (self
+                .hover_fx
+                .is_some_and(|(_, t)| t.elapsed().as_millis() < 90)
+                || self.pointer_time.is_some_and(|t| {
+                    t.elapsed().as_millis()
+                        < if self.pressed.is_some() {
+                            420
+                        } else {
+                            u128::from(piece_on)
+                        }
+                })
+                || self
+                    .select_fx
+                    .is_some_and(|(_, t, _)| t.elapsed().as_millis() < u128::from(piece_on))
                 || self
                     .off_fx
-                    .is_some_and(|(_, t, _)| t.elapsed().as_millis() < 170)
+                    .is_some_and(|(_, t, _)| t.elapsed().as_millis() < u128::from(piece_off))
                 || self
                     .button_release
                     .is_some_and(|(_, t, _)| t.elapsed().as_millis() < 170));
@@ -3676,8 +6705,9 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
         if motion
             || material_motion
             || self.drag_preview().is_some_and(|_| {
-                self.lift_started
-                    .is_some_and(|t| t.elapsed() < Duration::from_millis(90))
+                self.lift_started.is_some_and(|t| {
+                    t.elapsed() < Duration::from_millis(self.board.materials().piece.motion().0)
+                })
             })
         {
             self.request();
@@ -3689,32 +6719,23 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
         }
     }
 }
-fn system_font(name: &str) -> Option<Font> {
-    let root = std::env::var_os("WINDIR")?;
-    let bytes = std::fs::read(PathBuf::from(root).join("Fonts").join(name)).ok()?;
-    Font::from_bytes(bytes, FontSettings::default()).ok()
-}
+// App-specific typography: Vietnamese thư tịch serif paired with the
+// bundled tabular Inter digits. Identical on Windows and preview hosts.
 fn font() -> Result<Font, Box<dyn std::error::Error>> {
-    if let Some(f) = system_font("segoeui.ttf") {
-        return Ok(f);
-    }
     Ok(Font::from_bytes(
-        include_bytes!("../../../assets/brand/fonts/Inter-Regular.ttf").as_slice(),
+        include_bytes!("../../../assets/brand/fonts/DichTranThuTich-Medium.ttf").as_slice(),
         FontSettings::default(),
     )?)
 }
 fn heading_font() -> Result<Font, Box<dyn std::error::Error>> {
     Ok(Font::from_bytes(
-        include_bytes!("../../../assets/brand/fonts/DichTranSerifTitle-Bold.otf").as_slice(),
+        include_bytes!("../../../assets/brand/fonts/DichTranThuTich-SemiBold.ttf").as_slice(),
         FontSettings::default(),
     )?)
 }
 fn number_font() -> Result<Font, Box<dyn std::error::Error>> {
-    if let Some(f) = system_font("seguisb.ttf") {
-        return Ok(f);
-    }
     Ok(Font::from_bytes(
-        include_bytes!("../../../assets/brand/fonts/Inter-Medium.ttf").as_slice(),
+        include_bytes!("../../../assets/brand/fonts/DichTranClock-Medium.ttf").as_slice(),
         FontSettings::default(),
     )?)
 }
@@ -3759,20 +6780,34 @@ impl App {
             a11y_active: false,
             proxy: None,
             board: BoardPainter::default(),
+            material_preview: BoardPainter::default(),
+            materials_open: false,
+            home_options: false,
+            home_setup: false,
+            training_modal: None,
+            puzzle_confirm: None,
+            review_page: 0,
+            review_detail: None,
+            profile_data: None,
+            learning_status_seen: None,
             ambient: None,
             faces: Faces::default(),
             orientation,
             dark_glaze: false,
             pointer: [0., 0.],
+            touch_id: None,
+            layout_snapshot: None,
             pointer_down: None,
             pointer_time: None,
             animation: None,
+            capture_fx: None,
             co_up_fx: None,
             co_up_motion_key: None,
             co_up_notice: None,
             pressed: None,
             drag_origin: None,
             select_fx: None,
+            hover_fx: None,
             off_fx: None,
             button_release: None,
             pending_cue: None,
@@ -3790,6 +6825,11 @@ impl App {
             reduced_motion: false,
             sound: true,
             show_rules: false,
+            puzzle_catalog_open: false,
+            puzzle_selected: 0,
+            puzzle_filter: None,
+            puzzle_scroll: 0.,
+            puzzle_saved: Vec::new(),
             start_draft: StartDraft::default(),
             start_edit: None,
             setup_geo: None,
@@ -3819,7 +6859,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(file)
         })
         .transpose()?;
-    let model = GameModel::open(&database()?)?;
+    let model = GameModel::open_for_app(&database()?)?;
     let event_loop = EventLoop::<accesskit_winit::Event>::with_user_event().build()?;
     let mut app = App::new(model, metrics)?;
     app.proxy = Some(event_loop.create_proxy());
@@ -3840,6 +6880,211 @@ fn main() {
 mod view_tests {
     use super::*;
     #[test]
+    fn captured_discs_have_a_public_material_vessel_and_follow_history() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-capture-view-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp).unwrap();
+        let mut app = App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
+        app.sound = false;
+        app.model
+            .start_from(Some(&dt_host::Start::Fen {
+                fen: "4k4/9/9/9/4p4/9/9/9/4R4/3K5 w".into(),
+            }))
+            .unwrap();
+        app.choose_materials(MaterialPair {
+            board: BoardMaterial::Inlaid,
+            piece: PieceMaterial::Jade,
+        });
+        let size = PhysicalSize::new(760, 520);
+        let mv: Move = "e1e5".parse().unwrap();
+        let layout = Layout::new(size, 1., app.orientation).unwrap();
+        // An invalid move cannot start a receipt-bound flight.
+        app.board_intent(mv.from(), Some((mv.to(), layout.geo.point(mv.from()))));
+        assert!(app.capture_fx.is_none());
+        app.board_intent(mv.to(), Some((mv.from(), layout.geo.point(mv.to()))));
+        let original = app.model.snapshot().unwrap().clone();
+        let fx = app.capture_fx.as_ref().expect("accepted capture transfer");
+        assert_eq!(fx.cell, -7);
+        assert_eq!(fx.side, Side::Red);
+        assert!(app.valid_capture_fx(fx));
+        let started = fx.started;
+        let duration = fx.duration();
+        let target = [42., 309.];
+        let (point, slot, lift) = fx.pose(layout.geo, target, 18., started + duration);
+        assert_eq!(point, target);
+        assert_eq!(slot, 18.);
+        assert_eq!(lift, 0.);
+        let early = app
+            .render_canvas_at(size, 1., started + Duration::from_millis(105))
+            .unwrap();
+        let pic = app.render_canvas_at(size, 1., started + duration).unwrap();
+        assert!(
+            early.rgba() != pic.rgba(),
+            "real flight and settled frame differ"
+        );
+        if let Some(dir) = std::env::var_os("DT_CAPTURE_EVIDENCE_DIR") {
+            std::fs::create_dir_all(&dir).unwrap();
+            early
+                .save_png(PathBuf::from(dir).join("capture-transit.png"))
+                .unwrap();
+        }
+        let tree = app.accessibility_tree(&Layout::new(size, 1., app.orientation).unwrap());
+        assert!(tree.nodes.iter().any(|(_, node)| node
+            .label()
+            .is_some_and(|label| label.contains("Đỏ bắt 1 quân: Tốt Đen"))));
+        assert_eq!(app.model.snapshot().unwrap(), &original);
+        if let Some(dir) = std::env::var_os("DT_CAPTURE_EVIDENCE_DIR") {
+            std::fs::create_dir_all(&dir).unwrap();
+            pic.save_png(PathBuf::from(dir).join("captured-inlaid.png"))
+                .unwrap();
+        }
+        app.action(Click::Previous);
+        assert!(
+            app.capture_fx.is_none(),
+            "review cancels transfer, never replays"
+        );
+        assert!(app.model.capture_trays().red.is_empty());
+        app.model.return_live();
+        assert!(app.capture_fx.is_none());
+        assert_eq!(app.model.capture_trays().red, vec![-7]);
+        assert_eq!(app.model.snapshot().unwrap(), &original);
+        drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn quick_play_is_one_touch_with_effective_last_machine_settings() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-quick-app-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp).unwrap();
+        let mut app = App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
+        let size = PhysicalSize::new(760, 520);
+        app.sound = false;
+        app.action(Click::VsEngine);
+        app.action(Click::HumanBlack);
+        app.action(Click::Medium);
+        app.action(Click::Untimed);
+        app.action(Click::Wxf);
+        app.action(Click::AutoLevel);
+        let pic = app.render_canvas(size, 1.).unwrap();
+        if let Some(dir) = std::env::var_os("DT_QUICK_EVIDENCE_DIR") {
+            std::fs::create_dir_all(&dir).unwrap();
+            pic.save_png(PathBuf::from(dir).join("quick-auto.png"))
+                .unwrap();
+        }
+        for action in [Click::Easy, Click::Medium, Click::Hard, Click::AutoLevel] {
+            let hit = app.hits.iter().find(|h| h.action == action).unwrap();
+            assert!(
+                hit.rect.height >= 44. && hit.rect.width >= 44.,
+                "{action:?}"
+            );
+        }
+        app.action(Click::Local);
+        app.action(Click::HomeSetupBack);
+        let hall = app.render_canvas(size, 1.).unwrap();
+        if let Some(dir) = std::env::var_os("DT_QUICK_EVIDENCE_DIR") {
+            hall.save_png(PathBuf::from(dir).join("hall-auto.png"))
+                .unwrap();
+        }
+        let hit = app
+            .hits
+            .iter()
+            .find(|h| h.action == Click::QuickPlay)
+            .unwrap();
+        let pt = hit.rect.center();
+        assert!(hit.label.contains("Tự động · Vừa · Đen · Không giờ"));
+        app.touch_pointer(1, TouchPhase::Started, pt);
+        app.touch_pointer(1, TouchPhase::Ended, pt);
+        assert_eq!(app.model.human_side(), Some(Side::Black));
+        assert_eq!(app.model.seat().unwrap().level, Level::Medium);
+        assert!(app.model.adaptive_choice);
+        assert_eq!(app.model.snapshot().unwrap().ruleset, Ruleset::Wxf2018);
+        assert!(app.model.live.as_ref().unwrap().setup.control.is_none());
+        assert_eq!(app.orientation, Orientation::BlackBelow);
+        drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn universal_home_and_touch_make_actions_easy_and_safe() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-universal-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let size = PhysicalSize::new(760, 520);
+        let mut app = App::new(GameModel::open(&temp.join("test.sqlite")).unwrap(), None).unwrap();
+        app.sound = false;
+        let evidence = std::env::var_os("DT_UNIVERSAL_DIR").map(PathBuf::from);
+        if let Some(ref path) = evidence {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let frame = |app: &mut App, name: &str| {
+            let pic = app.render_canvas(size, 1.).unwrap();
+            if let Some(ref path) = evidence {
+                pic.save_png(path.join(format!("{name}.png"))).unwrap();
+            }
+        };
+        let tap = |app: &mut App, action: Click, id: u64| {
+            let rect = app.hits.iter().find(|h| h.action == action).unwrap().rect;
+            assert!(
+                rect.width >= 44. && rect.height >= 44.,
+                "undersized {action:?}"
+            );
+            let point = rect.center();
+            app.touch_pointer(id, TouchPhase::Started, point);
+            app.touch_pointer(id + 100, TouchPhase::Started, point);
+            app.touch_pointer(id + 100, TouchPhase::Ended, point);
+            app.touch_pointer(id, TouchPhase::Ended, point);
+        };
+        frame(&mut app, "01-home");
+        tap(&mut app, Click::VsEngine, 1);
+        frame(&mut app, "02-engine");
+        tap(&mut app, Click::HomeOptions, 2);
+        frame(&mut app, "03-options");
+        tap(&mut app, Click::Untimed, 3);
+        tap(&mut app, Click::HomeOptions, 4);
+        frame(&mut app, "04-untimed");
+        tap(&mut app, Click::New, 5);
+        assert!(app.model.snapshot().is_some());
+        assert!(app.model.live.as_ref().unwrap().setup.control.is_none());
+        frame(&mut app, "05-game");
+        let before = app.model.snapshot().unwrap().clone();
+        let mv: Move = "h2e2".parse().unwrap();
+        let geo = app.layout().unwrap().geo;
+        let from = geo.point(mv.from());
+        let to = geo.point(mv.to());
+        app.touch_pointer(6, TouchPhase::Started, from);
+        app.touch_pointer(6, TouchPhase::Cancelled, from);
+        assert_eq!(app.model.snapshot().unwrap(), &before);
+        app.touch_pointer(7, TouchPhase::Started, from);
+        app.touch_pointer(7, TouchPhase::Ended, [from[0] + 3., from[1] + 2.]);
+        assert_eq!(app.model.selected, Some(mv.from()));
+        frame(&mut app, "06-selected");
+        app.touch_pointer(8, TouchPhase::Started, to);
+        app.touch_pointer(8, TouchPhase::Ended, to);
+        assert_eq!(app.model.snapshot().unwrap().ply, before.ply + 1);
+        drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
     fn duel_board_is_centered_at_six_scales_and_two_orientations() {
         for dpi in [1., 1.25, 1.5, 1.75, 2., 3.] {
             for orientation in [Orientation::RedBelow, Orientation::BlackBelow] {
@@ -3847,9 +7092,14 @@ mod view_tests {
                 let l = Layout::new(size, dpi, orientation).unwrap();
                 let bounds = l.geo.bounds();
                 assert!((bounds.center()[0] - size.width as f32 / 2.).abs() < 1.);
+                assert!((bounds.center()[1] - size.height as f32 / 2.).abs() < 1.);
                 assert!(
-                    bounds.y > 100. * l.scale
-                        && bounds.y + bounds.height < size.height as f32 - 90. * l.scale
+                    bounds.y > 70. * l.scale
+                        && bounds.y + bounds.height < size.height as f32 - 70. * l.scale
+                );
+                assert!(
+                    bounds.x >= 170. * l.scale
+                        && bounds.x + bounds.width <= size.width as f32 - 170. * l.scale
                 );
             }
         }
@@ -4173,7 +7423,7 @@ mod view_tests {
         };
         let home = app.render_canvas(size, 1.).unwrap();
         save(&home, "home");
-        assert!(app.hits.iter().any(|b| b.action == Click::New));
+        assert!(app.hits.iter().any(|b| b.action == Click::QuickPlay));
         app.action(Click::New);
         let h2 = "h2e2".parse::<dt_protocol::Move>().unwrap().from();
         app.model.choose(h2).unwrap();
@@ -4245,6 +7495,7 @@ mod view_tests {
                     to: target,
                     started: Instant::now() - Duration::from_millis(((n - 25) * 30) as u64),
                     drop_point: Some(destination),
+                    material: app.board.materials().piece,
                 });
                 capture(&mut app, n);
             }
@@ -4447,6 +7698,7 @@ mod view_tests {
             app.action(Click::ReducedMotion);
             assert!(app.co_up_fx.is_none() && app.animation.is_none());
             assert!(app.model.take_co_up_reveal().is_none());
+            app.action(Click::ReducedMotion);
             // Drag enters the same shared App path as mouse release, with
             // the real black cannon capture accepted by the Host.
             let from = sq("h7");
@@ -4457,8 +7709,22 @@ mod view_tests {
             assert!(state.plies[1].captured.unwrap().was_dark);
             assert!(state.plies[1].captured.unwrap().piece.is_none());
             assert!(app.co_up_notice.as_ref().unwrap().matches_snapshot(&state));
-            assert!(app.co_up_fx.is_none() && app.animation.is_none());
+            let fx = app
+                .capture_fx
+                .as_ref()
+                .expect("public sealed capture transfer");
+            assert_eq!(fx.cell, 8);
+            assert_eq!(fx.side, Side::Black);
+            assert!(app.valid_capture_fx(fx));
+            let started = fx.started;
+            let mid = app
+                .render_canvas_at(size, 1., started + Duration::from_millis(105))
+                .unwrap();
+            save(&mid, "co-up-public-capture-transit");
+            app.action(Click::ReducedMotion);
+            assert!(app.co_up_fx.is_none() && app.animation.is_none() && app.capture_fx.is_none());
             let frame = app.render_canvas(size, 1.).unwrap();
+            assert!(mid.rgba() != frame.rgba());
             save(&frame, "co-up-public-capture");
             app.action(Click::Drawer);
             let drawer = app.render_canvas(PhysicalSize::new(760, 520), 1.).unwrap();
@@ -4571,8 +7837,11 @@ mod view_tests {
             app.action(Click::HumanBlack);
             app.action(Click::Easy);
             app.action(Click::Cxa);
+            // Real clock, but give debug renderer and parallel CI workers
+            // scheduling headroom. A wrongly cancelled engine still misses
+            // the stricter completion deadline and fails the test.
             app.model.time = TimeControl {
-                base_s: std::num::NonZeroU32::new(5).unwrap(),
+                base_s: std::num::NonZeroU32::new(30).unwrap(),
                 increment_s: 0,
             };
             app.action(Click::New);
@@ -4602,7 +7871,7 @@ mod view_tests {
             assert!(!app.model.home);
             app.action(Click::New);
             assert!(!app.model.home);
-            let deadline = Instant::now() + Duration::from_secs(8);
+            let deadline = Instant::now() + Duration::from_secs(20);
             while app.model.snapshot().unwrap().ply == 0 {
                 assert!(Instant::now() < deadline);
                 app.model.refresh().unwrap();
@@ -4709,6 +7978,706 @@ mod view_tests {
             assert!(app.hits.iter().any(|h| h.action == Click::Continue));
             app.action(Click::Continue);
             assert_eq!(app.orientation, Orientation::BlackBelow);
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn a3_real_finished_game_review_profile_and_reopen() {
+        assert_eq!(utc_day_date(0), "01/01/1970");
+        assert_eq!(utc_day_date(11016), "29/02/2000");
+        let temp = std::env::temp_dir().join(format!(
+            "dt-a3-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let file = temp.join("real.sqlite");
+        let size = PhysicalSize::new(760, 520);
+        let output = std::env::var_os("DT_A3_EVIDENCE_DIR").map(PathBuf::from);
+        if let Some(d) = &output {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let save = |app: &mut App, name: &str| {
+            let image = app.render_canvas(size, 1.).unwrap();
+            if let Some(d) = &output {
+                image.save_png(d.join(format!("{name}.png"))).unwrap();
+            }
+        };
+        let original;
+        let stored;
+        {
+            let mut app = App::new(GameModel::open(&file).unwrap(), None).unwrap();
+            app.sound = false;
+            app.action(Click::Profile);
+            assert!(app.training_modal == Some(TrainingModal::Profile));
+            assert_eq!(app.profile_data.as_ref().unwrap().estimate, None);
+            assert!(app.training_status().contains("Chưa đủ dữ liệu"));
+            save(&mut app, "profile-empty");
+            app.action(Click::TrainingClose);
+            app.action(Click::New);
+            save(&mut app, "active-game");
+            assert!(!app.hits.iter().any(|h| h.action == Click::GameReview));
+            assert!(app.model.begin_game_review().is_err());
+            let fixture: Vec<dt_protocol::Snapshot> =
+                serde_json::from_str(include_str!("../../../contracts/states.json")).unwrap();
+            for state in fixture.iter().take(5).skip(1) {
+                let mv = *state.history.last().unwrap();
+                app.model.drag_to(mv.from(), mv.to()).unwrap();
+            }
+            app.model.intent(dt_protocol::Action::Resign {}).unwrap();
+            original = app.model.snapshot().unwrap().clone();
+            save(&mut app, "finished-game");
+            assert!(app.hits.iter().any(|h| h.action == Click::GameReview));
+            app.action(Click::GameReview);
+            save(&mut app, "review-idle");
+            let layout = Layout::new(size, 1., app.orientation).unwrap();
+            assert!(!app
+                .accessibility_tree(&layout)
+                .nodes
+                .iter()
+                .any(|(id, _)| id.0 == 3));
+            app.action(Click::ReviewAnalyze);
+            app.action(Click::ReviewStop);
+            assert_eq!(
+                app.model.game_panel().unwrap().standing,
+                dt_desktop::m3_analysis_session::AnalysisStanding::Cancelled
+            );
+            assert!(app.model.game_report.is_none());
+            app.action(Click::ReviewAnalyze);
+            let deadline = Instant::now() + Duration::from_secs(40);
+            while app.model.game_panel().unwrap().standing
+                == dt_desktop::m3_analysis_session::AnalysisStanding::Running
+            {
+                app.model.poll_game_review().unwrap();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            stored = app
+                .model
+                .game_report
+                .clone()
+                .expect("Host must return finished report");
+            assert!(!stored.moves.is_empty());
+            assert_eq!(stored.job.source.state(), &original);
+            assert!(matches!(
+                stored.job.source,
+                dt_protocol::analysis::AnalysisSource::Game {
+                    profile_id: None,
+                    ..
+                }
+            ));
+            assert_eq!(app.model.snapshot().unwrap(), &original);
+            save(&mut app, "review-result");
+            app.action(Click::ReviewDetails(0));
+            save(&mut app, "review-detail");
+            assert!(app.hits.iter().any(|h| h.action == Click::ReviewInspect(0)));
+            app.action(Click::ReviewDetailsBack);
+            app.action(Click::ReviewAnalyze);
+            app.action(Click::ReviewStop);
+            assert_eq!(app.model.game_report.as_ref(), Some(&stored));
+            app.action(Click::ReviewBlack);
+            assert!(app.model.game_report.is_none());
+            app.action(Click::ReviewRed);
+            assert_eq!(app.model.game_report.as_ref(), Some(&stored));
+            app.action(Click::ReviewInspect(0));
+            assert_eq!(app.model.review, Some(stored.moves[0].ply as usize - 1));
+            assert_eq!(app.model.snapshot().unwrap(), &original);
+            app.action(Click::Home);
+            app.action(Click::Profile);
+            let profile = app.profile_data.as_ref().unwrap();
+            assert_eq!(
+                profile.games_assessed, 0,
+                "shared identity is not attributed"
+            );
+            assert!(profile.estimate.is_none());
+        }
+        {
+            let mut app = App::new(GameModel::open(&file).unwrap(), None).unwrap();
+            assert_eq!(app.model.snapshot().unwrap(), &original);
+            app.action(Click::GameReview);
+            assert_eq!(app.model.game_report.as_ref(), Some(&stored));
+            app.action(Click::ReviewAnalyze);
+            app.action(Click::TrainingClose);
+            app.action(Click::Rematch);
+            assert!(app.model.game_report.is_none());
+            assert_eq!(app.model.snapshot().unwrap().status, Status::Active);
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn material_pair_selection_is_independent_and_preserves_real_game() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-pair-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let output = std::env::var_os("DT_MATERIAL_PAIR_DIR").map(PathBuf::from);
+        if let Some(dir) = &output {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let save = |frame: &Canvas, name: &str| {
+            if let Some(dir) = &output {
+                frame.save_png(dir.join(format!("{name}.png"))).unwrap();
+            }
+        };
+        let size = PhysicalSize::new(760, 520);
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("games.sqlite")).unwrap(), None).unwrap();
+            app.sound = false;
+            app.action(Click::New);
+            let original = app.model.snapshot().unwrap().clone();
+            let default = app.board.materials();
+            let initial = app.render_canvas(size, 1.).unwrap();
+            app.action(Click::Materials);
+            let selector = app.render_canvas(size, 1.).unwrap();
+            save(&selector, "selector");
+            assert_eq!(
+                app.hits
+                    .iter()
+                    .filter(|h| matches!(h.action, Click::BoardChoice(_)))
+                    .count(),
+                BoardMaterial::ALL.len()
+            );
+            assert_eq!(
+                app.hits
+                    .iter()
+                    .filter(|h| matches!(h.action, Click::PieceChoice(_)))
+                    .count(),
+                PieceMaterial::ALL.len()
+            );
+            let geo = Layout::new(size, 1., app.orientation).unwrap();
+            assert!(!app
+                .accessibility_tree(&geo)
+                .nodes
+                .iter()
+                .any(|(id, _)| (100..190).contains(&id.0)));
+            for (board, piece, name) in [
+                (
+                    BoardMaterial::Wood,
+                    PieceMaterial::Porcelain,
+                    "wood-porcelain",
+                ),
+                (
+                    BoardMaterial::Lacquer,
+                    PieceMaterial::Porcelain,
+                    "lacquer-porcelain",
+                ),
+                (
+                    BoardMaterial::Wood,
+                    PieceMaterial::CarvedWood,
+                    "wood-carved",
+                ),
+                (
+                    BoardMaterial::Lacquer,
+                    PieceMaterial::CarvedWood,
+                    "lacquer-carved",
+                ),
+                (BoardMaterial::Wood, PieceMaterial::Jade, "wood-jade"),
+                (BoardMaterial::Inlaid, PieceMaterial::Jade, "inlaid-jade"),
+                (
+                    BoardMaterial::Inlaid,
+                    PieceMaterial::Porcelain,
+                    "inlaid-porcelain",
+                ),
+                (
+                    BoardMaterial::Lacquer,
+                    PieceMaterial::Bronze,
+                    "lacquer-bronze",
+                ),
+                (
+                    BoardMaterial::Paper,
+                    PieceMaterial::CarvedWood,
+                    "paper-carved",
+                ),
+            ] {
+                let previous = app.board.materials();
+                app.action(Click::BoardChoice(board));
+                assert_eq!(app.board.materials().piece, previous.piece);
+                app.action(Click::PieceChoice(piece));
+                assert_eq!(app.board.materials(), MaterialPair { board, piece });
+                app.action(Click::MaterialsClose);
+                let frame = app.render_canvas(size, 1.).unwrap();
+                save(&frame, name);
+                assert_eq!(app.model.snapshot().unwrap(), &original);
+                if board != default.board || piece != default.piece {
+                    assert_ne!(frame.rgba(), initial.rgba());
+                }
+                app.action(Click::Materials);
+            }
+            app.action(Click::BoardChoice(default.board));
+            app.action(Click::PieceChoice(default.piece));
+            app.action(Click::MaterialsClose);
+            assert_eq!(app.board.materials(), default);
+            assert_eq!(app.model.snapshot().unwrap(), &original);
+            let restored = app.render_canvas(size, 1.).unwrap();
+            assert_eq!(
+                restored.rgba(),
+                initial.rgba(),
+                "material caches must recover A after A→B→A"
+            );
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn material_board_hover_lift_travel_settle_are_physical_and_read_only() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-material-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let output = std::env::var_os("DT_MATERIAL_EVIDENCE_DIR").map(PathBuf::from);
+        if let Some(dir) = &output {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let save = |frame: &Canvas, name: &str| {
+            if let Some(dir) = &output {
+                frame.save_png(dir.join(format!("{name}.png"))).unwrap();
+            }
+        };
+        let size = PhysicalSize::new(760, 520);
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("games.sqlite")).unwrap(), None).unwrap();
+            app.sound = false;
+            app.action(Click::New);
+            let source = app.model.snapshot().unwrap().clone();
+            let mv: Move = "h2e2".parse().unwrap();
+            let origin = mv.from();
+            assert_eq!(app.board_cursor_at(Some(origin)), CursorIcon::Grab);
+            assert_eq!(app.board_cursor_at(Some(mv.to())), CursorIcon::Default);
+            app.model.selected = Some(origin);
+            assert_eq!(app.board_cursor_at(Some(mv.to())), CursorIcon::Pointer);
+            app.materials_open = true;
+            assert_eq!(app.board_cursor_at(Some(mv.to())), CursorIcon::Default);
+            app.materials_open = false;
+            app.drag_origin = Some(origin);
+            assert_eq!(app.board_cursor_at(Some(mv.to())), CursorIcon::Grabbing);
+            app.drag_origin = None;
+            app.model.selected = None;
+            let geometry = Layout::new(size, 1., app.orientation).unwrap().geo;
+            let rest = app.render_canvas(size, 1.).unwrap();
+            save(&rest, "00-rest");
+            app.hover_fx = Some((origin, Instant::now() - Duration::from_millis(95)));
+            let hover = app.render_canvas(size, 1.).unwrap();
+            assert_ne!(hover.rgba(), rest.rgba());
+            assert_eq!(app.model.snapshot().unwrap(), &source);
+            save(&hover, "01-hover");
+            app.hover_fx = None;
+            app.drag_origin = Some(origin);
+            app.pointer_down = Some(geometry.point(origin));
+            app.pointer_time = Some(Instant::now() - Duration::from_millis(70));
+            let press = app.render_canvas(size, 1.).unwrap();
+            assert_ne!(press.rgba(), hover.rgba());
+            save(&press, "02-press");
+            app.drag_origin = None;
+            app.pointer_down = None;
+            app.pointer_time = None;
+            app.board_intent(origin, None);
+            app.board_intent(mv.to(), None);
+            let committed = app.model.snapshot().unwrap().clone();
+            assert_eq!(committed.ply, source.ply + 1);
+            let fx = app.animation.as_ref().unwrap();
+            let started = fx.started;
+            assert_eq!(fx.duration(), Duration::from_millis(260));
+            let (start_p, start_h) = fx.position(geometry, started);
+            let (lift_p, lift_h) = fx.position(geometry, started + Duration::from_millis(60));
+            let (mid_p, mid_h) = fx.position(geometry, started + Duration::from_millis(130));
+            let (drop_p, drop_h) = fx.position(geometry, started + Duration::from_millis(260));
+            assert_eq!(start_p, geometry.point(origin));
+            assert_eq!(start_h, 0.);
+            assert_eq!(lift_p, start_p);
+            assert!(lift_h > 0.3 && mid_h > 0.3);
+            assert_ne!(mid_p, lift_p);
+            assert_ne!(mid_p, drop_p);
+            assert_eq!(drop_p, geometry.point(mv.to()));
+            assert_eq!(drop_h, 0.);
+            let mut previous = None;
+            for ms in [
+                0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 260,
+            ] {
+                let frame = app
+                    .render_canvas_at(size, 1., started + Duration::from_millis(ms))
+                    .unwrap();
+                if let Some(prev) = previous {
+                    assert_ne!(frame.rgba(), prev);
+                }
+                previous = Some(frame.rgba().to_vec());
+                assert_eq!(app.model.snapshot().unwrap(), &committed);
+                save(&frame, &format!("motion-{ms:03}"));
+            }
+            app.animation = None;
+            save(&app.render_canvas(size, 1.).unwrap(), "03-settled");
+            if let Some(dir) = &output {
+                for (name, cue) in [
+                    ("touch", sound::GameCue::Touch),
+                    ("lift", sound::GameCue::Lift),
+                    ("drop", sound::GameCue::Move),
+                ] {
+                    std::fs::write(dir.join(format!("{name}.wav")), sound::wave(cue)).unwrap();
+                }
+                let large = app.render_canvas(PhysicalSize::new(1100, 720), 1.).unwrap();
+                save(&large, "04-wide");
+            }
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn bundled_thu_tich_has_vietnamese_and_tabular_digits() {
+        for f in [font().unwrap(), heading_font().unwrap()] {
+            for code in 0x1EA0..=0x1EF9 {
+                let ch = char::from_u32(code).unwrap();
+                assert_ne!(f.lookup_glyph_index(ch), 0, "missing Vietnamese glyph {ch}");
+                let (metrics, pixels) = f.rasterize(ch, 14.);
+                assert!(metrics.width > 0 && metrics.height > 0 && pixels.iter().any(|p| *p != 0));
+            }
+            for ch in "ĐđĂăÂâÊêÔôƠơƯư…·".chars() {
+                assert_ne!(f.lookup_glyph_index(ch), 0, "missing glyph {ch}");
+            }
+        }
+        let digits = number_font().unwrap();
+        let width = digits.metrics('0', 22.).advance_width;
+        for ch in '0'..='9' {
+            assert!((digits.metrics(ch, 22.).advance_width - width).abs() < 0.01);
+        }
+    }
+    #[test]
+    fn full_catalog_filters_and_scrolls_without_losing_global_puzzle_identity() {
+        use dt_protocol::puzzle::Difficulty;
+        let temp = std::env::temp_dir().join(format!(
+            "dt-full-catalog-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let mut app = App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
+        app.sound = false;
+        assert_eq!(app.model.puzzles.len(), 1_039);
+        app.action(Click::PuzzleCatalog);
+        app.action(Click::PuzzleFilter(Some(Difficulty::Hard)));
+        let indices = app.catalog_indices();
+        assert!(indices.len() > 3 && indices.len() < 1_039);
+        assert!(indices
+            .iter()
+            .all(|&i| app.model.puzzles[i].difficulty == Difficulty::Hard));
+        app.catalog_scroll(MouseScrollDelta::LineDelta(0., -1.));
+        assert_eq!(app.puzzle_selected, indices[3]);
+        app.keyboard(KeyCode::End);
+        assert_eq!(app.puzzle_selected, indices[(indices.len() - 1) / 3 * 3]);
+        app.keyboard(KeyCode::Home);
+        assert_eq!(app.puzzle_selected, indices[0]);
+        let size = PhysicalSize::new(760, 520);
+        let frame = app.render_canvas(size, 1.).unwrap();
+        if let Some(dir) = std::env::var_os("DT_M3_PREVIEW_DIR") {
+            frame
+                .save_png(PathBuf::from(dir).join("catalog-filter-hard.png"))
+                .unwrap();
+        }
+        let select = app
+            .hits
+            .iter()
+            .find_map(|h| {
+                if let Click::PuzzleSelect(i) = h.action {
+                    Some(i)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(select, indices[0]);
+        let key = app.model.puzzles[select].key.clone();
+        app.action(Click::PuzzleStart(select));
+        assert_eq!(app.model.puzzle.as_ref().unwrap().attempt().puzzle, key);
+        drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn puzzle_caution_cannot_apply_to_a_new_attempt() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-puzzle-caution-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let mut app = App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
+        app.sound = false;
+        app.action(Click::PuzzleCatalog);
+        app.action(Click::PuzzleStart(0));
+        let old = app
+            .model
+            .puzzle
+            .as_ref()
+            .unwrap()
+            .attempt()
+            .attempt_id
+            .clone();
+        app.action(Click::PuzzleStudy);
+        assert!(app.puzzle_confirm.is_some());
+        // Concurrent committed retry replaces the attempt; no old approval
+        // can open the solution against the new receipt.
+        app.model
+            .puzzle_action(dt_protocol::puzzle::AttemptAction::Retry {})
+            .unwrap();
+        let new = app.model.puzzle.as_ref().unwrap().attempt().clone();
+        assert_ne!(old, new.attempt_id);
+        let size = PhysicalSize::new(760, 520);
+        app.render_canvas(size, 1.).unwrap();
+        assert_eq!(app.hits.len(), 1);
+        assert!(!app
+            .hits
+            .iter()
+            .any(|h| h.action == Click::PuzzleConfirmAccept));
+        app.action(Click::PuzzleConfirmAccept); // stale direct action, even without hit
+        assert!(app.puzzle_confirm.is_none());
+        assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &new);
+        assert!(!new.solution_seen);
+        assert!(app.model.puzzle.as_ref().unwrap().study().is_none());
+        drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn m3_real_catalog_study_and_analysis_through_app_actions() {
+        use dt_desktop::m3_analysis_session::AnalysisStanding;
+        use dt_protocol::puzzle::{AttemptMode, AttemptPhase, HintLevel};
+        let temp = std::env::temp_dir().join(format!(
+            "dt-m3-app-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let size = PhysicalSize::new(760, 520);
+        let save = |canvas: Canvas, name: &str| {
+            if let Some(dir) = std::env::var_os("DT_M3_PREVIEW_DIR") {
+                canvas
+                    .save_png(PathBuf::from(dir).join(format!("{name}.png")))
+                    .unwrap();
+            }
+        };
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("games.sqlite")).unwrap(), None).unwrap();
+            app.render_canvas(size, 1.).unwrap();
+            assert!(app.hits.iter().any(|h| h.action == Click::PuzzleCatalog));
+            app.action(Click::PuzzleCatalog);
+            save(app.render_canvas(size, 1.).unwrap(), "m3-catalog-compact");
+            save(
+                app.render_canvas(PhysicalSize::new(1100, 720), 1.).unwrap(),
+                "m3-catalog-wide",
+            );
+            assert_eq!(
+                app.hits
+                    .iter()
+                    .filter(|h| matches!(h.action, Click::PuzzleSelect(_)))
+                    .count(),
+                3
+            );
+            let idx = app
+                .model
+                .puzzles
+                .iter()
+                .position(|p| p.key.puzzle_id.as_str() == "thu-binh-bai-chien")
+                .unwrap();
+            app.action(Click::PuzzleSelect(idx));
+            app.render_canvas(size, 1.).unwrap();
+            assert!(app.hits.iter().any(|h| h.action == Click::PuzzleStart(idx)));
+            app.action(Click::PuzzleStart(idx));
+            assert!(app.model.puzzle.is_some(), "{}", app.model.message);
+            let root = app.model.board().unwrap();
+            save(app.render_canvas(size, 1.).unwrap(), "m3-solve-compact");
+            let layout = Layout::new(size, 1., app.orientation).unwrap();
+            let bounds = layout.geo.bounds();
+            for hit in &app.hits {
+                let r = hit.rect;
+                assert!(
+                    r.x + r.width <= bounds.x
+                        || bounds.x + bounds.width <= r.x
+                        || r.y + r.height <= bounds.y
+                        || bounds.y + bounds.height <= r.y,
+                    "hit {:?} obscures board",
+                    hit.action
+                );
+            }
+            assert!(app.model.puzzle.as_ref().unwrap().study().is_none());
+            assert!(!app.hits.iter().any(|h| h.action == Click::StudyNextLine));
+            let other = app
+                .model
+                .legal_moves()
+                .iter()
+                .find(|mv| **mv != "e2c0".parse().unwrap())
+                .copied()
+                .unwrap();
+            app.board_intent(other.from(), None);
+            app.board_intent(other.to(), None);
+            assert_ne!(app.model.snapshot().unwrap().board, root);
+            let before_reveal = app.model.puzzle.as_ref().unwrap().attempt().clone();
+            app.action(Click::PuzzleStudy);
+            assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &before_reveal);
+            assert!(app.model.puzzle.as_ref().unwrap().study().is_none());
+            save(app.render_canvas(size, 1.).unwrap(), "m3-confirm-study");
+            assert_eq!(app.hits.len(), 2);
+            assert_eq!(app.hits[0].action, Click::PuzzleConfirmCancel);
+            let tree = app.accessibility_tree(&layout);
+            assert!(tree.nodes.iter().any(|(_, node)| node
+                .label()
+                .is_some_and(|label| label.contains("không còn được tính tự giải độc lập"))));
+            assert!(!tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Bàn cờ 9 cột, 10 hàng")));
+            app.action(Click::Home); // old pointer/accessibility hit must do nothing
+            assert!(!app.model.home);
+            app.keyboard(KeyCode::Enter); // default focused action is safe
+            assert!(app.puzzle_confirm.is_none());
+            assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &before_reveal);
+            app.action(Click::PuzzleStudy);
+            app.render_canvas(size, 1.).unwrap();
+            app.action(Click::PuzzleConfirmAccept);
+            assert_eq!(
+                app.model.puzzle.as_ref().unwrap().attempt().mode,
+                AttemptMode::Study,
+                "{}",
+                app.model.message
+            );
+            let frozen = app.model.puzzle.as_ref().unwrap().attempt().clone();
+            assert_eq!(app.model.board().unwrap(), root);
+            app.action(Click::Next);
+            assert_eq!(app.model.study_ply, 1);
+            assert!(app.model.study_board().is_some());
+            let line = app
+                .model
+                .puzzle
+                .as_ref()
+                .unwrap()
+                .study()
+                .unwrap()
+                .lines()
+                .first()
+                .unwrap();
+            assert_eq!(line.terminal, None);
+            assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &frozen);
+            assert!(!app.model.can_play());
+            save(
+                app.render_canvas(size, 1.).unwrap(),
+                "m3-book-excerpt-compact",
+            );
+            let tree = app.accessibility_tree(&layout);
+            assert_eq!(
+                tree.nodes
+                    .iter()
+                    .filter(|(id, n)| (100..190).contains(&id.0) && n.is_disabled())
+                    .count(),
+                90
+            );
+            app.action(Click::StudyClose);
+            assert!(app.model.study_board().is_none());
+            app.action(Click::Home);
+            app.action(Click::PuzzleCatalog);
+            app.render_canvas(size, 1.).unwrap();
+            assert!(app
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, Click::PuzzleSaved(_))));
+            app.action(Click::PuzzleSelect(idx));
+            app.render_canvas(size, 1.).unwrap();
+            let saved = app
+                .puzzle_saved
+                .iter()
+                .position(|id| *id == frozen.attempt_id)
+                .unwrap();
+            app.action(Click::PuzzleSaved(saved));
+            assert!(app.model.study_board().is_none());
+            assert_eq!(
+                app.model.puzzle.as_ref().unwrap().attempt().attempt_id,
+                frozen.attempt_id
+            );
+            app.action(Click::PuzzleRetry);
+            let retry = app.model.puzzle.as_ref().unwrap().attempt();
+            assert!(retry.solution_seen && !retry.independent());
+            assert_eq!(app.model.board().unwrap(), root);
+            app.action(Click::Home);
+            app.action(Click::PuzzleCatalog);
+            let win = app
+                .model
+                .puzzles
+                .iter()
+                .position(|p| p.key.puzzle_id.as_str() == "song-lo-khuy-ngu")
+                .unwrap();
+            app.action(Click::PuzzleSelect(win));
+            app.render_canvas(size, 1.).unwrap();
+            assert!(app.hits.iter().any(|h| h.action == Click::PuzzleStart(win)));
+            app.action(Click::PuzzleStart(win));
+            app.action(Click::PuzzleIdea);
+            assert_eq!(
+                app.model.puzzle.as_ref().unwrap().attempt().highest_hint,
+                HintLevel::Idea
+            );
+            let deadline = Instant::now() + Duration::from_secs(9);
+            while app.model.hint_pending() {
+                app.model.poll_engine().unwrap();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(app.model.hint_origin.is_some());
+            assert!(app.model.hint_move.is_none() && app.model.hint_pv.is_empty());
+            save(app.render_canvas(size, 1.).unwrap(), "m3-idea-compact");
+            let before_submit = app.model.puzzle.as_ref().unwrap().attempt().clone();
+            app.action(Click::PuzzleSubmit);
+            assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &before_submit);
+            save(app.render_canvas(size, 1.).unwrap(), "m3-confirm-submit");
+            app.keyboard(KeyCode::Escape);
+            assert!(app.puzzle_confirm.is_none());
+            assert_eq!(app.model.puzzle.as_ref().unwrap().attempt(), &before_submit);
+            app.action(Click::PuzzleSubmit);
+            app.render_canvas(size, 1.).unwrap();
+            app.action(Click::PuzzleConfirmAccept);
+            assert_eq!(
+                app.model.puzzle.as_ref().unwrap().attempt().phase,
+                AttemptPhase::Submitted
+            );
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while app.model.puzzle_panel().unwrap().standing == AnalysisStanding::Running {
+                app.model.poll_puzzle_analysis().unwrap();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let panel = app.model.puzzle_panel().unwrap();
+            let grade = panel.last_report.as_ref().unwrap().goal.as_ref().unwrap();
+            assert_eq!(grade.outcome, "Chưa đủ căn cứ");
+            assert_eq!(grade.points, "Chưa có điểm");
+            save(
+                app.render_canvas(size, 1.).unwrap(),
+                "m3-provisional-compact",
+            );
+            app.action(Click::PuzzleAnalyze);
+            app.action(Click::PuzzleStop);
+            assert_eq!(
+                app.model.puzzle_panel().unwrap().standing,
+                AnalysisStanding::Cancelled
+            );
+            assert!(app.model.puzzle_panel().unwrap().last_report.is_some());
         }
         std::fs::remove_dir_all(temp).unwrap();
     }

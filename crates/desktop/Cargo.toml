@@ -17,7 +17,7 @@ dt-host = { path = "../host" }
 dt-protocol = { path = "../protocol" }
 dt-render = { path = "../render" }
 dt-rules = { path = "../rules" }
-cino-ui = { git = "https://github.com/iamcino/Cino-UI", rev = "ca8974986817a0c715501740a0abcb4d4b513e18", default-features = false, features = ["draw"] }
+cino-ui = { git = "https://github.com/iamcino/Cino-UI", rev = "cc66ceff6c6e8f2863aab73064adcd9a29209979", default-features = false, features = ["draw"] }
 fontdue = "=0.9.5"
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "dx12", "vulkan", "gles", "wgsl"] }
 winit = "0.30"
@@ -25,8 +25,7 @@ pollster = "0.4"
 accesskit = "=0.25.2"
 accesskit_winit = { version = "=0.34.3", default-features = false, features = ["rwh_06"] }
 png = "=0.18.1"
-
-[dev-dependencies]
+serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]

@@ -1,14 +1,12 @@
 # Dịch Trận M3 · thiết kế Giải thế / Phân tích / Hồ sơ
 
-Kế thừa `design-m1.md`, Cino UI 0.20.0 pinned ca89749 và gói thiết kế owner.
-Chỉ là layout/luồng trạng thái A1; **không phải UI đã chạy**, không đánh dấu đạt
-mỹ thuật. Triển khai thật A2/A3 sau khi B bàn giao API và capability.
+Kế thừa `design-m1.md`, [ngôn ngữ thiết kế cập nhật](design-language.md), Cino UI draw-only 0.20.4 pinned cc66cef và gói thiết kế owner. A2 thử trên Host B2 thật, chưa phải nghiệm thu native hoặc mỹ thuật; A3 nối scoring/profile thật từ Host B3; chưa phải nghiệm thu Windows.
 
 ## Truy cập / trạng thái
 
 - Trang chủ: vùng lựa chọn hiện tại giữ nguyên các mode đã có. Thêm một nút
   sơn mài **Giải thế** nếu `Capabilities.puzzles_v1` có version hợp lệ; không
-  thêm ô giả khi capability thiếu. Tách **Tiến độ** khi profiles_v1 có thật.
+  thêm ô giả khi capability thiếu. Tách **Hồ sơ** khi profiles_v1 có thật.
 - Màn thư viện: tiêu đề serif, thẻ sơn mài chứa tên + mục tiêu + độ khó + nguồn
   + tiến độ; trạng thái chỉ đọc từ public catalog/profile. Filter bằng chip
   chọn một (mục tiêu, sát cục/phòng thủ/tàn cuộc, độ khó, đã giải). Empty state
@@ -97,3 +95,73 @@ active source/job/current profile-version, không mở chế độ. Fixture:
 - Không render report hủy/stale/khác profile/model/scoring, không chèn đáp án
   vào summary; quyền đọc solution vẫn theo Host StudyView. Đây là test
   presentation trên fixture, không phải chế độ chạy thật.
+
+### A2/A3 · trạng thái phân tích và nối Host B2
+
+Bộ điều khiển `dt_desktop::m3_analysis_session::AnalysisSession` chỉ nhận job
+thật do Host cấp. Tách trạng thái job đang chạy khỏi báo cáo gần nhất và kết
+luận mục tiêu đã chứng minh. Nút Dừng lập tức vô hiệu job tại client rồi gửi
+`AnalysisCancel`; không chờ ACK, không tự retry. Báo cáo cũ, trùng, sai nguồn,
+sai context hoặc sai cấu trúc không thay đổi UI. Một job có một kết quả cuối
+(complete/provisional/cancelled); nếu B muốn streaming phải thống nhất riêng.
+
+Chỉ giữ báo cáo/kết luận cũ trong cùng toàn bộ context (source, digest,
+model, eval, scoring và limits). Job khác id nhưng cùng context có thể phân
+tích lại; khi đổi ván, attempt, model hoặc về Home gọi reset, gửi cancel nếu
+có. Không gộp kết luận cũ với điểm tạm tính mới: nhãn riêng “Kết luận đã kiểm
+chứng trước đó”, “Báo cáo gần nhất”; nếu B báo kết quả mâu thuẫn thì cần
+đối chiếu trước khi trình bày như kết luận mới. Không biến 1/2 nước đã chấm
+thành 50% tiến độ công việc. Khi chạy chỉ hiện “Đang phân tích”; không có
+phần trăm giả. Trạng thái Dừng/lỗi không xóa kết quả trước đó. Khi renderer
+nối thật, tham chiếu tinh thần Cino UI StepFlow: một trạng thái hiện tại nổi
+bật, giữ kết quả xong, thông báo trợ năng mỗi transition một lần không cướp
+focus. Test màn nhỏ/chữ lớn, xuống dòng và không che nút bàn cờ. Component
+Slint/Web không được đưa vào desktop wgpu, không nâng dependency vì mục này.
+
+Học lời giải: B cần thống nhất nguồn biến sách và phương án đã kiểm chứng,
+outcome chỉ khi replay thật kết thúc. Thế Thu binh bãi chiến chỉ có một nước
+in trong sách; không gắn winner hòa giả cho đoạn trích. Replay từ bàn gốc,
+không từ vị trí người chơi đã rẽ nhánh; chỉ đọc, không sửa kết quả/rev chính
+thức sau reveal; không hiển thị liên kết đáp án trong chế độ Tự giải/UIA.
+
+Tích hợp A2 thử trên nhánh kết hợp B2 #30: menu Giải thế chỉ hiện khi
+Host gắn thành công kho verified. Ba thế thật hiện preview bàn gốc; chọn
+Tự giải tạo attempt thật, Mở lại lấy attempt đã lưu gần nhất của từng thế.
+Nước người/máy qua Host và engine thường; chỉ lệnh hint đã được ghi mới được
+tìm, mức idea hiển thị ô quân và không có đích/PV. Nộp đóng lượt giải rồi
+đánh giá bất đồng bộ; Dừng hủy token/active ngay, tránh ghi kết luận cũ.
+Học chỉ khi bấm Học lời giải, kiểm StudyView đúng attempt/rev; B2 có
+book_lines ở ngoài wire. Desktop chạy lại từng biến bằng Rules đúng Terms từ
+bàn gốc; đoạn sách chưa đến terminal không được hiển thị winner. Đóng Study
+hoặc về Home loại bản replay khỏi UI và cây trợ năng; giải lại theo Host
+tạo attempt mới giữ sticky. B2 chưa cấp scoring và capability hồ sơ/phân
+tích ván thường, nên A không bật chúng, không suy điểm hoặc Elo. DB v4 chỉ
+dùng tệp thử riêng; giữ sao lưu trước khi nâng bản thật.
+
+QA tích hợp: test Host thật với 3 thế, replay đoạn sách Thu binh từ bàn gốc
+sau khi người giải đi nước khác, read-only và không có banner hòa; thật
+sự lưu hint, submit sớm provisional, retry sticky; kiểm App click/tương tác
+và 90 ô UIA Study disabled tại 760×520, render catalog 1100×720.
+Chưa phải nghiệm thu native Windows hoặc phê duyệt mỹ thuật.
+
+### A3 · Phân tích ván thường và hồ sơ (Host B3)
+
+- Nút Phân tích ván chỉ xuất hiện ở ván thường đã kết thúc, không xuất hiện khi đang chơi, đang giải thế hoặc Cờ úp. Chọn Đỏ/Đen; Host tạo immutable job từ saved snapshot, rule edition/pace và subject/profile. A kiểm nguồn, scoring/model/eval và dùng luồng `dt_engine::review` thực. Tiến độ `n/all` là số nước đã xét, không phải độ bao phủ điểm. Nút Dừng/drop/context switch hủy token trước khi bỏ receiver; completion cũ không gửi Host.
+- Kết quả đến từ Host.finish_review, reload bằng game_report, score và coverage riêng. Từng nước có class, confidence, điểm nếu B đã chấm, chi tiết điểm cp/mate/cận/độ sâu và PV (tối đa 7 nước hiển thị), tag do B trả. Xem thế trước nước bằng kỳ phổ chỉ đọc; không thực thi biến máy. Không cộng điểm cho hai ghế chung danh tính hoặc ghế máy. Báo cáo tạm tính không biến thành trình độ.
+- Hồ sơ đọc Host.profile đúng người dùng và đúng ba phiên bản; điểm giải thế, chất lượng/100, ước lượng luyện tập kèm cỡ mẫu, năm facet, mốc đầu/cuối UTC nếu có và hai đề xuất có key/version khớp catalog thật. Không có Elo, không tự tính điểm/cấp độ hay dựng dữ liệu; không tạo đường biểu đồ giả khi thiếu mẫu. Giao diện hiện tại là tóm tắt các mốc, biểu đồ theo ngày đầy đủ có thể mở rộng.
+- Modal sơn mài có hit/focus riêng, che board trong AccessKit; ngăn action stale dưới modal, Escape/Đóng/Bàn phím Tab và live status. Giữ nguyên renderer, vật liệu và bàn chính diện. Kiểm ảnh thực trên 760×520 trước; phải kiểm native Windows trước nghiệm thu.
+
+Khi đánh giá lại rơi vào tạm tính nhưng Host giữ bản đầy đủ đã lưu, UI đọc lại
+`game_report` và hiển thị đúng bản được lưu, thông báo lần chấm mới chưa đủ
+căn cứ. Test tính điểm dựa trên số nước Host thật đã chấm (có thể bằng 0 nếu
+hết ngân sách), không buộc máy yếu phải đạt độ sâu cố định; kiểm tổng hồ sơ
+khớp báo cáo bền vững, không cộng lặp hay quy danh tính ghế máy.
+
+### Hướng truy cập dễ dùng
+
+Danh mục dùng danh sách 3 thế mỗi trang, thẻ cao 76 logical px và preview
+riêng; nút Tự giải/Mở lượt cũ cao 48. Bàn chơi/học ở trung tâm lớn hơn,
+các bước và hành động ở hai cạnh. Modal phân tích và vật liệu tăng vùng
+chạm; tiến độ/điểm vẫn đến từ Host, không giấu giới hạn bằng chứng. Tiếp
+tục hoàn thiện cảnh báo trước khi xem lời giải hoặc nộp sớm, tối giản
+hộp phân tích/hồ sơ và kiểm native trước khi chấm đạt.

@@ -32,7 +32,7 @@ Dịch Trận không chỉ là ứng dụng chơi cờ. M3 biến engine thành 
 | Luật/Host | `dt-rules` nguồn duy nhất sinh nước, kết thúc; Host sở hữu ván, ghế, rev, đồng hồ, lịch sử và SQLite. Lấy đúng ruleset, pace, rule_edition đã lưu; không suy từ binary hiện tại. |
 | Engine | Rust offline, baseline CPU một luồng, bảng chuyển vị hữu hạn; score dương nghiêng Đỏ; phân biệt cp/mate/cận/độ sâu. EngineJob mang Terms, search và cancel có ID. |
 | Cờ thế | PR13 đã có nhập FEN/thế gốc qua Host; `docs/puzzle-goals.md` đề xuất `puzzle_goal` nhưng chưa được Host lưu thật. FEN là vị trí mới ply 0, không phải lịch sử hay bộ đếm của một ván cũ. |
-| UX | Rust/winit/wgpu, Cino UI 0.20.0 pinned; bàn ở trung tâm, quân sứ/gỗ/sơn mài có chiều sâu, tác động vật lý, âm thanh và ánh sáng vật liệu, chữ Hán đúng hai bên. Không hiện chữ DUEL. |
+| UX | Rust/winit/wgpu, Cino UI draw-only 0.20.4 pinned cc66cef (xem design-language.md); bàn ở trung tâm, quân sứ/gỗ/sơn mài có chiều sâu, tác động vật lý, âm thanh và ánh sáng vật liệu, chữ Hán đúng hai bên. Không hiện chữ DUEL. |
 | Dữ liệu | SQLite v3; nếu cần schema mới thì migration có giao dịch/rollback, test DB v1/v2/v3 và cảnh báo bản cũ trên bản sao. Không làm hỏng ván cũ. |
 
 **Định danh kỹ thuật:** E4 trong tài liệu engine gốc là giao diện đánh giá NNUE tùy chọn và kiểm định mô hình. Plan này bổ sung luồng E4-T (chiến thuật/phân tích/chấm điểm) bên cạnh E4-N (NNUE tùy chọn), không bỏ điều kiện E4 gốc. M3 vẫn có kiểm định E+F và nhánh G độc lập theo roadmap cũ. E4-T chạy được trên baseline không cần NNUE.

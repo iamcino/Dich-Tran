@@ -481,6 +481,7 @@ impl Canvas {
             kind: match style.kind {
                 MaterialKind::Porcelain => Kind::Porcelain,
                 MaterialKind::Lacquer => Kind::Tet,
+                MaterialKind::Paper => Kind::Paper,
             },
             part: match style.part {
                 MaterialPart::Key => Part::Key,
@@ -513,14 +514,42 @@ impl Canvas {
             }
         }
     }
-    /// Polished natural wood face for the game board itself. Grain runs along the
-    /// board, not as a repeated decorative stripe. Three low-frequency bands and
-    /// fine fibres model light and dark fibres under a single clear coat.
+    /// Polished natural wood face. Long fibres have uneven spacing, a
+    /// cathedral figure, broken pores and occasional curl; no tiled or
+    /// periodic stripe texture. The same deterministic grain sits beneath
+    /// the one upper-left lamp and a thin satin finish.
     fn wood(&mut self, rect: Rect, radius: f32, light: bool) {
+        let base = if light {
+            [213., 164., 97.]
+        } else {
+            [175., 119., 66.]
+        };
+        self.wood_tone(rect, radius, base);
+    }
+    fn wood_tone(&mut self, rect: Rect, radius: f32, base: [f32; 3]) {
         let x0 = rect.x.round() as i32;
         let y0 = rect.y.round() as i32;
         let w = rect.width.round().max(1.) as i32;
         let h = rect.height.round().max(1.) as i32;
+        // Continuous, seeded value noise. Distinct frequencies model
+        // growth, ribbon fibres and pores rather than a repeating sine.
+        let noise = |x: f32, seed: u32| {
+            let hash = |n: i32| {
+                let mut k = (n as u32).wrapping_mul(0x9e37_79b9) ^ seed;
+                k ^= k >> 16;
+                k = k.wrapping_mul(0x7feb_352d);
+                k ^= k >> 15;
+                k = k.wrapping_mul(0x846c_a68b);
+                k ^= k >> 16;
+                (k >> 8) as f32 / 16_777_215. * 2. - 1.
+            };
+            let n = x.floor() as i32;
+            let t = x - n as f32;
+            let t = t * t * (3. - 2. * t);
+            hash(n) * (1. - t) + hash(n + 1) * t
+        };
+        let fine_scale = (h as f32 / 125.).min(1.);
+
         for y in 0..h {
             for x in 0..w {
                 let dx = (radius - x as f32)
@@ -534,25 +563,45 @@ impl Canvas {
                 }
                 let u = x as f32 / w as f32;
                 let v = y as f32 / h as f32;
-                let grain = (v * 111. + 2.6 * (u * 4.8).sin() + 1.5 * (u * 10. + v * 2.).sin())
-                    .sin()
-                    * 0.42
-                    + (v * 238. + 3.1 * (u * 7.3 + v * 1.7).sin()).sin() * 0.18
-                    + (v * 26. + 1.4 * (u * 4. + v * 5.).sin()).sin() * 0.4;
-                let illum = (1. - u * 0.42 - v * 0.58) * 11. - 4.;
-                let grain = grain * 8. + illum;
-                let base = if light {
-                    [216., 176., 111.]
-                } else {
-                    [196., 151., 92.]
-                };
+                // Growth lines run lengthwise. An asymmetrical cathedral
+                // figure bends gently rather than repeating every few rows.
+                // Local curl diverts fibres around one small dark inclusion.
+                let du = u - 0.23;
+                let dv = v - 0.73;
+                let knot = (-du * du * 46. - dv * dv * 95.).exp();
+                let cathedral = (u - 0.40).powi(2) * (0.12 - 0.08 * v);
+                let warp = 0.035 * noise(u * 2.5 + v * 0.47, 71)
+                    + 0.012 * noise(u * 9.1 + v * 1.6, 93)
+                    + 0.024 * knot * (dv * 15.).clamp(-1., 1.);
+                let fibre = v + cathedral + warp;
+                let broad = noise(fibre * 14., 103);
+                let ribbon = noise(fibre * 47. + 0.17 * noise(u * 4., 17), 159);
+                let late = noise(fibre * 93. + 0.30 * noise(u * 6., 23), 331);
+                let filament = noise(fibre * 238. + 0.20 * noise(u * 11., 43), 517);
+                let pore = ((noise(fibre * 341., 619) - 0.33).max(0.)
+                    * (noise(u * 28. + fibre * 17., 727) + 0.2).max(0.))
+                    * fine_scale;
+                let grain = broad * 9. + ribbon * 8. - (late - 0.28).max(0.) * 15.
+                    + filament * 4.5 * fine_scale
+                    - pore * 15.
+                    - knot * (1. + 2. * (noise(fibre * 66., 811) + 1.));
+                // The finish brightens the tops of fibres but doesn't
+                // replace the grain with a broad white plastic highlight.
+                let sheen = 7. * (-((u - 0.12) * 1.9 + (v - 0.18) * 1.4).powi(2) * 2.7).exp()
+                    + 3.5 * (1. - u) * (1. - v);
+                let edge = (u.min(1. - u).min(v.min(1. - v)) * 36.).clamp(0., 1.);
+                let illumination = sheen - 3. - 7. * (1. - edge).powi(2) - 3. * v;
+                // Wood colour varies as the fibre pigments change; light
+                // is added separately, not baked into a monochrome stripe.
+                let amber = broad * 1.8 + ribbon * 1.3;
                 self.blend_pixel(
                     x0 + x,
                     y0 + y,
                     [
-                        (base[0] + grain).clamp(0., 255.) as u8,
-                        (base[1] + grain).clamp(0., 255.) as u8,
-                        (base[2] + grain * 0.75).clamp(0., 255.) as u8,
+                        (base[0] + grain * 1.10 + illumination + amber).clamp(0., 255.) as u8,
+                        (base[1] + grain * 0.88 + illumination + amber * 0.43).clamp(0., 255.)
+                            as u8,
+                        (base[2] + grain * 0.63 + illumination * 0.87).clamp(0., 255.) as u8,
                         255,
                     ],
                     255,
@@ -560,12 +609,199 @@ impl Canvas {
             }
         }
     }
+    /// Solid mother-of-pearl inlay, a cut mosaic of shell lamellae, not
+    /// liquid water or animated rainbow. The same lamp lights every shard.
+    fn nacre_patch(&mut self, r: Rect) {
+        let x0 = r.x.round() as i32;
+        let y0 = r.y.round() as i32;
+        let w = r.width.round().max(1.) as i32;
+        let h = r.height.round().max(1.) as i32;
+        for y in 0..h {
+            for x in 0..w {
+                let u = x as f32 / w as f32;
+                let v = y as f32 / h as f32;
+                let cut_u = u + 0.012 * (v * 4.7).sin();
+                let cuts = [0.12, 0.27, 0.43, 0.61, 0.79, 0.93];
+                let shard = cuts.iter().filter(|&&t| cut_u > t).count() as f32;
+                let lamella = (v * 9.5 + u * 13. + shard * 0.6 + (u * 19.).sin() * 0.3).sin();
+                let hue = (u * 12. + v * 5. + shard * 0.48).cos();
+                let glint = 8. * (1. - u) * (1. - v) + 3. * lamella;
+                let seam = if cuts.iter().any(|&t| (cut_u - t).abs() < 0.0015) {
+                    5.
+                } else {
+                    0.
+                };
+                let edge = (u.min(1. - u).min(v.min(1. - v)) * 30.).clamp(0., 1.);
+                let light = glint - seam - 14. * (1. - edge);
+                let rgba = [
+                    (195. + light + 13. * hue).clamp(0., 255.) as u8,
+                    (213. + light + 5. * lamella).clamp(0., 255.) as u8,
+                    (205. + light - 9. * hue).clamp(0., 255.) as u8,
+                    255,
+                ];
+                self.blend_pixel(x0 + x, y0 + y, rgba, 255);
+            }
+        }
+    }
+    /// Color variation within a solid polished stone/alloy. The underlying
+    /// Cino surface contributes light/press; this translucent pigment is
+    /// not a repeated image or a fake glass transparency.
+    fn mineral_wash(
+        &mut self,
+        rect: Rect,
+        material: PieceMaterial,
+        red: bool,
+        response: MaterialResponse,
+    ) {
+        let center = rect.center();
+        let r = rect.width.min(rect.height) * 0.48;
+        for y in rect.y.floor() as i32..(rect.y + rect.height).ceil() as i32 {
+            for x in rect.x.floor() as i32..(rect.x + rect.width).ceil() as i32 {
+                let u = (x as f32 - center[0]) / r;
+                let v = (y as f32 - center[1]) / r;
+                let d = u * u + v * v;
+                if d > 1. {
+                    continue;
+                }
+                let z = (1. - d).sqrt();
+                let light = (0.58 * z - 0.37 * u - 0.35 * v).clamp(0., 1.);
+                let vein = ((u * 3.8 + v * 1.7 + 0.48 * (u * 6.5 - v * 4.).sin())
+                    .sin()
+                    .abs()
+                    .powf(8.))
+                    * 0.55
+                    + (u * 12. + v * 8. + (v * 7.).sin()).sin().abs().powf(5.) * 0.14;
+                let (base, alpha): ([f32; 3], f32) = match material {
+                    PieceMaterial::Jade => {
+                        let a = if red {
+                            [180., 209., 163.]
+                        } else {
+                            [135., 182., 155.]
+                        };
+                        (a.map(|x| x + light * 24. - vein * 39.), 145.)
+                    }
+                    PieceMaterial::Bronze => {
+                        let patina = vein * 0.4;
+                        (
+                            [
+                                204. + light * 42. - patina * 38.,
+                                151. + light * 50. - patina * 20.,
+                                85. + light * 37. - patina * 9.,
+                            ],
+                            205.,
+                        )
+                    }
+                    _ => continue,
+                };
+                let selected = response.on * (0.25 + 0.75 * d);
+                let accent = material.selection();
+                let color = std::array::from_fn(|i| {
+                    if i == 3 {
+                        alpha as u8
+                    } else {
+                        (base[i] * (1. - selected * 0.26) + accent[i] as f32 * selected * 0.26)
+                            .clamp(0., 255.) as u8
+                    }
+                });
+                self.blend_pixel(x, y, color, 255);
+            }
+        }
+    }
+}
+
+/// Historical tabletop choices, independent of piece material and game state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum BoardMaterial {
+    #[default]
+    Wood,
+    Lacquer,
+    Paper,
+    Inlaid,
+}
+impl BoardMaterial {
+    pub const ALL: [Self; 4] = [Self::Wood, Self::Lacquer, Self::Paper, Self::Inlaid];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Wood => "Gỗ mật",
+            Self::Lacquer => "Sơn mài",
+            Self::Paper => "Giấy mực",
+            Self::Inlaid => "Khảm trai",
+        }
+    }
+    fn depth(self) -> f32 {
+        match self {
+            Self::Wood => 0.42,
+            Self::Lacquer => 0.38,
+            Self::Paper => 0.035,
+            Self::Inlaid => 0.48,
+        }
+    }
+    fn contact_reflection(self) -> f32 {
+        match self {
+            Self::Wood => 0.55,
+            Self::Lacquer => 1.,
+            Self::Paper => 0.12,
+            Self::Inlaid => 0.86,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum PieceMaterial {
+    #[default]
+    Porcelain,
+    CarvedWood,
+    Jade,
+    Bronze,
+}
+impl PieceMaterial {
+    pub const ALL: [Self; 4] = [Self::Porcelain, Self::CarvedWood, Self::Jade, Self::Bronze];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Porcelain => "Sứ men",
+            Self::CarvedWood => "Gỗ khắc",
+            Self::Jade => "Ngọc",
+            Self::Bronze => "Đồng",
+        }
+    }
+    /// Distinct motion in milliseconds and raised height from pitch.
+    pub fn motion(self) -> (u64, u64, u64, f32) {
+        match self {
+            Self::Porcelain => (60, 140, 60, 0.34),
+            Self::CarvedWood => (50, 130, 50, 0.38),
+            Self::Jade => (65, 140, 65, 0.30),
+            Self::Bronze => (70, 145, 70, 0.25),
+        }
+    }
+    pub fn touch_timings(self) -> (u64, u64, u64) {
+        match self {
+            Self::Porcelain => (60, 190, 170),
+            Self::CarvedWood => (60, 420, 170),
+            Self::Jade => (65, 160, 180),
+            Self::Bronze => (45, 140, 210),
+        }
+    }
+    fn selection(self) -> [u8; 3] {
+        match self {
+            Self::Porcelain => [34, 81, 145],
+            Self::CarvedWood => [184, 120, 45],
+            Self::Jade => [20, 109, 78],
+            Self::Bronze => [171, 111, 28],
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct MaterialPair {
+    pub board: BoardMaterial,
+    pub piece: PieceMaterial,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MaterialKind {
     Porcelain,
     Lacquer,
+    Paper,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MaterialPart {
@@ -615,13 +851,13 @@ pub fn piece_glyph(cell: i8) -> Option<char> {
     Some(if cell > 0 { red[n - 1] } else { black[n - 1] })
 }
 
-/// Bundled OFL traditional Chinese serif subset, independent of system font
+/// Bundled OFL traditional Chinese Kai-style subset, independent of system font
 /// availability (including clean offline Windows).
 pub fn han_font() -> &'static Font {
     static FONT: OnceLock<Font> = OnceLock::new();
     FONT.get_or_init(|| {
         Font::from_bytes(
-            include_bytes!("../assets/DichTranHanPieces-Bold.otf").as_slice(),
+            include_bytes!("../assets/DichTranHanKai-Bold.ttf").as_slice(),
             FontSettings::default(),
         )
         .expect("bundled Han font verified")
@@ -672,6 +908,8 @@ pub struct BoardView<'a, B = Board> {
 pub struct MaterialResponse {
     pub on: f32,
     pub press: f32,
+    /// Hover only changes glaze reflection; it does not press or select.
+    pub hover: f32,
     pub touch: [f32; 2],
 }
 impl Default for MaterialResponse {
@@ -679,6 +917,7 @@ impl Default for MaterialResponse {
         Self {
             on: 0.,
             press: 0.,
+            hover: 0.,
             touch: [0.5, 0.5],
         }
     }
@@ -690,9 +929,15 @@ impl MaterialResponse {
             ..Self::default()
         }
     }
-    fn key(self) -> [u8; 4] {
-        [self.on, self.press, self.touch[0], self.touch[1]]
-            .map(|v| (v.clamp(0., 1.) * 24.).round() as u8)
+    fn key(self) -> [u8; 5] {
+        [
+            self.on,
+            self.press,
+            self.hover,
+            self.touch[0],
+            self.touch[1],
+        ]
+        .map(|v| (v.clamp(0., 1.) * 24.).round() as u8)
     }
 }
 
@@ -737,27 +982,239 @@ impl CoUpFlip {
     }
 }
 
-/// Cached static wooden board and 14 porcelain sprites. During a drag the renderer
-/// only copies the background and sprites, then paints the changing highlights.
+/// Public, non-moving composition. Positions are keyed exactly in physical
+/// pixels; no hidden co-up data or transient moving piece is ever stored.
+#[derive(PartialEq)]
+struct StaticBoardKey {
+    geometry: BoardGeometry,
+    dimensions: (u32, u32),
+    cells: Vec<i8>,
+    legal: Vec<Move>,
+    selected: Option<Square>,
+    focus: Option<Square>,
+    checked: Option<Square>,
+    last_move: Option<Move>,
+    drag_origin: Option<Square>,
+    animation_dest: Option<Square>,
+    selected_response: MaterialResponse,
+    pressed_response: Option<(Square, MaterialResponse)>,
+}
+/// The board and stationary pieces can be composited once, with only the
+/// moving disc, its contact shadow, and receiving square changing during drag.
 #[derive(Default)]
 pub struct BoardPainter {
-    cached: Option<(u32, u32, Canvas)>,
+    cached: Option<(u32, u32, f32, Canvas)>,
+    static_board: Option<(StaticBoardKey, Canvas)>,
+    materials: MaterialPair,
     pieces: Vec<Canvas>,
     hidden_pieces: Option<[Canvas; 2]>,
     piece_size: u32,
+    layers: Option<PieceLayers>,
     dark_glaze: bool,
-    selected_piece: Option<(i8, [u8; 4], Canvas)>,
-    pressed_piece: Option<(i8, [u8; 4], Canvas)>,
+    selected_piece: Option<(i8, [u8; 5], Canvas)>,
+    pressed_piece: Option<(i8, [u8; 5], Canvas)>,
 }
 impl BoardPainter {
-    pub fn dark_glaze(&mut self, enabled: bool) {
-        if self.dark_glaze != enabled {
-            self.dark_glaze = enabled;
+    pub fn materials(&self) -> MaterialPair {
+        self.materials
+    }
+    pub fn set_materials(&mut self, new: MaterialPair) {
+        if self.materials.board != new.board {
+            self.cached = None;
+        }
+        if self.materials != new {
+            self.static_board = None;
+            self.layers = None;
             self.pieces.clear();
             self.hidden_pieces = None;
             self.selected_piece = None;
             self.pressed_piece = None;
         }
+        self.materials = new;
+    }
+    pub fn dark_glaze(&mut self, enabled: bool) {
+        if self.dark_glaze != enabled {
+            self.dark_glaze = enabled;
+            self.static_board = None;
+            self.pieces.clear();
+            self.hidden_pieces = None;
+            self.selected_piece = None;
+            self.pressed_piece = None;
+            self.layers = None;
+        }
+    }
+    /// Low pull-out wooden drawer with a deep well and a solid front lip.
+    /// Board material colors carry into the frame; labels remain on the well.
+    pub fn paint_capture_drawer(&self, c: &mut Canvas, r: Rect, scale: f32) {
+        let lip = (5. * scale).max(3.);
+        c.rounded(r, 4. * scale, [32, 17, 10, 255]);
+        let tone = match self.materials.board {
+            BoardMaterial::Wood => [150., 90., 44.],
+            BoardMaterial::Paper => [128., 91., 61.],
+            BoardMaterial::Lacquer => [68., 30., 18.],
+            BoardMaterial::Inlaid => [99., 45., 29.],
+        };
+        // Bounded thin frame: a solid wooden rim and matte interior. The
+        // small vessel is drawn every frame, so use a few shaped highlights
+        // rather than regenerating per-pixel grain on each clock tick.
+        let finish = |gain: f32| {
+            [
+                (tone[0] * gain) as u8,
+                (tone[1] * gain) as u8,
+                (tone[2] * gain) as u8,
+                255,
+            ]
+        };
+        c.rounded(r, 4. * scale, finish(1.0));
+        c.line(
+            [r.x + lip, r.y + scale],
+            [r.x + r.width - lip, r.y + scale],
+            scale.max(1.),
+            finish(1.35),
+        );
+        c.line(
+            [r.x + scale, r.y + lip],
+            [r.x + scale, r.y + r.height - lip],
+            scale.max(1.),
+            finish(1.22),
+        );
+        let well = Rect {
+            x: r.x + lip,
+            y: r.y + lip * 0.6,
+            width: r.width - 2. * lip,
+            height: r.height - lip * 2.0,
+        };
+        c.rounded(well, 2. * scale, [37, 21, 14, 255]);
+        c.line(
+            [well.x, well.y],
+            [well.x + well.width, well.y],
+            scale.max(1.),
+            [12, 7, 4, 255],
+        );
+        c.line(
+            [r.x + lip, r.y + r.height - lip * 0.9],
+            [r.x + r.width - lip, r.y + r.height - lip * 0.9],
+            scale.max(1.),
+            [177, 117, 59, 190],
+        );
+        let pull_y = r.y + r.height - lip * 0.45;
+        c.ellipse(
+            [r.center()[0], pull_y],
+            5. * scale,
+            1.6 * scale,
+            [20, 13, 9, 255],
+        );
+        c.ellipse(
+            [r.center()[0] - scale * 0.4, pull_y - scale * 0.3],
+            4. * scale,
+            1.3 * scale,
+            [174, 132, 65, 245],
+        );
+    }
+    /// A slot is computed from the full committed capture count, including
+    /// a token in transit. The other tokens must not jump when it settles.
+    pub fn capture_slot(r: Rect, count: usize, index: usize) -> Option<([f32; 2], f32)> {
+        if index >= count {
+            return None;
+        }
+        let columns = count.div_ceil(2).clamp(4, 8);
+        let rows = count.div_ceil(columns).max(1);
+        let slot = ((r.width - 4.) / columns as f32)
+            .min(r.height / rows as f32)
+            .min(30.);
+        if slot < 4. {
+            return None;
+        }
+        Some((
+            [
+                r.x + 2. + (index % columns) as f32 * slot + slot / 2.,
+                r.y + (index / columns) as f32 * slot + slot / 2.,
+            ],
+            slot,
+        ))
+    }
+    /// Draw public capture tokens, omitting only the one in transit. A
+    /// sealed token is material code 8, never the concealed identity.
+    pub fn paint_capture_discs(
+        &mut self,
+        canvas: &mut Canvas,
+        r: Rect,
+        cells: &[i8],
+        omit_last: bool,
+    ) {
+        for (i, &cell) in cells.iter().enumerate() {
+            if omit_last && i + 1 == cells.len() {
+                continue;
+            }
+            if let Some((point, slot)) = Self::capture_slot(r, cells.len(), i) {
+                self.paint_capture_token(canvas, cell, point, slot, 0.);
+            }
+        }
+    }
+    /// A single public material token in flight or at rest. The shadow
+    /// stays on its reference plane while the solid disc is lifted.
+    pub fn paint_capture_token(
+        &mut self,
+        canvas: &mut Canvas,
+        cell: i8,
+        point: [f32; 2],
+        slot: f32,
+        lift: f32,
+    ) {
+        let code = cell.unsigned_abs();
+        if !(1..=8).contains(&code) || slot < 4. {
+            return;
+        }
+        let size = self.piece_size.max(slot.round() as u32).max(8);
+        let fallback;
+        let sprite = if code == 8 {
+            if self.hidden_pieces.is_none() {
+                self.hidden_pieces = Some([false, true].map(|red| {
+                    piece_sprite(
+                        size,
+                        red,
+                        8,
+                        self.dark_glaze,
+                        self.materials.piece,
+                        MaterialResponse::default(),
+                    )
+                }));
+            }
+            &self.hidden_pieces.as_ref().unwrap()[usize::from(cell > 0)]
+        } else {
+            let ix = usize::from(code - 1) + if cell > 0 { 7 } else { 0 };
+            if let Some(sprite) = self.pieces.get(ix) {
+                sprite
+            } else {
+                fallback = piece_sprite(
+                    size,
+                    cell > 0,
+                    code,
+                    self.dark_glaze,
+                    self.materials.piece,
+                    MaterialResponse::default(),
+                );
+                &fallback
+            }
+        };
+        canvas.ellipse(
+            [
+                point[0] + slot * 0.06 + lift * 0.12,
+                point[1] + slot * 0.15 + lift * 0.15,
+            ],
+            slot * (0.41 + (lift / slot).min(1.) * 0.09),
+            slot * 0.23,
+            [17, 9, 5, (150. - (lift / slot * 50.).min(80.)) as u8],
+        );
+        canvas.blit_scaled(
+            sprite,
+            Rect {
+                x: point[0] - slot * 0.58,
+                y: point[1] - slot * 0.44 - lift,
+                width: slot * 1.16,
+                height: slot * 0.88,
+            },
+        );
     }
     pub fn paint(
         &mut self,
@@ -780,6 +1237,9 @@ impl BoardPainter {
     ) {
         let flip = flip.filter(|f| {
             f.progress.is_finite()
+                // Finished flip is the normal public face; share the exact
+                // stationary composition path (during transit it stays sealed).
+                && (f.progress < 1. || view.animation.is_some())
                 && view.last_move.is_some_and(|m| m.to() == f.square)
                 && view.board.cells()[f.square.index()] == f.revealed
                 && view.drag.is_none()
@@ -795,6 +1255,72 @@ impl BoardPainter {
         cells: &[i8],
         flip: Option<CoUpFlip>,
     ) {
+        let drag_origin = view.drag.map(|(sq, _)| sq);
+        let animation_dest = view.animation.map(|(sq, _, _)| sq);
+        let stationary = |sq| Some(sq) != drag_origin && Some(sq) != animation_dest;
+        // During a co-up flip the public face changes continuously; bypass
+        // this cache to retain depth ordering and avoid any stale reveal.
+        if flip.is_none() && u64::from(canvas.width()) * u64::from(canvas.height()) <= 8_300_000 {
+            let key = StaticBoardKey {
+                geometry,
+                dimensions: (canvas.width(), canvas.height()),
+                cells: cells.to_vec(),
+                legal: if view.selected.is_some() || drag_origin.is_some() {
+                    view.legal.to_vec()
+                } else {
+                    Vec::new()
+                },
+                selected: view.selected,
+                focus: view.focus,
+                checked: view.checked,
+                last_move: view.last_move,
+                drag_origin,
+                animation_dest,
+                selected_response: if view.selected.is_some_and(stationary) {
+                    view.selected_response
+                } else {
+                    MaterialResponse::default()
+                },
+                pressed_response: view.pressed_response.filter(|(sq, _)| stationary(*sq)),
+            };
+            if self
+                .static_board
+                .as_ref()
+                .is_none_or(|(prev, _)| prev != &key)
+            {
+                let old = self
+                    .static_board
+                    .take()
+                    .map(|(_, layer)| layer)
+                    .filter(|layer| (layer.width(), layer.height()) == key.dimensions);
+                if let Some(mut layer) =
+                    old.or_else(|| Canvas::new(key.dimensions.0, key.dimensions.1))
+                {
+                    layer.fill([0, 0, 0, 0]);
+                    self.paint_stationary(&mut layer, geometry, view, cells, None);
+                    self.static_board = Some((key, layer));
+                }
+            }
+            if let Some((_, layer)) = &self.static_board {
+                canvas.blit(layer, 0, 0);
+            } else {
+                self.paint_stationary(canvas, geometry, view, cells, None);
+            }
+        } else {
+            self.static_board = None;
+            self.paint_stationary(canvas, geometry, view, cells, flip);
+        }
+        self.paint_moving(canvas, geometry, view, cells, flip);
+    }
+
+    fn paint_stationary<B>(
+        &mut self,
+        canvas: &mut Canvas,
+        geometry: BoardGeometry,
+        view: &BoardView<'_, B>,
+        cells: &[i8],
+        flip: Option<CoUpFlip>,
+    ) {
         let bounds = geometry.bounds();
         let w = bounds.width.ceil() as u32;
         let h = bounds.height.ceil() as u32;
@@ -802,14 +1328,36 @@ impl BoardPainter {
         if self
             .cached
             .as_ref()
-            .is_none_or(|(cw, ch, _)| *cw != w || *ch != h)
+            .is_none_or(|(cw, ch, cp, _)| *cw != w || *ch != h || *cp != pitch)
         {
             self.cached = Canvas::new(w, h).map(|mut base| {
-                make_projected_board(&mut base, pitch);
-                (w, h, base)
+                make_projected_board(&mut base, pitch, self.materials.board);
+                (w, h, pitch, base)
             });
         }
-        if let Some((_, _, base)) = &self.cached {
+        if let Some((_, _, _, base)) = &self.cached {
+            // The physical board rests on the dark tabletop. Broad diffuse
+            // contact shadow extends just outside its footprint; a weak
+            // warm reflected edge grounds the lacquer, not a glow halo.
+            let foot = [
+                bounds.x + bounds.width * 0.51,
+                bounds.y + bounds.height * 0.91,
+            ];
+            for layer in (0..4).rev() {
+                let spread = layer as f32 * pitch * 0.035;
+                canvas.ellipse(
+                    [foot[0] + pitch * 0.09, foot[1] + pitch * 0.12],
+                    bounds.width * 0.49 + spread,
+                    pitch * 0.55 + spread,
+                    [0, 0, 0, 15],
+                );
+            }
+            canvas.ellipse(
+                [foot[0] - pitch * 0.10, foot[1] + pitch * 0.25],
+                bounds.width * 0.46,
+                pitch * 0.22,
+                [149, 87, 38, 15],
+            );
             canvas.blit(base, bounds.x.round() as i32, bounds.y.round() as i32);
         }
         let desired = (pitch * 0.94).round() as u32;
@@ -819,6 +1367,7 @@ impl BoardPainter {
             self.hidden_pieces = None;
             self.selected_piece = None;
             self.pressed_piece = None;
+            self.layers = Some(PieceLayers::new(desired, self.dark_glaze, self.materials));
             for side in [false, true] {
                 for piece in 1..=7 {
                     self.pieces.push(piece_sprite(
@@ -826,6 +1375,7 @@ impl BoardPainter {
                         side,
                         piece,
                         self.dark_glaze,
+                        self.materials.piece,
                         MaterialResponse::default(),
                     ));
                 }
@@ -840,6 +1390,7 @@ impl BoardPainter {
                     red,
                     8,
                     self.dark_glaze,
+                    self.materials.piece,
                     MaterialResponse::default(),
                 )
             }));
@@ -863,11 +1414,19 @@ impl BoardPainter {
                 match mark {
                     TargetMark::Empty(s) => {
                         let p = at(s);
+                        // A readable target even for low vision: a dark
+                        // jade rim and light center, not color alone.
                         canvas.ellipse(
                             p,
-                            pitch * geometry.scale_at(p) * 0.10,
-                            geometry.vertical_pitch() * 0.10,
-                            [25, 114, 91, 255],
+                            pitch * geometry.scale_at(p) * 0.16,
+                            geometry.vertical_pitch() * 0.15,
+                            [23, 81, 65, 255],
+                        );
+                        canvas.ellipse(
+                            p,
+                            pitch * geometry.scale_at(p) * 0.085,
+                            geometry.vertical_pitch() * 0.08,
+                            [252, 223, 158, 255],
                         );
                     }
                     TargetMark::Capture(s) => captures.push(s),
@@ -925,14 +1484,17 @@ impl BoardPainter {
             corners(
                 canvas,
                 p,
-                pitch * scale * 0.47,
-                pitch * 0.145,
-                JADE,
-                (pitch * 0.026).max(1.4),
+                pitch * scale * 0.49,
+                pitch * 0.16,
+                [249, 220, 153, 255],
+                (pitch * 0.038).max(1.8),
             );
         }
         if let Some(sq) = view.focus {
-            corners(canvas, at(sq), pitch * 0.45, pitch * 0.13, GOLD, 2.);
+            // Board is a light wood surface even in the dark app: dark outer
+            // focus corners plus a light inner stroke remain visible on both.
+            corners(canvas, at(sq), pitch * 0.45, pitch * 0.13, INK, 4.);
+            corners(canvas, at(sq), pitch * 0.45, pitch * 0.13, IVORY, 1.5);
         }
         if let Some(sq) = view.checked {
             let p = at(sq);
@@ -944,6 +1506,52 @@ impl BoardPainter {
                 2.5,
                 [212, 58, 38, 255],
             );
+        }
+    }
+    fn paint_moving<B>(
+        &mut self,
+        canvas: &mut Canvas,
+        geometry: BoardGeometry,
+        view: &BoardView<'_, B>,
+        cells: &[i8],
+        flip: Option<CoUpFlip>,
+    ) {
+        // Draw the receiving well independently of the stationary board.
+        // For a capture, place a thin accent around the occupied disc
+        // rather than painting a wooden well over its material face.
+        if let Some((origin, position)) = view.drag {
+            if let Some(dest) = geometry.square_at(position).filter(|sq| {
+                view.legal
+                    .iter()
+                    .any(|mv| mv.from() == origin && mv.to() == *sq)
+            }) {
+                let p = geometry.point(dest);
+                let q = geometry.pitch() * geometry.scale_at(p);
+                if cells[dest.index()] == 0 {
+                    canvas.oval_ring(
+                        p,
+                        q * 0.40,
+                        q * 0.29,
+                        (q * 0.034).max(1.),
+                        [73, 43, 23, 180],
+                    );
+                    canvas.oval_ring(
+                        [p[0] - q * 0.015, p[1] - q * 0.015],
+                        q * 0.38,
+                        q * 0.27,
+                        (q * 0.018).max(0.6),
+                        [255, 215, 151, 210],
+                    );
+                } else {
+                    canvas.oval_ring(
+                        [p[0], p[1] - q * 0.11],
+                        q * 0.50,
+                        q * 0.40,
+                        (q * 0.025).max(1.),
+                        [255, 215, 151, 210],
+                    );
+                }
+            }
         }
         if let Some((sq, p, lift)) = view.animation {
             let cell = cells[sq.index()];
@@ -964,7 +1572,7 @@ impl BoardPainter {
                     cell,
                     p,
                     geometry,
-                    view.drag_lift.clamp(0., 1.) * 0.34,
+                    view.drag_lift.clamp(0., 1.) * self.materials.piece.motion().3,
                     Some((
                         view.pressed_response
                             .filter(|(s, _)| *s == sq)
@@ -1001,51 +1609,34 @@ impl BoardPainter {
         let unit = geometry.pitch() * scale;
         let rx = unit * PIECE_RADIUS_FACTOR * width_factor;
         let ry = unit * PIECE_RADIUS_FACTOR * 0.78;
-        // Contact shadow is on the board, not attached to the lifted piece.
-        canvas.ellipse(
-            [p[0] + unit * 0.035, p[1] + unit * 0.075],
-            rx * (1. + lift * 0.3),
-            ry * (0.94 + lift * 0.12),
-            [35, 18, 10, (70. - lift * 60.).max(12.) as u8],
-        );
-        for layer in (0..4).rev() {
-            let spread = layer as f32 * unit * 0.012 + lift * unit * 0.11;
-            canvas.ellipse(
-                [
-                    p[0] + unit * (0.02 + lift * 0.25),
-                    p[1] + unit * (0.045 + lift * 0.12),
-                ],
-                rx * 0.97 + spread,
-                ry * 0.90 + spread,
-                [33, 17, 9, (24. - lift * 35.).max(4.) as u8],
+        let lift = lift.clamp(0., 0.5);
+        let press = response.map_or(0., |(r, _)| r.press.clamp(0., 1.));
+        let center = [
+            p[0],
+            p[1] - unit * lift + unit * press * 0.035 - unit * PIECE_CENTER_LIFT_FACTOR,
+        ];
+        if lift <= 0.005 && press <= 0.005 && width_factor == 1. {
+            if let Some(layers) = &self.layers {
+                layers.draw_shadow(canvas, p, unit);
+            } else {
+                paint_contact(canvas, p, unit, [rx, ry], lift, press, self.materials.board);
+            }
+        } else {
+            paint_contact(canvas, p, unit, [rx, ry], lift, press, self.materials.board);
+        }
+        if let Some(layers) = &self.layers {
+            layers.draw_wall(canvas, center, unit, width_factor, cell > 0);
+        } else {
+            paint_ceramic_wall(
+                canvas,
+                center,
+                unit,
+                [rx, ry],
+                cell > 0,
+                self.dark_glaze,
+                self.materials.piece,
             );
         }
-        let compression = response.map_or(0., |(r, _)| r.press * 0.025);
-        let raised = unit * lift - unit * compression;
-        let depth = unit * 0.16;
-        let center = [p[0], p[1] - raised - unit * PIECE_CENTER_LIFT_FACTOR];
-        let side = if cell < 0 && self.dark_glaze {
-            [24, 36, 62, 255]
-        } else if cell > 0 {
-            [121, 58, 37, 255]
-        } else {
-            [57, 69, 86, 255]
-        };
-        // Extruded hard ceramic wall and bright upper lip. The face above is
-        // a real porcelain render warped into the viewing plane.
-        canvas.ellipse([center[0], center[1] + depth], rx, ry, side);
-        canvas.ellipse(
-            [center[0], center[1] + depth * 0.52],
-            rx,
-            ry,
-            if cell < 0 && self.dark_glaze {
-                [68, 81, 117, 255]
-            } else if cell > 0 {
-                [198, 147, 103, 255]
-            } else {
-                [154, 170, 184, 255]
-            },
-        );
         let ix = usize::from(cell.unsigned_abs() - 1) + if cell > 0 { 7 } else { 0 };
         let sprite = if let Some((response, pressed)) = response {
             let cache = if pressed {
@@ -1066,6 +1657,7 @@ impl BoardPainter {
                         cell > 0,
                         cell.unsigned_abs(),
                         self.dark_glaze,
+                        self.materials.piece,
                         response,
                     ),
                 ));
@@ -1094,20 +1686,238 @@ impl BoardPainter {
     }
 }
 
+/// Rest geometry is rasterized once per pitch/glaze. Only lifted/pressed
+/// contact shadows are recomputed per frame; no repeated wood/material work.
+struct PieceLayers {
+    unit: f32,
+    shadow: Canvas,
+    walls: [Canvas; 2],
+}
+impl PieceLayers {
+    fn new(size: u32, dark: bool, pair: MaterialPair) -> Self {
+        let unit = size as f32 / 0.94;
+        let d = (unit * 1.75).ceil().max(4.) as u32;
+        let center = [d as f32 / 2., d as f32 / 2.];
+        let rx = unit * PIECE_RADIUS_FACTOR;
+        let ry = unit * PIECE_RADIUS_FACTOR * 0.78;
+        let mut shadow = Canvas::new(d, d).expect("bounded shadow");
+        paint_contact(&mut shadow, center, unit, [rx, ry], 0., 0., pair.board);
+        let walls = [false, true].map(|red| {
+            let mut c = Canvas::new(d, d).expect("bounded ceramic wall");
+            paint_ceramic_wall(&mut c, center, unit, [rx, ry], red, dark, pair.piece);
+            c
+        });
+        Self {
+            unit,
+            shadow,
+            walls,
+        }
+    }
+    fn draw(canvas: &mut Canvas, pic: &Canvas, center: [f32; 2], ratio: f32, width_factor: f32) {
+        let w = pic.width() as f32 * ratio * width_factor;
+        let h = pic.height() as f32 * ratio;
+        canvas.blit_scaled(
+            pic,
+            Rect {
+                x: center[0] - w / 2.,
+                y: center[1] - h / 2.,
+                width: w,
+                height: h,
+            },
+        );
+    }
+    fn draw_shadow(&self, canvas: &mut Canvas, p: [f32; 2], unit: f32) {
+        Self::draw(canvas, &self.shadow, p, unit / self.unit, 1.);
+    }
+    fn draw_wall(
+        &self,
+        canvas: &mut Canvas,
+        center: [f32; 2],
+        unit: f32,
+        width_factor: f32,
+        red: bool,
+    ) {
+        Self::draw(
+            canvas,
+            &self.walls[usize::from(red)],
+            center,
+            unit / self.unit,
+            width_factor,
+        );
+    }
+}
+fn paint_contact(
+    canvas: &mut Canvas,
+    p: [f32; 2],
+    unit: f32,
+    [rx, ry]: [f32; 2],
+    lift: f32,
+    press: f32,
+    board: BoardMaterial,
+) {
+    let reflect = board.contact_reflection();
+    let light = if board == BoardMaterial::Inlaid {
+        [209, 232, 222]
+    } else {
+        [251, 211, 145]
+    };
+    let lifted_light = if board == BoardMaterial::Inlaid {
+        [221, 235, 231]
+    } else {
+        [248, 218, 162]
+    };
+    let contact = (1. - lift / 0.32).clamp(0., 1.);
+    let shadow_center = [
+        p[0] + unit * (0.07 + lift * 0.57),
+        p[1] + unit * (0.095 + lift * 0.31),
+    ];
+    for layer in (0..7).rev() {
+        let spread = unit * (layer as f32 * (0.012 + lift * 0.033) + lift * 0.13);
+        let alpha = (12. + contact * 9.) * (1. - layer as f32 / 9.);
+        canvas.ellipse(
+            shadow_center,
+            rx * 0.97 + spread,
+            ry * 0.91 + spread,
+            [27, 14, 7, alpha as u8],
+        );
+    }
+    if contact > 0. {
+        canvas.ellipse(
+            [p[0] + unit * 0.014, p[1] + unit * 0.037],
+            rx * 0.91,
+            ry * 0.69,
+            [23, 11, 5, (105. * contact + 22. * press) as u8],
+        );
+        // Diffuse warm light bounced from the porcelain foot onto wood;
+        // never a neon/expanding ripple or a fictional dent in hard wood.
+        canvas.ellipse(
+            [p[0] - unit * 0.065, p[1] - unit * 0.01],
+            rx * 0.99,
+            ry * 0.76,
+            [
+                light[0],
+                light[1],
+                light[2],
+                ((22. * contact + 10. * press) * reflect) as u8,
+            ],
+        );
+    }
+    if lift > 0.005 {
+        // Larger, softer reflected pool as the disc moves away from the
+        // board. Color and opacity decay with distance; no self-emission.
+        let reflection = (lift * 3.).min(1.);
+        canvas.ellipse(
+            [p[0] - unit * (0.09 + lift * 0.19), p[1] + unit * 0.02],
+            rx * (1. + lift * 0.75),
+            ry * (0.72 + lift * 0.35),
+            [
+                lifted_light[0],
+                lifted_light[1],
+                lifted_light[2],
+                (12. * reflection * reflect) as u8,
+            ],
+        );
+    }
+}
+fn paint_ceramic_wall(
+    canvas: &mut Canvas,
+    center: [f32; 2],
+    unit: f32,
+    [rx, ry]: [f32; 2],
+    red: bool,
+    dark_glaze: bool,
+    material: PieceMaterial,
+) {
+    let depth = unit
+        * match material {
+            PieceMaterial::CarvedWood => 0.17,
+            PieceMaterial::Bronze => 0.15,
+            _ => 0.19,
+        };
+    let dark = !red && dark_glaze;
+    let mut base = if dark {
+        [18., 29., 49.]
+    } else if red {
+        [116., 115., 112.]
+    } else {
+        [75., 97., 121.]
+    };
+    let mut lip = if dark {
+        [81., 102., 147.]
+    } else if red {
+        [250., 235., 208.]
+    } else {
+        [225., 241., 252.]
+    };
+    match material {
+        PieceMaterial::CarvedWood => {
+            base = [83., 43., 23.];
+            lip = if red {
+                [196., 133., 69.]
+            } else {
+                [170., 112., 56.]
+            };
+        }
+        PieceMaterial::Jade => {
+            base = [63., 101., 83.];
+            lip = if red {
+                [211., 229., 187.]
+            } else {
+                [181., 212., 198.]
+            };
+        }
+        PieceMaterial::Bronze => {
+            base = [79., 48., 29.];
+            lip = [226., 169., 93.];
+        }
+        PieceMaterial::Porcelain => {}
+    }
+    // Lathed hard ceramic wall: curved foot, glazed shoulder, shaded
+    // vertical thickness. No change to radius/hit geometry or bounce.
+    for i in (0..11).rev() {
+        let t = i as f32 / 10.;
+        let round = if t < 0.22 {
+            0.96 + t * 0.18
+        } else {
+            1. - (t - 0.22) * 0.065
+        };
+        let light = (1. - t).powf(0.75);
+        let rgba = std::array::from_fn(|k| {
+            if k == 3 {
+                255
+            } else {
+                (base[k] + (lip[k] - base[k]) * light).clamp(0., 255.) as u8
+            }
+        });
+        canvas.ellipse(
+            [center[0], center[1] + depth * t],
+            rx * round,
+            ry * round,
+            rgba,
+        );
+    }
+    // Fine reflection along the left shoulder comes from the same lamp.
+    canvas.ellipse(
+        [center[0] - rx * 0.20, center[1] + depth * 0.45],
+        rx * 0.74,
+        ry * 0.72,
+        [255, 232, 190, if dark { 48 } else { 34 }],
+    );
+}
 /// Warp a real lacquer/wood material face into the board's trapezoid. The rim
 /// and side wall use the same lamp; no unprojected bitmap grid is left on top.
-fn make_projected_board(c: &mut Canvas, p: f32) {
+fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
     c.fill([0, 0, 0, 0]);
     let flat_w = (9.34 * p).ceil() as u32;
     let flat_h = (10.34 * p).ceil() as u32;
     let mut flat = Canvas::new(flat_w, flat_h).expect("board face");
-    make_base(&mut flat, p);
+    make_base(&mut flat, p, material);
     let cx = c.width() as f32 / 2.;
     let top = 0.;
     let bottom = flat_h as f32 * BoardGeometry::VERTICAL;
     let far = flat_w as f32 * BoardGeometry::row_scale(-0.67) / 2.;
     let near = flat_w as f32 * BoardGeometry::row_scale(9.67) / 2.;
-    let depth = p * 0.38;
+    let depth = p * material.depth();
     // Layered soft contact shadow below the board. Only one light direction.
     for i in (0..6).rev() {
         let spread = i as f32 * p * 0.022;
@@ -1126,6 +1936,31 @@ fn make_projected_board(c: &mut Canvas, p: f32) {
     let tr = [cx + far, top];
     let bl = [cx - near, bottom];
     let br = [cx + near, bottom];
+    if material == BoardMaterial::Inlaid {
+        // The board is a low case on four short carved feet; the two near
+        // feet are visible below the apron, far feet hidden by the tabletop.
+        for sx in [-1., 1.] {
+            let x = cx + sx * (near - p * 0.62);
+            let y = bottom + depth * 0.82;
+            c.polygon(
+                &[
+                    [x - p * 0.25, y],
+                    [x + p * 0.25, y],
+                    [x + p * 0.17, y + p * 0.21],
+                    [x + p * 0.10, y + p * 0.23],
+                    [x - p * 0.17, y + p * 0.23],
+                    [x - p * 0.20, y + p * 0.12],
+                ],
+                [32, 20, 17, 255],
+            );
+            c.line(
+                [x - p * 0.23, y + p * 0.015],
+                [x - p * 0.17, y + p * 0.17],
+                (p * 0.023).max(0.65),
+                [145, 99, 54, 200],
+            );
+        }
+    }
     c.polygon(
         &[tr, br, [br[0], br[1] + depth], [tr[0], tr[1] + depth]],
         [45, 21, 12, 255],
@@ -1134,27 +1969,135 @@ fn make_projected_board(c: &mut Canvas, p: f32) {
         &[tl, bl, [bl[0], bl[1] + depth], [tl[0], tl[1] + depth]],
         [72, 35, 15, 255],
     );
-    c.polygon(
-        &[
-            bl,
-            br,
-            [br[0] - p * 0.05, br[1] + depth],
-            [bl[0] + p * 0.05, bl[1] + depth],
-        ],
-        [94, 45, 20, 255],
-    );
-    c.line(
-        [bl[0] + p * 0.13, bottom + depth * 0.28],
-        [br[0] - p * 0.13, bottom + depth * 0.28],
-        p * 0.024,
-        [180, 115, 50, 225],
-    );
-    c.line(
-        [bl[0] + p * 0.10, bottom + depth * 0.86],
-        [br[0] - p * 0.10, bottom + depth * 0.86],
-        p * 0.027,
-        [42, 18, 9, 255],
-    );
+    // Polished layered lacquer front: dark substrate, cinnabar coat
+    // glimpsed at its edge, gold under the clear coat. Use tapered bands
+    // rather than a flat block of orange.
+    for strip in 0..12 {
+        let t0 = strip as f32 / 12.;
+        let t1 = (strip + 1) as f32 / 12.;
+        let edge0 = p * 0.055 * t0;
+        let edge1 = p * 0.055 * t1;
+        let light = (1. - t0).powf(1.4);
+        let (r, g, b) = if material == BoardMaterial::Paper {
+            (187, 170, 139)
+        } else if material == BoardMaterial::Inlaid {
+            (
+                (33. + 31. * light) as u8,
+                (20. + 16. * light) as u8,
+                (13. + 10. * light) as u8,
+            )
+        } else if material == BoardMaterial::Wood {
+            (
+                (107. + 46. * light) as u8,
+                (64. + 25. * light) as u8,
+                (30. + 13. * light) as u8,
+            )
+        } else {
+            (
+                (64. + 58. * light) as u8,
+                (24. + 34. * light) as u8,
+                (12. + 16. * light) as u8,
+            )
+        };
+        c.polygon(
+            &[
+                [bl[0] + edge0, bottom + depth * t0],
+                [br[0] - edge0, bottom + depth * t0],
+                [br[0] - edge1, bottom + depth * t1],
+                [bl[0] + edge1, bottom + depth * t1],
+            ],
+            [r, g, b, 255],
+        );
+    }
+    // The front is a separately joined piece of hardwood, with subdued
+    // longitudinal fibres on its vertical face. Neither the tabletop grid
+    // nor its bright finish wraps onto the apron like a printed sticker.
+    if matches!(material, BoardMaterial::Wood | BoardMaterial::Inlaid) {
+        let dark = material == BoardMaterial::Inlaid;
+        for (row, offset, len, opacity) in [
+            (0.20, 0.04, 0.55, 60),
+            (0.36, 0.29, 0.67, 75),
+            (0.53, 0.09, 0.58, 55),
+            (0.71, 0.43, 0.53, 68),
+            (0.86, 0.02, 0.77, 42),
+        ] {
+            let x0 = bl[0] + p * 0.16;
+            let available = br[0] - bl[0] - p * 0.32;
+            let u = x0 + available * offset;
+            let v = u + available * len;
+            let y = bottom + depth * row;
+            let height = depth * 0.045;
+            let mid = u + (v - u) * 0.43;
+            let shade = if dark {
+                [137, 79, 40, opacity]
+            } else {
+                [53, 28, 11, opacity]
+            };
+            c.line(
+                [u, y - height],
+                [mid, y + height],
+                (p * 0.016).max(0.55),
+                shade,
+            );
+            c.line([mid, y + height], [v, y], (p * 0.014).max(0.5), shade);
+        }
+        c.line(
+            [bl[0] + p * 0.10, bottom + depth * 0.14],
+            [br[0] - p * 0.10, bottom + depth * 0.14],
+            (p * 0.022).max(0.7),
+            if dark {
+                [148, 88, 41, 120]
+            } else {
+                [210, 151, 82, 150]
+            },
+        );
+    }
+    for (t, color, width) in [
+        (0.10, [207, 151, 79, 235], 0.030),
+        (0.23, [85, 33, 17, 255], 0.022),
+        (0.42, [156, 77, 39, 235], 0.025),
+        (0.68, [126, 60, 29, 235], 0.020),
+        (0.89, [39, 16, 8, 255], 0.033),
+    ] {
+        if matches!(material, BoardMaterial::Paper | BoardMaterial::Wood) {
+            continue;
+        }
+        c.line(
+            [bl[0] + p * 0.12, bottom + depth * t],
+            [br[0] - p * 0.12, bottom + depth * t],
+            p * width,
+            color,
+        );
+    }
+    if material == BoardMaterial::Inlaid {
+        c.line(
+            [bl[0] + p * 0.22, bottom + depth * 0.27],
+            [br[0] - p * 0.22, bottom + depth * 0.27],
+            (p * 0.045).max(1.),
+            [185, 213, 201, 255],
+        );
+        c.line(
+            [bl[0] + p * 0.22, bottom + depth * 0.32],
+            [br[0] - p * 0.22, bottom + depth * 0.32],
+            (p * 0.012).max(0.7),
+            [235, 238, 218, 200],
+        );
+        // An original sparse inlay vine on the apron, outside play.
+        let py = bottom + depth * 0.61;
+        for k in -4..=4 {
+            let x = cx + k as f32 * p * 0.47;
+            let dy = if k % 2 == 0 { -1. } else { 1. } * p * 0.038;
+            c.polygon(
+                &[
+                    [x - p * 0.15, py],
+                    [x, py + dy - p * 0.033],
+                    [x + p * 0.15, py],
+                    [x, py + dy + p * 0.033],
+                ],
+                [173, 207, 182, 240],
+            );
+        }
+    }
     for y in 0..(bottom.ceil() as u32).min(c.height()) {
         let sy = (y as f32 / BoardGeometry::VERTICAL).min(flat_h as f32 - 1.);
         let row = sy / p - 0.67;
@@ -1193,7 +2136,7 @@ fn corners(canvas: &mut Canvas, p: [f32; 2], r: f32, k: f32, c: [u8; 4], width: 
     }
 }
 
-fn make_base(c: &mut Canvas, p: f32) {
+fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
     c.fill([0, 0, 0, 0]);
     let w = c.width() as f32;
     let h = c.height() as f32;
@@ -1207,8 +2150,28 @@ fn make_base(c: &mut Canvas, p: f32) {
     };
     c.material_face(
         outer,
-        MaterialFace::lacquer(MaterialPart::Card, true, p * 0.25, false),
+        if material == BoardMaterial::Paper {
+            MaterialFace {
+                kind: MaterialKind::Paper,
+                part: MaterialPart::Card,
+                dark: false,
+                accent: [134, 47, 29],
+                radius: p * 0.08,
+                on: 0.,
+                press: 0.,
+                glow: 0.,
+                touch: None,
+                seed: 23,
+            }
+        } else {
+            MaterialFace::lacquer(MaterialPart::Card, true, p * 0.25, false)
+        },
     );
+    match material {
+        BoardMaterial::Wood => c.wood_tone(outer, p * 0.21, [132., 77., 37.]),
+        BoardMaterial::Inlaid => c.wood_tone(outer, p * 0.21, [83., 39., 23.]),
+        _ => {}
+    }
     let inset = (p * 0.19).max(3.);
     let inner = Rect {
         x: inset,
@@ -1226,7 +2189,31 @@ fn make_base(c: &mut Canvas, p: f32) {
         p * 0.17,
         [169, 115, 45, 255],
     );
-    c.wood(inner, p * 0.15, true);
+    match material {
+        BoardMaterial::Wood => c.wood(inner, p * 0.15, true),
+        BoardMaterial::Lacquer => c.material_face(
+            inner,
+            MaterialFace::lacquer(MaterialPart::Well, true, p * 0.12, false),
+        ),
+        // Deep reddish-brown polished hardwood beneath the inlays, not a
+        // uniform black lacquer panel. Keep shell and pale discs legible.
+        BoardMaterial::Inlaid => c.wood_tone(inner, p * 0.12, [116., 62., 35.]),
+        BoardMaterial::Paper => c.material_face(
+            inner,
+            MaterialFace {
+                kind: MaterialKind::Paper,
+                part: MaterialPart::Well,
+                dark: false,
+                accent: [134, 47, 29],
+                radius: p * 0.05,
+                on: 0.,
+                press: 0.,
+                glow: 0.,
+                touch: None,
+                seed: 25,
+            },
+        ),
+    }
     // Light touches the top left of the inset; the opposite edge is the
     // shallow groove's shadow, not a second light source.
     c.line(
@@ -1246,25 +2233,163 @@ fn make_base(c: &mut Canvas, p: f32) {
     );
     let x = p * 0.67;
     let y = p * 0.67;
-    let line = [108, 65, 34, 255];
+    if material == BoardMaterial::Inlaid {
+        // Like a carved Vietnamese hardwood board, the river continues
+        // the natural grain. Two fine flush shell fillets mark its edges;
+        // neither a luminous strip nor a new playing intersection.
+        for row in [4.11, 4.87] {
+            c.nacre_patch(Rect {
+                x: x + p * 0.19,
+                y: y + p * row,
+                width: p * 7.62,
+                height: (p * 0.026).max(1.),
+            });
+        }
+        // One original mountain-and-water vignette between the two
+        // inscriptions. Separate small shell shards lie flush in hardwood.
+        // Leave the glyph grounds clear; no bridge or fake intersections.
+        let scene_y = y + p * 4.5;
+        let scene_x = x + p * 4.0;
+        let mountain = [
+            [scene_x - p * 0.85, scene_y + p * 0.20],
+            [scene_x - p * 0.58, scene_y - p * 0.06],
+            [scene_x - p * 0.36, scene_y + p * 0.05],
+            [scene_x - p * 0.10, scene_y - p * 0.25],
+            [scene_x + p * 0.18, scene_y + p * 0.04],
+            [scene_x + p * 0.38, scene_y - p * 0.12],
+            [scene_x + p * 0.80, scene_y + p * 0.20],
+        ];
+        c.polygon(&mountain, [183, 207, 185, 230]);
+        for edge in mountain.windows(2) {
+            c.line(
+                edge[0],
+                edge[1],
+                (p * 0.018).max(0.65),
+                [235, 238, 212, 210],
+            );
+        }
+        c.line(
+            [scene_x - p * 0.68, scene_y + p * 0.25],
+            [scene_x + p * 0.67, scene_y + p * 0.25],
+            (p * 0.012).max(0.6),
+            [182, 211, 194, 205],
+        );
+        // Fine shell hairlines follow the outer frame, outside all 90
+        // playing intersections. The grooves remain visible in the light.
+        let a = [p * 0.38, p * 0.23];
+        let b = [w - p * 0.38, p * 0.23];
+        let cc = [w - p * 0.38, h - p * 0.23];
+        let d = [p * 0.38, h - p * 0.23];
+        for (from, to) in [(a, b), (b, cc), (cc, d), (d, a)] {
+            c.line(from, to, (p * 0.014).max(0.65), [176, 204, 190, 180]);
+        }
+        // Four small shell-cut corner flowers live on the frame, not on
+        // playing intersections; original geometry, inspired by inlay craft.
+        for center in [
+            [p * 0.36, p * 0.37],
+            [w - p * 0.36, p * 0.37],
+            [p * 0.36, h - p * 0.37],
+            [w - p * 0.36, h - p * 0.37],
+        ] {
+            for k in 0..4 {
+                let ang = k as f32 * std::f32::consts::FRAC_PI_2 + std::f32::consts::FRAC_PI_4;
+                let radial = [ang.cos(), ang.sin()];
+                let tangent = [-radial[1], radial[0]];
+                let pt = |a: f32, b: f32| {
+                    [
+                        center[0] + (radial[0] * a + tangent[0] * b) * p,
+                        center[1] + (radial[1] * a + tangent[1] * b) * p,
+                    ]
+                };
+                c.polygon(
+                    &[
+                        pt(0.025, 0.),
+                        pt(0.13, -0.050),
+                        pt(0.19, 0.),
+                        pt(0.13, 0.050),
+                    ],
+                    [200, 220, 205, 245],
+                );
+            }
+            c.ellipse(center, p * 0.035, p * 0.035, [236, 194, 113, 255]);
+        }
+    }
+    let line = match material {
+        BoardMaterial::Wood => [92, 53, 27, 255],
+        BoardMaterial::Lacquer => [225, 186, 108, 255],
+        BoardMaterial::Paper => [119, 42, 28, 255],
+        BoardMaterial::Inlaid => [207, 225, 214, 255],
+    };
     let thick = (p * 0.023).max(1.);
+    let groove = |canvas: &mut Canvas, a: [f32; 2], b: [f32; 2]| {
+        if material == BoardMaterial::Paper {
+            canvas.line(a, b, thick, line);
+            return;
+        }
+        // Light catches the upper-left lip of a shallow engraved groove.
+        let offset = (p * 0.018).max(0.65);
+        canvas.line(
+            [a[0] - offset, a[1] - offset],
+            [b[0] - offset, b[1] - offset],
+            thick,
+            if material == BoardMaterial::Inlaid {
+                [239, 245, 229, 205]
+            } else {
+                [248, 207, 137, 180]
+            },
+        );
+        canvas.line(
+            [a[0] + offset * 0.5, a[1] + offset * 0.5],
+            [b[0] + offset * 0.5, b[1] + offset * 0.5],
+            thick * 1.15,
+            if material == BoardMaterial::Inlaid {
+                [43, 66, 61, 180]
+            } else {
+                [111, 65, 33, 180]
+            },
+        );
+        canvas.line(a, b, thick, line);
+    };
     for row in 0..10 {
         let py = y + row as f32 * p;
-        c.line([x, py], [x + 8. * p, py], thick, line);
+        groove(c, [x, py], [x + 8. * p, py]);
     }
     for col in 0..9 {
         let px = x + col as f32 * p;
         if col == 0 || col == 8 {
-            c.line([px, y], [px, y + 9. * p], thick, line);
+            groove(c, [px, y], [px, y + 9. * p]);
         } else {
-            c.line([px, y], [px, y + 4. * p], thick, line);
-            c.line([px, y + 5. * p], [px, y + 9. * p], thick, line);
+            groove(c, [px, y], [px, y + 4. * p]);
+            groove(c, [px, y + 5. * p], [px, y + 9. * p]);
         }
     }
     for base in [0., 7.] {
         let a = y + base * p;
-        c.line([x + 3. * p, a], [x + 5. * p, a + 2. * p], thick, line);
-        c.line([x + 5. * p, a], [x + 3. * p, a + 2. * p], thick, line);
+        groove(c, [x + 3. * p, a], [x + 5. * p, a + 2. * p]);
+        groove(c, [x + 5. * p, a], [x + 3. * p, a + 2. * p]);
+    }
+    // Traditional artillery and pawn placement guides, cut into the same
+    // wood as the grid. The marks do not change canonical intersections or
+    // represent legal targets. Omit the outside bracket on edge files.
+    for (row, cols) in [
+        (2, &[1, 7][..]),
+        (7, &[1, 7][..]),
+        (3, &[0, 2, 4, 6, 8][..]),
+        (6, &[0, 2, 4, 6, 8][..]),
+    ] {
+        for &col in cols {
+            let center = [x + col as f32 * p, y + row as f32 * p];
+            for sx in [-1., 1.] {
+                if (col == 0 && sx < 0.) || (col == 8 && sx > 0.) {
+                    continue;
+                }
+                for sy in [-1., 1.] {
+                    let corner = [center[0] + sx * p * 0.115, center[1] + sy * p * 0.115];
+                    groove(c, corner, [corner[0] + sx * p * 0.14, corner[1]]);
+                    groove(c, corner, [corner[0], corner[1] + sy * p * 0.14]);
+                }
+            }
+        }
     }
     let han = han_font();
     for (col, ch) in [(1.65, '楚'), (2.35, '河'), (5.65, '漢'), (6.35, '界')] {
@@ -1272,8 +2397,12 @@ fn make_base(c: &mut Canvas, p: f32) {
             han,
             ch,
             [x + col * p, y + 4.5 * p],
-            p * 0.56,
-            [103, 61, 32, 255],
+            p * 0.64,
+            if material == BoardMaterial::Inlaid {
+                [237, 232, 204, 255]
+            } else {
+                line
+            },
         );
     }
 }
@@ -1282,6 +2411,7 @@ fn piece_sprite(
     red: bool,
     piece: u8,
     dark_glaze: bool,
+    material: PieceMaterial,
     response: MaterialResponse,
 ) -> Canvas {
     let extra = (size as f32 * 0.18).ceil() as u32;
@@ -1300,11 +2430,16 @@ fn piece_sprite(
     c.material_face(
         rect,
         MaterialFace {
-            kind: MaterialKind::Porcelain,
+            kind: if material == PieceMaterial::CarvedWood || material == PieceMaterial::Bronze {
+                MaterialKind::Lacquer
+            } else {
+                MaterialKind::Porcelain
+            },
             part: MaterialPart::Key,
-            dark: !red && dark_glaze,
+            dark: material == PieceMaterial::Bronze
+                || (material == PieceMaterial::Porcelain && !red && dark_glaze),
             accent: if response.on > 0. {
-                [16, 78, 66]
+                material.selection()
             } else if red {
                 [166, 32, 22]
             } else {
@@ -1313,7 +2448,11 @@ fn piece_sprite(
             radius: r,
             on: response.on,
             press: response.press,
-            glow: response.press * 0.45,
+            glow: if material == PieceMaterial::CarvedWood {
+                response.press * 0.6
+            } else {
+                0.
+            }, // no self-emission
             touch: Some((
                 response.touch[0] * rect.width,
                 response.touch[1] * rect.height,
@@ -1321,11 +2460,53 @@ fn piece_sprite(
             seed: u32::from(piece),
         },
     );
+    match material {
+        PieceMaterial::CarvedWood => {
+            let inner = Rect {
+                x: center[0] - r * 0.87,
+                y: center[1] - r * 0.87,
+                width: r * 1.74,
+                height: r * 1.74,
+            };
+            c.wood(inner, r * 0.87, red);
+            if response.on > 0. {
+                // A polished/inlaid edge catches the lamp; the grain remains.
+                c.oval_ring(
+                    center,
+                    r * 0.83,
+                    r * 0.83,
+                    (r * 0.045).max(0.6),
+                    [242, 209, 141, (response.on * 240.) as u8],
+                );
+            }
+        }
+        PieceMaterial::Jade | PieceMaterial::Bronze => {
+            c.mineral_wash(rect, material, red, response)
+        }
+        PieceMaterial::Porcelain => {}
+    }
+    // The single lamp's small reflection on the glazed upper-left
+    // shoulder. Hover brightens the existing reflection without pressing;
+    // a finger at the surface slightly occludes it. The color is below glaze.
+    let gloss = ((0.75 + response.hover * 0.25) * (1. - response.press * 0.55)).clamp(0., 1.);
+    c.ellipse(
+        [center[0] - r * 0.36, center[1] - r * 0.48],
+        r * 0.23,
+        r * 0.085,
+        [255, 250, 229, (90. * gloss) as u8],
+    );
+    c.ellipse(
+        [center[0] - r * 0.36, center[1] - r * 0.48],
+        r * 0.15,
+        r * 0.042,
+        [255, 255, 244, (125. * gloss) as u8],
+    );
     // Fired colored rim and fine gold inlay; the Cino glaze and contact
     // light remain intact inside the rings. Two offset bands give the rim
     // an actual relief rather than a flat tinted face.
-    let outline = if response.on > 0. {
-        [12, 94, 75, 255]
+    let mut outline = if response.on > 0. {
+        let a = material.selection();
+        [a[0], a[1], a[2], 255]
     } else if red {
         [127, 32, 21, 255]
     } else if dark_glaze {
@@ -1333,13 +2514,19 @@ fn piece_sprite(
     } else {
         [36, 55, 82, 255]
     };
+    if response.hover > 0. {
+        for (k, value) in outline.iter_mut().take(3).enumerate() {
+            let reflected = [235., 217., 183.][k];
+            *value = (*value as f32 + (reflected - *value as f32) * response.hover * 0.24) as u8;
+        }
+    }
     c.oval_ring(center, r * 0.93, r * 0.93, (r * 0.13).max(1.), outline);
     c.oval_ring(
         [center[0] - r * 0.012, center[1] - r * 0.018],
         r * 0.87,
         r * 0.87,
         (r * 0.04).max(0.7),
-        [245, 204, 120, 235],
+        [248, 223, 179, 220],
     );
     c.oval_ring(
         center,
@@ -1370,7 +2557,7 @@ fn piece_sprite(
     let rgb = &c.rgba()[i..i + 3];
     let dark_surface =
         (u32::from(rgb[0]) * 21 + u32::from(rgb[1]) * 72 + u32::from(rgb[2]) * 7) / 100 < 120;
-    let glyph_size = size as f32 * 0.62;
+    let glyph_size = size as f32 * 0.69;
     let relief = (size as f32 * 0.018).max(0.6);
     c.glyph(
         han_font(),

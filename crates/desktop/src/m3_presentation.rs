@@ -78,10 +78,22 @@ pub fn analysis_summary(
     if !report.matches_active(current, active) {
         return None;
     }
-    let partial =
-        report.status != ReportState::Complete || report.assessed_moves < report.eligible_moves;
+    // Completion means every subject move has been classified. Scoring-v2
+    // deliberately excludes decided positions from numeric quality, so
+    // assessed < eligible does not imply unfinished analysis.
+    let partial = report.status != ReportState::Complete;
     let coverage = if report.eligible_moves == 0 {
         "Không có nước đủ điều kiện chấm".into()
+    } else if partial {
+        format!(
+            "{}/{} nước đã chấm",
+            report.assessed_moves, report.eligible_moves
+        )
+    } else if report.assessed_moves < report.eligible_moves {
+        format!(
+            "{}/{} nước có điểm · đã xét đủ",
+            report.assessed_moves, report.eligible_moves
+        )
     } else {
         format!(
             "{}/{} nước đã chấm",
@@ -153,7 +165,13 @@ pub fn profile_presentation(
                 };
                 format!(
                     "Trình độ luyện tập: {} · độ tin cậy {confidence}",
-                    estimate.band.as_str()
+                    match estimate.band.as_str() {
+                        "beginner" => "Đang làm quen",
+                        "easy" => "Dễ",
+                        "medium" => "Vừa",
+                        "hard" => "Khó",
+                        other => other,
+                    }
                 )
             },
         ),

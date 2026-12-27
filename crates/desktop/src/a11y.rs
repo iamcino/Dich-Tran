@@ -10,6 +10,8 @@ const ROOT: NodeId = NodeId(1);
 const STATUS: NodeId = NodeId(2);
 const BOARD: NodeId = NodeId(3);
 const REVEAL: NodeId = NodeId(4);
+const CAPTURE_RED: NodeId = NodeId(5);
+const CAPTURE_BLACK: NodeId = NodeId(6);
 const SQUARE_BASE: u64 = 100;
 const BUTTON_BASE: u64 = 1000;
 fn rect(r: Rect) -> accesskit::Rect {
@@ -46,7 +48,83 @@ impl App {
         let mut nodes = Vec::new();
         let mut children = Vec::new();
         let mut focus = ROOT;
-        if let Some(covered) = self.model.co_up_state() {
+        if self.puzzle_confirm.is_some() {
+            let mut status = Node::new(Role::Label);
+            status.set_live(Live::Polite);
+            status.set_label(self.puzzle_confirm_status());
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+        } else if self.training_modal.is_some() {
+            let mut status = Node::new(Role::Label);
+            status.set_live(Live::Polite);
+            status.set_label(self.training_status());
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+        } else if self.materials_open {
+            let mut status = Node::new(Role::Label);
+            let pair = self.board.materials();
+            status.set_label(format!(
+                "Chất liệu. Bàn {}, quân {}.",
+                pair.board.label(),
+                pair.piece.label()
+            ));
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+        } else if self.puzzle_catalog_open || (self.model.home && self.model.puzzle.is_some()) {
+            let mut status = Node::new(Role::Label);
+            status.set_label(if self.puzzle_catalog_open {
+                "Danh mục Giải thế"
+            } else {
+                "Trang chủ"
+            });
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+        } else if let Some(puzzle) = self.model.puzzle.as_ref() {
+            let a = puzzle.attempt();
+            let mut status = Node::new(Role::Label);
+            status.set_live(Live::Polite);
+            let mut text = if let Some(label) = self.model.study_label() {
+                format!("Học lời giải, chỉ đọc; {label}")
+            } else {
+                format!("Giải thế; {:?}; {} nước", a.phase, a.state.ply)
+            };
+            if a.solution_seen {
+                text.push_str("; Đã xem lời giải");
+            }
+            if let Some(sq) = self.model.hint_origin {
+                text.push_str(&format!("; Gợi ý quân ở ô {sq}"));
+            }
+            if let Some(mv) = self.model.hint_move {
+                text.push_str(&format!("; Gợi ý nước {}{}", mv.from(), mv.to()));
+            }
+            if let Some(panel) = self.model.puzzle_panel() {
+                if a.ready_for_assessment() {
+                    text.push_str("; ");
+                    text.push_str(panel.standing.label());
+                    if let Some(proof) = panel.verified_goal {
+                        text.push_str("; ");
+                        text.push_str(proof.evidence);
+                    }
+                    if let Some(report) = panel.last_report {
+                        text.push_str("; ");
+                        text.push_str(&report.coverage);
+                        text.push_str("; ");
+                        text.push_str(&report.quality);
+                        if let Some(goal) = &report.goal {
+                            text.push_str("; ");
+                            text.push_str(goal.outcome);
+                            text.push_str("; ");
+                            text.push_str(&goal.points);
+                            text.push_str("; ");
+                            text.push_str(goal.comparison);
+                        }
+                    }
+                }
+            }
+            status.set_label(text);
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+        } else if let Some(covered) = self.model.co_up_state() {
             let live = &covered.snapshot;
             let mut status = Node::new(Role::Label);
             status.set_live(Live::Polite);
@@ -133,7 +211,67 @@ impl App {
             nodes.push((STATUS, status));
             children.push(STATUS);
         }
-        if !(self.model.home || self.drawer_open || self.draw_dialog) {
+        if self.model.home
+            && !self.puzzle_catalog_open
+            && !self.materials_open
+            && self.training_modal.is_none()
+            && self.puzzle_confirm.is_none()
+        {
+            if let Some(label) = self.model.learning_status() {
+                let id = NodeId(12);
+                let mut state = Node::new(Role::Label);
+                state.set_label(label);
+                nodes.push((id, state));
+                children.push(id);
+            }
+        }
+        if !self.materials_open
+            && self.training_modal.is_none()
+            && self.puzzle_confirm.is_none()
+            && !self.model.home
+            && !self.draw_dialog
+            && !self.drawer_open
+            && self.model.study_board().is_none()
+        {
+            let trays = self.model.capture_trays();
+            for (id, name, cells) in [
+                (CAPTURE_RED, "Đỏ bắt", trays.red),
+                (CAPTURE_BLACK, "Đen bắt", trays.black),
+            ] {
+                let mut node = Node::new(Role::Label);
+                let labels = cells
+                    .iter()
+                    .map(|&cell| {
+                        let piece = match cell.unsigned_abs() {
+                            1 => "Tướng",
+                            2 => "Sĩ",
+                            3 => "Tượng",
+                            4 => "Mã",
+                            5 => "Xe",
+                            6 => "Pháo",
+                            7 => "Tốt",
+                            _ => "Quân úp",
+                        };
+                        format!("{piece} {}", if cell > 0 { "Đỏ" } else { "Đen" })
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                node.set_label(if cells.is_empty() {
+                    format!("{name}: khay trống")
+                } else {
+                    format!("{name} {} quân: {labels}", cells.len())
+                });
+                nodes.push((id, node));
+                children.push(id);
+            }
+        }
+        if !(self.materials_open
+            || self.training_modal.is_some()
+            || self.puzzle_confirm.is_some()
+            || self.model.home
+            || self.drawer_open
+            || self.draw_dialog)
+        {
             if let Some(live) = self.model.co_up_state() {
                 let projected = if self.model.review.is_some() {
                     self.model.co_up_board().map(|board| {
@@ -198,6 +336,7 @@ impl App {
                         height: py * 2.,
                     }));
                     let checked = self.model.review.is_none()
+                        && self.model.study_board().is_none()
                         && live.check
                         && cell == if live.turn == Side::Red { 1 } else { -1 };
                     let legal = can_play
@@ -222,58 +361,60 @@ impl App {
                 nodes.push((BOARD, group));
             }
         }
-        if let (Some(draft), Some(geo)) = (self.start_edit.as_ref(), self.setup_geo) {
-            if let Ok(board) = draft.board_draft() {
-                let mut group = Node::new(Role::Group);
-                group.set_label("Bàn chọn thế bắt đầu");
-                group.set_bounds(rect(geo.bounds()));
-                let mut squares = Vec::with_capacity(90);
-                for (i, &cell) in board.board.cells().iter().enumerate() {
-                    let sq = Square::from_index(i as u8).expect("square");
-                    let id = NodeId(SQUARE_BASE + i as u64);
-                    let mut node = Node::new(Role::Button);
-                    let [x, y] = geo.point(sq);
-                    let rx = geo.pitch() * geo.scale_at([x, y]) * 0.48;
-                    let ry = geo.vertical_pitch() * 0.48;
-                    node.set_bounds(rect(Rect {
-                        x: x - rx,
-                        y: y - ry,
-                        width: rx * 2.,
-                        height: ry * 2.,
-                    }));
-                    let legal = self.setup_selected.is_some_and(|from| {
-                        board.legal.iter().any(|m| m.from() == from && m.to() == sq)
-                    });
-                    let selectable = board.selectable.contains(&sq);
-                    let mut label =
-                        square_name(sq, cell, self.setup_selected == Some(sq), false, legal);
-                    if board.removed.contains(&sq) {
-                        label = format!("Ô {sq}, đã bỏ quân, khôi phục");
-                    } else if draft.mode == Mode::Pieces && selectable {
-                        label.push_str(", bỏ quân");
-                    } else if draft.mode == Mode::Moves && selectable && !legal {
-                        label.push_str(", có thể chấp nước");
+        if !self.materials_open && self.training_modal.is_none() && self.puzzle_confirm.is_none() {
+            if let (Some(draft), Some(geo)) = (self.start_edit.as_ref(), self.setup_geo) {
+                if let Ok(board) = draft.board_draft() {
+                    let mut group = Node::new(Role::Group);
+                    group.set_label("Bàn chọn thế bắt đầu");
+                    group.set_bounds(rect(geo.bounds()));
+                    let mut squares = Vec::with_capacity(90);
+                    for (i, &cell) in board.board.cells().iter().enumerate() {
+                        let sq = Square::from_index(i as u8).expect("square");
+                        let id = NodeId(SQUARE_BASE + i as u64);
+                        let mut node = Node::new(Role::Button);
+                        let [x, y] = geo.point(sq);
+                        let rx = geo.pitch() * geo.scale_at([x, y]) * 0.48;
+                        let ry = geo.vertical_pitch() * 0.48;
+                        node.set_bounds(rect(Rect {
+                            x: x - rx,
+                            y: y - ry,
+                            width: rx * 2.,
+                            height: ry * 2.,
+                        }));
+                        let legal = self.setup_selected.is_some_and(|from| {
+                            board.legal.iter().any(|m| m.from() == from && m.to() == sq)
+                        });
+                        let selectable = board.selectable.contains(&sq);
+                        let mut label =
+                            square_name(sq, cell, self.setup_selected == Some(sq), false, legal);
+                        if board.removed.contains(&sq) {
+                            label = format!("Ô {sq}, đã bỏ quân, khôi phục");
+                        } else if draft.mode == Mode::Pieces && selectable {
+                            label.push_str(", bỏ quân");
+                        } else if draft.mode == Mode::Moves && selectable && !legal {
+                            label.push_str(", có thể chấp nước");
+                        }
+                        node.set_label(label);
+                        node.add_action(AAction::Focus);
+                        if selectable || legal {
+                            node.add_action(AAction::Click);
+                        } else {
+                            node.set_disabled();
+                        }
+                        if self.setup_focus == Some(sq) && self.focus_button.is_none() {
+                            focus = id;
+                        }
+                        squares.push(id);
+                        nodes.push((id, node));
                     }
-                    node.set_label(label);
-                    node.add_action(AAction::Focus);
-                    if selectable || legal {
-                        node.add_action(AAction::Click);
-                    } else {
-                        node.set_disabled();
-                    }
-                    if self.setup_focus == Some(sq) && self.focus_button.is_none() {
-                        focus = id;
-                    }
-                    squares.push(id);
-                    nodes.push((id, node));
+                    group.set_children(squares);
+                    nodes.push((BOARD, group));
+                    children.push(BOARD);
                 }
-                group.set_children(squares);
-                nodes.push((BOARD, group));
-                children.push(BOARD);
             }
         }
         for (i, hit) in self.hits.iter().enumerate() {
-            let id = NodeId(BUTTON_BASE + hit.action as u64);
+            let id = NodeId(BUTTON_BASE + hit.action.accessibility_id());
             let mut node = Node::new(if hit.action == Click::StartText {
                 Role::TextInput
             } else {
@@ -329,7 +470,7 @@ impl App {
                 .hits
                 .iter()
                 .enumerate()
-                .find(|(_, h)| BUTTON_BASE + h.action as u64 == id)
+                .find(|(_, h)| BUTTON_BASE + h.action.accessibility_id() == id)
             {
                 let a = hit.action;
                 self.focus_button = Some(index);
@@ -368,6 +509,7 @@ impl App {
                 self.setup_choose(sq);
             }
         } else if (SQUARE_BASE..SQUARE_BASE + 90).contains(&id)
+            && self.puzzle_confirm.is_none()
             && !self.model.home
             && !self.draw_dialog
             && self.layout().is_some_and(|_| !self.drawer_open)
