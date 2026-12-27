@@ -1,5 +1,5 @@
 //! UI intent only. Host owns live revision, move legality and durable state.
-use dt_host::{Host, MatchState, Setup, TimeControl};
+use dt_host::{Host, MatchState, Setup, Start, TimeControl};
 use dt_protocol::{Action, Board, Command, Id, Move, Ruleset, Snapshot, Square, Status, V1};
 use std::{
     path::Path,
@@ -47,6 +47,66 @@ impl GameModel {
         })
     }
     pub fn start_new(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.start_from(None)
+    }
+
+    /// Validate the chosen start before changing a currently open match.
+    pub fn prepare_start(
+        &self,
+        start: Option<&Start>,
+    ) -> Result<Setup, Box<dyn std::error::Error>> {
+        let setup = Setup {
+            red: self.who.clone(),
+            black: self.who.clone(),
+            ruleset: self.ruleset,
+            control: Some(self.time),
+            allow_undo: self.ruleset == Ruleset::CasualV1,
+            initial_board: None,
+            initial_turn: None,
+        };
+        if let Some(start) = start {
+            let setup = setup.starting_from(start)?;
+            let board = setup.initial_board.as_ref().ok_or("Thiếu thế bắt đầu")?;
+            let turn = match setup.initial_turn.ok_or("Thiếu lượt đi")? {
+                dt_protocol::Side::Red => dt_rules::Color::Red,
+                dt_protocol::Side::Black => dt_rules::Color::Black,
+            };
+            let pos = dt_rules::Position::from_board(board.cells().try_into()?, turn)?;
+            let rules = setup.ruleset.as_str().parse()?;
+            let pace = if self.time.is_rapid() {
+                dt_rules::Pace::Rapid
+            } else {
+                dt_rules::Pace::Standard
+            };
+            if pos.outcome_at(rules, pace).is_some() {
+                return Err("Thế tự chọn đã kết thúc".into());
+            }
+            Ok(setup)
+        } else {
+            Ok(setup)
+        }
+    }
+
+    pub fn start_from(&mut self, start: Option<&Start>) -> Result<(), Box<dyn std::error::Error>> {
+        let setup = self.prepare_start(start)?;
+        self.create_match(setup)
+    }
+
+    /// A rematch is the exact original board/turn, not the last editor draft.
+    pub fn rematch(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(live) = self.live.as_ref() else {
+            return Ok(());
+        };
+        let setup = live.setup.clone();
+        self.ruleset = setup.ruleset;
+        if let Some(control) = setup.control {
+            self.time = control;
+        }
+        self.return_live();
+        self.create_match(setup)
+    }
+
+    fn create_match(&mut self, setup: Setup) -> Result<(), Box<dyn std::error::Error>> {
         if self
             .live
             .as_ref()
@@ -62,15 +122,6 @@ impl GameModel {
                 break Id::try_from(name)?;
             }
             n = n.checked_add(1).ok_or("match ID exhausted")?;
-        };
-        let setup = Setup {
-            red: self.who.clone(),
-            black: self.who.clone(),
-            ruleset: self.ruleset,
-            control: Some(self.time),
-            allow_undo: self.ruleset == Ruleset::CasualV1,
-            initial_board: None,
-            initial_turn: None,
         };
         self.live = Some(self.host.create(&id, setup)?);
         self.home = false;
@@ -312,6 +363,93 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn custom_starts_use_host_and_survive_review_reopen_rematch() {
+        use dt_protocol::Side;
+        let scenarios = [
+            (
+                Start::PieceOdds {
+                    giver: Side::Red,
+                    remove: vec!["b0".into(), "h0".into()],
+                    first: Some(Side::Black),
+                },
+                Side::Black,
+                "h7e7",
+            ),
+            (
+                Start::MoveOdds {
+                    moves: ["h2e2", "h0g2"]
+                        .into_iter()
+                        .map(|m| m.parse().unwrap())
+                        .collect(),
+                },
+                Side::Black,
+                "h7e7",
+            ),
+            (
+                Start::MoveOdds {
+                    moves: ["h2e2", "h0g2", "i0h0"]
+                        .into_iter()
+                        .map(|m| m.parse().unwrap())
+                        .collect(),
+                },
+                Side::Black,
+                "h7e7",
+            ),
+            (
+                Start::Fen {
+                    fen: "4k4/R8/1R7/9/9/9/9/9/9/3K5 w - - 25 12".into(),
+                },
+                Side::Red,
+                "b7b8",
+            ),
+        ];
+        for (start, turn, move_text) in scenarios {
+            let temp = Temp::new();
+            let file = temp.0.join("games.sqlite");
+            let mut model = GameModel::open(&file).unwrap();
+            model.start_from(Some(&start)).unwrap();
+            let snap = model.snapshot().unwrap().clone();
+            assert_eq!((snap.turn, snap.rev, snap.ply), (turn, 0, 0));
+            assert!(snap.history.is_empty());
+            assert_eq!(snap.initial_board.as_ref(), Some(&snap.board));
+            assert_eq!(snap.initial_turn, Some(turn));
+            assert_eq!(model.live.as_ref().unwrap().clock.unwrap().turn, turn);
+            let mv = move_text.parse().unwrap();
+            model.intent(Action::Move { mv }).unwrap();
+            model.review_back();
+            assert_eq!(model.board().unwrap(), snap.board);
+            model.return_live();
+            drop(model);
+            let mut model = GameModel::open(&file).unwrap();
+            assert_eq!(model.snapshot().unwrap().status, Status::Paused);
+            assert_eq!(model.snapshot().unwrap().ply, 1);
+            assert_eq!(
+                model.live.as_ref().unwrap().setup.initial_board,
+                Some(snap.board.clone())
+            );
+            model.rematch().unwrap();
+            assert_eq!(model.snapshot().unwrap().board, snap.board);
+            assert_eq!(model.snapshot().unwrap().turn, turn);
+            assert_eq!(model.snapshot().unwrap().ply, 0);
+        }
+    }
+
+    #[test]
+    fn invalid_setup_does_not_pause_or_create_existing_match() {
+        let temp = Temp::new();
+        let mut model = GameModel::open(&temp.0.join("games.sqlite")).unwrap();
+        model.start_new().unwrap();
+        let before = model.snapshot().unwrap().clone();
+        for fen in ["9 w", "1R2k4/R8/9/9/9/9/9/9/9/3K5 b"] {
+            assert!(model
+                .start_from(Some(&Start::Fen { fen: fen.into() }))
+                .is_err());
+            assert_eq!(model.snapshot().unwrap(), &before);
+            assert_eq!(model.host.list().unwrap().len(), 1);
+        }
+    }
+
     #[test]
     fn actual_model_dt01_review_reopen_and_finish() {
         let temp = Temp::new();

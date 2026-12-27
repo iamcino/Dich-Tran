@@ -14,6 +14,8 @@
 mod cxa;
 #[cfg(test)]
 mod diagrams;
+mod fen;
+mod handicap;
 mod judge;
 mod movegen;
 mod outcome;
@@ -21,6 +23,8 @@ mod position;
 mod types;
 mod wxf;
 
+pub use fen::FenError;
+pub use handicap::HandicapError;
 pub use outcome::{Outcome, Pace, Reason, Ruleset, UnknownRuleset, Winner};
 pub use position::{IllegalMove, Position, PositionError, ReplayError};
-pub use types::{Board, Color, Move, ParseMoveError, Piece, Square};
+pub use types::{Board, Color, Move, ParseMoveError, Piece, Square, parse_square};

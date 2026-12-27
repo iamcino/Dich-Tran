@@ -19,6 +19,8 @@ let result = pos.outcome(Ruleset::CasualV1);  // None khi còn đi tiếp
 | Cần | Gọi |
 |---|---|
 | Dựng thế tự chọn, từ chối thế sai | `Position::from_board(board, turn)` |
+| Đọc, ghi thế cờ dạng FEN | `Position::from_fen(fen)`, `pos.fen()` |
+| Thế bắt đầu của cờ chấp | `Position::with_piece_odds`, `Position::with_move_odds` |
 | Dựng lại ván từ `history` | `Position::replay(board, turn, &moves)` |
 | Đi nước từ ngoài vào | `try_make`, lỗi thì thế cờ giữ nguyên |
 | Đi nước lấy từ `legal_moves` | `make`, bản release không kiểm tra lại |
@@ -62,6 +64,15 @@ Giới hạn đã biết:
 - Chưa làm vì cần thêm `reason` hoặc lệnh trong giao ước: CXA 4.3 (trong 25 hiệp đầu, lặp mà không ai phạm thì Đỏ phải đổi nước, không đổi thì thua, hiện vẫn xử hòa), hòa khi cả hai bên không còn khả năng thắng (CXA 4.2.2, WXF 3.2.A), đề nghị hòa.
 - Phân xử CXA trung bình khoảng 1,5 ms một nước, có thế tới 0,13 giây. Chỉ chạy khi thế đã lặp đủ số lần hoặc khi có bên đi vòng quanh như trên. Engine không nên gọi `outcome` với `cxa-2020` ở mọi nút lặp.
 
+## Cờ chấp và FEN
+
+Cờ chấp chỉ đổi thế bắt đầu. Sau đó ván theo đúng bộ luật đã chọn.
+
+- Chấp quân: bên chấp bỏ quân của mình, và theo lệ thường được đi trước ([象棋屋](https://www.xiangqiwu.com/c-xiangqicanju/p-230915110415257)).
+- Chấp hai hoặc ba nước: bên được chấp cầm Đỏ, đi liền các nước đó bằng những quân khác nhau, không bắt quân và không qua sông (cùng nguồn). Chấp một nước là khai cuộc chuẩn.
+- Không làm các lệ bảo vệ quân của từng nơi, như Tốt giữa không được bắt khi chấp hai Mã (铁兵) hay không được bắt Xe ở cột 2, 8 (出林车). Các lệ này đổi luật đi quân nên cần mã `ruleset` riêng.
+- FEN đọc được cả chữ `N`, `B` lẫn `H`, `E` của [WXF](https://www.wxf-xiangqi.org/images/computer-xiangqi/fen-for-xiangqi-chinese-chess.pdf), lượt Đỏ là `w` hoặc `r`. Khi ghi thì dùng `N`, `B`, `w`. Số lượt không bắt quân trong FEN bị bỏ qua khi đọc.
+
 ## Kiểm tra
 
 Chạy trong `crates/rules`:
@@ -74,5 +85,6 @@ cargo run --release --example perft -- 4
 - `tests/contract.rs`: so bàn, lượt, chiếu và tập nước hợp lệ với `contracts/states.json`.
 - `tests/perft.rs`: 44, 1.920, 79.666 nút, từng nhánh so với bộ sinh nước viết riêng trong `tests/common`.
 - `src/diagrams.rs`: hai bộ phân xử so với `fixtures/wxf-diagrams.json` và `fixtures/cxa-diagrams.json`, và chạy qua ván ngẫu nhiên. `added_plies` là số nước thêm vào vì sách dừng trước khi thế lặp lại.
+- `tests/starts.rs`: FEN, chấp quân và chấp nước.
 - `tests/tournament.rs`: hai bộ luật thi đấu qua API công khai.
 - `tests/edge_cases.rs`: luật lặp, 120 lượt, và các thế trong `fixtures/edge-cases.json`. Tệp này dùng chữ hoa cho Đỏ, chữ thường cho Đen, hàng 9 ở trên.

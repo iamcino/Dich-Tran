@@ -7,6 +7,7 @@ mod gpu;
 mod model;
 mod notation;
 mod sound;
+mod starts;
 
 use brand::Brand;
 use dt_host::TimeControl;
@@ -18,6 +19,7 @@ use dt_render::{
 use fontdue::{Font, FontSettings};
 use gpu::Gpu;
 use model::{clock_seconds, GameModel};
+use starts::{Mode, StartDraft};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -28,7 +30,7 @@ use winit::{
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{KeyCode, PhysicalKey},
+    keyboard::{KeyCode, ModifiersState, PhysicalKey},
     window::{Icon, Window, WindowId},
 };
 
@@ -59,6 +61,22 @@ enum Click {
     ReducedMotion,
     Sound,
     Rules,
+    StartEditor,
+    StartStandard,
+    StartPieces,
+    StartMoves,
+    StartFen,
+    StartGiverRed,
+    StartGiverBlack,
+    StartFirstDefault,
+    StartFirstRed,
+    StartFirstBlack,
+    StartPresetTwo,
+    StartPresetThree,
+    StartText,
+    StartClear,
+    StartApply,
+    StartCancel,
 }
 #[derive(Clone)]
 struct Hit {
@@ -276,6 +294,11 @@ struct App {
     reduced_motion: bool,
     sound: bool,
     show_rules: bool,
+    start_draft: StartDraft,
+    start_edit: Option<StartDraft>,
+    editing_start_text: bool,
+    edit_select_all: bool,
+    modifiers: ModifiersState,
     tick: Instant,
     fatal: Option<String>,
     retry_frame: bool,
@@ -299,7 +322,11 @@ impl App {
             match action {
                 Click::New => {
                     if self.model.home {
-                        self.model.start_new()?;
+                        if let Some(start) = self.start_draft.start()? {
+                            self.model.start_from(Some(&start))?;
+                        } else {
+                            self.model.start_new()?;
+                        }
                     } else {
                         self.model.return_live();
                         self.model.home = true;
@@ -331,15 +358,83 @@ impl App {
                 Click::Undo if self.model.can_undo() => self.model.intent(Action::Undo {})?,
                 Click::Undo => {}
                 Click::Resign => self.confirm_resign = true,
-                Click::Rematch => {
-                    if let Some(live) = self.model.live.as_ref() {
-                        self.model.ruleset = live.setup.ruleset;
-                        if let Some(control) = live.setup.control {
-                            self.model.time = control;
-                        }
+                Click::Rematch => self.model.rematch()?,
+                Click::StartEditor => {
+                    self.start_edit = Some(self.start_draft.clone());
+                    self.model.message.clear();
+                    self.focus_button = None;
+                }
+                Click::StartStandard | Click::StartPieces | Click::StartMoves | Click::StartFen => {
+                    if let Some(draft) = self.start_edit.as_mut() {
+                        draft.mode = match action {
+                            Click::StartPieces => Mode::Pieces,
+                            Click::StartMoves => Mode::Moves,
+                            Click::StartFen => Mode::Fen,
+                            _ => Mode::Standard,
+                        };
                     }
-                    self.model.return_live();
-                    self.model.start_new()?;
+                    self.editing_start_text = false;
+                    self.edit_select_all = false;
+                    self.focus_button = None;
+                    self.model.message.clear();
+                }
+                Click::StartGiverRed | Click::StartGiverBlack => {
+                    if let Some(draft) = self.start_edit.as_mut() {
+                        draft.set_giver(if action == Click::StartGiverRed {
+                            Side::Red
+                        } else {
+                            Side::Black
+                        });
+                    }
+                    self.model.message.clear();
+                }
+                Click::StartFirstDefault | Click::StartFirstRed | Click::StartFirstBlack => {
+                    if let Some(draft) = self.start_edit.as_mut() {
+                        draft.first = match action {
+                            Click::StartFirstRed => Some(Side::Red),
+                            Click::StartFirstBlack => Some(Side::Black),
+                            _ => None,
+                        };
+                    }
+                }
+                Click::StartPresetTwo | Click::StartPresetThree => {
+                    if let Some(draft) = self.start_edit.as_mut() {
+                        draft.moves = if action == Click::StartPresetTwo {
+                            "h2e2 h0g2".into()
+                        } else {
+                            "h2e2 h0g2 i0h0".into()
+                        };
+                    }
+                    self.model.message.clear();
+                }
+                Click::StartText => {
+                    self.editing_start_text = true;
+                    self.edit_select_all = false;
+                }
+                Click::StartClear => {
+                    if let Some(field) = self.start_edit.as_mut().and_then(StartDraft::field_mut) {
+                        field.clear();
+                    }
+                    self.model.message.clear();
+                }
+                Click::StartApply => {
+                    if let Some(draft) = self.start_edit.as_ref() {
+                        let start = draft.start()?;
+                        self.model.prepare_start(start.as_ref())?;
+                        self.start_draft = draft.clone();
+                        self.start_edit = None;
+                        self.editing_start_text = false;
+                        self.edit_select_all = false;
+                        self.focus_button = None;
+                        self.model.message.clear();
+                    }
+                }
+                Click::StartCancel => {
+                    self.start_edit = None;
+                    self.editing_start_text = false;
+                    self.edit_select_all = false;
+                    self.focus_button = None;
+                    self.model.message.clear();
                 }
                 Click::ConfirmResign => {
                     self.confirm_resign = false;
@@ -378,6 +473,8 @@ impl App {
     }
     fn begin_pointer(&mut self) {
         self.focus_button = None;
+        self.editing_start_text = false;
+        self.edit_select_all = false;
         self.pointer_down = Some(self.pointer);
         self.pointer_time = Some(Instant::now());
         if self.animation.take().is_some() {
@@ -635,7 +732,9 @@ impl App {
     }
     fn keyboard(&mut self, key: KeyCode) {
         if key == KeyCode::Escape {
-            if self.confirm_resign {
+            if self.start_edit.is_some() {
+                self.action(Click::StartCancel);
+            } else if self.confirm_resign {
                 self.confirm_resign = false;
             } else if self.model.review.is_some() {
                 self.model.return_live();
@@ -652,7 +751,16 @@ impl App {
             return;
         }
         if key == KeyCode::Tab && !self.hits.is_empty() {
+            self.editing_start_text = false;
+            self.edit_select_all = false;
             self.focus_button = Some(self.focus_button.map_or(0, |n| (n + 1) % self.hits.len()));
+            if self
+                .focus_button
+                .and_then(|i| self.hits.get(i))
+                .is_some_and(|hit| hit.action == Click::StartText)
+            {
+                self.editing_start_text = true;
+            }
             self.focus = None;
             self.request();
             return;
@@ -664,6 +772,10 @@ impl App {
                 .map(|h| h.action)
             {
                 self.action(action);
+                return;
+            }
+            if self.start_edit.is_some() {
+                self.action(Click::StartApply);
                 return;
             }
             if self.model.home {
@@ -777,7 +889,9 @@ impl App {
                 s,
             );
         }
-        if self.model.home {
+        if self.start_edit.is_some() {
+            self.draw_start_editor(&mut frame, &layout, size);
+        } else if self.model.home {
             self.draw_home(&mut frame, &layout, size);
         } else {
             self.draw_game(&mut frame, &layout);
@@ -944,6 +1058,19 @@ impl App {
             IVORY,
             true,
         );
+        self.button(
+            c,
+            Rect {
+                x: r.x + 20. * s,
+                y: r.y + r.height - 56. * s,
+                width: r.width * 0.46,
+                height: 38. * s,
+            },
+            self.start_draft.label(),
+            Click::StartEditor,
+            false,
+            s,
+        );
         let x = r.x + r.width * 0.52;
         let rw = r.x + r.width - 30. * s - x;
         let mut y = r.y + 35. * s;
@@ -1069,6 +1196,406 @@ impl App {
                 false,
             );
         }
+    }
+    fn draw_start_editor(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        let Some(draft) = self.start_edit.clone() else {
+            return;
+        };
+        let s = l.scale;
+        let r = Rect {
+            x: 20. * s,
+            y: 82. * s,
+            width: size.width as f32 - 40. * s,
+            height: size.height as f32 - 102. * s,
+        };
+        self.faces
+            .draw(c, r, MaterialPart::Card, 12. * s, false, None);
+        let x = r.x + 20. * s;
+        let available = r.width - 40. * s;
+        let preview = available >= 900. * s && r.height >= 510. * s;
+        let width = if preview { available * 0.57 } else { available };
+        let mut y = r.y + 18. * s;
+        c.text(&self.heading, "Thế bắt đầu", [x, y], 23. * s, IVORY, false);
+        y += 31. * s;
+        let bw = (width - 18. * s) / 4.;
+        for (i, (action, label, mode)) in [
+            (Click::StartStandard, "Chuẩn", Mode::Standard),
+            (Click::StartPieces, "Chấp quân", Mode::Pieces),
+            (Click::StartMoves, "Chấp nước", Mode::Moves),
+            (Click::StartFen, "Cờ thế · FEN", Mode::Fen),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.choice(
+                c,
+                Rect {
+                    x: x + i as f32 * (bw + 6. * s),
+                    y,
+                    width: bw,
+                    height: 32. * s,
+                },
+                label,
+                action,
+                draft.mode == mode,
+                s,
+            );
+        }
+        y += 44. * s;
+        let half = (width - 6. * s) / 2.;
+        if draft.mode == Mode::Pieces {
+            c.text(&self.font, "Bên chấp", [x, y], 15. * s, MUTED, false);
+            y += 17. * s;
+            for (i, (side, action, label)) in [
+                (Side::Red, Click::StartGiverRed, "Đỏ"),
+                (Side::Black, Click::StartGiverBlack, "Đen"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.choice(
+                    c,
+                    Rect {
+                        x: x + i as f32 * (half + 6. * s),
+                        y,
+                        width: half,
+                        height: 28. * s,
+                    },
+                    label,
+                    action,
+                    draft.giver == side,
+                    s,
+                );
+            }
+            y += 34. * s;
+            c.text(&self.font, "Đi trước", [x, y], 15. * s, MUTED, false);
+            y += 17. * s;
+            let tw = (width - 12. * s) / 3.;
+            for (i, (side, action, label)) in [
+                (None, Click::StartFirstDefault, "Bên chấp"),
+                (Some(Side::Red), Click::StartFirstRed, "Đỏ"),
+                (Some(Side::Black), Click::StartFirstBlack, "Đen"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.choice(
+                    c,
+                    Rect {
+                        x: x + i as f32 * (tw + 6. * s),
+                        y,
+                        width: tw,
+                        height: 28. * s,
+                    },
+                    label,
+                    action,
+                    draft.first == side,
+                    s,
+                );
+            }
+            y += 36. * s;
+            c.text(
+                &self.font,
+                "Ô quân bỏ (ví dụ b0 h0); không được bỏ Tướng.",
+                [x, y],
+                15. * s,
+                MUTED,
+                false,
+            );
+        } else if draft.mode == Mode::Moves {
+            self.choice(
+                c,
+                Rect {
+                    x,
+                    y,
+                    width: half,
+                    height: 36. * s,
+                },
+                "Mẫu hai nước",
+                Click::StartPresetTwo,
+                draft.moves == "h2e2 h0g2",
+                s,
+            );
+            self.choice(
+                c,
+                Rect {
+                    x: x + half + 6. * s,
+                    y,
+                    width: half,
+                    height: 36. * s,
+                },
+                "Mẫu ba nước",
+                Click::StartPresetThree,
+                draft.moves == "h2e2 h0g2 i0h0",
+                s,
+            );
+            y += 52. * s;
+            c.text(
+                &self.font,
+                "Đỏ đi 2–3 nước; mỗi quân một nước, không bắt, không qua sông.",
+                [x, y],
+                15. * s,
+                MUTED,
+                false,
+            );
+        } else if draft.mode == Mode::Fen {
+            c.text(
+                &self.font,
+                "Nhập FEN thế mới (10 hàng, 9 cột, kèm lượt w/r/b).",
+                [x, y],
+                15. * s,
+                MUTED,
+                false,
+            );
+            y += 23. * s;
+            c.text(
+                &self.font,
+                "Không nhập kỳ phổ, đồng hồ hoặc số lượt cũ.",
+                [x, y],
+                15. * s,
+                MUTED,
+                false,
+            );
+        } else {
+            c.text(
+                &self.font,
+                "Khai cuộc chuẩn, Đỏ đi trước.",
+                [x, y],
+                17. * s,
+                IVORY,
+                false,
+            );
+        }
+        if draft.mode != Mode::Standard {
+            y += 19. * s;
+            let field = Rect {
+                x,
+                y,
+                width,
+                height: 54. * s,
+            };
+            self.faces.draw(
+                c,
+                field,
+                MaterialPart::Card,
+                7. * s,
+                self.editing_start_text,
+                None,
+            );
+            let text = if draft.field().is_empty() {
+                "Bấm để nhập hoặc dán văn bản"
+            } else {
+                draft.field()
+            };
+            let chars = ((width - 20. * s) / (8.5 * s)).floor().max(1.) as usize;
+            let glyphs = text.chars().collect::<Vec<_>>();
+            let lines = glyphs
+                .chunks(chars)
+                .map(|line| line.iter().collect::<String>())
+                .collect::<Vec<_>>();
+            for (i, line) in lines.iter().skip(lines.len().saturating_sub(3)).enumerate() {
+                c.text(
+                    &self.font,
+                    line,
+                    [x + 10. * s, y + 11. * s + i as f32 * 16. * s],
+                    14. * s,
+                    if self.editing_start_text { GOLD } else { IVORY },
+                    false,
+                );
+            }
+            self.hits.push(Hit {
+                rect: field,
+                action: Click::StartText,
+                label: "Dữ liệu thế bắt đầu".into(),
+            });
+            y += 64. * s;
+            self.button(
+                c,
+                Rect {
+                    x,
+                    y,
+                    width: half,
+                    height: 32. * s,
+                },
+                "Xóa nội dung",
+                Click::StartClear,
+                false,
+                s,
+            );
+        }
+        let bottom = r.y + r.height - 54. * s;
+        if !self.model.message.is_empty() {
+            c.text(
+                &self.font,
+                &self.model.message,
+                [x, bottom - 18. * s],
+                13. * s,
+                GOLD,
+                false,
+            );
+        }
+        self.button(
+            c,
+            Rect {
+                x,
+                y: bottom,
+                width: half,
+                height: 38. * s,
+            },
+            "Quay lại",
+            Click::StartCancel,
+            false,
+            s,
+        );
+        self.button(
+            c,
+            Rect {
+                x: x + half + 6. * s,
+                y: bottom,
+                width: half,
+                height: 38. * s,
+            },
+            "Áp dụng",
+            Click::StartApply,
+            true,
+            s,
+        );
+        if preview {
+            let px = x + width + 18. * s;
+            let pw = available - width - 18. * s;
+            let area = Rect {
+                x: px,
+                y: r.y + 60. * s,
+                width: pw,
+                height: r.height - 134. * s,
+            };
+            self.faces
+                .draw(c, area, MaterialPart::Card, 10. * s, false, None);
+            let setup = draft
+                .start()
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })
+                .and_then(|start| self.model.prepare_start(start.as_ref()));
+            if let Ok(setup) = setup {
+                let board = setup.initial_board.unwrap_or_else(|| {
+                    dt_rules::Position::initial()
+                        .board()
+                        .to_vec()
+                        .try_into()
+                        .expect("standard board")
+                });
+                let turn = setup.initial_turn.unwrap_or(Side::Red);
+                c.text(
+                    &self.font,
+                    if turn == Side::Red {
+                        "Thế gốc · Đỏ đi trước"
+                    } else {
+                        "Thế gốc · Đen đi trước"
+                    },
+                    [area.center()[0], area.y + 22. * s],
+                    15. * s,
+                    IVORY,
+                    true,
+                );
+                let geometry = BoardGeometry::fit(
+                    Rect {
+                        x: px + 15. * s,
+                        y: area.y + 42. * s,
+                        width: pw - 30. * s,
+                        height: area.height - 55. * s,
+                    },
+                    Orientation::RedBelow,
+                );
+                if let Some(geometry) = geometry {
+                    self.board.paint(
+                        c,
+                        geometry,
+                        &self.font,
+                        &BoardView {
+                            board: &board,
+                            legal: &[],
+                            selected: None,
+                            focus: None,
+                            last_move: None,
+                            drag: None,
+                            animation: None,
+                            drag_lift: 0.,
+                            checked: None,
+                            selected_response: MaterialResponse::default(),
+                            pressed_response: None,
+                        },
+                    );
+                }
+            } else {
+                c.text(
+                    &self.font,
+                    "Thế chưa hợp lệ",
+                    area.center(),
+                    16. * s,
+                    GOLD,
+                    true,
+                );
+            }
+        }
+    }
+
+    fn edit_start_key(&mut self, key: KeyCode, text: Option<&str>) -> bool {
+        if !self.editing_start_text || self.start_edit.is_none() {
+            return false;
+        }
+        if matches!(key, KeyCode::Escape | KeyCode::Tab | KeyCode::Enter) {
+            self.editing_start_text = false;
+            self.edit_select_all = false;
+            if key == KeyCode::Enter {
+                self.action(Click::StartApply);
+                return true;
+            }
+            return false;
+        }
+        let Some(draft) = self.start_edit.as_mut() else {
+            return false;
+        };
+        if self.modifiers.control_key() {
+            match key {
+                KeyCode::KeyA => self.edit_select_all = true,
+                KeyCode::KeyV => {
+                    #[cfg(windows)]
+                    match arboard::Clipboard::new().and_then(|mut clip| clip.get_text()) {
+                        Ok(value) => {
+                            if self.edit_select_all {
+                                if let Some(field) = draft.field_mut() {
+                                    field.clear();
+                                }
+                            }
+                            draft.append(&value);
+                            self.edit_select_all = false;
+                        }
+                        Err(_) => self.model.message = "Không đọc được văn bản clipboard.".into(),
+                    }
+                }
+                _ => {}
+            }
+        } else if matches!(key, KeyCode::Backspace | KeyCode::Delete) {
+            if let Some(field) = draft.field_mut() {
+                if self.edit_select_all {
+                    field.clear();
+                } else {
+                    field.pop();
+                }
+            }
+            self.edit_select_all = false;
+            self.model.message.clear();
+        } else if let Some(text) = text {
+            if self.edit_select_all {
+                if let Some(field) = draft.field_mut() {
+                    field.clear();
+                }
+            }
+            draft.append(text);
+            self.edit_select_all = false;
+            self.model.message.clear();
+        }
+        self.request();
+        true
     }
     fn draw_game(&mut self, c: &mut Canvas, l: &Layout) {
         let Some(live) = self.model.live.clone() else {
@@ -1800,11 +2327,14 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                 ElementState::Pressed => self.begin_pointer(),
                 ElementState::Released => self.release_pointer(),
             },
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
                 if let PhysicalKey::Code(key) = event.physical_key {
-                    self.keyboard(key);
+                    if !self.edit_start_key(key, event.text.as_deref()) {
+                        self.keyboard(key);
+                    }
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -2002,6 +2532,11 @@ impl App {
             reduced_motion: false,
             sound: true,
             show_rules: false,
+            start_draft: StartDraft::default(),
+            start_edit: None,
+            editing_start_text: false,
+            edit_select_all: false,
+            modifiers: ModifiersState::empty(),
             tick: Instant::now(),
             fatal: None,
             retry_frame: false,
@@ -2102,6 +2637,84 @@ mod view_tests {
                 assert_eq!(app.model.snapshot().unwrap(), &before);
                 app.drawer_open = false;
             }
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn start_editor_real_actions_and_layout() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-start-ui-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("games.sqlite")).unwrap(), None).unwrap();
+            app.action(Click::StartEditor);
+            app.action(Click::StartPieces);
+            for (w, h) in [(1100, 720), (760, 520), (620, 450)] {
+                app.render_canvas(PhysicalSize::new(w, h), 1.).unwrap();
+                let hits = &app.hits;
+                for (i, a) in hits.iter().enumerate() {
+                    assert!(
+                        a.rect.x >= 0.
+                            && a.rect.y >= 0.
+                            && a.rect.x + a.rect.width <= w as f32
+                            && a.rect.y + a.rect.height <= h as f32
+                    );
+                    for b in hits.iter().skip(i + 1) {
+                        assert!(
+                            a.rect.x + a.rect.width <= b.rect.x
+                                || b.rect.x + b.rect.width <= a.rect.x
+                                || a.rect.y + a.rect.height <= b.rect.y
+                                || b.rect.y + b.rect.height <= a.rect.y,
+                            "{:?} intersects {:?}",
+                            a.action,
+                            b.action
+                        );
+                    }
+                }
+            }
+            if let Some(dir) = std::env::var_os("DT_START_EVIDENCE_DIR") {
+                let dir = PathBuf::from(dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                for (action, name) in [
+                    (Click::StartPieces, "chap-quan"),
+                    (Click::StartMoves, "chap-nuoc"),
+                    (Click::StartFen, "co-the"),
+                ] {
+                    app.action(action);
+                    app.render_canvas(PhysicalSize::new(1100, 720), 1.)
+                        .unwrap()
+                        .save_png(dir.join(format!("{name}.png")))
+                        .unwrap();
+                }
+                app.action(Click::StartPieces);
+            }
+            app.action(Click::StartFirstBlack);
+            app.action(Click::StartClear);
+            app.action(Click::StartText);
+            assert!(app.edit_start_key(KeyCode::KeyB, Some("b0 h0")));
+            app.action(Click::StartApply);
+            assert!(app.start_edit.is_none());
+            app.action(Click::New);
+            assert_eq!(app.model.snapshot().unwrap().turn, Side::Black);
+            assert_eq!(app.model.snapshot().unwrap().board.cells()[82], 0);
+            app.action(Click::Home);
+            app.action(Click::StartEditor);
+            app.action(Click::StartFen);
+            app.action(Click::StartClear);
+            app.action(Click::StartText);
+            app.edit_start_key(KeyCode::Digit9, Some("9 w"));
+            app.action(Click::StartApply);
+            assert!(app.start_edit.is_some());
+            assert!(!app.model.message.is_empty());
+            app.action(Click::StartCancel);
+            assert_eq!(app.start_draft.mode, Mode::Pieces);
         }
         std::fs::remove_dir_all(temp).unwrap();
     }

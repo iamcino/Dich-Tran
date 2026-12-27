@@ -2,7 +2,8 @@
 //! regions as painted UI. Windows exposes this through AccessKit/UI Automation.
 use super::*;
 use accesskit::{
-    Action as AAction, ActionRequest, Live, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate,
+    Action as AAction, ActionData, ActionRequest, Live, Node, NodeId, Role, TreeId, TreeInfo,
+    TreeUpdate,
 };
 
 const ROOT: NodeId = NodeId(1);
@@ -114,12 +115,24 @@ impl App {
         }
         for (i, hit) in self.hits.iter().enumerate() {
             let id = NodeId(BUTTON_BASE + hit.action as u64);
-            let mut node = Node::new(Role::Button);
+            let mut node = Node::new(if hit.action == Click::StartText {
+                Role::TextInput
+            } else {
+                Role::Button
+            });
             node.set_label(hit.label.clone());
             node.set_bounds(rect(hit.rect));
             node.add_action(AAction::Click);
             node.add_action(AAction::Focus);
-            if self.focus_button == Some(i) {
+            if hit.action == Click::StartText {
+                if let Some(draft) = self.start_edit.as_ref() {
+                    node.set_value(draft.field());
+                    node.add_action(AAction::SetValue);
+                }
+            }
+            if self.focus_button == Some(i)
+                || (hit.action == Click::StartText && self.editing_start_text)
+            {
                 focus = id;
             }
             children.push(id);
@@ -162,8 +175,26 @@ impl App {
                 let a = hit.action;
                 self.focus_button = Some(index);
                 self.focus = None;
-                if request.action == AAction::Click {
-                    self.action(a);
+                if a == Click::StartText {
+                    self.editing_start_text = true;
+                    self.edit_select_all = false;
+                    if request.action == AAction::SetValue {
+                        if let (Some(draft), Some(ActionData::Value(value))) =
+                            (self.start_edit.as_mut(), request.data)
+                        {
+                            if let Some(field) = draft.field_mut() {
+                                field.clear();
+                            }
+                            draft.append(&value);
+                            self.model.message.clear();
+                        }
+                    }
+                } else {
+                    self.editing_start_text = false;
+                    self.edit_select_all = false;
+                    if request.action == AAction::Click {
+                        self.action(a);
+                    }
                 }
             }
         } else if (SQUARE_BASE..SQUARE_BASE + 90).contains(&id)

@@ -367,7 +367,7 @@ fn rules(ruleset: Ruleset) -> Result<dt_rules::Ruleset, String> {
         .map_err(|e: dt_rules::UnknownRuleset| e.to_string())
 }
 
-fn rules_move(mv: Move) -> dt_rules::Move {
+pub(crate) fn rules_move(mv: Move) -> dt_rules::Move {
     dt_rules::Move::new(mv.from().index() as u8, mv.to().index() as u8)
         .expect("ô của giao ước luôn trong bàn")
 }
@@ -377,14 +377,14 @@ fn wire_move(mv: dt_rules::Move) -> Move {
     Move::new(square(mv.from()), square(mv.to())).expect("nước đi luôn đổi ô")
 }
 
-fn color(side: Side) -> Color {
+pub(crate) fn color(side: Side) -> Color {
     match side {
         Side::Red => Color::Red,
         Side::Black => Color::Black,
     }
 }
 
-fn side(color: Color) -> Side {
+pub(crate) fn side(color: Color) -> Side {
     match color {
         Color::Red => Side::Red,
         Color::Black => Side::Black,

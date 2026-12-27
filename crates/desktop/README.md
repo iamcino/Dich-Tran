@@ -33,3 +33,19 @@ trạng thái kéo/present và kích thước cửa sổ; không ghi nước đi
 hoàn tất hoặc thời điểm khung hình thực sự xuất hiện trên màn hình.
 Đo idle khi ván tạm dừng/không tính giờ riêng với ván đang tính giờ;
 đồng hồ thay đổi mỗi giây có thể làm redraw khi không có thao tác.
+
+
+## Cờ chấp và cờ thế
+
+Bấm kiểu ván trên trang bắt đầu. Chọn khai cuộc chuẩn, chấp quân, chấp
+nước hoặc nhập FEN. Chấp quân chọn bên chấp, lượt đi đầu và các ô bỏ quân.
+Chấp nước dùng 2–3 nước tọa độ, ví dụ `h2e2 h0g2`; sau đó Đen đi ở ply 0.
+FEN nhận bản văn vị trí và lượt; không nhập lịch sử, đồng hồ, bộ đếm.
+Trên Windows, bấm ô nhập rồi Ctrl+V để dán văn bản; Ctrl+A chọn tất cả,
+Backspace xóa. Áp dụng kiểm tra thế, không tạo ván cho tới khi bấm Bắt đầu.
+Host là nguồn xác nhận cuối cùng; giao diện không sửa luật hay journal.
+Đấu lại lấy đúng thế gốc và lượt đầu đã lưu của ván, kể cả sau mở lại.
+
+Mục tiêu giải thế (“Đỏ thắng”, “Đỏ hòa”) là metadata riêng chưa được Host
+lưu. Không hiển thị trạng thái đã giải giả; cần giao ước lưu bền rồi mới
+mở tính năng chấm giải. Kết thúc ván vẫn tuân bộ luật được chọn.
