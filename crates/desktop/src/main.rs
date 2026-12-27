@@ -674,6 +674,7 @@ impl App {
             action,
             Click::New | Click::Home | Click::Continue | Click::Rematch
         ) {
+            self.model.message.clear();
             if !self.model.home {
                 self.orientation = if self.model.human_side() == Some(Side::Black) {
                     Orientation::BlackBelow
@@ -1821,9 +1822,9 @@ impl App {
         if !self.model.message.is_empty() {
             c.text(
                 &self.font,
-                &self.model.message,
-                [x, y + 64. * s],
-                13. * s,
+                &self.model.message.chars().take(50).collect::<String>(),
+                [lx, mode_y - 12. * s],
+                12. * s,
                 GOLD,
                 false,
             );
@@ -3262,7 +3263,7 @@ impl App {
             (
                 Click::Flip,
                 if self.model.seat().is_some() {
-                    "Giữ hướng"
+                    "Bạn ở dưới"
                 } else {
                     "Đảo bàn"
                 },
@@ -3280,19 +3281,19 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            self.button(
-                c,
-                Rect {
-                    x: x + i as f32 * (bw + 6. * s),
-                    y,
-                    width: bw,
-                    height: 40. * s,
-                },
-                label,
-                a,
-                false,
-                s,
-            );
+            let rect = Rect {
+                x: x + i as f32 * (bw + 6. * s),
+                y,
+                width: bw,
+                height: 40. * s,
+            };
+            if a == Click::Flip && self.model.seat().is_some() {
+                self.faces
+                    .draw(c, rect, MaterialPart::Key, 7. * s, false, None);
+                c.text(&self.font, label, rect.center(), 14. * s, MUTED, true);
+            } else {
+                self.button(c, rect, label, a, false, s);
+            }
         }
         let y = y + 45. * s;
         if self.confirm_resign {
@@ -4599,6 +4600,7 @@ mod view_tests {
             app.action(Click::Flip);
             assert_eq!(app.orientation, Orientation::BlackBelow);
             app.action(Click::Home);
+            assert!(app.model.message.is_empty() && app.model.hint_move.is_none());
             save(app.render_canvas(size, 1.).unwrap(), "engine-home-saved");
             assert!(app.hits.iter().any(|h| h.action == Click::Continue));
             app.action(Click::Continue);
