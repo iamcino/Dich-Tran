@@ -498,6 +498,7 @@ dependencies = [
  "dt-protocol",
  "dt-rules",
  "dt-storage",
+ "getrandom",
  "rusqlite",
  "serde",
  "serde_json",

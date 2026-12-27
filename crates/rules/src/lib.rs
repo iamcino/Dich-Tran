@@ -11,6 +11,7 @@
 //! assert_eq!(pos, Position::initial());
 //! ```
 
+mod co_up;
 mod cxa;
 #[cfg(test)]
 mod diagrams;
@@ -23,6 +24,7 @@ mod position;
 mod types;
 mod wxf;
 
+pub use co_up::{CoUpPosition, DrawError, Drawn};
 pub use fen::FenError;
 pub use handicap::HandicapError;
 pub use outcome::{Outcome, Pace, Reason, Ruleset, UnknownRuleset, Winner};

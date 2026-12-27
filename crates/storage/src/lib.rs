@@ -8,7 +8,7 @@ mod migrate;
 
 use std::{fmt, path::Path, time::Duration};
 
-use dt_protocol::{Id, Receipt, Snapshot, Status, WireCommand};
+use dt_protocol::{co_up::CoUpSnapshot, Id, Receipt, Snapshot, Status, WireCommand};
 use rusqlite::{
     params, Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior,
 };
@@ -85,9 +85,37 @@ pub struct Answered<'a> {
     pub receipt: &'a Receipt,
 }
 
+/// Ảnh trạng thái ghi vào hàng của ván.
+pub trait Image {
+    fn match_id(&self) -> &Id;
+    fn rev(&self) -> u64;
+    fn status(&self) -> Status;
+    fn to_json(&self) -> serde_json::Result<String>;
+}
+
+macro_rules! image {
+    ($($snapshot:ty),+) => {$(
+        impl Image for $snapshot {
+            fn match_id(&self) -> &Id {
+                &self.match_id
+            }
+            fn rev(&self) -> u64 {
+                self.rev
+            }
+            fn status(&self) -> Status {
+                self.status
+            }
+            fn to_json(&self) -> serde_json::Result<String> {
+                serde_json::to_string(self)
+            }
+        }
+    )+};
+}
+image!(Snapshot, CoUpSnapshot);
+
 /// Một lần ghi. `snapshot.rev` là rev mới, `event` là sự kiện đã tạo ra rev đó.
 pub struct Commit<'a> {
-    pub snapshot: &'a Snapshot,
+    pub snapshot: &'a dyn Image,
     pub event: &'a str,
     /// `None` khi Host tự ghi, không theo lệnh của ai.
     pub answered: Option<Answered<'a>>,
@@ -152,7 +180,7 @@ impl Store {
         &mut self,
         setup: &str,
         edition: u32,
-        snapshot: &Snapshot,
+        snapshot: &dyn Image,
         at_ms: i64,
     ) -> Result<()> {
         let tx = self.write()?;
@@ -160,11 +188,11 @@ impl Store {
             "INSERT INTO matches (match_id, setup, rev, status, snapshot, created_ms, updated_ms, edition)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7) ON CONFLICT DO NOTHING",
             params![
-                snapshot.match_id.as_str(),
+                snapshot.match_id().as_str(),
                 setup,
-                sql_rev(snapshot.rev),
-                status(snapshot.status),
-                serde_json::to_string(snapshot)?,
+                sql_rev(snapshot.rev()),
+                status(snapshot.status()),
+                snapshot.to_json()?,
                 at_ms,
                 edition
             ],
@@ -183,8 +211,8 @@ impl Store {
             answered,
             at_ms,
         } = commit;
-        let id = snapshot.match_id.as_str();
-        let rev = sql_rev(snapshot.rev);
+        let id = snapshot.match_id().as_str();
+        let rev = sql_rev(snapshot.rev());
         let tx = self.write()?;
         let updated = tx.execute(
             "UPDATE matches SET rev = ?2, status = ?3, snapshot = ?4, updated_ms = ?5
@@ -192,8 +220,8 @@ impl Store {
             params![
                 id,
                 rev,
-                status(snapshot.status),
-                serde_json::to_string(snapshot)?,
+                status(snapshot.status()),
+                snapshot.to_json()?,
                 at_ms
             ],
         )?;
@@ -217,14 +245,14 @@ impl Store {
     }
 
     /// Thay ảnh trạng thái hỏng bằng ảnh dựng lại từ nhật ký, giữ nguyên `rev`.
-    pub fn repair(&mut self, snapshot: &Snapshot) -> Result<()> {
+    pub fn repair(&mut self, snapshot: &dyn Image) -> Result<()> {
         self.conn.execute(
             "UPDATE matches SET rev = ?2, status = ?3, snapshot = ?4 WHERE match_id = ?1",
             params![
-                snapshot.match_id.as_str(),
-                sql_rev(snapshot.rev),
-                status(snapshot.status),
-                serde_json::to_string(snapshot)?
+                snapshot.match_id().as_str(),
+                sql_rev(snapshot.rev()),
+                status(snapshot.status()),
+                snapshot.to_json()?
             ],
         )?;
         Ok(())

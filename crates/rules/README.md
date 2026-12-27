@@ -68,6 +68,23 @@ Giới hạn đã biết:
 - Hết khả năng thắng chỉ được máy nhận ra khi hai bên chỉ còn Tướng, Sĩ, Tượng. Các thế hòa cần nhận định, như một Pháo không ngòi, thì người chơi đề nghị hòa.
 - Phân xử CXA trung bình khoảng 1,5 ms một nước, có thế tới 0,13 giây. Chỉ chạy khi thế đã lặp đủ số lần hoặc khi có bên đi vòng quanh như trên. Engine không nên gọi `outcome` với `cxa-2020` ở mọi nút lặp.
 
+## co-up-v1
+
+Cờ úp dùng kiểu riêng `CoUpPosition`, theo giao ước [co-up-v2.md](../../contracts/co-up-v2.md). Bàn như `Board`, thêm `8` và `-8` là quân úp.
+
+```rust
+let mut pos = CoUpPosition::initial();
+let (reveals, captures_dark) = pos.uncovers(mv);   // nước này làm lộ quân nào
+pos.try_make(mv, Drawn { revealed, captured })?;   // Host bốc rồi đưa vào
+let result = pos.outcome();
+```
+
+- Quân úp đi như quân gốc của ô nó đứng. Quân đã lật đi theo quân thật, riêng Sĩ ra khỏi cung và Tượng qua sông được, nên cả hai cũng chiếu được Tướng.
+- Crate này không bốc thăm và không giữ danh tính quân còn úp. `pool` là số quân chưa lộ thật, chỉ Host được biết.
+- `legal_moves`, `in_check` và `outcome` chỉ phụ thuộc bàn cờ công khai.
+- Xét kết thúc theo thứ tự: hết nước đi là thua; chỉ còn hai Tướng là hòa, `no_winning_chance`; thế lặp lần thứ ba; 120 lượt không ăn quân là hòa, `no_capture`. Lật quân không đếm lại.
+- Khi lặp lần thứ ba, bên chiếu ở mọi nước của vòng lặp thua, `perpetual_check`, nếu bên kia không chiếu suốt. Còn lại hòa, kể cả đuổi dai.
+
 ## Cờ chấp và FEN
 
 Cờ chấp chỉ đổi thế bắt đầu. Sau đó ván theo đúng bộ luật đã chọn.
@@ -87,6 +104,7 @@ cargo run --release --example perft -- 4
 ```
 
 - `tests/contract.rs`: so bàn, lượt, chiếu và tập nước hợp lệ với `contracts/states.json`.
+- `tests/co_up.rs`: chơi ngẫu nhiên đến hết ván, mỗi thế so nước hợp lệ và chiếu với một bộ sinh nước viết riêng.
 - `tests/perft.rs`: 44, 1.920, 79.666 nút, từng nhánh so với bộ sinh nước viết riêng trong `tests/common`.
 - `src/diagrams.rs`: hai bộ phân xử so với `fixtures/wxf-diagrams.json` và `fixtures/cxa-diagrams.json`, và chạy qua ván ngẫu nhiên. `added_plies` là số nước thêm vào vì sách dừng trước khi thế lặp lại.
 - `tests/starts.rs`: FEN, chấp quân và chấp nước.

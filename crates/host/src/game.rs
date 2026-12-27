@@ -157,20 +157,7 @@ impl Game {
             if event.rev != game.rev {
                 return Err(format!("nhật ký thiếu rev {}", game.rev));
             }
-            game.clock = match (game.clock, event.clock) {
-                (None, None) => None,
-                (Some(clock), Some(next)) => {
-                    // Đồng hồ dựng lại không chạy, nên `now` không ảnh hưởng.
-                    let prev = clock.save(Instant::now());
-                    let fits = next.turn == side(game.pos.turn())
-                        && clock_fits(prev, next, event.change, was);
-                    if !fits {
-                        return Err(format!("rev {}: đồng hồ không hợp lệ", event.rev));
-                    }
-                    Some(Clock::from(next))
-                }
-                _ => return Err(format!("rev {}: thiếu hoặc thừa đồng hồ", event.rev)),
-            };
+            game.clock = replay_clock(game.clock, event, was, side(game.pos.turn()))?;
         }
         Ok(game)
     }
@@ -252,39 +239,14 @@ impl Game {
 
     /// Đổi lệnh của người có quyền thành thay đổi, hoặc nêu lý do từ chối.
     pub fn decide(&self, who: &Id, action: &Action) -> Result<Change, ErrorCode> {
-        let turn = side(self.pos.turn());
-        let holds = |side| self.holds(who, side);
-        // Người giữ cả hai ghế luôn được coi là bên đang đến lượt.
-        let own = if holds(turn) { turn } else { opposite(turn) };
-        match (self.status, action) {
-            (Status::Finished, _) => Err(ErrorCode::Finished),
-            (_, Action::Resign {}) => Ok(Change::Resign { side: own }),
-            (Status::Paused, Action::Resume {}) => Ok(Change::Resume),
-            (Status::Paused, _) => Err(ErrorCode::Paused),
-            (Status::Active, Action::Resume {}) => Err(ErrorCode::Forbidden),
-            (Status::Active, Action::Pause {}) => Ok(Change::Pause),
-            (Status::Active, Action::Undo {}) => {
-                // Lùi tới lượt gần nhất của chính người xin, kể cả nước đối phương vừa đáp.
-                let plies = if own == turn && !holds(opposite(turn)) {
-                    2
-                } else {
-                    1
-                };
-                if self.pos.ply() < plies as usize {
-                    return Err(ErrorCode::Forbidden);
-                }
-                Ok(Change::Undo { plies })
-            }
-            (Status::Active, Action::Move { mv }) => {
-                if !holds(turn) {
-                    Err(ErrorCode::WrongTurn)
-                } else if !self.pos.is_legal(rules_move(*mv)) {
-                    Err(ErrorCode::IllegalMove)
-                } else {
-                    Ok(Change::Move { mv: *mv })
-                }
-            }
-        }
+        decide(
+            self.status,
+            side(self.pos.turn()),
+            |side| self.holds(who, side),
+            self.pos.ply(),
+            action,
+            |mv| self.pos.is_legal(rules_move(mv)),
+        )
     }
 
     /// Như [`Game::decide`], cho hai lệnh về hòa.
@@ -353,25 +315,8 @@ impl Game {
         let Some(clock) = &mut self.clock else {
             return Ok(());
         };
-        let turn = side(self.pos.turn());
-        match change {
-            Change::Move { .. } => clock.press(now),
-            Change::Undo { .. } => clock.set_turn(turn, now),
-            Change::Resume => clock.start(now),
-            Change::Pause | Change::Resign { .. } => clock.stop(now),
-            // Đồng hồ vẫn chạy. Nếu đồng ý hòa thì dừng ở cuối hàm.
-            Change::OfferDraw { .. } | Change::AnswerDraw { .. } => Ok(()),
-            Change::Timeout { .. } => {
-                // `stop` từ chối đồng hồ đã hết giờ, nên chốt số giờ bằng bản ghi.
-                *clock = Clock::from(clock.save(now));
-                Ok(())
-            }
-        }
-        .map_err(|e| e.to_string())?;
-        if self.status == Status::Finished && clock.is_running() {
-            clock.stop(now).map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        let finished = self.status == Status::Finished;
+        tick(clock, change, side(self.pos.turn()), finished, now)
     }
 
     /// Phần không liên quan đến giờ của [`Game::apply`], dùng chung khi dựng lại từ nhật ký.
@@ -474,6 +419,98 @@ impl Game {
     }
 }
 
+/// Đổi lệnh thành thay đổi. `holds` cho biết người ra lệnh có giữ ghế đó không, và
+/// người này phải giữ ít nhất một ghế.
+pub(crate) fn decide(
+    status: Status,
+    turn: Side,
+    holds: impl Fn(Side) -> bool,
+    ply: usize,
+    action: &Action,
+    is_legal: impl FnOnce(Move) -> bool,
+) -> Result<Change, ErrorCode> {
+    // Người giữ cả hai ghế luôn được coi là bên đang đến lượt.
+    let own = if holds(turn) { turn } else { opposite(turn) };
+    match (status, action) {
+        (Status::Finished, _) => Err(ErrorCode::Finished),
+        (_, Action::Resign {}) => Ok(Change::Resign { side: own }),
+        (Status::Paused, Action::Resume {}) => Ok(Change::Resume),
+        (Status::Paused, _) => Err(ErrorCode::Paused),
+        (Status::Active, Action::Resume {}) => Err(ErrorCode::Forbidden),
+        (Status::Active, Action::Pause {}) => Ok(Change::Pause),
+        (Status::Active, Action::Undo {}) => {
+            // Lùi tới lượt gần nhất của chính người xin, kể cả nước đối phương vừa đáp.
+            let plies = if own == turn && !holds(opposite(turn)) {
+                2
+            } else {
+                1
+            };
+            if ply < plies as usize {
+                return Err(ErrorCode::Forbidden);
+            }
+            Ok(Change::Undo { plies })
+        }
+        (Status::Active, Action::Move { mv }) => {
+            if !holds(turn) {
+                Err(ErrorCode::WrongTurn)
+            } else if !is_legal(*mv) {
+                Err(ErrorCode::IllegalMove)
+            } else {
+                Ok(Change::Move { mv: *mv })
+            }
+        }
+    }
+}
+
+/// Chỉnh đồng hồ sau một thay đổi. `turn` là bên đến lượt sau thay đổi đó.
+pub(crate) fn tick(
+    clock: &mut Clock,
+    change: Change,
+    turn: Side,
+    finished: bool,
+    now: Instant,
+) -> Result<(), String> {
+    match change {
+        Change::Move { .. } => clock.press(now),
+        Change::Undo { .. } => clock.set_turn(turn, now),
+        Change::Resume => clock.start(now),
+        Change::Pause | Change::Resign { .. } => clock.stop(now),
+        // Đồng hồ vẫn chạy. Nếu đồng ý hòa thì dừng ở cuối hàm.
+        Change::OfferDraw { .. } | Change::AnswerDraw { .. } => Ok(()),
+        Change::Timeout { .. } => {
+            // `stop` từ chối đồng hồ đã hết giờ, nên chốt số giờ bằng bản ghi.
+            *clock = Clock::from(clock.save(now));
+            Ok(())
+        }
+    }
+    .map_err(|e| e.to_string())?;
+    if finished && clock.is_running() {
+        clock.stop(now).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Đồng hồ sau `event` khi dựng lại ván. `was` là trạng thái ván trước sự kiện.
+pub(crate) fn replay_clock(
+    clock: Option<Clock>,
+    event: &Event,
+    was: Status,
+    turn: Side,
+) -> Result<Option<Clock>, String> {
+    match (clock, event.clock) {
+        (None, None) => Ok(None),
+        (Some(clock), Some(next)) => {
+            // Đồng hồ dựng lại không chạy, nên `now` không ảnh hưởng.
+            let prev = clock.save(Instant::now());
+            if next.turn != turn || !clock_fits(prev, next, event.change, was) {
+                return Err(format!("rev {}: đồng hồ không hợp lệ", event.rev));
+            }
+            Ok(Some(Clock::from(next)))
+        }
+        _ => Err(format!("rev {}: thiếu hoặc thừa đồng hồ", event.rev)),
+    }
+}
+
 /// Số giờ sau một thay đổi có thể có thật không: chỉ bên đang đi mất giờ, chỉ nước đi
 /// được cộng giây, và lúc tạm dừng thì không ai mất giờ.
 fn clock_fits(prev: SavedClock, next: SavedClock, change: Change, was: Status) -> bool {
@@ -520,7 +557,7 @@ pub(crate) fn rules_move(mv: Move) -> dt_rules::Move {
         .expect("ô của giao ước luôn trong bàn")
 }
 
-fn wire_move(mv: dt_rules::Move) -> Move {
+pub(crate) fn wire_move(mv: dt_rules::Move) -> Move {
     let square = |sq| Square::from_index(sq).expect("ô của luật luôn trong bàn");
     Move::new(square(mv.from()), square(mv.to())).expect("nước đi luôn đổi ô")
 }
@@ -539,7 +576,7 @@ pub(crate) fn side(color: Color) -> Side {
     }
 }
 
-fn winner_over(loser: Side) -> Winner {
+pub(crate) fn winner_over(loser: Side) -> Winner {
     match loser {
         Side::Red => Winner::Black,
         Side::Black => Winner::Red,

@@ -276,14 +276,14 @@ impl Position {
 }
 
 impl Outcome {
-    fn draw(reason: Reason) -> Self {
+    pub(crate) fn draw(reason: Reason) -> Self {
         Self {
             winner: Winner::Draw,
             reason,
         }
     }
 
-    fn loss(loser: Color, reason: Reason) -> Self {
+    pub(crate) fn loss(loser: Color, reason: Reason) -> Self {
         let winner = match loser {
             Color::Red => Winner::Black,
             Color::Black => Winner::Red,
