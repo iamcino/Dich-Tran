@@ -19,6 +19,38 @@ pub fn history(snapshot: &Snapshot, coordinates: bool) -> Vec<String> {
     }
     out
 }
+/// Viewer-projected cờ úp history. A covered mover is described by its
+/// public coordinates and the face revealed at that committed ply; never use
+/// the identity of a captured covered piece, even after disclosure.
+pub fn co_up_history(
+    snapshot: &dt_protocol::co_up::CoUpSnapshot,
+    coordinates: bool,
+) -> Vec<String> {
+    use dt_protocol::co_up::CoUpBoard;
+    let mut cells = CoUpBoard::initial().cells().to_vec();
+    let mut result = Vec::with_capacity(snapshot.plies.len());
+    for record in &snapshot.plies {
+        let mv = record.mv;
+        let cell = cells[mv.from().index()];
+        let coord = String::from(mv);
+        let label = if let Some(face) = record.revealed {
+            let code = ["", "Tg", "S", "T", "M", "X", "P", "B"][usize::from(face.unsigned_abs())];
+            if coordinates {
+                format!("{coord} · {code}")
+            } else {
+                format!("Úp {coord} · {code}")
+            }
+        } else if coordinates {
+            coord
+        } else {
+            describe(&cells, mv)
+        };
+        result.push(label);
+        cells[mv.to().index()] = record.revealed.unwrap_or(cell);
+        cells[mv.from().index()] = 0;
+    }
+    result
+}
 fn describe(board: &[i8], mv: Move) -> String {
     let from = mv.from().index();
     let to = mv.to().index();
@@ -79,5 +111,43 @@ mod tests {
             ["P2 bình 5", "P8 bình 5", "M8 tiến 7", "M2 tiến 3"]
         );
         assert_eq!(history(&fixture[4], true), ["h2e2", "h7e7", "b0c2", "b9c7"]);
+    }
+    #[test]
+    fn co_up_history_uses_only_the_movers_public_reveal() {
+        use dt_protocol::{
+            co_up::{CoUpPly, CoUpSnapshot, CoUpViewMeta, Viewer},
+            Id, Status,
+        };
+        use serde_json::json;
+        let mut texts = Vec::new();
+        for secret in [4, 7] {
+            let plies: Vec<CoUpPly> = serde_json::from_value(json!([
+                {"move":"b2e2","revealed":4},
+                {"move":"h7h0","revealed":-5,"captured":{"was_dark":true,"piece":secret}}
+            ]))
+            .unwrap();
+            for viewer in [Viewer::Public, Viewer::Black] {
+                let snap = CoUpSnapshot::project(
+                    CoUpViewMeta {
+                        match_id: Id::try_from("CU01".to_owned()).unwrap(),
+                        rev: 2,
+                        status: Status::Active,
+                        legal: vec!["e2c1".parse().unwrap()],
+                        check: false,
+                        winner: None,
+                        reason: None,
+                    },
+                    viewer,
+                    &plies,
+                )
+                .unwrap();
+                let coordinate = co_up_history(&snap, true);
+                let descriptive = co_up_history(&snap, false);
+                assert_eq!(coordinate, ["b2e2 · M", "h7h0 · X"]);
+                assert_eq!(descriptive, ["Úp b2e2 · M", "Úp h7h0 · X"]);
+                texts.push((coordinate, descriptive));
+            }
+        }
+        assert!(texts.windows(2).all(|pair| pair[0] == pair[1]));
     }
 }

@@ -3,3 +3,5 @@
 #![forbid(unsafe_code)]
 
 pub mod co_up_accessibility;
+
+pub mod co_up_model;
