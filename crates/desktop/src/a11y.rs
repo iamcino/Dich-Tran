@@ -105,6 +105,10 @@ impl App {
                         if let Some(goal) = &report.goal {
                             text.push_str("; ");
                             text.push_str(goal.outcome);
+                            text.push_str("; ");
+                            text.push_str(&goal.points);
+                            text.push_str("; ");
+                            text.push_str(goal.comparison);
                         }
                     }
                 }

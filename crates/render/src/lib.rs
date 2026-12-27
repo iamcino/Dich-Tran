@@ -1173,11 +1173,19 @@ impl BoardPainter {
                 match mark {
                     TargetMark::Empty(s) => {
                         let p = at(s);
+                        // A readable target even for low vision: a dark
+                        // jade rim and light center, not color alone.
                         canvas.ellipse(
                             p,
-                            pitch * geometry.scale_at(p) * 0.10,
-                            geometry.vertical_pitch() * 0.10,
-                            [25, 114, 91, 255],
+                            pitch * geometry.scale_at(p) * 0.16,
+                            geometry.vertical_pitch() * 0.15,
+                            [23, 81, 65, 255],
+                        );
+                        canvas.ellipse(
+                            p,
+                            pitch * geometry.scale_at(p) * 0.085,
+                            geometry.vertical_pitch() * 0.08,
+                            [252, 223, 158, 255],
                         );
                     }
                     TargetMark::Capture(s) => captures.push(s),
@@ -1235,10 +1243,10 @@ impl BoardPainter {
             corners(
                 canvas,
                 p,
-                pitch * scale * 0.47,
-                pitch * 0.145,
-                JADE,
-                (pitch * 0.026).max(1.4),
+                pitch * scale * 0.49,
+                pitch * 0.16,
+                [249, 220, 153, 255],
+                (pitch * 0.038).max(1.8),
             );
         }
         if let Some(sq) = view.focus {

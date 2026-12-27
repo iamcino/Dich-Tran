@@ -156,3 +156,12 @@ Khi đánh giá lại rơi vào tạm tính nhưng Host giữ bản đầy đủ
 căn cứ. Test tính điểm dựa trên số nước Host thật đã chấm (có thể bằng 0 nếu
 hết ngân sách), không buộc máy yếu phải đạt độ sâu cố định; kiểm tổng hồ sơ
 khớp báo cáo bền vững, không cộng lặp hay quy danh tính ghế máy.
+
+### Hướng truy cập dễ dùng
+
+Danh mục dùng danh sách 3 thế mỗi trang, thẻ cao 76 logical px và preview
+riêng; nút Tự giải/Mở lượt cũ cao 48. Bàn chơi/học ở trung tâm lớn hơn,
+các bước và hành động ở hai cạnh. Modal phân tích và vật liệu tăng vùng
+chạm; tiến độ/điểm vẫn đến từ Host, không giấu giới hạn bằng chứng. Tiếp
+tục hoàn thiện cảnh báo trước khi xem lời giải hoặc nộp sớm, tối giản
+hộp phân tích/hồ sơ và kiểm native trước khi chấm đạt.

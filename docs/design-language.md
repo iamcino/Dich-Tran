@@ -199,3 +199,25 @@ Quân đang nhấc/đặt và vòng nhận ở đích hợp lệ được vẽ r
 Giới hạn bộ nhớ cache, hủy cache khi đổi vật liệu/men. Kiểm đối chiếu từng
 pixel với painter mới khi đổi hướng, lựa chọn, vật liệu và kéo; test Cờ úp
 vẫn phải không lộ mặt trước thời điểm lật và pose cuối khớp mặt công khai.
+
+### Hướng UI phổ dụng (Cino, 27/12)
+
+Ưu tiên người mới, trẻ em và người lớn tuổi, không đánh đổi bản sắc kỳ đài.
+- Trang chủ tách ba cách chơi thành thẻ lớn có mô tả, đưa lựa chọn bên/độ khó ra
+  trước; thời gian/luật nằm ở bước riêng, có ván không tính giờ thật. Nút bắt
+  đầu nổi bật, tiếp tục ván lưu tách khỏi tạo ván mới.
+- Bàn là tâm hình học cả hai trục, lớn hơn; đồng hồ bên trái, hướng dẫn một
+  bước theo trạng thái (chọn quân → chọn ô), nút bên phải. Không phủ bàn bằng
+  thanh công cụ luôn hiện; ngăn thêm là lựa chọn chủ động.
+- Luồng chính nhắm vùng chạm ít nhất 48 logical px; chữ chính 16–25px,
+  tương phản sáng/tối, chữ và hình thay vì chỉ màu. Đích hợp lệ viền đậm,
+  tâm sáng; không đổi luật hoặc hit geometry. Chạm trực tiếp đơn ngón đi
+  cùng đường intent mouse/keyboard; bỏ qua ngón thứ hai, Cancel không gửi
+  nước; ngưỡng kéo theo DPI, hỗ trợ nhấp quân rồi nhấp ô mà không buộc kéo.
+- Giải thế danh sách 3 thẻ/trang và xem trước thế thật; không thu nhỏ thẻ
+  khi kho lớn. Tự giải, học và hồ sơ là các nhiệm vụ rõ ràng; các thông số
+  kỹ thuật nằm trong phần phân tích. Chọn vật liệu điều khiển lớn hơn,
+  giữ âm thanh và chuyển động vật liệu như trước.
+- Chưa tuyên bố đạt phổ dụng: cần kiểm toàn bộ modal, trình đọc màn hình,
+  DPI, tương phản, chạm native và người dùng thật. Ảnh App renderer và test
+  hit/touch chỉ là chứng cứ kỹ thuật trước nghiệm thu.

@@ -83,6 +83,7 @@ pub struct GameModel {
     pub message: String,
     pub home: bool,
     pub time: TimeControl,
+    pub untimed_choice: bool,
     pub ruleset: Ruleset,
     request_prefix: String,
     request_no: u64,
@@ -125,7 +126,12 @@ impl GameModel {
         let time = co_up
             .as_ref()
             .and_then(|s| s.state().setup.control)
+            .or_else(|| live.as_ref().and_then(|s| s.setup.control))
             .unwrap_or(TimeControl::RAPID);
+        let untimed_choice = co_up
+            .as_ref()
+            .is_some_and(|s| s.state().setup.control.is_none())
+            || live.as_ref().is_some_and(|s| s.setup.control.is_none());
         Ok(Self {
             engine: None,
             search: None,
@@ -160,6 +166,7 @@ impl GameModel {
             message: String::new(),
             home,
             time,
+            untimed_choice,
             ruleset: Ruleset::CasualV1,
             request_prefix: format!(
                 "ui-{}-{}",
@@ -699,6 +706,9 @@ impl GameModel {
         self.study_line = 0;
         self.study_ply = 0;
     }
+    pub fn chosen_control(&self) -> Option<TimeControl> {
+        (!self.untimed_choice).then_some(self.time)
+    }
     pub fn start_new(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.start_from(None)
     }
@@ -712,7 +722,7 @@ impl GameModel {
             red: self.who.clone(),
             black: self.who.clone(),
             ruleset: self.ruleset,
-            control: Some(self.time),
+            control: self.chosen_control(),
             allow_undo: self.ruleset == Ruleset::CasualV1,
             initial_board: None,
             initial_turn: None,
@@ -726,7 +736,7 @@ impl GameModel {
             };
             let pos = dt_rules::Position::from_board(board.cells().try_into()?, turn)?;
             let rules = setup.ruleset.as_str().parse()?;
-            let pace = if self.time.is_rapid() {
+            let pace = if self.chosen_control().is_some_and(TimeControl::is_rapid) {
                 dt_rules::Pace::Rapid
             } else {
                 dt_rules::Pace::Standard
@@ -746,7 +756,7 @@ impl GameModel {
             if start.is_some() {
                 return Err("Cờ úp chưa hỗ trợ cờ chấp hoặc cờ thế.".into());
             }
-            return self.create_co_up(Some(self.time));
+            return self.create_co_up(self.chosen_control());
         }
         let setup = self.prepare_start(start)?;
         self.leave_puzzle()?;
@@ -772,6 +782,7 @@ impl GameModel {
         setup.black = self.who.clone();
         self.engine_choice = seat;
         self.ruleset = setup.ruleset;
+        self.untimed_choice = setup.control.is_none();
         if let Some(control) = setup.control {
             self.time = control;
         }

@@ -34,7 +34,7 @@ use std::{
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{ElementState, MouseButton, WindowEvent},
+    event::{ElementState, MouseButton, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, ModifiersState, PhysicalKey},
     window::{CursorIcon, Icon, Window, WindowId},
@@ -45,6 +45,8 @@ enum Click {
     New,
     Continue,
     Home,
+    HomeOptions,
+    Untimed,
     Standard,
     Rapid,
     Blitz,
@@ -75,6 +77,8 @@ enum Click {
     TrainingClose,
     PuzzleCatalog,
     PuzzleBack,
+    PuzzlePagePrev,
+    PuzzlePageNext,
     PuzzleSelect(usize),
     PuzzleStart(usize),
     PuzzleSaved(usize),
@@ -135,6 +139,8 @@ impl Click {
         match self {
             Self::New => 0,
             Self::Continue => 1,
+            Self::HomeOptions => 150,
+            Self::Untimed => 153,
             Self::Home => 2,
             Self::Standard => 3,
             Self::Rapid => 4,
@@ -204,6 +210,8 @@ impl Click {
             Self::ProfilePuzzle(i) => 60_000 + i as u64,
             Self::PuzzleCatalog => 100,
             Self::PuzzleBack => 101,
+            Self::PuzzlePagePrev => 151,
+            Self::PuzzlePageNext => 152,
             Self::PuzzleIdea => 102,
             Self::PuzzleSubmit => 103,
             Self::PuzzleStudy => 104,
@@ -229,6 +237,7 @@ struct Hit {
     action: Click,
     label: String,
 }
+#[derive(Clone, Copy)]
 struct Layout {
     scale: f32,
     panel: Rect,
@@ -254,10 +263,10 @@ impl Layout {
         // The physical table is the anchor of Duel. A drawer overlays the
         // table edge when explicitly opened; its open state never reflows it.
         let board_area = Rect {
-            x: margin,
-            y: 112. * s,
-            width: w - 2. * margin,
-            height: h - 214. * s,
+            x: 176. * s,
+            y: 76. * s,
+            width: w - 352. * s,
+            height: h - 152. * s,
         };
         let geo = BoardGeometry::fit(board_area, orientation)?;
         Some(Self {
@@ -485,6 +494,7 @@ struct App {
     board: BoardPainter,
     material_preview: BoardPainter,
     materials_open: bool,
+    home_options: bool,
     training_modal: Option<TrainingModal>,
     review_page: usize,
     review_detail: Option<usize>,
@@ -494,6 +504,8 @@ struct App {
     orientation: Orientation,
     dark_glaze: bool,
     pointer: [f32; 2],
+    touch_id: Option<u64>,
+    layout_snapshot: Option<Layout>,
     pointer_down: Option<[f32; 2]>,
     pointer_time: Option<Instant>,
     animation: Option<MoveFx>,
@@ -624,8 +636,11 @@ impl App {
         }
     }
     fn layout(&self) -> Option<Layout> {
-        let w = self.window.as_ref()?;
-        Layout::new(w.inner_size(), w.scale_factor(), self.orientation)
+        if let Some(w) = self.window.as_ref() {
+            Layout::new(w.inner_size(), w.scale_factor(), self.orientation)
+        } else {
+            self.layout_snapshot
+        }
     }
     fn action(&mut self, action: Click) {
         // Stale pointer/keyboard/accessibility hits from beneath a training
@@ -690,9 +705,19 @@ impl App {
                     self.model.home = true;
                     self.model.cancel_search();
                 }
-                Click::Standard => self.model.time = TimeControl::STANDARD,
-                Click::Rapid => self.model.time = TimeControl::RAPID,
-                Click::Blitz => self.model.time = TimeControl::BLITZ,
+                Click::HomeOptions => {
+                    self.home_options = !self.home_options;
+                    self.focus_button = None;
+                }
+                Click::Untimed => self.model.untimed_choice = true,
+                Click::Standard | Click::Rapid | Click::Blitz => {
+                    self.model.untimed_choice = false;
+                    self.model.time = match action {
+                        Click::Standard => TimeControl::STANDARD,
+                        Click::Rapid => TimeControl::RAPID,
+                        _ => TimeControl::BLITZ,
+                    };
+                }
                 Click::Casual => {
                     self.model.co_up_choice = false;
                     self.model.ruleset = Ruleset::CasualV1;
@@ -710,7 +735,10 @@ impl App {
                     self.model.co_up_choice = true;
                     self.start_edit = None;
                 }
-                Click::Local => self.model.engine_choice = None,
+                Click::Local => {
+                    self.model.engine_choice = None;
+                    self.model.co_up_choice = false;
+                }
                 Click::VsEngine => {
                     self.model.co_up_choice = false;
                     self.model.engine_choice.get_or_insert(EngineSeat {
@@ -771,7 +799,7 @@ impl App {
                         .model
                         .game_report
                         .as_ref()
-                        .is_some_and(|r| (self.review_page + 1) * 4 < r.moves.len())
+                        .is_some_and(|r| (self.review_page + 1) * 3 < r.moves.len())
                     {
                         self.review_page += 1;
                     }
@@ -847,6 +875,17 @@ impl App {
                 Click::PuzzleBack => {
                     self.puzzle_catalog_open = false;
                     self.focus_button = None;
+                }
+                Click::PuzzlePagePrev => {
+                    self.puzzle_selected = (self.puzzle_selected / 3).saturating_sub(1) * 3;
+                    self.focus_button = None;
+                }
+                Click::PuzzlePageNext => {
+                    let next = (self.puzzle_selected / 3 + 1) * 3;
+                    if next < self.model.puzzles.len() {
+                        self.puzzle_selected = next;
+                        self.focus_button = None;
+                    }
                 }
                 Click::PuzzleSelect(index) => {
                     if index < self.model.puzzles.len() {
@@ -1133,6 +1172,7 @@ impl App {
                 | Click::PuzzleRetry
         ) {
             self.model.message.clear();
+            self.home_options = false;
             if !self.model.home {
                 self.orientation = if self.model.human_side() == Some(Side::Black) {
                     Orientation::BlackBelow
@@ -1236,6 +1276,81 @@ impl App {
         self.request();
     }
 
+    fn pointer_moved(&mut self, point: [f32; 2]) {
+        self.pointer = point;
+        let hovered = if self.touch_id.is_none()
+            && self.drag_origin.is_none()
+            && !self.model.home
+            && self.model.can_play()
+            && !self.confirm_resign
+            && self.start_edit.is_none()
+            && !self.blocks_board(self.pointer)
+        {
+            self.hit_square(self.pointer)
+                .filter(|sq| self.model.legal_moves().iter().any(|m| m.from() == *sq))
+        } else {
+            None
+        };
+        if self.hover_fx.map(|(sq, _)| sq) != hovered {
+            self.hover_fx = hovered.map(|sq| (sq, Instant::now()));
+            self.request();
+        }
+        self.cursor_for_pointer();
+        if self.setup_down.is_some() {
+            self.request();
+        }
+        if let Some(origin) = self.drag_origin {
+            if self.drag_preview().is_some() {
+                let prior = self.model.selected;
+                self.model.selected = Some(origin);
+                self.selection_changed(prior, self.pointer_down);
+                if self.lift_started.is_none() {
+                    self.lift_started = Some(Instant::now());
+                    if self.sound {
+                        self.play_material(sound::GameCue::Lift);
+                    }
+                }
+            }
+            self.request();
+        }
+    }
+    // Single direct touch shares the exact mouse/keyboard intent path. Extra
+    // fingers and cancelled gestures cannot create a Host command.
+    fn touch_pointer(&mut self, id: u64, phase: TouchPhase, point: [f32; 2]) {
+        match phase {
+            TouchPhase::Started if self.touch_id.is_none() && self.pointer_down.is_none() => {
+                self.touch_id = Some(id);
+                self.pointer_moved(point);
+                self.begin_pointer();
+            }
+            TouchPhase::Moved if self.touch_id == Some(id) => self.pointer_moved(point),
+            TouchPhase::Ended if self.touch_id == Some(id) => {
+                self.pointer_moved(point);
+                self.release_pointer();
+                self.touch_id = None;
+            }
+            TouchPhase::Cancelled if self.touch_id == Some(id) => self.cancel_pointer(),
+            _ => {}
+        }
+    }
+    fn cancel_pointer(&mut self) {
+        if self.touch_id.is_none() && self.pointer_down.is_none() && self.pressed.is_none() {
+            return;
+        }
+        self.touch_id = None;
+        self.pointer_down = None;
+        self.pointer_time = None;
+        self.pressed = None;
+        self.button_release = None;
+        self.setup_down = None;
+        if self.drag_origin.take().is_some() {
+            self.model.clear_selection();
+        }
+        self.lift_started = None;
+        self.hover_fx = None;
+        self.select_fx = None;
+        self.request();
+    }
     fn begin_pointer(&mut self) {
         self.focus_button = None;
         self.hover_fx = None;
@@ -1328,8 +1443,9 @@ impl App {
             if !self.model.home && !self.confirm_resign && !self.blocks_board(self.pointer) {
                 let target = self.hit_square(self.pointer);
                 if let Some(sq) = target {
-                    let moved = (down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > 5.;
-                    if moved {
+                    let moved = (down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1])
+                        > self.drag_threshold();
+                    if moved && self.drag_origin != Some(sq) {
                         if let Some(from) = self.drag_origin {
                             self.board_intent(sq, Some((from, self.pointer)));
                         }
@@ -1520,10 +1636,18 @@ impl App {
             });
         (selected, pressed.or(off).or(hover))
     }
+    fn drag_threshold(&self) -> f32 {
+        let scale = self.layout().map_or(1., |l| l.scale);
+        if self.touch_id.is_some() {
+            12. * scale
+        } else {
+            8. * scale
+        }
+    }
     fn drag_preview(&self) -> Option<(Square, [f32; 2])> {
         let from = self.drag_origin?;
         let down = self.pointer_down?;
-        ((down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > 5.)
+        ((down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > self.drag_threshold())
             .then_some((from, self.pointer))
     }
     /// Shared board input for mouse, keyboard and AccessKit. Only a Host
@@ -1710,6 +1834,14 @@ impl App {
             return;
         }
         if key == KeyCode::Escape {
+            if self.home_options
+                && self.model.home
+                && self.start_edit.is_none()
+                && !self.puzzle_catalog_open
+            {
+                self.action(Click::HomeOptions);
+                return;
+            }
             if self.start_edit.is_some() && self.setup_selected.is_some() {
                 self.setup_selected = None;
             } else if self.start_edit.is_some() {
@@ -1854,6 +1986,7 @@ impl App {
         now: Instant,
     ) -> Result<Canvas, String> {
         let layout = Layout::new(size, dpi, self.orientation).ok_or("window too small")?;
+        self.layout_snapshot = Some(layout);
         let mut frame = Canvas::new(size.width, size.height).ok_or("frame allocation")?;
         if self
             .ambient
@@ -1868,10 +2001,11 @@ impl App {
             frame.blit(ambient, 0, 0);
         }
         let s = layout.scale;
+        let brand_icon = &self.brand.small;
         frame.image_rgba(
-            &self.brand.small.rgba,
-            self.brand.small.width,
-            self.brand.small.height,
+            &brand_icon.rgba,
+            brand_icon.width,
+            brand_icon.height,
             Rect {
                 x: 20. * s,
                 y: 12. * s,
@@ -1908,10 +2042,10 @@ impl App {
             self.button(
                 &mut frame,
                 Rect {
-                    x: size.width as f32 - 400. * s,
-                    y: 16. * s,
+                    x: size.width as f32 - 270. * s,
+                    y: 10. * s,
                     width: 120. * s,
-                    height: 40. * s,
+                    height: 48. * s,
                 },
                 "Hồ sơ",
                 Click::Profile,
@@ -1923,10 +2057,10 @@ impl App {
             self.button(
                 &mut frame,
                 Rect {
-                    x: size.width as f32 - 270. * s,
-                    y: 16. * s,
+                    x: size.width as f32 - 140. * s,
+                    y: 10. * s,
                     width: 120. * s,
-                    height: 40. * s,
+                    height: 48. * s,
                 },
                 "Chất liệu",
                 Click::Materials,
@@ -1934,27 +2068,12 @@ impl App {
                 s,
             );
         }
-        if self.model.home && !self.puzzle_catalog_open && !self.model.puzzles.is_empty() {
-            self.button(
-                &mut frame,
-                Rect {
-                    x: size.width as f32 - 140. * s,
-                    y: 16. * s,
-                    width: 120. * s,
-                    height: 40. * s,
-                },
-                "Giải thế",
-                Click::PuzzleCatalog,
-                false,
-                s,
-            );
-        }
         if !self.model.home {
             let rect = Rect {
                 x: size.width as f32 - 140. * s,
-                y: 16. * s,
+                y: 10. * s,
                 width: 120. * s,
-                height: 40. * s,
+                height: 48. * s,
             };
             if self.model.machine_clock_running() {
                 self.disabled_key(&mut frame, rect, "Trang chủ", s);
@@ -2079,8 +2198,9 @@ impl App {
             .draw(c, r, MaterialPart::Key, 7. * s, primary, pose);
         // The four rules share one row. Fit long names within the material
         // rim at narrow widths rather than clipping or touching neighbours.
-        let nominal = 14. * s;
-        let minimum = 12. * s;
+        let comfortably_sized = r.height >= 44. * s;
+        let nominal = if comfortably_sized { 17. * s } else { 14. * s };
+        let minimum = if comfortably_sized { 14. * s } else { 12. * s };
         let available = (r.width - 12. * s).max(1.);
         let measure = |text: &str, size: f32| {
             text.chars()
@@ -2111,7 +2231,7 @@ impl App {
                 c.text(
                     &self.heading,
                     a,
-                    [cx, cy - 7. * s],
+                    [cx, cy - minimum * 0.6],
                     minimum,
                     text_color,
                     true,
@@ -2119,7 +2239,7 @@ impl App {
                 c.text(
                     &self.heading,
                     b,
-                    [cx, cy + 7. * s],
+                    [cx, cy + minimum * 0.6],
                     minimum,
                     text_color,
                     true,
@@ -2263,7 +2383,7 @@ impl App {
             x,
             y,
             width: width * s,
-            height: 32. * s,
+            height: 46. * s,
         };
         let confidence = |v| match v {
             Confidence::High => "cao",
@@ -2286,7 +2406,7 @@ impl App {
         );
         self.button(
             c,
-            button(r.x + r.width - 118. * s, r.y + r.height - 43. * s, 96.),
+            button(r.x + r.width - 118. * s, r.y + r.height - 58. * s, 96.),
             "Đóng",
             Click::TrainingClose,
             true,
@@ -2313,7 +2433,7 @@ impl App {
             {
                 self.choice(
                     c,
-                    button(x + i as f32 * 88. * s, y + 50. * s, 80.),
+                    button(x + i as f32 * 88. * s, y + 45. * s, 80.),
                     label,
                     action,
                     subject == side,
@@ -2331,14 +2451,14 @@ impl App {
             c.text(
                 &self.font,
                 status,
-                [x + 184. * s, y + 66. * s],
+                [x + 184. * s, y + 68. * s],
                 14. * s,
                 GOLD,
                 false,
             );
             self.button(
                 c,
-                button(r.x + r.width - 158. * s, y + 50. * s, 136.),
+                button(r.x + r.width - 158. * s, y + 45. * s, 136.),
                 if running { "Dừng" } else { "Phân tích" },
                 if running {
                     Click::ReviewStop
@@ -2352,7 +2472,7 @@ impl App {
                 c.text(
                     &self.font,
                     &format!("Tiến độ xét nước: {n}/{all}"),
-                    [x, y + 98. * s],
+                    [x, y + 102. * s],
                     14. * s,
                     JADE,
                     false,
@@ -2497,7 +2617,7 @@ impl App {
                 }
                 self.button(
                     c,
-                    button(x, r.y + r.height - 43. * s, 90.),
+                    button(x, r.y + r.height - 58. * s, 90.),
                     "Danh sách",
                     Click::ReviewDetailsBack,
                     false,
@@ -2505,7 +2625,7 @@ impl App {
                 );
                 self.button(
                     c,
-                    button(x + 100. * s, r.y + r.height - 43. * s, 180.),
+                    button(x + 100. * s, r.y + r.height - 58. * s, 180.),
                     "Xem thế trước nước",
                     Click::ReviewInspect(index),
                     false,
@@ -2513,8 +2633,8 @@ impl App {
                 );
                 return;
             }
-            for (i, row) in rows.iter().enumerate().skip(self.review_page * 4).take(4) {
-                let ry = y + (190. + (i % 4) as f32 * 37.) * s;
+            for (i, row) in rows.iter().enumerate().skip(self.review_page * 3).take(3) {
+                let ry = y + (190. + (i % 3) as f32 * 50.) * s;
                 let class = match row.class {
                     MoveClass::Best => "Tốt nhất",
                     MoveClass::Good => "Tốt",
@@ -2538,15 +2658,15 @@ impl App {
                 c.text(
                     &self.font,
                     &format!("{class} · {points}"),
-                    [x + 145. * s, ry + 16. * s],
-                    14. * s,
+                    [x + 145. * s, ry + 23. * s],
+                    16. * s,
                     IVORY,
                     false,
                 );
                 c.text(
                     &self.font,
                     &format!("Máy xét: {best} · tin cậy {}", confidence(row.confidence)),
-                    [r.x + r.width * 0.57, ry + 16. * s],
+                    [r.x + r.width * 0.57, ry + 23. * s],
                     13. * s,
                     GOLD,
                     false,
@@ -2565,17 +2685,17 @@ impl App {
             if self.review_page > 0 {
                 self.button(
                     c,
-                    button(x, r.y + r.height - 43. * s, 80.),
+                    button(x, r.y + r.height - 58. * s, 80.),
                     "Trước",
                     Click::ReviewPagePrev,
                     false,
                     s,
                 );
             }
-            if (self.review_page + 1) * 4 < rows.len() {
+            if (self.review_page + 1) * 3 < rows.len() {
                 self.button(
                     c,
-                    button(x + 90. * s, r.y + r.height - 43. * s, 80.),
+                    button(x + 90. * s, r.y + r.height - 58. * s, 80.),
                     "Sau",
                     Click::ReviewPageNext,
                     false,
@@ -2673,7 +2793,7 @@ impl App {
                         sample.challenge_points
                     ),
                     [rx, y + 212. * s],
-                    14. * s,
+                    16. * s,
                     IVORY,
                     false,
                 );
@@ -2709,7 +2829,7 @@ impl App {
             c.text(
                 &self.heading,
                 "Gợi ý luyện tập",
-                [rx, y + 265. * s],
+                [rx, y + 250. * s],
                 17. * s,
                 GOLD,
                 false,
@@ -2724,7 +2844,7 @@ impl App {
                 c.text(
                     &self.font,
                     "Chưa có đề xuất phù hợp.",
-                    [rx, y + 292. * s],
+                    [rx, y + 281. * s],
                     13. * s,
                     MUTED,
                     false,
@@ -2736,9 +2856,9 @@ impl App {
                     c,
                     Rect {
                         x: rx,
-                        y: y + (280. + 37. * n as f32) * s,
+                        y: y + (264. + 49. * n as f32) * s,
                         width: r.x + r.width - rx - 22. * s,
-                        height: 32. * s,
+                        height: 46. * s,
                     },
                     &title,
                     Click::ProfilePuzzle(i),
@@ -2772,7 +2892,7 @@ impl App {
             .draw(c, r, MaterialPart::Card, 12. * s, false, None);
         c.text(
             &self.heading,
-            "Thưởng cờ · Chất liệu",
+            "Chọn bàn và quân cờ",
             [w / 2., r.y + 26. * s],
             22. * s,
             IVORY,
@@ -2820,8 +2940,8 @@ impl App {
         let x = r.x + r.width * 0.53;
         let bw = r.width * 0.44;
         let mut y = r.y + 60. * s;
-        c.text(&self.heading, "Bàn cờ", [x, y], 15. * s, IVORY, false);
-        y += 19. * s;
+        c.text(&self.heading, "Bàn cờ", [x, y], 17. * s, IVORY, false);
+        y += 22. * s;
         let bwidth = (bw - 8. * s) / 3.;
         for (i, m) in BoardMaterial::ALL.into_iter().enumerate() {
             self.choice(
@@ -2830,7 +2950,7 @@ impl App {
                     x: x + i as f32 * (bwidth + 4. * s),
                     y,
                     width: bwidth,
-                    height: 34. * s,
+                    height: 48. * s,
                 },
                 m.label(),
                 Click::BoardChoice(m),
@@ -2838,18 +2958,18 @@ impl App {
                 s,
             );
         }
-        y += 54. * s;
-        c.text(&self.heading, "Quân cờ", [x, y], 15. * s, IVORY, false);
-        y += 19. * s;
+        y += 63. * s;
+        c.text(&self.heading, "Quân cờ", [x, y], 17. * s, IVORY, false);
+        y += 22. * s;
         let pwidth = (bw - 5. * s) / 2.;
         for (i, m) in PieceMaterial::ALL.into_iter().enumerate() {
             self.choice(
                 c,
                 Rect {
                     x: x + (i % 2) as f32 * (pwidth + 5. * s),
-                    y: y + (i / 2) as f32 * 39. * s,
+                    y: y + (i / 2) as f32 * 54. * s,
                     width: pwidth,
-                    height: 34. * s,
+                    height: 48. * s,
                 },
                 m.label(),
                 Click::PieceChoice(m),
@@ -2857,7 +2977,7 @@ impl App {
                 s,
             );
         }
-        y += 85. * s;
+        y += 111. * s;
         if pair.piece == PieceMaterial::Porcelain {
             self.choice(
                 c,
@@ -2865,31 +2985,29 @@ impl App {
                     x,
                     y,
                     width: bw,
-                    height: 34. * s,
+                    height: 48. * s,
                 },
                 "Men đêm (Đen)",
                 Click::Glaze,
                 self.dark_glaze,
                 s,
             );
-            y += 42. * s;
         }
-        let mut yy = y + 8. * s;
-        self.puzzle_text(
-            c,
-            "Cặp vật liệu đổi ánh sáng, bóng đổ và âm chạm; không đổi thế cờ.",
-            [x, bw],
-            &mut yy,
-            s,
-            MUTED,
+        c.text(
+            &self.font,
+            "Đổi chất liệu, không đổi thế cờ.",
+            [x, r.y + r.height - 78. * s],
+            14. * s,
+            [218, 201, 171, 255],
+            false,
         );
         self.button(
             c,
             Rect {
                 x: r.x + r.width - 115. * s,
-                y: r.y + r.height - 49. * s,
+                y: r.y + r.height - 60. * s,
                 width: 100. * s,
-                height: 36. * s,
+                height: 48. * s,
             },
             "Xong",
             Click::MaterialsClose,
@@ -2933,6 +3051,41 @@ impl App {
             *y += 16. * s;
         }
     }
+    fn rail_text(
+        &self,
+        c: &mut Canvas,
+        text: &str,
+        column: [f32; 2],
+        y: &mut f32,
+        s: f32,
+        color: [u8; 4],
+    ) {
+        let [x, width] = column;
+        let size = 16. * s;
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            let next = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            let measured = next
+                .chars()
+                .map(|ch| self.font.metrics(ch, size).advance_width)
+                .sum::<f32>();
+            if measured > width && !line.is_empty() {
+                c.text(&self.font, &line, [x, *y], size, color, false);
+                *y += 21. * s;
+                line = word.to_owned();
+            } else {
+                line = next;
+            }
+        }
+        if !line.is_empty() {
+            c.text(&self.font, &line, [x, *y], size, color, false);
+            *y += 21. * s;
+        }
+    }
     fn draw_puzzle_catalog(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
         use dt_protocol::puzzle::{Difficulty, PuzzleGoal};
         let s = l.scale;
@@ -2940,123 +3093,62 @@ impl App {
         let h = size.height as f32;
         let r = Rect {
             x: 20. * s,
-            y: 78. * s,
+            y: 76. * s,
             width: w - 40. * s,
-            height: h - 98. * s,
+            height: h - 96. * s,
         };
         self.faces
             .draw(c, r, MaterialPart::Card, 12. * s, false, None);
+        let x = r.x + 22. * s;
+        let lw = (r.width - 66. * s) * 0.45;
+        let rx = x + lw + 22. * s;
+        let rw = r.x + r.width - 22. * s - rx;
+        c.text(
+            &self.heading,
+            "Giải thế cờ",
+            [x, r.y + 30. * s],
+            25. * s,
+            IVORY,
+            false,
+        );
+        c.text(
+            &self.font,
+            "Chọn một thế để luyện tập",
+            [x, r.y + 61. * s],
+            16. * s,
+            IVORY,
+            false,
+        );
         self.button(
             c,
             Rect {
-                x: r.x + 18. * s,
-                y: r.y + 15. * s,
-                width: 90. * s,
-                height: 34. * s,
+                x: w - 152. * s,
+                y: 10. * s,
+                width: 132. * s,
+                height: 48. * s,
             },
-            "Quay lại",
+            "Trang chủ",
             Click::PuzzleBack,
             false,
             s,
         );
-        c.text(
-            &self.heading,
-            "Giải thế",
-            [w / 2., r.y + 31. * s],
-            24. * s,
-            IVORY,
-            true,
-        );
-        c.text(
-            &self.font,
-            "Thế kinh điển · Tự giải, học khi muốn",
-            [w / 2., r.y + 61. * s],
-            13. * s,
-            GOLD,
-            true,
-        );
         let entries = self.model.puzzles.clone();
         let saved = self.model.saved_puzzles();
         self.puzzle_saved.clear();
-
         if entries.is_empty() {
             c.text(
-                &self.font,
+                &self.heading,
                 "Chưa có thế đã kiểm chứng",
-                [w / 2., r.y + r.height / 2.],
-                18. * s,
+                [w / 2., h / 2.],
+                20. * s,
                 IVORY,
                 true,
             );
             return;
         }
         self.puzzle_selected = self.puzzle_selected.min(entries.len() - 1);
-        let wide = w / s >= 960. && h / s >= 640. && entries.len() <= 3;
-        let row_height = ((r.height - 145. * s) / entries.len().max(1) as f32).min(99. * s);
-        let card_width = (r.width - 36. * s - (entries.len().saturating_sub(1) as f32) * 12. * s)
-            / entries.len().max(1) as f32;
-        for (index, entry) in entries.iter().enumerate() {
-            let row = if wide {
-                Rect {
-                    x: r.x + 18. * s + index as f32 * (card_width + 12. * s),
-                    y: r.y + 83. * s,
-                    width: card_width,
-                    height: r.height - 152. * s,
-                }
-            } else {
-                Rect {
-                    x: r.x + 18. * s,
-                    y: r.y + 79. * s + index as f32 * row_height,
-                    width: r.width - 36. * s,
-                    height: row_height - 7. * s,
-                }
-            };
-            let selected = self.puzzle_selected == index;
-            let pose = self.material_press_pose(row, Click::PuzzleSelect(index));
-            self.faces
-                .draw(c, row, MaterialPart::Well, 7. * s, false, pose);
-            let preview = if wide {
-                Rect {
-                    x: row.x + 10. * s,
-                    y: row.y + 64. * s,
-                    width: row.width - 20. * s,
-                    height: row.height - 106. * s,
-                }
-            } else {
-                Rect {
-                    x: row.x + 6. * s,
-                    y: row.y + 5. * s,
-                    width: 78. * s,
-                    height: row.height - 10. * s,
-                }
-            };
-            if let Some(geo) = BoardGeometry::fit(preview, Orientation::RedBelow) {
-                self.board.paint(
-                    c,
-                    geo,
-                    &self.font,
-                    &BoardView {
-                        board: entry.start.board(),
-                        legal: &[],
-                        selected: None,
-                        focus: None,
-                        last_move: None,
-                        drag: None,
-                        animation: None,
-                        drag_lift: 0.,
-                        selected_response: MaterialResponse::default(),
-                        pressed_response: None,
-                        checked: None,
-                    },
-                );
-            }
-            let tx = if wide {
-                row.x + row.width / 2.
-            } else {
-                row.x + 94. * s
-            };
-            let ty = row.y + 18. * s;
-            c.text(&self.heading, &entry.title, [tx, ty], 18. * s, IVORY, wide);
+        let page = self.puzzle_selected / 3;
+        for (i, entry) in entries.iter().enumerate().skip(page * 3).take(3) {
             let goal = match entry.goal {
                 PuzzleGoal::RedWin => "Đỏ thắng",
                 PuzzleGoal::Draw => "Giữ hòa",
@@ -3066,105 +3158,159 @@ impl App {
                 Difficulty::Medium => "Vừa",
                 Difficulty::Hard => "Khó",
             };
-            c.text(
-                &self.font,
-                &format!("{goal} · {difficulty} · đã kiểm chứng"),
-                [tx, ty + 24. * s],
-                12. * s,
-                GOLD,
-                wide,
-            );
-            // Whole card is the real selection target. Selection is a text
-            // label plus an accent edge, not another filled primary action.
-            if selected {
-                c.line(
-                    [row.x + 3. * s, row.y + 3. * s],
-                    [row.x + row.width - 3. * s, row.y + 3. * s],
-                    2. * s,
-                    GOLD,
-                );
-            }
-            let marker = if selected {
-                "Đã chọn"
-            } else {
-                "Chọn thế"
+            let row = Rect {
+                x,
+                y: r.y + (80. + 85. * (i % 3) as f32) * s,
+                width: lw,
+                height: 76. * s,
             };
-            if wide {
-                c.text(
-                    &self.font,
-                    marker,
-                    [row.x + row.width / 2., row.y + row.height - 18. * s],
-                    14. * s,
-                    if selected { GOLD } else { MUTED },
-                    true,
-                );
-            } else {
-                c.text(
-                    &self.font,
-                    marker,
-                    [row.x + row.width - 85. * s, row.y + row.height / 2.],
-                    14. * s,
-                    if selected { GOLD } else { MUTED },
-                    true,
-                );
-            }
-            if self.focus_button == Some(self.hits.len()) {
-                let a = [row.x, row.y];
-                let b = [row.x + row.width, row.y];
-                let d = [row.x, row.y + row.height];
-                let e = [row.x + row.width, row.y + row.height];
-                for (from, to) in [(a, b), (b, e), (e, d), (d, a)] {
-                    c.line(from, to, 2. * s, IVORY);
-                }
-            }
-            self.hits.push(Hit {
-                rect: row,
-                action: Click::PuzzleSelect(index),
-                label: format!("{}; {goal}; {difficulty}; {marker}", entry.title),
-            });
+            self.home_mode_tile(
+                c,
+                row,
+                (&entry.title, &format!("{goal} · {difficulty}")),
+                Click::PuzzleSelect(i),
+                self.puzzle_selected == i,
+                s,
+            );
         }
-        let entry = &entries[self.puzzle_selected];
-        let previous = saved.iter().find(|a| a.puzzle == entry.key);
-        let button_y = r.y + r.height - 49. * s;
-        let bw = 128. * s;
-        let right = r.x + r.width - 18. * s;
-        self.button(
-            c,
-            Rect {
-                x: right - bw,
-                y: button_y,
-                width: bw,
-                height: 36. * s,
-            },
-            "Tự giải",
-            Click::PuzzleStart(self.puzzle_selected),
-            true,
-            s,
-        );
-        if let Some(previous) = previous {
-            self.puzzle_saved.push(previous.attempt_id.clone());
+        let bottom = r.y + r.height;
+        if page > 0 {
             self.button(
                 c,
                 Rect {
-                    x: right - 2. * bw - 8. * s,
-                    y: button_y,
-                    width: bw,
-                    height: 36. * s,
+                    x,
+                    y: bottom - 64. * s,
+                    width: 98. * s,
+                    height: 48. * s,
                 },
-                "Mở lại",
-                Click::PuzzleSaved(0),
+                "Trước",
+                Click::PuzzlePagePrev,
+                false,
+                s,
+            );
+        }
+        if (page + 1) * 3 < entries.len() {
+            self.button(
+                c,
+                Rect {
+                    x: x + lw - 98. * s,
+                    y: bottom - 64. * s,
+                    width: 98. * s,
+                    height: 48. * s,
+                },
+                "Sau",
+                Click::PuzzlePageNext,
                 false,
                 s,
             );
         }
         c.text(
             &self.font,
-            &format!("Đã chọn: {}", entry.title),
-            [r.x + 18. * s, button_y + 18. * s],
-            14. * s,
+            &format!("{}/{}", self.puzzle_selected + 1, entries.len()),
+            [x + lw / 2., bottom - 39. * s],
+            16. * s,
+            IVORY,
+            true,
+        );
+        c.line(
+            [rx - 11. * s, r.y + 20. * s],
+            [rx - 11. * s, bottom - 20. * s],
+            1.,
+            [100, 69, 39, 255],
+        );
+        let entry = &entries[self.puzzle_selected];
+        let goal = match entry.goal {
+            PuzzleGoal::RedWin => "Mục tiêu: Đỏ thắng",
+            PuzzleGoal::Draw => "Mục tiêu: giữ hòa",
+        };
+        c.text(
+            &self.heading,
+            &entry.title,
+            [rx, r.y + 30. * s],
+            23. * s,
             IVORY,
             false,
         );
+        c.text(&self.font, goal, [rx, r.y + 61. * s], 17. * s, GOLD, false);
+        let preview = Rect {
+            x: rx,
+            y: r.y + 75. * s,
+            width: rw,
+            height: r.height - 201. * s,
+        };
+        if let Some(geo) = BoardGeometry::fit(preview, Orientation::RedBelow) {
+            self.material_preview.paint(
+                c,
+                geo,
+                &self.font,
+                &BoardView {
+                    board: entry.start.board(),
+                    legal: &[],
+                    selected: None,
+                    focus: None,
+                    last_move: None,
+                    drag: None,
+                    animation: None,
+                    drag_lift: 0.,
+                    selected_response: MaterialResponse::default(),
+                    pressed_response: None,
+                    checked: None,
+                },
+            );
+        }
+        c.text(
+            &self.font,
+            "Tự giải trước; học lời giải khi muốn.",
+            [rx, bottom - 76. * s],
+            14. * s,
+            [218, 201, 171, 255],
+            false,
+        );
+        let previous = saved.iter().find(|a| a.puzzle == entry.key);
+        if let Some(previous) = previous {
+            self.puzzle_saved.push(previous.attempt_id.clone());
+            let half = (rw - 8. * s) / 2.;
+            self.button(
+                c,
+                Rect {
+                    x: rx,
+                    y: bottom - 64. * s,
+                    width: half,
+                    height: 48. * s,
+                },
+                "Mở lượt cũ",
+                Click::PuzzleSaved(0),
+                false,
+                s,
+            );
+            self.button(
+                c,
+                Rect {
+                    x: rx + half + 8. * s,
+                    y: bottom - 64. * s,
+                    width: half,
+                    height: 48. * s,
+                },
+                "Tự giải",
+                Click::PuzzleStart(self.puzzle_selected),
+                true,
+                s,
+            );
+        } else {
+            self.button(
+                c,
+                Rect {
+                    x: rx,
+                    y: bottom - 64. * s,
+                    width: rw,
+                    height: 48. * s,
+                },
+                "Tự giải",
+                Click::PuzzleStart(self.puzzle_selected),
+                true,
+                s,
+            );
+        }
     }
 
     fn draw_puzzle_hud(&mut self, c: &mut Canvas, l: &Layout) {
@@ -3175,338 +3321,540 @@ impl App {
         };
         let attempt = p.attempt().clone();
         let study = p.study().is_some();
-        let source_title = self
+        let title = self
             .model
             .puzzles
             .iter()
             .find(|entry| entry.key == attempt.puzzle)
             .map_or("Giải thế".to_owned(), |entry| entry.title.clone());
-        let goal = match attempt.goal {
-            PuzzleGoal::RedWin => "Mục tiêu: Đỏ thắng",
-            PuzzleGoal::Draw => "Mục tiêu: giữ hòa",
-        };
         let s = l.scale;
         let w = c.width() as f32;
         let h = c.height() as f32;
-        let x = 20. * s;
-        let right = w - 165. * s;
-        let bw = 145. * s;
-        c.text(
-            &self.font,
-            &source_title,
-            [w / 2., 84. * s],
-            15. * s,
-            IVORY,
-            true,
-        );
-        c.text(&self.font, goal, [w / 2., 103. * s], 12. * s, GOLD, true);
-        let mode = if study {
-            "Học lời giải · chỉ đọc"
-        } else if attempt.mode == AttemptMode::Study {
-            "Đã xem lời giải"
-        } else {
-            "Tự giải · Đỏ"
-        };
-        let mut y = 87. * s;
-        self.puzzle_text(c, mode, [x, bw], &mut y, s, GOLD);
-        self.puzzle_text(
+        let rail = 150. * s;
+        let left = 20. * s;
+        let right = w - 20. * s - rail;
+        let mut yy = 86. * s;
+        self.rail_text(
             c,
-            match attempt.highest_hint {
-                HintLevel::None => "Chưa dùng gợi ý",
-                HintLevel::Idea => "Đã dùng gợi ý quân",
-                HintLevel::Move => "Đã dùng gợi ý nước",
+            if study {
+                "Học lời giải"
+            } else {
+                "Giải thế cờ"
             },
-            [x, bw],
-            &mut y,
+            [left, rail],
+            &mut yy,
             s,
-            MUTED,
+            GOLD,
         );
-        if attempt.solution_seen {
-            self.puzzle_text(
-                c,
-                "Đã xem đáp án; không tính độc lập",
-                [x, bw],
-                &mut y,
-                s,
-                MUTED,
-            );
-        }
-        if !attempt.solution_seen {
-            self.puzzle_text(
-                c,
-                "Xem đáp án không tính lần giải độc lập.",
-                [x, bw],
-                &mut y,
-                s,
-                MUTED,
-            );
+        self.rail_text(c, &title, [left, rail], &mut yy, s, IVORY);
+        yy += 8. * s;
+        self.rail_text(
+            c,
+            match attempt.goal {
+                PuzzleGoal::RedWin => "Đỏ cần thắng",
+                PuzzleGoal::Draw => "Đỏ cần hòa",
+            },
+            [left, rail],
+            &mut yy,
+            s,
+            GOLD,
+        );
+        let status = if study {
+            "Chỉ xem, không đi quân"
+        } else if attempt.phase == AttemptPhase::Finished {
+            "Đã kết thúc"
+        } else if attempt.phase == AttemptPhase::Submitted {
+            "Đã nộp lượt giải"
+        } else if attempt.phase == AttemptPhase::Cancelled {
+            "Đã hủy"
+        } else if attempt.state.status == Status::Paused {
+            "Tạm dừng"
+        } else if self.model.machine_turn() {
+            "Máy đang nghĩ"
+        } else {
+            "Bạn đến lượt"
+        };
+        self.rail_text(c, status, [left, rail], &mut yy, s, IVORY);
+        if study {
+            if let Some(label) = self.model.study_label() {
+                self.rail_text(c, &label, [left, rail], &mut yy, s, IVORY);
+            }
+        } else {
+            let hint = match attempt.highest_hint {
+                HintLevel::None => "Chưa dùng gợi ý",
+                HintLevel::Idea => "Đã gợi ý quân",
+                HintLevel::Move => "Đã gợi ý nước",
+            };
+            self.rail_text(c, hint, [left, rail], &mut yy, s, [218, 201, 171, 255]);
+            if attempt.solution_seen {
+                self.rail_text(
+                    c,
+                    "Đã học đáp án. Không tính độc lập.",
+                    [left, rail],
+                    &mut yy,
+                    s,
+                    GOLD,
+                );
+            }
         }
         self.button(
             c,
             Rect {
-                x,
-                y: h - 55. * s,
-                width: bw,
-                height: 36. * s,
+                x: left,
+                y: h - 66. * s,
+                width: rail,
+                height: 48. * s,
             },
             "Chất liệu",
             Click::Materials,
             false,
             s,
         );
-        if study {
-            let label = self.model.study_label().unwrap_or_default();
-            self.puzzle_text(c, &label, [right, bw], &mut (88. * s), s, GOLD);
-            let line = self
-                .model
-                .puzzle
-                .as_ref()
-                .unwrap()
-                .study()
-                .unwrap()
-                .lines()
-                .get(self.model.study_line)
-                .unwrap();
-            let explanation = line.explanation.clone();
-            let is_excerpt = line.terminal.is_none();
-            let mut yy = 125. * s;
-            self.puzzle_text(c, &explanation, [right, bw], &mut yy, s, IVORY);
-            if is_excerpt {
-                self.puzzle_text(
-                    c,
-                    "Đoạn trích chưa kết thúc ván",
-                    [right, bw],
-                    &mut yy,
-                    s,
-                    MUTED,
-                );
-            }
-            for (i, (label, action)) in [
-                ("Nước trước", Click::Previous),
-                ("Nước sau", Click::Next),
-                ("Biến trước", Click::StudyPrevLine),
-                ("Biến sau", Click::StudyNextLine),
-                ("Đóng lời giải", Click::StudyClose),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                self.button(
-                    c,
-                    Rect {
-                        x,
-                        y: 170. * s + i as f32 * 42. * s,
-                        width: bw,
-                        height: 36. * s,
-                    },
-                    label,
-                    action,
-                    action == Click::Next
-                        && self.model.study_ply
-                            < self.model.puzzle.as_ref().unwrap().study().unwrap().lines()
-                                [self.model.study_line]
-                                .moves
-                                .len(),
-                    s,
-                );
-            }
-        } else {
-            let status = if attempt.phase == AttemptPhase::Finished {
-                "Ván đã kết thúc"
-            } else if attempt.phase == AttemptPhase::Submitted {
-                "Đã nộp lượt giải"
-            } else if attempt.phase == AttemptPhase::Cancelled {
-                "Đã hủy lượt giải"
-            } else if attempt.mode == AttemptMode::Study {
-                "Lượt giải đã đóng"
-            } else if attempt.state.status == Status::Paused {
-                "Đã tạm dừng"
-            } else if self.model.machine_turn() {
-                "Máy đang nghĩ…"
-            } else {
-                "Bạn đến lượt"
-            };
-            c.text(
-                &self.font,
-                status,
-                [w / 2., h - 28. * s],
-                14. * s,
-                GOLD,
-                true,
+        let mut by = 82. * s;
+        let row = |app: &mut Self,
+                   c: &mut Canvas,
+                   y: &mut f32,
+                   label: &str,
+                   action: Click,
+                   primary: bool| {
+            app.button(
+                c,
+                Rect {
+                    x: right,
+                    y: *y,
+                    width: rail,
+                    height: 48. * s,
+                },
+                label,
+                action,
+                primary,
+                s,
             );
-            let mut buttons = Vec::new();
-            if self.model.can_hint() {
-                buttons.push(("Gợi ý quân", Click::PuzzleIdea));
-                buttons.push(("Gợi ý nước", Click::Hint));
+            *y += 57. * s;
+        };
+        if study {
+            row(self, c, &mut by, "Nước trước", Click::Previous, false);
+            row(self, c, &mut by, "Nước sau", Click::Next, true);
+            row(self, c, &mut by, "Biến trước", Click::StudyPrevLine, false);
+            row(self, c, &mut by, "Biến sau", Click::StudyNextLine, false);
+            row(self, c, &mut by, "Thoát lời giải", Click::StudyClose, false);
+            return;
+        }
+        if self.model.can_hint() {
+            row(self, c, &mut by, "Gợi ý quân", Click::PuzzleIdea, false);
+            row(self, c, &mut by, "Gợi ý nước", Click::Hint, true);
+        }
+        if attempt.phase == AttemptPhase::Active && attempt.mode == AttemptMode::SelfSolve {
+            if attempt.state.status == Status::Paused {
+                row(self, c, &mut by, "Tiếp tục", Click::Pause, true);
             }
-            if attempt.phase == AttemptPhase::Active && attempt.mode == AttemptMode::SelfSolve {
-                if attempt.state.status == Status::Paused {
-                    buttons.push(("Tiếp tục", Click::Pause));
-                }
-                buttons.push(("Nộp bài", Click::PuzzleSubmit));
-            }
-            buttons.push(("Học lời giải", Click::PuzzleStudy));
-            buttons.push(("Giải lại", Click::PuzzleRetry));
-            for (i, (label, action)) in buttons.into_iter().enumerate() {
+            row(
+                self,
+                c,
+                &mut by,
+                "Nộp lượt giải",
+                Click::PuzzleSubmit,
+                false,
+            );
+        }
+        if attempt.phase == AttemptPhase::Finished && !attempt.ready_for_assessment() {
+            row(self, c, &mut by, "Nộp lượt giải", Click::PuzzleSubmit, true);
+        }
+        row(self, c, &mut by, "Học lời giải", Click::PuzzleStudy, false);
+        row(self, c, &mut by, "Giải lại", Click::PuzzleRetry, false);
+        if let Some(panel) = self.model.puzzle_panel() {
+            if attempt.ready_for_assessment() {
+                let running = panel.standing == AnalysisStanding::Running;
+                let report = panel.last_report.cloned();
+                let standing = panel.standing.label();
                 self.button(
                     c,
                     Rect {
-                        x,
-                        y: 170. * s + i as f32 * 42. * s,
-                        width: bw,
-                        height: 36. * s,
+                        x: right,
+                        y: h - 66. * s,
+                        width: rail,
+                        height: 48. * s,
                     },
-                    label,
-                    action,
-                    false,
-                    s,
-                );
-            }
-            let panel = self
-                .model
-                .puzzle_panel()
-                .map(|v| (v.standing, v.last_report.cloned(), v.verified_goal.cloned()));
-            let mut yy = 90. * s;
-            if let Some((standing, report, proof)) = panel {
-                if attempt.ready_for_assessment() {
-                    self.puzzle_text(c, standing.label(), [right, bw], &mut yy, s, GOLD);
-                    if let Some(proof) = proof {
-                        self.puzzle_text(c, proof.outcome, [right, bw], &mut yy, s, IVORY);
-                        self.puzzle_text(c, proof.evidence, [right, bw], &mut yy, s, MUTED);
-                    }
-                    if let Some(report) = report {
-                        self.puzzle_text(c, &report.coverage, [right, bw], &mut yy, s, IVORY);
-                        self.puzzle_text(c, &report.quality, [right, bw], &mut yy, s, MUTED);
-                        if let Some(grade) = report.goal {
-                            self.puzzle_text(c, grade.outcome, [right, bw], &mut yy, s, GOLD);
-                            self.puzzle_text(c, grade.comparison, [right, bw], &mut yy, s, MUTED);
-                            self.puzzle_text(c, &grade.points, [right, bw], &mut yy, s, MUTED);
-                        }
-                    }
-                    let (label, action) = if standing == AnalysisStanding::Running {
-                        ("Dừng phân tích", Click::PuzzleStop)
+                    if running {
+                        "Dừng chấm"
                     } else {
-                        ("Phân tích", Click::PuzzleAnalyze)
-                    };
-                    self.button(
-                        c,
-                        Rect {
-                            x: right,
-                            y: h - 55. * s,
-                            width: bw,
-                            height: 36. * s,
-                        },
-                        label,
-                        action,
-                        action == Click::PuzzleAnalyze,
-                        s,
-                    );
+                        "Phân tích"
+                    },
+                    if running {
+                        Click::PuzzleStop
+                    } else {
+                        Click::PuzzleAnalyze
+                    },
+                    !running,
+                    s,
+                );
+                self.rail_text(c, standing, [right, rail], &mut by, s, GOLD);
+                if let Some(report) = report {
+                    self.rail_text(c, &report.coverage, [right, rail], &mut by, s, IVORY);
+                    self.rail_text(c, &report.quality, [right, rail], &mut by, s, IVORY);
+                    if let Some(grade) = report.goal {
+                        self.rail_text(c, grade.outcome, [right, rail], &mut by, s, GOLD);
+                        self.rail_text(c, &grade.points, [right, rail], &mut by, s, IVORY);
+                        self.rail_text(
+                            c,
+                            grade.comparison,
+                            [right, rail],
+                            &mut by,
+                            s,
+                            [218, 201, 171, 255],
+                        );
+                    }
                 }
-            }
-            if let Some(sq) = self.model.hint_origin {
-                self.puzzle_text(
-                    c,
-                    &format!("Gợi ý: quân ở ô {sq}"),
-                    [right, bw],
-                    &mut yy,
-                    s,
-                    GOLD,
-                );
-            } else if let Some(mv) = self.model.hint_move {
-                self.puzzle_text(
-                    c,
-                    &format!("Gợi ý: {}{}", mv.from(), mv.to()),
-                    [right, bw],
-                    &mut yy,
-                    s,
-                    GOLD,
-                );
-            } else if self.model.hint_pending() {
-                self.puzzle_text(c, "Đang tìm gợi ý…", [right, bw], &mut yy, s, GOLD);
+                return;
             }
         }
+        if let Some(sq) = self.model.hint_origin {
+            self.rail_text(
+                c,
+                &format!("Gợi ý quân: {sq}"),
+                [right, rail],
+                &mut by,
+                s,
+                GOLD,
+            );
+        } else if let Some(mv) = self.model.hint_move {
+            self.rail_text(
+                c,
+                &format!("Gợi ý: {}{}", mv.from(), mv.to()),
+                [right, rail],
+                &mut by,
+                s,
+                GOLD,
+            );
+        } else if self.model.hint_pending() {
+            self.rail_text(c, "Đang tìm gợi ý…", [right, rail], &mut by, s, GOLD);
+        }
+        if !attempt.solution_seen && yy < h - 130. * s {
+            self.rail_text(
+                c,
+                "Xem lời giải sẽ không tính tự giải độc lập.",
+                [left, rail],
+                &mut yy,
+                s,
+                [218, 201, 171, 255],
+            );
+        }
+    }
+    fn home_mode_tile(
+        &mut self,
+        c: &mut Canvas,
+        r: Rect,
+        labels: (&str, &str),
+        action: Click,
+        chosen: bool,
+        s: f32,
+    ) {
+        let (title, subtitle) = labels;
+        let pose = self.material_press_pose(r, action);
+        self.faces
+            .draw(c, r, MaterialPart::Key, 9. * s, chosen, pose);
+        let text = if chosen { INK } else { IVORY };
+        let detail = if chosen {
+            [75, 40, 13, 255]
+        } else {
+            [228, 210, 177, 255]
+        };
+        c.text(
+            &self.heading,
+            title,
+            [r.x + 18. * s, r.y + 24. * s],
+            21. * s,
+            text,
+            false,
+        );
+        c.text(
+            &self.font,
+            subtitle,
+            [r.x + 18. * s, r.y + r.height - 18. * s],
+            15. * s,
+            detail,
+            false,
+        );
+        if chosen {
+            let mark = [r.x + r.width - 32. * s, r.y + 22. * s];
+            c.line(mark, [mark[0] + 5. * s, mark[1] + 5. * s], 2.5 * s, INK);
+            c.line(
+                [mark[0] + 5. * s, mark[1] + 5. * s],
+                [mark[0] + 14. * s, mark[1] - 5. * s],
+                2.5 * s,
+                INK,
+            );
+        }
+        if self.focus_button == Some(self.hits.len()) {
+            c.line([r.x, r.y], [r.x + r.width, r.y], 3. * s, IVORY);
+            c.line(
+                [r.x, r.y + r.height],
+                [r.x + r.width, r.y + r.height],
+                3. * s,
+                IVORY,
+            );
+        }
+        self.hits.push(Hit {
+            rect: r,
+            action,
+            label: format!(
+                "{title}. {subtitle}{}",
+                if chosen { ". Đã chọn" } else { "" }
+            ),
+        });
     }
     fn draw_home(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
         let s = l.scale;
         let w = size.width as f32;
         let r = Rect {
             x: 20. * s,
-            y: 82. * s,
+            y: 76. * s,
             width: w - 40. * s,
-            height: size.height as f32 - 102. * s,
+            height: size.height as f32 - 96. * s,
         };
         self.faces
             .draw(c, r, MaterialPart::Card, 12. * s, false, None);
-        let center = [r.x + r.width * 0.26, r.y + r.height * 0.25];
-        let icon = r.height.min(r.width * 0.36) * 0.47;
-        c.image_rgba(
-            &self.brand.large.rgba,
-            self.brand.large.width,
-            self.brand.large.height,
-            Rect {
-                x: center[0] - icon / 2.,
-                y: center[1] - icon / 2.,
-                width: icon,
-                height: icon,
-            },
-        );
-        c.text(
-            &self.font,
-            "Một bàn cờ, một cõi sơn hà.",
-            [center[0], center[1] + icon / 2. + 25. * s],
-            18. * s,
-            IVORY,
-            true,
-        );
-        let lx = r.x + 20. * s;
-        let lw = r.width * 0.46;
-        let half = (lw - 6. * s) / 2.;
-        let mode_y = r.y + r.height - 171. * s;
+        let x = r.x + 22. * s;
+        let y = r.y;
+        let gap = 22. * s;
+        let lw = (r.width - 66. * s) * 0.46;
+        let rx = x + lw + gap;
+        let rw = r.x + r.width - 22. * s - rx;
+        let key = |x: f32, y: f32, width: f32, height: f32| Rect {
+            x,
+            y,
+            width,
+            height: height * s,
+        };
         let seat = self.model.engine_choice;
-        for (i, (action, label, chosen)) in [
-            (Click::Local, "Hai người", seat.is_none()),
-            (Click::VsEngine, "Đấu máy", seat.is_some()),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            self.choice(
-                c,
-                Rect {
-                    x: lx + i as f32 * (half + 6. * s),
-                    y: mode_y,
-                    width: half,
-                    height: 34. * s,
-                },
-                label,
-                action,
-                chosen,
-                s,
+        let bottom = r.y + r.height;
+        if self.home_options {
+            c.text(
+                &self.heading,
+                "Tùy chọn ván cờ",
+                [x, y + 30. * s],
+                23. * s,
+                IVORY,
+                false,
             );
-        }
-        if let Some(seat) = seat {
-            for (i, (action, label, chosen)) in [
-                (Click::HumanRed, "Cầm Đỏ", seat.side == Side::Black),
-                (Click::HumanBlack, "Cầm Đen", seat.side == Side::Red),
+            c.text(
+                &self.font,
+                "Thời gian mỗi bên",
+                [x, y + 65. * s],
+                17. * s,
+                IVORY,
+                false,
+            );
+            for (i, (action, label, control)) in [
+                (Click::Untimed, "Không giới hạn", None),
+                (
+                    Click::Standard,
+                    "60 phút + 30 giây",
+                    Some(TimeControl::STANDARD),
+                ),
+                (Click::Rapid, "10 phút + 5 giây", Some(TimeControl::RAPID)),
+                (Click::Blitz, "5 phút + 3 giây", Some(TimeControl::BLITZ)),
             ]
             .into_iter()
             .enumerate()
             {
                 self.choice(
                     c,
-                    Rect {
-                        x: lx + i as f32 * (half + 6. * s),
-                        y: mode_y + 39. * s,
-                        width: half,
-                        height: 34. * s,
-                    },
+                    key(x, y + (82. + 54. * i as f32) * s, lw, 48.),
+                    label,
+                    action,
+                    self.model.chosen_control() == control,
+                    s,
+                );
+            }
+            c.text(
+                &self.font,
+                "Luật chơi",
+                [rx, y + 65. * s],
+                17. * s,
+                IVORY,
+                false,
+            );
+            let choices = [
+                (Click::Casual, "Phổ thông", Ruleset::CasualV1),
+                (Click::Wxf, "WXF 2018", Ruleset::Wxf2018),
+                (Click::Cxa, "CXA 2020", Ruleset::Cxa2020),
+            ];
+            if self.model.co_up_choice {
+                c.text(
+                    &self.font,
+                    "Cờ úp dùng luật riêng.",
+                    [rx, y + 106. * s],
+                    17. * s,
+                    GOLD,
+                    false,
+                );
+            } else {
+                for (i, (action, label, rule)) in choices.into_iter().enumerate() {
+                    self.choice(
+                        c,
+                        key(rx, y + (82. + 54. * i as f32) * s, rw, 48.),
+                        label,
+                        action,
+                        self.model.ruleset == rule,
+                        s,
+                    );
+                }
+                if self.model.ruleset == Ruleset::Cxa2020 {
+                    c.text(
+                        &self.font,
+                        if self
+                            .model
+                            .chosen_control()
+                            .is_some_and(TimeControl::is_rapid)
+                        {
+                            "Áp dụng luật cờ nhanh."
+                        } else {
+                            "Áp dụng luật tiêu chuẩn."
+                        },
+                        [rx, y + 252. * s],
+                        15. * s,
+                        GOLD,
+                        false,
+                    );
+                }
+            }
+            c.text(
+                &self.font,
+                "Bạn có thể đổi các tùy chọn trước mỗi ván.",
+                [x, bottom - 85. * s],
+                15. * s,
+                MUTED,
+                false,
+            );
+            self.button(
+                c,
+                key(rx, bottom - 64. * s, rw, 52.),
+                "Xong",
+                Click::HomeOptions,
+                true,
+                s,
+            );
+            return;
+        }
+        c.text(
+            &self.heading,
+            "Chơi cờ",
+            [x, y + 30. * s],
+            25. * s,
+            IVORY,
+            false,
+        );
+        c.text(
+            &self.font,
+            "Chọn cách bạn muốn chơi",
+            [x, y + 61. * s],
+            17. * s,
+            [228, 210, 177, 255],
+            false,
+        );
+        let modes = [
+            (
+                "Hai người",
+                "Cùng chơi trên một máy",
+                Click::Local,
+                seat.is_none() && !self.model.co_up_choice,
+            ),
+            (
+                "Đấu máy",
+                "Luyện tập với máy offline",
+                Click::VsEngine,
+                seat.is_some() && !self.model.co_up_choice,
+            ),
+            (
+                "Cờ úp",
+                "Hai người · quân úp",
+                Click::CoUp,
+                self.model.co_up_choice,
+            ),
+        ];
+        for (i, (title, subtitle, action, chosen)) in modes.into_iter().enumerate() {
+            self.home_mode_tile(
+                c,
+                key(x, y + (76. + 77. * i as f32) * s, lw, 67.),
+                (title, subtitle),
+                action,
+                chosen,
+                s,
+            );
+        }
+        if self.model.puzzles.is_empty() {
+            c.text(
+                &self.font,
+                "Đỏ thường đi trước.",
+                [x, bottom - 42. * s],
+                15. * s,
+                GOLD,
+                false,
+            );
+        } else {
+            self.button(
+                c,
+                key(x, bottom - 66. * s, lw, 52.),
+                "Giải thế cờ",
+                Click::PuzzleCatalog,
+                false,
+                s,
+            );
+        }
+        c.line(
+            [rx - 11. * s, y + 20. * s],
+            [rx - 11. * s, bottom - 20. * s],
+            1. * s,
+            [100, 69, 39, 255],
+        );
+        let title = if self.model.co_up_choice {
+            "Cờ úp"
+        } else if seat.is_some() {
+            "Đấu máy"
+        } else {
+            "Hai người"
+        };
+        c.text(
+            &self.heading,
+            title,
+            [rx, y + 30. * s],
+            25. * s,
+            IVORY,
+            false,
+        );
+        let mut yy = y + 56. * s;
+        if let Some(seat) = seat.filter(|_| !self.model.co_up_choice) {
+            c.text(
+                &self.font,
+                "Bạn cầm bên nào?",
+                [rx, yy + 9. * s],
+                16. * s,
+                IVORY,
+                false,
+            );
+            yy += 18. * s;
+            let half = (rw - 8. * s) / 2.;
+            for (i, (action, label, chosen)) in [
+                (Click::HumanRed, "Đỏ", seat.side == Side::Black),
+                (Click::HumanBlack, "Đen", seat.side == Side::Red),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.choice(
+                    c,
+                    key(rx + i as f32 * (half + 8. * s), yy, half, 48.),
                     label,
                     action,
                     chosen,
                     s,
                 );
             }
-            let third = (lw - 12. * s) / 3.;
+            yy += 67. * s;
+            c.text(&self.font, "Độ khó", [rx, yy], 16. * s, IVORY, false);
+            yy += 14. * s;
+            let third = (rw - 16. * s) / 3.;
             for (i, (action, label, level)) in [
                 (Click::Easy, "Dễ", Level::Easy),
                 (Click::Medium, "Vừa", Level::Medium),
@@ -3517,189 +3865,155 @@ impl App {
             {
                 self.choice(
                     c,
-                    Rect {
-                        x: lx + i as f32 * (third + 6. * s),
-                        y: mode_y + 78. * s,
-                        width: third,
-                        height: 34. * s,
-                    },
+                    key(rx + i as f32 * (third + 8. * s), yy, third, 48.),
                     label,
                     action,
                     seat.level == level,
                     s,
                 );
             }
+            yy += 61. * s;
+        } else {
+            c.text(
+                &self.font,
+                if self.model.co_up_choice {
+                    "Chạm quân úp để đi và lật."
+                } else {
+                    "Đỏ đi trước, thay phiên nhau."
+                },
+                [rx, yy + 12. * s],
+                16. * s,
+                IVORY,
+                false,
+            );
+            c.text(
+                &self.font,
+                if self.model.co_up_choice {
+                    "Không xem danh tính quân chưa lật."
+                } else {
+                    "Chọn quân, rồi chọn ô muốn đến."
+                },
+                [rx, yy + 42. * s],
+                15. * s,
+                MUTED,
+                false,
+            );
+            yy += 65. * s;
         }
+        let time = if self.model.untimed_choice {
+            "Không giờ"
+        } else if self.model.time == TimeControl::STANDARD {
+            "60 phút"
+        } else if self.model.time == TimeControl::BLITZ {
+            "5 phút"
+        } else {
+            "10 phút"
+        };
+        let rule = if self.model.co_up_choice {
+            "Cờ úp"
+        } else {
+            match self.model.ruleset {
+                Ruleset::CasualV1 => "Phổ thông",
+                Ruleset::Wxf2018 => "WXF",
+                Ruleset::Cxa2020 => "CXA",
+            }
+        };
+        let half = (rw - 8. * s) / 2.;
         if !self.model.co_up_choice {
             self.button(
                 c,
-                Rect {
-                    x: r.x + 20. * s,
-                    y: r.y + r.height - 56. * s,
-                    width: r.width * 0.46,
-                    height: 38. * s,
-                },
-                self.start_draft.label(),
+                key(rx, yy, half, 48.),
+                "Chấp · cờ thế",
                 Click::StartEditor,
                 false,
                 s,
             );
-        } else {
-            c.text(
-                &self.font,
-                "Cờ úp · thế chuẩn",
-                [r.x + r.width * 0.25, r.y + r.height - 36. * s],
-                14. * s,
-                GOLD,
-                true,
-            );
         }
-        let x = r.x + r.width * 0.52;
-        let rw = r.x + r.width - 30. * s - x;
-        let mut y = r.y + 35. * s;
+        self.button(
+            c,
+            key(
+                if self.model.co_up_choice {
+                    rx
+                } else {
+                    rx + half + 8. * s
+                },
+                yy,
+                if self.model.co_up_choice { rw } else { half },
+                48.,
+            ),
+            "Thời gian · luật",
+            Click::HomeOptions,
+            false,
+            s,
+        );
         c.text(
             &self.font,
-            if self.model.engine_choice.is_some() {
-                "Đấu với máy"
-            } else {
-                "Hai người cùng máy"
-            },
-            [x, y],
-            26. * s,
-            IVORY,
+            &format!("{time} · {rule}"),
+            [
+                if self.model.co_up_choice {
+                    rx
+                } else {
+                    rx + half + 8. * s
+                },
+                yy + 61. * s,
+            ],
+            14. * s,
+            GOLD,
             false,
         );
-        y += 40. * s;
-        if let Some(id) = self
-            .model
-            .co_up_state()
-            .map(|s| &s.snapshot.match_id)
-            .or_else(|| self.model.snapshot().map(|s| &s.match_id))
-        {
-            let label = format!("Tiếp tục {}", id.as_str());
+        if !self.model.co_up_choice && self.start_draft.mode != Mode::Standard {
+            c.text(
+                &self.font,
+                self.start_draft.label(),
+                [rx, yy + 61. * s],
+                14. * s,
+                GOLD,
+                false,
+            );
+        }
+        if seat.is_none() && bottom - 130. * s > yy + 70. * s {
+            let icon = (bottom - 130. * s - (yy + 70. * s)).min(100. * s);
+            if icon > 50. * s {
+                c.image_rgba(
+                    &self.brand.large.rgba,
+                    self.brand.large.width,
+                    self.brand.large.height,
+                    Rect {
+                        x: rx + rw / 2. - icon / 2.,
+                        y: yy + 70. * s,
+                        width: icon,
+                        height: icon,
+                    },
+                );
+            }
+        }
+        let has_saved = self.model.co_up_state().is_some() || self.model.snapshot().is_some();
+        if has_saved {
             self.button(
                 c,
-                Rect {
-                    x,
-                    y,
-                    width: rw,
-                    height: 43. * s,
-                },
-                &label,
+                key(rx, bottom - 120. * s, rw, 48.),
+                "Tiếp tục ván đã lưu",
                 Click::Continue,
                 false,
                 s,
             );
-            y += 64. * s;
-        }
-        c.text(&self.font, "Thời gian", [x, y], 15. * s, MUTED, false);
-        y += 18. * s;
-        for (action, label, control) in [
-            (
-                Click::Standard,
-                "Tiêu chuẩn · 60 + 30",
-                TimeControl::STANDARD,
-            ),
-            (Click::Rapid, "Nhanh · 10 + 5", TimeControl::RAPID),
-            (Click::Blitz, "Chớp · 5 + 3", TimeControl::BLITZ),
-        ] {
-            self.choice(
-                c,
-                Rect {
-                    x,
-                    y,
-                    width: rw,
-                    height: 38. * s,
-                },
-                label,
-                action,
-                self.model.time == control,
-                s,
-            );
-            y += 44. * s;
-        }
-        c.text(
-            &self.font,
-            "Bộ luật",
-            [x, y + 8. * s],
-            15. * s,
-            MUTED,
-            false,
-        );
-        y += 24. * s;
-        let bw = (rw - 18. * s) / 4.;
-        for (i, (action, label, rule)) in [
-            (Click::Casual, "Phổ thông", Some(Ruleset::CasualV1)),
-            (Click::Wxf, "WXF 2018", Some(Ruleset::Wxf2018)),
-            (Click::Cxa, "CXA 2020", Some(Ruleset::Cxa2020)),
-            (Click::CoUp, "Cờ úp", None),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            self.choice(
-                c,
-                Rect {
-                    x: x + i as f32 * (bw + 6. * s),
-                    y,
-                    width: bw,
-                    height: 38. * s,
-                },
-                label,
-                action,
-                if let Some(rule) = rule {
-                    !self.model.co_up_choice && self.model.ruleset == rule
-                } else {
-                    self.model.co_up_choice
-                },
-                s,
-            );
-        }
-        y += 61. * s;
-        if self.model.co_up_choice {
-            c.text(
-                &self.font,
-                "Chỉ hiện thông tin công khai.",
-                [x, y - 12. * s],
-                13. * s,
-                MUTED,
-                false,
-            );
-        } else if self.model.ruleset == Ruleset::Cxa2020 {
-            c.text(
-                &self.font,
-                if self.model.time.is_rapid() {
-                    "CXA: luật cờ nhanh."
-                } else {
-                    "CXA: luật cờ tiêu chuẩn."
-                },
-                [x, y - 12. * s],
-                13. * s,
-                MUTED,
-                false,
-            );
         }
         self.button(
             c,
-            Rect {
-                x,
-                y,
-                width: rw,
-                height: 44. * s,
-            },
-            "Bắt đầu ván",
+            key(rx, bottom - 64. * s, rw, 52.),
+            "Bắt đầu ván mới",
             Click::New,
             true,
             s,
         );
         if !self.model.message.is_empty() {
-            c.text(
-                &self.font,
-                &self.model.message.chars().take(50).collect::<String>(),
-                [lx, mode_y - 12. * s],
-                12. * s,
+            self.puzzle_text(
+                c,
+                &self.model.message.clone(),
+                [x, lw],
+                &mut (bottom - 88. * s),
+                s,
                 GOLD,
-                false,
             );
         }
     }
@@ -4544,86 +4858,150 @@ impl App {
         let w = c.width() as f32;
         let h = c.height() as f32;
         let (red, black) = clocks.unwrap_or((0, 0));
-        let top_side = if self.orientation == Orientation::RedBelow {
+        let rail = 150. * s;
+        let left = 20. * s;
+        let right = w - 20. * s - rail;
+        let top = if self.orientation == Orientation::RedBelow {
             Side::Black
         } else {
             Side::Red
         };
-        let sides = [
-            top_side,
-            if top_side == Side::Red {
+        for (i, side) in [
+            top,
+            if top == Side::Red {
                 Side::Black
             } else {
                 Side::Red
             },
-        ];
-        for (i, side) in sides.into_iter().enumerate() {
-            let y = if i == 0 { 71. * s } else { h - 94. * s };
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = if i == 0 { 82. * s } else { h - 166. * s };
             let rect = Rect {
-                x: w / 2. - 135. * s,
+                x: left,
                 y,
-                width: 270. * s,
-                height: 40. * s,
+                width: rail,
+                height: 94. * s,
             };
-            self.faces
-                .draw(c, rect, MaterialPart::Well, 7. * s, false, None);
             let active = snapshot.status == Status::Active && snapshot.turn == side;
+            self.faces
+                .draw(c, rect, MaterialPart::Well, 9. * s, false, None);
             let color = if side == Side::Red {
-                [217, 95, 73, 255]
+                [242, 98, 75, 255]
             } else {
-                [171, 190, 208, 255]
+                [177, 214, 238, 255]
             };
-            c.ellipse([rect.x + 18. * s, y + 20. * s], 5. * s, 5. * s, color);
+            c.ellipse([rect.x + 15. * s, y + 19. * s], 6. * s, 6. * s, color);
+            let label = match (self.model.seat(), side) {
+                (Some(seat), Side::Red) if seat.side == Side::Red => "Máy Đỏ",
+                (Some(seat), Side::Black) if seat.side == Side::Black => "Máy Đen",
+                (Some(_), Side::Red) => "Bạn Đỏ",
+                (Some(_), Side::Black) => "Bạn Đen",
+                (_, Side::Red) => "Bên Đỏ",
+                (_, Side::Black) => "Bên Đen",
+            };
             c.text(
-                &self.font,
-                match (self.model.seat(), side) {
-                    (Some(seat), Side::Red) if seat.side == Side::Red => "Máy Đỏ",
-                    (Some(seat), Side::Black) if seat.side == Side::Black => "Máy Đen",
-                    (Some(_), Side::Red) => "Bạn Đỏ",
-                    (Some(_), Side::Black) => "Bạn Đen",
-                    (_, Side::Red) => "Đỏ",
-                    (_, Side::Black) => "Đen",
-                },
-                [rect.x + 33. * s, y + 20. * s],
-                15. * s,
+                &self.heading,
+                label,
+                [rect.x + 29. * s, y + 19. * s],
+                17. * s,
                 IVORY,
-                false,
-            );
-            c.text(
-                &self.font,
-                if active && self.model.engine_failed() {
-                    "Lỗi"
-                } else if active && self.model.machine_turn() {
-                    "Đang nghĩ"
-                } else if active {
-                    "Đến lượt"
-                } else {
-                    "Chờ"
-                },
-                [rect.x + 110. * s, y + 20. * s],
-                12. * s,
-                if active { JADE } else { MUTED },
                 false,
             );
             let time = if side == Side::Red { red } else { black };
+            let clock = if clocks.is_some() {
+                format!("{:02}:{:02}", time / 60, time % 60)
+            } else {
+                "Không tính giờ".into()
+            };
             c.text(
-                &self.numbers,
-                &format!("{:02}:{:02}", time / 60, time % 60),
-                [rect.x + 217. * s, y + 20. * s],
-                22. * s,
+                if clocks.is_some() {
+                    &self.numbers
+                } else {
+                    &self.font
+                },
+                &clock,
+                [rect.center()[0], y + 48. * s],
+                if clocks.is_some() { 28. * s } else { 16. * s },
                 IVORY,
                 true,
             );
+            let label = if snapshot.status == Status::Finished {
+                "Đã kết thúc"
+            } else if snapshot.status == Status::Paused {
+                "Tạm dừng"
+            } else if active && snapshot.check {
+                "Đang bị chiếu"
+            } else if active && self.model.engine_failed() {
+                "Máy gặp lỗi"
+            } else if active && self.model.machine_turn() {
+                "Máy đang nghĩ"
+            } else if active {
+                "Đến lượt đi"
+            } else {
+                "Chờ lượt"
+            };
+            c.text(
+                &self.heading,
+                label,
+                [rect.center()[0], y + 78. * s],
+                15. * s,
+                if active {
+                    [222, 247, 214, 255]
+                } else {
+                    [216, 199, 174, 255]
+                },
+                true,
+            );
+            if active {
+                c.line(
+                    [rect.x, rect.y],
+                    [rect.x + rect.width, rect.y],
+                    3. * s,
+                    color,
+                );
+                c.line(
+                    [rect.x, rect.y + rect.height],
+                    [rect.x + rect.width, rect.y + rect.height],
+                    3. * s,
+                    color,
+                );
+            }
+        }
+        let mut info_y = 200. * s;
+        let info = if snapshot.status == Status::Finished {
+            match snapshot.winner {
+                Some(Winner::Red) => "Đỏ thắng",
+                Some(Winner::Black) => "Đen thắng",
+                _ => "Hòa cờ",
+            }
+        } else if snapshot.check {
+            "Đang bị chiếu"
+        } else if self.model.review.is_some() {
+            "Xem lại ván"
+        } else if snapshot.status == Status::Paused {
+            "Đã tạm dừng"
+        } else if self.model.machine_turn() {
+            "Máy đang nghĩ"
+        } else if self.model.selected.is_some() {
+            "Chọn ô đến"
+        } else {
+            "Chọn quân"
+        };
+        self.rail_text(c, info, [left, rail], &mut info_y, s, GOLD);
+        if snapshot.status == Status::Active
+            && !self.model.machine_turn()
+            && self.model.review.is_none()
+        {
+            let msg = if self.model.selected.is_some() {
+                "Các chấm là nước hợp lệ."
+            } else {
+                "Nhấp quân rồi nhấp ô muốn tới."
+            };
+            self.rail_text(c, msg, [left, rail], &mut info_y, s, IVORY);
         }
         if snapshot.ruleset.is_none() {
-            c.text(
-                &self.font,
-                "Cờ úp · Công khai",
-                [20. * s, 85. * s],
-                13. * s,
-                GOLD,
-                false,
-            );
             if let Some(live) = self
                 .model
                 .co_up_state()
@@ -4637,224 +5015,103 @@ impl App {
                     .iter()
                     .map(|&n| u16::from(n))
                     .sum();
-                c.text(
-                    &self.font,
-                    &format!("Chưa rõ: Đỏ {red} · Đen {black}"),
-                    [20. * s, 102. * s],
-                    12. * s,
+                self.rail_text(
+                    c,
+                    &format!("Quân chưa rõ: Đỏ {red}, Đen {black}"),
+                    [left, rail],
+                    &mut info_y,
+                    s,
                     MUTED,
-                    false,
-                );
-            }
-        } else if snapshot.status != Status::Finished {
-            let label = match draw_offer {
-                Some(offer) if offer.offered_by == Side::Red => "Đỏ mời hòa",
-                Some(_) => "Đen mời hòa",
-                None => "Đề nghị hòa",
-            };
-            self.button(
-                c,
-                Rect {
-                    x: 20. * s,
-                    y: 73. * s,
-                    width: 145. * s,
-                    height: 36. * s,
-                },
-                label,
-                Click::DrawPanel,
-                draw_offer.is_some(),
-                s,
-            );
-        }
-        if self.model.can_review_game() {
-            self.button(
-                c,
-                Rect {
-                    x: 20. * s,
-                    y: 73. * s,
-                    width: 145. * s,
-                    height: 36. * s,
-                },
-                "Phân tích ván",
-                Click::GameReview,
-                false,
-                s,
-            );
-        }
-        if let Some(seat) = self.model.seat() {
-            let level = match seat.level {
-                Level::Easy => "Dễ",
-                Level::Medium => "Vừa",
-                Level::Hard => "Khó",
-            };
-            c.text(
-                &self.font,
-                &if let Some(depth) = self.model.search_depth {
-                    format!("Máy · {level} · sâu {depth}")
-                } else {
-                    format!("Máy · {level}")
-                },
-                [w - 165. * s, 115. * s],
-                12. * s,
-                MUTED,
-                false,
-            );
-        }
-        if self.model.can_hint() {
-            self.button(
-                c,
-                Rect {
-                    x: w - 165. * s,
-                    y: 73. * s,
-                    width: 145. * s,
-                    height: 36. * s,
-                },
-                "Gợi ý",
-                Click::Hint,
-                false,
-                s,
-            );
-        }
-        if self.model.hint_pending() {
-            c.text(
-                &self.font,
-                "Đang tìm gợi ý…",
-                [w - 165. * s, 135. * s],
-                13. * s,
-                GOLD,
-                false,
-            );
-        }
-        if let Some(mv) = self.model.hint_move {
-            c.text(
-                &self.font,
-                &format!("Gợi ý: {}{}", mv.from(), mv.to()),
-                [w - 165. * s, 135. * s],
-                13. * s,
-                GOLD,
-                false,
-            );
-            if let Some(depth) = self.model.hint_depth {
-                let pv = self
-                    .model
-                    .hint_pv
-                    .iter()
-                    .take(3)
-                    .map(|&m| String::from(m))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                c.text(
-                    &self.font,
-                    &format!("Sâu {depth}"),
-                    [w - 165. * s, 153. * s],
-                    12. * s,
-                    MUTED,
-                    false,
-                );
-                c.text(
-                    &self.font,
-                    &pv,
-                    [w - 165. * s, 170. * s],
-                    12. * s,
-                    MUTED,
-                    false,
                 );
             }
         }
-        let status = if let Some(p) = self.model.review {
-            format!("Đang xem {p}/{}", snapshot.ply)
-        } else {
-            match snapshot.status {
-                Status::Paused => "Đã tạm dừng".into(),
-                Status::Finished => match snapshot.winner {
-                    Some(Winner::Red) => "Đỏ thắng".into(),
-                    Some(Winner::Black) => "Đen thắng".into(),
-                    _ => "Hòa".into(),
-                },
-                Status::Active if self.model.engine_failed() => "Máy lỗi · chưa ghi nước".into(),
-                Status::Active if self.model.machine_turn() => "Máy đang nghĩ…".into(),
-                Status::Active if snapshot.check => "Đang bị chiếu".into(),
-                Status::Active => {
-                    format!("Ván {} · {} nước", snapshot.match_id.as_str(), snapshot.ply)
+        let mut yy = 82. * s;
+        let mut button_row =
+            |app: &mut Self, c: &mut Canvas, label: &str, action: Click, primary: bool| {
+                app.button(
+                    c,
+                    Rect {
+                        x: right,
+                        y: yy,
+                        width: rail,
+                        height: 48. * s,
+                    },
+                    label,
+                    action,
+                    primary,
+                    s,
+                );
+                yy += 57. * s;
+            };
+        if !self.drawer_open {
+            if snapshot.status == Status::Finished {
+                if self.model.can_review_game() {
+                    button_row(self, c, "Phân tích ván", Click::GameReview, false);
+                }
+                button_row(self, c, "Chơi lại", Click::Rematch, true);
+            } else if self.model.review.is_some() {
+                button_row(self, c, "Về ván đang chơi", Click::Live, true);
+            } else {
+                if self.model.can_hint() {
+                    button_row(self, c, "Gợi ý", Click::Hint, true);
+                }
+                if self.model.can_undo() {
+                    button_row(self, c, "Đi lại", Click::Undo, false);
+                }
+                if self.model.can_pause() {
+                    button_row(
+                        self,
+                        c,
+                        if snapshot.status == Status::Paused {
+                            "Tiếp tục"
+                        } else {
+                            "Tạm dừng"
+                        },
+                        Click::Pause,
+                        snapshot.status == Status::Paused,
+                    );
+                }
+                if snapshot.ruleset.is_some() {
+                    let label = match draw_offer {
+                        Some(offer) if offer.offered_by == Side::Red => "Đỏ mời hòa",
+                        Some(_) => "Đen mời hòa",
+                        None => "Đề nghị hòa",
+                    };
+                    button_row(self, c, label, Click::DrawPanel, draw_offer.is_some());
                 }
             }
-        };
-        c.text(
-            &self.font,
-            &status,
-            [w / 2., h - 27. * s],
-            14. * s,
-            GOLD,
-            true,
-        );
+            if self.model.hint_pending() {
+                self.rail_text(c, "Đang tìm gợi ý…", [right, rail], &mut yy, s, GOLD);
+            }
+            if let Some(mv) = self.model.hint_move {
+                self.rail_text(
+                    c,
+                    &format!("Gợi ý: {}{}", mv.from(), mv.to()),
+                    [right, rail],
+                    &mut yy,
+                    s,
+                    GOLD,
+                );
+            }
+        }
         self.button(
             c,
             Rect {
-                x: w - 152. * s,
-                y: h - 55. * s,
-                width: 132. * s,
-                height: 36. * s,
+                x: right,
+                y: h - 66. * s,
+                width: rail,
+                height: 48. * s,
             },
             if self.drawer_open {
                 "Đóng"
             } else {
-                "Kỳ phổ · Cài đặt"
+                "Xem thêm"
             },
             Click::Drawer,
             false,
             s,
         );
         if !self.drawer_open {
-            if snapshot.status != Status::Finished
-                && self.model.review.is_none()
-                && self.model.can_pause()
-            {
-                self.button(
-                    c,
-                    Rect {
-                        x: 20. * s,
-                        y: h - 55. * s,
-                        width: 105. * s,
-                        height: 36. * s,
-                    },
-                    if snapshot.status == Status::Paused {
-                        "Tiếp tục"
-                    } else {
-                        "Tạm dừng"
-                    },
-                    Click::Pause,
-                    snapshot.status == Status::Paused,
-                    s,
-                );
-            } else if snapshot.status == Status::Finished {
-                self.button(
-                    c,
-                    Rect {
-                        x: 20. * s,
-                        y: h - 55. * s,
-                        width: 105. * s,
-                        height: 36. * s,
-                    },
-                    "Tái đấu",
-                    Click::Rematch,
-                    true,
-                    s,
-                );
-            } else if self.model.review.is_some() {
-                self.button(
-                    c,
-                    Rect {
-                        x: 20. * s,
-                        y: h - 55. * s,
-                        width: 105. * s,
-                        height: 36. * s,
-                    },
-                    "Trực tiếp",
-                    Click::Live,
-                    true,
-                    s,
-                );
-            }
             return;
         }
         let r = l.panel;
@@ -5383,43 +5640,17 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
             WindowEvent::CursorMoved {
                 position: PhysicalPosition { x, y },
                 ..
-            } => {
-                self.pointer = [x as f32, y as f32];
-                let hovered = if self.drag_origin.is_none()
-                    && !self.model.home
-                    && self.model.can_play()
-                    && !self.confirm_resign
-                    && self.start_edit.is_none()
-                    && !self.blocks_board(self.pointer)
-                {
-                    self.hit_square(self.pointer)
-                        .filter(|sq| self.model.legal_moves().iter().any(|m| m.from() == *sq))
-                } else {
-                    None
-                };
-                if self.hover_fx.map(|(sq, _)| sq) != hovered {
-                    self.hover_fx = hovered.map(|sq| (sq, Instant::now()));
-                    self.request();
-                }
-                self.cursor_for_pointer();
-                if self.setup_down.is_some() {
-                    self.request();
-                }
-                if let Some(origin) = self.drag_origin {
-                    if self.drag_preview().is_some() {
-                        let prior = self.model.selected;
-                        self.model.selected = Some(origin);
-                        self.selection_changed(prior, self.pointer_down);
-                        if self.lift_started.is_none() {
-                            self.lift_started = Some(Instant::now());
-                            if self.sound {
-                                self.play_material(sound::GameCue::Lift);
-                            }
-                        }
-                    }
-                    self.request();
-                }
+            } if self.touch_id.is_none() => {
+                self.pointer_moved([x as f32, y as f32]);
             }
+            WindowEvent::Touch(touch) => {
+                self.touch_pointer(
+                    touch.id,
+                    touch.phase,
+                    [touch.location.x as f32, touch.location.y as f32],
+                );
+            }
+            WindowEvent::Focused(false) => self.cancel_pointer(),
             WindowEvent::CursorLeft { .. } => {
                 if let Some(window) = &self.window {
                     window.set_cursor(CursorIcon::Default);
@@ -5432,7 +5663,7 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                 state,
                 button: MouseButton::Left,
                 ..
-            } => match state {
+            } if self.touch_id.is_none() => match state {
                 ElementState::Pressed => self.begin_pointer(),
                 ElementState::Released => self.release_pointer(),
             },
@@ -5690,6 +5921,7 @@ impl App {
             board: BoardPainter::default(),
             material_preview: BoardPainter::default(),
             materials_open: false,
+            home_options: false,
             training_modal: None,
             review_page: 0,
             review_detail: None,
@@ -5699,6 +5931,8 @@ impl App {
             orientation,
             dark_glaze: false,
             pointer: [0., 0.],
+            touch_id: None,
+            layout_snapshot: None,
             pointer_down: None,
             pointer_time: None,
             animation: None,
@@ -5779,6 +6013,73 @@ fn main() {
 mod view_tests {
     use super::*;
     #[test]
+    fn universal_home_and_touch_make_actions_easy_and_safe() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-universal-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let size = PhysicalSize::new(760, 520);
+        let mut app = App::new(GameModel::open(&temp.join("test.sqlite")).unwrap(), None).unwrap();
+        app.sound = false;
+        let evidence = std::env::var_os("DT_UNIVERSAL_DIR").map(PathBuf::from);
+        if let Some(ref path) = evidence {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let frame = |app: &mut App, name: &str| {
+            let pic = app.render_canvas(size, 1.).unwrap();
+            if let Some(ref path) = evidence {
+                pic.save_png(path.join(format!("{name}.png"))).unwrap();
+            }
+        };
+        let tap = |app: &mut App, action: Click, id: u64| {
+            let rect = app.hits.iter().find(|h| h.action == action).unwrap().rect;
+            assert!(
+                rect.width >= 44. && rect.height >= 44.,
+                "undersized {action:?}"
+            );
+            let point = rect.center();
+            app.touch_pointer(id, TouchPhase::Started, point);
+            app.touch_pointer(id + 100, TouchPhase::Started, point);
+            app.touch_pointer(id + 100, TouchPhase::Ended, point);
+            app.touch_pointer(id, TouchPhase::Ended, point);
+        };
+        frame(&mut app, "01-home");
+        tap(&mut app, Click::VsEngine, 1);
+        frame(&mut app, "02-engine");
+        tap(&mut app, Click::HomeOptions, 2);
+        frame(&mut app, "03-options");
+        tap(&mut app, Click::Untimed, 3);
+        tap(&mut app, Click::HomeOptions, 4);
+        frame(&mut app, "04-untimed");
+        tap(&mut app, Click::New, 5);
+        assert!(app.model.snapshot().is_some());
+        assert!(app.model.live.as_ref().unwrap().setup.control.is_none());
+        frame(&mut app, "05-game");
+        let before = app.model.snapshot().unwrap().clone();
+        let mv: Move = "h2e2".parse().unwrap();
+        let geo = app.layout().unwrap().geo;
+        let from = geo.point(mv.from());
+        let to = geo.point(mv.to());
+        app.touch_pointer(6, TouchPhase::Started, from);
+        app.touch_pointer(6, TouchPhase::Cancelled, from);
+        assert_eq!(app.model.snapshot().unwrap(), &before);
+        app.touch_pointer(7, TouchPhase::Started, from);
+        app.touch_pointer(7, TouchPhase::Ended, [from[0] + 3., from[1] + 2.]);
+        assert_eq!(app.model.selected, Some(mv.from()));
+        frame(&mut app, "06-selected");
+        app.touch_pointer(8, TouchPhase::Started, to);
+        app.touch_pointer(8, TouchPhase::Ended, to);
+        assert_eq!(app.model.snapshot().unwrap().ply, before.ply + 1);
+        drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
     fn duel_board_is_centered_at_six_scales_and_two_orientations() {
         for dpi in [1., 1.25, 1.5, 1.75, 2., 3.] {
             for orientation in [Orientation::RedBelow, Orientation::BlackBelow] {
@@ -5786,9 +6087,14 @@ mod view_tests {
                 let l = Layout::new(size, dpi, orientation).unwrap();
                 let bounds = l.geo.bounds();
                 assert!((bounds.center()[0] - size.width as f32 / 2.).abs() < 1.);
+                assert!((bounds.center()[1] - size.height as f32 / 2.).abs() < 1.);
                 assert!(
-                    bounds.y > 100. * l.scale
-                        && bounds.y + bounds.height < size.height as f32 - 90. * l.scale
+                    bounds.y > 70. * l.scale
+                        && bounds.y + bounds.height < size.height as f32 - 70. * l.scale
+                );
+                assert!(
+                    bounds.x >= 170. * l.scale
+                        && bounds.x + bounds.width <= size.width as f32 - 170. * l.scale
                 );
             }
         }
