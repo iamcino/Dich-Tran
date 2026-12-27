@@ -19,10 +19,84 @@ use dt_protocol::{
     Side, Snapshot, Square, Status, WireCommand, V1,
 };
 use std::{
-    path::Path,
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+// Machine preferences belong to the local desktop, never to a match or its
+// rules. Keep them separately from the current home editor / local duel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QuickSettings {
+    version: u8,
+    seat: EngineSeat,
+    control: Option<TimeControl>,
+    ruleset: Ruleset,
+    adaptive: bool,
+}
+impl Default for QuickSettings {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            seat: EngineSeat {
+                side: Side::Black,
+                level: Level::Easy,
+            },
+            control: Some(TimeControl::RAPID),
+            ruleset: Ruleset::CasualV1,
+            adaptive: false,
+        }
+    }
+}
+fn quick_settings_path(db: &Path) -> PathBuf {
+    let mut name = db.as_os_str().to_owned();
+    name.push(".machine-v1.json");
+    PathBuf::from(name)
+}
+fn read_quick_settings(path: &Path) -> Option<QuickSettings> {
+    let bytes = fs::read(path).ok()?;
+    let value: QuickSettings = serde_json::from_slice(&bytes).ok()?;
+    (value.version == 1).then_some(value)
+}
+fn write_quick_settings(path: &Path, value: QuickSettings) -> std::io::Result<()> {
+    // Atomic replace of only this UI preference; never touch the game's DB.
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{}.tmp", std::process::id()));
+    let tmp = PathBuf::from(name);
+    let bytes = serde_json::to_vec(&value).map_err(std::io::Error::other)?;
+    let res = fs::write(&tmp, bytes).and_then(|_| fs::rename(&tmp, path));
+    if res.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    res
+}
+fn select_strength(seat: EngineSeat, adaptive: bool, estimate: Option<Level>) -> EngineSeat {
+    if adaptive {
+        EngineSeat {
+            level: estimate.unwrap_or(seat.level),
+            ..seat
+        }
+    } else {
+        seat
+    }
+}
+fn rank_level(profile: &ProfileSummary) -> Option<Level> {
+    let estimate = profile.estimate.as_ref()?;
+    // The band is B's actual, versioned training estimate; never calculate
+    // a competitive rank from raw quality or puzzle points in the UI.
+    if estimate.confidence == dt_protocol::analysis::Confidence::Unknown {
+        return None;
+    }
+    match estimate.band.as_str() {
+        "easy" => Some(Level::Easy),
+        "medium" => Some(Level::Medium),
+        "hard" => Some(Level::Hard),
+        _ => None,
+    }
+}
 
 struct PuzzleAnalysis {
     waiting: Assessment,
@@ -54,6 +128,10 @@ pub struct GameModel {
     search: Option<Search>,
     failed_search: Option<(Id, u64)>,
     pub engine_choice: Option<EngineSeat>,
+    pub adaptive_choice: bool,
+    last_machine: QuickSettings,
+    quick_path: PathBuf,
+    adaptive_level: Option<Level>,
     pub hint_move: Option<Move>,
     pub hint_origin: Option<Square>,
     pub hint_depth: Option<u32>,
@@ -68,6 +146,9 @@ pub struct GameModel {
     puzzle_worker: Option<PuzzleAnalysis>,
     game_analysis: AnalysisSession,
     game_worker: Option<GameReview>,
+    background_review: Option<GameReview>,
+    background_attempted: HashSet<Id>,
+    next_background_scan: Instant,
     pub game_report: Option<AnalysisReport>,
     pub review_progress: Option<(usize, usize)>,
     pub review_subject: Side,
@@ -101,6 +182,24 @@ impl GameModel {
             .unwrap_or_default();
         let capabilities = host.capabilities()?;
         let ordinary = host.list()?;
+        let quick_path = quick_settings_path(path);
+        let last_machine = read_quick_settings(&quick_path)
+            .or_else(|| {
+                ordinary
+                    .iter()
+                    .filter(|summary| summary.engine.is_some())
+                    .max_by_key(|summary| summary.created_ms)
+                    .and_then(|summary| {
+                        Some(QuickSettings {
+                            version: 1,
+                            seat: summary.engine?,
+                            control: summary.setup.control,
+                            ruleset: summary.setup.ruleset,
+                            adaptive: false,
+                        })
+                    })
+            })
+            .unwrap_or_default();
         let covered = host.list_co_up()?;
         let latest_co_up = covered
             .iter()
@@ -120,23 +219,49 @@ impl GameModel {
         } else {
             None
         };
-        let engine_choice = live.as_ref().and_then(|s| s.engine);
+        // This is the NEXT machine setup; current game strength stays in
+        // live.engine, even if adaptive settings were changed later.
+        let engine_choice = live
+            .as_ref()
+            .and_then(|s| s.engine)
+            .map(|_| last_machine.seat);
         let home = live.is_none() && co_up.is_none();
+        let ruleset = if engine_choice.is_some() {
+            last_machine.ruleset
+        } else {
+            live.as_ref().map_or(Ruleset::CasualV1, |s| s.setup.ruleset)
+        };
         let co_up_choice = co_up.is_some();
-        let time = co_up
+        let control = if engine_choice.is_some() {
+            last_machine.control
+        } else if let Some(covered) = co_up.as_ref() {
+            covered.state().setup.control
+        } else {
+            live.as_ref().and_then(|s| s.setup.control)
+        };
+        let time = control.unwrap_or(TimeControl::RAPID);
+        let untimed_choice = !home && control.is_none();
+        let adaptive_level = host
+            .profile(&who)
+            .ok()
+            .filter(|p| {
+                p.profile_id == who
+                    && p.model.as_str() == dt_engine::MODEL
+                    && p.eval_version.as_str() == dt_engine::REVIEW_VERSION
+                    && p.scoring_version.as_str() == dt_engine::scoring::SCORING_VERSION
+                    && p.validate().is_ok()
+            })
             .as_ref()
-            .and_then(|s| s.state().setup.control)
-            .or_else(|| live.as_ref().and_then(|s| s.setup.control))
-            .unwrap_or(TimeControl::RAPID);
-        let untimed_choice = co_up
-            .as_ref()
-            .is_some_and(|s| s.state().setup.control.is_none())
-            || live.as_ref().is_some_and(|s| s.setup.control.is_none());
+            .and_then(rank_level);
         Ok(Self {
             engine: None,
             search: None,
             failed_search: None,
             engine_choice,
+            adaptive_choice: last_machine.adaptive,
+            last_machine,
+            quick_path,
+            adaptive_level,
             hint_move: None,
             hint_origin: None,
             hint_depth: None,
@@ -151,6 +276,9 @@ impl GameModel {
             puzzle_worker: None,
             game_analysis: AnalysisSession::default(),
             game_worker: None,
+            background_review: None,
+            background_attempted: HashSet::new(),
+            next_background_scan: Instant::now(),
             game_report: None,
             review_progress: None,
             review_subject: Side::Red,
@@ -167,7 +295,7 @@ impl GameModel {
             home,
             time,
             untimed_choice,
-            ruleset: Ruleset::CasualV1,
+            ruleset,
             request_prefix: format!(
                 "ui-{}-{}",
                 std::process::id(),
@@ -390,7 +518,9 @@ impl GameModel {
         if !self.analysis_available || self.puzzle.is_some() || self.co_up.is_some() {
             return None;
         }
-        let live = self.live.as_ref()?;
+        Self::source_from_match(self.live.as_ref()?, subject)
+    }
+    fn source_from_match(live: &MatchState, subject: Side) -> Option<AnalysisSource> {
         if live.snapshot.status != Status::Finished {
             return None;
         }
@@ -456,6 +586,7 @@ impl GameModel {
     }
     fn clear_game_review(&mut self) {
         self.cancel_game_review();
+        self.cancel_background_review();
         self.game_analysis = AnalysisSession::default();
         self.game_report = None;
     }
@@ -573,6 +704,7 @@ impl GameModel {
                                     {
                                         self.game_analysis = session;
                                         self.game_report = Some(saved);
+                                        self.refresh_adaptive_level();
                                         self.message =
                                             "Lần chấm lại tạm tính; giữ báo cáo đầy đủ trước."
                                                 .into();
@@ -581,6 +713,7 @@ impl GameModel {
                                 }
                             }
                             self.game_report = Some(report);
+                            self.refresh_adaptive_level();
                             return Ok(true);
                         }
                         Ok(_) => {
@@ -600,6 +733,150 @@ impl GameModel {
                 }
             }
         }
+    }
+    // Automatic training is idle-only and refers to a finished, dated
+    // ordinary machine game. It never overlaps the live search or clocks.
+    pub fn auto_reviewing(&self) -> bool {
+        self.background_review.is_some()
+    }
+    fn cancel_background_review(&mut self) {
+        self.background_review = None; // real CancelToken in GameReview::drop
+        self.next_background_scan = Instant::now();
+    }
+    fn can_background_review(&self) -> bool {
+        self.analysis_available
+            && self.profile_available
+            && self.puzzle.is_none()
+            && self.game_worker.is_none()
+            && self.puzzle_worker.is_none()
+            && self.search.is_none()
+            && self.match_status() != Some(Status::Active)
+    }
+    pub fn poll_background_review(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        if !self.can_background_review() {
+            let changed = self.background_review.is_some();
+            if changed {
+                self.cancel_background_review();
+            }
+            return Ok(changed);
+        }
+        if let Some(job) = self.background_review.as_ref() {
+            loop {
+                match job.events.try_recv() {
+                    Ok(ReviewEvent::Progress(_, _)) => {}
+                    Ok(ReviewEvent::Finished(result)) => {
+                        let worker = self.background_review.take().unwrap();
+                        let source = &worker.waiting.job.source;
+                        let id = source.state().match_id.clone();
+                        let subject = source.subject();
+                        self.background_attempted.insert(id.clone());
+                        self.next_background_scan = Instant::now() + Duration::from_secs(2);
+                        let state = self.host.state(&id)?;
+                        if Self::source_from_match(&state, subject).as_ref() != Some(source) {
+                            return Ok(true);
+                        }
+                        let review = match *result {
+                            Ok(review)
+                                if review.report.job == worker.waiting.job
+                                    && review.report.validate().is_ok() =>
+                            {
+                                review
+                            }
+                            Ok(_) => return Err("Báo cáo tự động không khớp ván.".into()),
+                            Err(e) => return Err(e.into()),
+                        };
+                        let saved = self.host.finish_review(review)?;
+                        if saved.is_some() {
+                            self.refresh_adaptive_level();
+                            // Update the open finished game, if still the same
+                            // subject. The authoritative saved Host projection
+                            // may retain an older complete report.
+                            if self.game_source(self.review_subject).as_ref() == Some(source) {
+                                if let Some(report) =
+                                    self.host.game_report(&self.who, &id, subject)?
+                                {
+                                    let mut session = AnalysisSession::default();
+                                    if Self::current_versions(&report.job)
+                                        && session.start(report.job.clone(), source)
+                                        && session.accept(&report, source)
+                                    {
+                                        self.game_analysis = session;
+                                        self.game_report = Some(report);
+                                    }
+                                }
+                            }
+                        }
+                        return Ok(true);
+                    }
+                    Err(mpsc::TryRecvError::Empty) => return Ok(false),
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        let worker = self.background_review.take().unwrap();
+                        self.background_attempted
+                            .insert(worker.waiting.job.source.state().match_id.clone());
+                        self.next_background_scan = Instant::now() + Duration::from_secs(2);
+                        return Err("Luồng đánh giá tự động đã dừng.".into());
+                    }
+                }
+            }
+        }
+        if Instant::now() < self.next_background_scan {
+            return Ok(false);
+        }
+        self.next_background_scan = Instant::now() + Duration::from_secs(3);
+        for item in self
+            .host
+            .list()?
+            .into_iter()
+            .filter(|v| v.engine.is_some() && v.status == Status::Finished)
+        {
+            let id = item.match_id;
+            if self.background_attempted.contains(&id) {
+                continue;
+            }
+            let seat = item.engine.unwrap();
+            let subject = if seat.side == Side::Red {
+                Side::Black
+            } else {
+                Side::Red
+            };
+            let state = self.host.state(&id)?;
+            let Some(source) = Self::source_from_match(&state, subject) else {
+                continue;
+            };
+            if !matches!(&source,AnalysisSource::Game{profile_id:Some(profile),..} if profile==&self.who)
+            {
+                self.background_attempted.insert(id);
+                continue;
+            }
+            if self.host.game_report(&self.who, &id, subject)?.is_some() {
+                self.background_attempted.insert(id);
+                continue;
+            }
+            let waiting = self.host.review_game(&self.who, &id, subject)?;
+            if !Self::current_versions(&waiting.job) || waiting.job.source != source {
+                waiting.cancel.cancel();
+                self.background_attempted.insert(id);
+                return Err("Job tự động không khớp ván đã kết thúc.".into());
+            }
+            let run = waiting.clone();
+            let (tx, events) = mpsc::channel();
+            if let Err(e) = std::thread::Builder::new()
+                .name("dt-background-review".into())
+                .spawn(move || {
+                    let result = dt_engine::review(&run.job, &run.cancel, |_, _| {})
+                        .map_err(|e| e.to_string());
+                    let _ = tx.send(ReviewEvent::Finished(Box::new(result)));
+                })
+            {
+                waiting.cancel.cancel();
+                self.background_attempted.insert(id);
+                return Err(e.into());
+            }
+            self.background_review = Some(GameReview { waiting, events });
+            return Ok(true);
+        }
+        self.next_background_scan = Instant::now() + Duration::from_secs(30);
+        Ok(false)
     }
     pub fn training_profile(&self) -> Result<ProfileSummary, Box<dyn std::error::Error>> {
         if !self.profile_available {
@@ -706,6 +983,101 @@ impl GameModel {
         self.study_line = 0;
         self.study_ply = 0;
     }
+    fn refresh_adaptive_level(&mut self) {
+        self.adaptive_level = self.training_profile().ok().as_ref().and_then(rank_level);
+    }
+    fn save_machine_settings(&mut self, settings: QuickSettings) {
+        if self.last_machine != settings || !self.quick_path.exists() {
+            self.last_machine = settings;
+            if let Err(e) = write_quick_settings(&self.quick_path, settings) {
+                self.message = format!("Chưa lưu được thiết lập máy: {e}");
+            }
+        }
+    }
+    pub fn remember_machine_settings(&mut self) {
+        if !self.home || self.co_up_choice {
+            return;
+        }
+        if let Some(seat) = self.engine_choice {
+            self.save_machine_settings(QuickSettings {
+                version: 1,
+                seat,
+                control: self.chosen_control(),
+                ruleset: self.ruleset,
+                adaptive: self.adaptive_choice,
+            });
+        }
+    }
+    pub fn choose_machine(&mut self) {
+        self.co_up_choice = false;
+        let q = self.last_machine;
+        self.engine_choice = Some(q.seat);
+        self.adaptive_choice = q.adaptive;
+        self.time = q.control.unwrap_or(TimeControl::RAPID);
+        self.untimed_choice = q.control.is_none();
+        self.ruleset = q.ruleset;
+    }
+    pub fn choose_adaptive(&mut self, adaptive: bool) {
+        self.adaptive_choice = adaptive;
+        if adaptive {
+            self.refresh_adaptive_level();
+        }
+        self.remember_machine_settings();
+    }
+    pub fn adaptive_level(&self) -> Option<Level> {
+        self.adaptive_level
+    }
+    fn effective_seat(&mut self, seat: EngineSeat, adaptive: bool) -> EngineSeat {
+        if adaptive {
+            self.refresh_adaptive_level();
+        }
+        select_strength(seat, adaptive, self.adaptive_level)
+    }
+    pub fn quick_play(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        // Refresh last machine preferences only from a machine setup editor.
+        self.remember_machine_settings();
+        self.choose_machine();
+        self.start_from(None)
+    }
+    pub fn quick_description(&self) -> String {
+        let q = if self.home && !self.co_up_choice {
+            self.engine_choice
+                .map(|seat| QuickSettings {
+                    version: 1,
+                    seat,
+                    control: self.chosen_control(),
+                    ruleset: self.ruleset,
+                    adaptive: self.adaptive_choice,
+                })
+                .unwrap_or(self.last_machine)
+        } else {
+            self.last_machine
+        };
+        let level = if q.adaptive {
+            self.adaptive_level.unwrap_or(q.seat.level)
+        } else {
+            q.seat.level
+        };
+        let level = match level {
+            Level::Easy => "Dễ",
+            Level::Medium => "Vừa",
+            Level::Hard => "Khó",
+        };
+        let mode = if q.adaptive {
+            format!("Tự động · {level}")
+        } else {
+            level.into()
+        };
+        let human = if q.seat.side == Side::Black {
+            "Đỏ"
+        } else {
+            "Đen"
+        };
+        let time = q.control.map_or("Không giờ".into(), |t| {
+            format!("{}+{}", t.base_s.get() / 60, t.increment_s)
+        });
+        format!("{mode} · {human} · {time}")
+    }
     pub fn chosen_control(&self) -> Option<TimeControl> {
         (!self.untimed_choice).then_some(self.time)
     }
@@ -759,8 +1131,20 @@ impl GameModel {
             return self.create_co_up(self.chosen_control());
         }
         let setup = self.prepare_start(start)?;
+        let preferences = self.engine_choice.map(|seat| QuickSettings {
+            version: 1,
+            seat,
+            control: setup.control,
+            ruleset: setup.ruleset,
+            adaptive: self.adaptive_choice,
+        });
+        let seat = preferences.map(|q| self.effective_seat(q.seat, q.adaptive));
         self.leave_puzzle()?;
-        self.create_match(setup, self.engine_choice)
+        self.create_match(setup, seat)?;
+        if let Some(q) = preferences {
+            self.save_machine_settings(q);
+        }
+        Ok(())
     }
 
     /// A rematch is the exact original board/turn, not the last editor draft.
@@ -777,10 +1161,15 @@ impl GameModel {
             return Ok(());
         };
         let mut setup = live.setup.clone();
-        let seat = live.engine;
+        let original_seat = live.engine;
+        let seat = original_seat.map(|seat| self.effective_seat(seat, self.adaptive_choice));
         setup.red = self.who.clone();
         setup.black = self.who.clone();
-        self.engine_choice = seat;
+        self.engine_choice = if self.adaptive_choice && original_seat.is_some() {
+            Some(self.last_machine.seat)
+        } else {
+            seat
+        };
         self.ruleset = setup.ruleset;
         self.untimed_choice = setup.control.is_none();
         if let Some(control) = setup.control {
@@ -918,6 +1307,8 @@ impl GameModel {
         } else {
             false
         };
+        let newly_finished =
+            old.snapshot.status != Status::Finished && state.snapshot.status == Status::Finished;
         let changed = puzzle_changed
             || old.snapshot.rev != state.snapshot.rev
             || clock_seconds(old) != clock_seconds(&state);
@@ -929,6 +1320,9 @@ impl GameModel {
             }
         }
         self.live = Some(state);
+        if newly_finished {
+            self.next_background_scan = Instant::now();
+        }
         Ok(changed)
     }
     pub fn seat(&self) -> Option<EngineSeat> {
@@ -1303,6 +1697,10 @@ impl GameModel {
     }
 
     pub fn intent(&mut self, action: Action) -> Result<(), Box<dyn std::error::Error>> {
+        if matches!(action, Action::Resume {}) {
+            self.cancel_background_review();
+        }
+
         if self.puzzle.is_some() {
             match action {
                 Action::Move { mv } if self.can_play() => {
@@ -1903,6 +2301,142 @@ mod tests {
             model.poll_engine().unwrap();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn quick_play_retains_machine_setup_after_local_covered_and_restart() {
+        let temp = Temp::new();
+        let file = temp.0.join("quick.sqlite");
+        let mut model = GameModel::open(&file).unwrap();
+        model.choose_machine();
+        model.engine_choice = Some(EngineSeat {
+            side: Side::Red,
+            level: Level::Medium,
+        });
+        model.untimed_choice = true;
+        model.ruleset = Ruleset::Wxf2018;
+        model.choose_adaptive(false);
+        model.remember_machine_settings();
+        model.start_new().unwrap();
+        assert_eq!(model.seat().unwrap().level, Level::Medium);
+        model.cancel_search();
+        model.home = true;
+        model.engine_choice = None;
+        model.ruleset = Ruleset::CasualV1;
+        model.untimed_choice = false;
+        model.start_new().unwrap();
+        model.home = true;
+        model.co_up_choice = true;
+        model.start_new().unwrap();
+        drop(model);
+        let mut model = GameModel::open(&file).unwrap();
+        assert!(model.co_up.is_some());
+        model.home = true;
+        assert!(model.quick_description().contains("Vừa"));
+        model.quick_play().unwrap();
+        assert_eq!(model.human_side(), Some(Side::Black));
+        assert_eq!(model.live.as_ref().unwrap().setup.control, None);
+        assert_eq!(model.snapshot().unwrap().ruleset, Ruleset::Wxf2018);
+        assert_eq!(model.seat().unwrap().level, Level::Medium);
+        assert!(!model.adaptive_choice);
+        model.home = true;
+        model.choose_adaptive(true);
+        assert!(model.adaptive_level().is_none());
+        model.quick_play().unwrap();
+        assert_eq!(
+            model.seat().unwrap().level,
+            Level::Medium,
+            "no estimate uses manual fallback"
+        );
+        assert!(model.adaptive_choice);
+        drop(model);
+        let mut model = GameModel::open(&file).unwrap();
+        assert!(model.adaptive_choice);
+        assert_eq!(model.last_machine.seat.level, Level::Medium);
+        model.home = true;
+        model.quick_play().unwrap();
+        assert_eq!(model.seat().unwrap().level, Level::Medium);
+        assert_eq!(model.training_profile().unwrap().estimate, None);
+    }
+
+    #[test]
+    fn only_auto_mode_changes_strength_from_a_real_profile_band() {
+        let temp = Temp::new();
+        let model = GameModel::open(&temp.0.join("bands.sqlite")).unwrap();
+        let mut sample = model.training_profile().unwrap();
+        assert_eq!(rank_level(&sample), None);
+        let manual = EngineSeat {
+            side: Side::Red,
+            level: Level::Easy,
+        };
+        assert_eq!(select_strength(manual, true, None), manual);
+        // Unit fixture ONLY: verify mapping for a valid versioned B band.
+        // Runtime never synthesizes this estimate.
+        sample.games_assessed = 5;
+        sample.scored_moves = 30;
+        sample.quality = Some(90);
+        sample.estimate = Some(dt_protocol::analysis::SkillEstimate {
+            band: "hard".to_owned().try_into().unwrap(),
+            confidence: dt_protocol::analysis::Confidence::Medium,
+        });
+        assert!(sample.validate().is_ok());
+        assert_eq!(rank_level(&sample), Some(Level::Hard));
+        assert_eq!(select_strength(manual, false, rank_level(&sample)), manual);
+        assert_eq!(
+            select_strength(manual, true, rank_level(&sample)),
+            EngineSeat {
+                side: Side::Red,
+                level: Level::Hard
+            }
+        );
+    }
+
+    #[test]
+    fn automatic_training_review_is_idle_only_persists_once_and_never_changes_game() {
+        let temp = Temp::new();
+        let file = temp.0.join("auto-review.sqlite");
+        let mut model = GameModel::open(&file).unwrap();
+        model.choose_machine();
+        model.untimed_choice = true;
+        model.start_new().unwrap();
+        assert!(!model.poll_background_review().unwrap());
+        let mv: Move = "h2e2".parse().unwrap();
+        model.drag_to(mv.from(), mv.to()).unwrap();
+        wait_engine(&mut model, |m| m.snapshot().unwrap().ply == 2);
+        model.intent(Action::Resign {}).unwrap();
+        let terminal = model.snapshot().unwrap().clone();
+        model.next_background_scan = Instant::now();
+        assert!(model.poll_background_review().unwrap());
+        assert!(model.auto_reviewing());
+        let deadline = Instant::now() + Duration::from_secs(40);
+        while model.auto_reviewing() {
+            model.poll_background_review().unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let report = model
+            .host
+            .game_report(&model.who, &terminal.match_id, Side::Red)
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.job.source.state(), &terminal);
+        assert_eq!(model.snapshot().unwrap(), &terminal);
+        let profile = model.training_profile().unwrap();
+        assert_eq!(profile.scored_moves, report.assessed_moves);
+        assert_eq!(profile.games_assessed, u32::from(report.assessed_moves > 0));
+        assert!(profile.estimate.is_none());
+        model.next_background_scan = Instant::now();
+        assert!(!model.poll_background_review().unwrap());
+        model.home = true;
+        model.quick_play().unwrap();
+        assert!(!model.auto_reviewing());
+        assert_eq!(model.seat().unwrap().level, Level::Easy);
+        drop(model);
+        let m = GameModel::open(&file).unwrap();
+        assert_eq!(
+            m.training_profile().unwrap().scored_moves,
+            profile.scored_moves
+        );
     }
 
     #[test]

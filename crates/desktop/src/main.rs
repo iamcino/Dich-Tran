@@ -12,7 +12,7 @@ mod starts;
 use brand::Brand;
 use dt_desktop::co_up_accessibility::RevealCue;
 use dt_engine::Level;
-use dt_host::{EngineSeat, TimeControl};
+use dt_host::TimeControl;
 use dt_protocol::co_up::CoUpSnapshot;
 use dt_protocol::{
     Action, Board, DrawAction, DrawOffer, Move, Ruleset, Side, Snapshot, Square, Status, Winner,
@@ -56,6 +56,8 @@ enum Click {
     CoUp,
     Local,
     VsEngine,
+    QuickPlay,
+    AutoLevel,
     HumanRed,
     HumanBlack,
     Easy,
@@ -141,6 +143,8 @@ impl Click {
             Self::Continue => 1,
             Self::HomeOptions => 150,
             Self::Untimed => 153,
+            Self::QuickPlay => 154,
+            Self::AutoLevel => 155,
             Self::Home => 2,
             Self::Standard => 3,
             Self::Rapid => 4,
@@ -731,21 +735,19 @@ impl App {
                     self.model.ruleset = Ruleset::Cxa2020;
                 }
                 Click::CoUp => {
+                    self.model.remember_machine_settings();
                     self.model.engine_choice = None;
                     self.model.co_up_choice = true;
                     self.start_edit = None;
                 }
                 Click::Local => {
+                    self.model.remember_machine_settings();
                     self.model.engine_choice = None;
                     self.model.co_up_choice = false;
                 }
-                Click::VsEngine => {
-                    self.model.co_up_choice = false;
-                    self.model.engine_choice.get_or_insert(EngineSeat {
-                        side: Side::Black,
-                        level: Level::Medium,
-                    });
-                }
+                Click::VsEngine => self.model.choose_machine(),
+                Click::QuickPlay => self.model.quick_play()?,
+                Click::AutoLevel => self.model.choose_adaptive(true),
                 Click::HumanRed | Click::HumanBlack => {
                     if let Some(seat) = self.model.engine_choice.as_mut() {
                         seat.side = if action == Click::HumanRed {
@@ -763,6 +765,7 @@ impl App {
                             _ => Level::Medium,
                         };
                     }
+                    self.model.choose_adaptive(false);
                 }
                 Click::Hint => self.model.request_hint()?,
                 Click::GameReview => {
@@ -1159,11 +1162,32 @@ impl App {
             }
             Ok(())
         })();
+        if result.is_ok()
+            && matches!(
+                action,
+                Click::Untimed
+                    | Click::Standard
+                    | Click::Rapid
+                    | Click::Blitz
+                    | Click::Casual
+                    | Click::Wxf
+                    | Click::Cxa
+                    | Click::HumanRed
+                    | Click::HumanBlack
+                    | Click::Easy
+                    | Click::Medium
+                    | Click::Hard
+                    | Click::AutoLevel
+            )
+        {
+            self.model.remember_machine_settings();
+        }
         if let Err(e) = result {
             self.model.message = e.to_string();
         } else if matches!(
             action,
             Click::New
+                | Click::QuickPlay
                 | Click::Home
                 | Click::Continue
                 | Click::Rematch
@@ -3442,7 +3466,7 @@ impl App {
         }
         if self.model.can_hint() {
             row(self, c, &mut by, "Gợi ý quân", Click::PuzzleIdea, false);
-            row(self, c, &mut by, "Gợi ý nước", Click::Hint, true);
+            row(self, c, &mut by, "Gợi ý nước", Click::Hint, false);
         }
         if attempt.phase == AttemptPhase::Active && attempt.mode == AttemptMode::SelfSolve {
             if attempt.state.status == Status::Paused {
@@ -3559,23 +3583,27 @@ impl App {
         } else {
             [228, 210, 177, 255]
         };
+        let short = r.height < 60. * s;
         c.text(
             &self.heading,
             title,
-            [r.x + 18. * s, r.y + 24. * s],
-            21. * s,
+            [r.x + 18. * s, r.y + if short { 16. * s } else { 24. * s }],
+            if short { 17. * s } else { 21. * s },
             text,
             false,
         );
         c.text(
             &self.font,
             subtitle,
-            [r.x + 18. * s, r.y + r.height - 18. * s],
-            15. * s,
+            [
+                r.x + 18. * s,
+                r.y + r.height - if short { 13. * s } else { 18. * s },
+            ],
+            if short { 14. * s } else { 15. * s },
             detail,
             false,
         );
-        if chosen {
+        if chosen && action != Click::QuickPlay {
             let mark = [r.x + r.width - 32. * s, r.y + 22. * s];
             c.line(mark, [mark[0] + 5. * s, mark[1] + 5. * s], 2.5 * s, INK);
             c.line(
@@ -3599,7 +3627,11 @@ impl App {
             action,
             label: format!(
                 "{title}. {subtitle}{}",
-                if chosen { ". Đã chọn" } else { "" }
+                if chosen && action != Click::QuickPlay {
+                    ". Đã chọn"
+                } else {
+                    ""
+                }
             ),
         });
     }
@@ -3783,6 +3815,14 @@ impl App {
                 s,
             );
         }
+        self.home_mode_tile(
+            c,
+            key(x, bottom - 120. * s, lw, 48.),
+            ("Chơi nhanh", &self.model.quick_description()),
+            Click::QuickPlay,
+            true,
+            s,
+        );
         if self.model.puzzles.is_empty() {
             c.text(
                 &self.font,
@@ -3854,21 +3894,34 @@ impl App {
             yy += 67. * s;
             c.text(&self.font, "Độ khó", [rx, yy], 16. * s, IVORY, false);
             yy += 14. * s;
-            let third = (rw - 16. * s) / 3.;
-            for (i, (action, label, level)) in [
-                (Click::Easy, "Dễ", Level::Easy),
-                (Click::Medium, "Vừa", Level::Medium),
-                (Click::Hard, "Khó", Level::Hard),
+            let quarter = (rw - 18. * s) / 4.;
+            for (i, (action, label, chosen)) in [
+                (
+                    Click::Easy,
+                    "Dễ",
+                    !self.model.adaptive_choice && seat.level == Level::Easy,
+                ),
+                (
+                    Click::Medium,
+                    "Vừa",
+                    !self.model.adaptive_choice && seat.level == Level::Medium,
+                ),
+                (
+                    Click::Hard,
+                    "Khó",
+                    !self.model.adaptive_choice && seat.level == Level::Hard,
+                ),
+                (Click::AutoLevel, "Tự động", self.model.adaptive_choice),
             ]
             .into_iter()
             .enumerate()
             {
                 self.choice(
                     c,
-                    key(rx + i as f32 * (third + 8. * s), yy, third, 48.),
+                    key(rx + i as f32 * (quarter + 6. * s), yy, quarter, 48.),
                     label,
                     action,
-                    seat.level == level,
+                    chosen,
                     s,
                 );
             }
@@ -3961,6 +4014,15 @@ impl App {
             GOLD,
             false,
         );
+        if self.model.adaptive_choice && seat.is_some() {
+            let note = match self.model.adaptive_level() {
+                Some(Level::Easy) => "Tự động: mức Dễ theo hồ sơ",
+                Some(Level::Medium) => "Tự động: mức Vừa theo hồ sơ",
+                Some(Level::Hard) => "Tự động: Khó (trần hiện tại)",
+                None => "Tự động: chưa đủ mẫu, dùng mức gần nhất",
+            };
+            c.text(&self.font, note, [rx, yy + 76. * s], 12. * s, GOLD, false);
+        }
         if !self.model.co_up_choice && self.start_draft.mode != Mode::Standard {
             c.text(
                 &self.font,
@@ -3986,6 +4048,16 @@ impl App {
                     },
                 );
             }
+        }
+        if self.model.auto_reviewing() {
+            c.text(
+                &self.font,
+                "Máy đang chấm ván trước…",
+                [rx, bottom - 129. * s],
+                13. * s,
+                GOLD,
+                false,
+            );
         }
         let has_saved = self.model.co_up_state().is_some() || self.model.snapshot().is_some();
         if has_saved {
@@ -4990,6 +5062,16 @@ impl App {
             "Chọn quân"
         };
         self.rail_text(c, info, [left, rail], &mut info_y, s, GOLD);
+        if self.model.auto_reviewing() {
+            self.rail_text(
+                c,
+                "Máy đang đánh giá ván.",
+                [left, rail],
+                &mut info_y,
+                s,
+                GOLD,
+            );
+        }
         if snapshot.status == Status::Active
             && !self.model.machine_turn()
             && self.model.review.is_none()
@@ -5053,7 +5135,7 @@ impl App {
                 button_row(self, c, "Về ván đang chơi", Click::Live, true);
             } else {
                 if self.model.can_hint() {
-                    button_row(self, c, "Gợi ý", Click::Hint, true);
+                    button_row(self, c, "Gợi ý", Click::Hint, false);
                 }
                 if self.model.can_undo() {
                     button_row(self, c, "Đi lại", Click::Undo, false);
@@ -5763,6 +5845,14 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                     self.request();
                 }
             }
+            match self.model.poll_background_review() {
+                Ok(true) => self.request(),
+                Ok(false) => {}
+                Err(e) => {
+                    self.model.message = e.to_string();
+                    self.request();
+                }
+            }
             let prior = self.model.snapshot().cloned();
             // Keep committed transit/settle feedback intact before the next move.
             if self.animation.is_none() {
@@ -6012,6 +6102,66 @@ fn main() {
 #[cfg(test)]
 mod view_tests {
     use super::*;
+    #[test]
+    fn quick_play_is_one_touch_with_effective_last_machine_settings() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-quick-app-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp).unwrap();
+        let mut app = App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
+        let size = PhysicalSize::new(760, 520);
+        app.sound = false;
+        app.action(Click::VsEngine);
+        app.action(Click::HumanBlack);
+        app.action(Click::Medium);
+        app.action(Click::Untimed);
+        app.action(Click::Wxf);
+        app.action(Click::AutoLevel);
+        let pic = app.render_canvas(size, 1.).unwrap();
+        if let Some(dir) = std::env::var_os("DT_QUICK_EVIDENCE_DIR") {
+            std::fs::create_dir_all(&dir).unwrap();
+            pic.save_png(PathBuf::from(dir).join("quick-auto.png"))
+                .unwrap();
+        }
+        for action in [
+            Click::Easy,
+            Click::Medium,
+            Click::Hard,
+            Click::AutoLevel,
+            Click::QuickPlay,
+        ] {
+            let hit = app.hits.iter().find(|h| h.action == action).unwrap();
+            assert!(
+                hit.rect.height >= 44. && hit.rect.width >= 44.,
+                "{action:?}"
+            );
+        }
+        app.action(Click::Local);
+        app.render_canvas(size, 1.).unwrap();
+        let hit = app
+            .hits
+            .iter()
+            .find(|h| h.action == Click::QuickPlay)
+            .unwrap();
+        let pt = hit.rect.center();
+        assert!(hit.label.contains("Tự động · Vừa · Đen · Không giờ"));
+        app.touch_pointer(1, TouchPhase::Started, pt);
+        app.touch_pointer(1, TouchPhase::Ended, pt);
+        assert_eq!(app.model.human_side(), Some(Side::Black));
+        assert_eq!(app.model.seat().unwrap().level, Level::Medium);
+        assert!(app.model.adaptive_choice);
+        assert_eq!(app.model.snapshot().unwrap().ruleset, Ruleset::Wxf2018);
+        assert!(app.model.live.as_ref().unwrap().setup.control.is_none());
+        assert_eq!(app.orientation, Orientation::BlackBelow);
+        drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
     #[test]
     fn universal_home_and_touch_make_actions_easy_and_safe() {
         let temp = std::env::temp_dir().join(format!(
