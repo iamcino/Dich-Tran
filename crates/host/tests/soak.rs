@@ -638,13 +638,27 @@ impl World {
 
     /// Đóng Host tử tế, hoặc chép tệp lúc đang chạy như khi mất điện, rồi mở lại.
     fn restart(&mut self, crash: bool) {
-        let low = Instant::now();
-        for n in 0..self.games.len() {
-            self.sync(n, low);
-        }
-        let low = Instant::now();
-        if crash {
+        // Một ván có thể hết giờ ngay lúc đang chép. Khi đó đọc lại rồi chép lại, để mô
+        // hình khớp đúng bản sao và bản sao không lẫn hai thời điểm.
+        let copy = loop {
+            let low = Instant::now();
+            for n in 0..self.games.len() {
+                self.sync(n, low);
+            }
+            if !crash {
+                break None;
+            }
             let copy = self.copy(None);
+            let same = |game: &Model| {
+                let state = self.host().state(&game.id).unwrap();
+                state.snapshot.rev == game.rev()
+            };
+            if self.games.iter().all(same) {
+                break Some(copy);
+            }
+        };
+        let low = Instant::now();
+        if let Some(copy) = copy {
             let host = Host::open(copy.db());
             self.host = Some(host.unwrap());
             self.dir = copy;
