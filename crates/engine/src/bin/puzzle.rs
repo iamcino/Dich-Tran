@@ -13,11 +13,12 @@
 use std::{error::Error, fs, path::Path, process::ExitCode};
 
 use dt_engine::{
-    CancelToken,
+    CancelToken, REVIEW_VERSION,
     puzzle::{
-        Catalog, Entry, Force, Forcer, Graph, Proof, PuzzleSolution, SOLVER_VERSION, Sample,
-        Solutions, Work, assess, digest, grade, verify, verify_shortest,
+        Catalog, Entry, Force, Forcer, Graph, Proof, PuzzleSolution, Sample, Solutions, Work,
+        assess, digest, grade, verify, verify_shortest,
     },
+    scoring::SCORING_VERSION,
 };
 use dt_protocol::{
     Id, Ruleset, Snapshot, V1,
@@ -234,8 +235,8 @@ fn samples(dir: &Path) -> Result<()> {
             "source": source,
             "source_sha256": digest(&source),
             "model": dt_engine::MODEL,
-            "eval_version": SOLVER_VERSION,
-            "scoring_version": "none",
+            "eval_version": REVIEW_VERSION,
+            "scoring_version": SCORING_VERSION,
             "limits": { "time_ms": 600_000, "nodes": nodes, "threads": 1 },
         }))?;
         samples.push(Sample {

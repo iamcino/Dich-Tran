@@ -235,6 +235,36 @@ impl Searcher {
         limits: Limits,
         options: Options,
         cancel: &CancelToken,
+        on_depth: impl FnMut(&Report),
+    ) -> Finish {
+        self.run(pos, terms, None, limits, options, cancel, on_depth)
+    }
+
+    /// Như [`Searcher::search`], nhưng ở gốc chỉ xét `only`, để so nước này với nước tốt nhất
+    /// ở cùng thế và cùng độ sâu. `only` phải là nước hợp lệ.
+    pub fn search_move(
+        &mut self,
+        pos: &Position,
+        terms: Terms,
+        only: Move,
+        limits: Limits,
+        cancel: &CancelToken,
+        on_depth: impl FnMut(&Report),
+    ) -> Finish {
+        debug_assert!(pos.is_legal(only));
+        let options = Options::default();
+        self.run(pos, terms, Some(only), limits, options, cancel, on_depth)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        &mut self,
+        pos: &Position,
+        terms: Terms,
+        only: Option<Move>,
+        limits: Limits,
+        options: Options,
+        cancel: &CancelToken,
         mut on_depth: impl FnMut(&Report),
     ) -> Finish {
         let started = Instant::now();
@@ -254,6 +284,7 @@ impl Searcher {
             cancel,
             started,
         );
+        run.only = only;
         let report = run.deepen(&mut on_depth);
         if cancel.is_cancelled() {
             return Finish::Cancelled;
@@ -263,7 +294,10 @@ impl Searcher {
                 mv: report.pv[0],
                 report,
             },
-            None => run.fallback(),
+            None => match (run.fallback(), only) {
+                (Finish::Best { report, .. }, Some(mv)) => Finish::Best { mv, report },
+                (finish, _) => finish,
+            },
         }
     }
 }
@@ -274,6 +308,8 @@ struct Run<'a> {
     terms: Terms,
     limits: Limits,
     options: Options,
+    /// Nước duy nhất được xét ở gốc.
+    only: Option<Move>,
     cancel: &'a CancelToken,
     started: Instant,
     nodes: u64,
@@ -332,6 +368,7 @@ impl<'a> Run<'a> {
             terms,
             limits,
             options,
+            only: None,
             cancel,
             started,
             nodes: 0,
@@ -643,6 +680,10 @@ impl<'a> Run<'a> {
         if self.scratch.is_empty() {
             return Value::board(ply as i32 - MATE);
         }
+        let only = self.only.filter(|_| ply == 0);
+        if let Some(only) = only {
+            self.scratch.retain(|&mv| mv == only);
+        }
         self.rank(ply, known.and_then(|e| e.mv()), !options.ordering);
         let mut moves = mem::take(&mut self.moves[ply]);
 
@@ -707,7 +748,8 @@ impl<'a> Run<'a> {
         if self.stopped {
             return Value::board(0);
         }
-        if options.table {
+        // Điểm của riêng một nước không phải điểm của thế gốc.
+        if options.table && only.is_none() {
             let bound = if historic {
                 Bound::Order
             } else if best >= beta {

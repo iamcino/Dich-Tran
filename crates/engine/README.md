@@ -45,6 +45,38 @@ Giới hạn đã biết:
 - Một lần phân xử CXA có thể mất tới 0,13 giây, và lệnh hủy phải chờ xong lần đó. Chỉ xảy ra khi thế đã lặp nhiều.
 - Chưa có sách khai cuộc, bảng tàn cuộc, NNUE. Chưa đo Elo.
 
+## Chấm điểm
+
+`scoring-v1` nằm trọn trong `src/scoring.rs`. Các số dưới đây là lựa chọn của đội B, chờ Cino duyệt. Đổi số nào cũng phải đổi tên phiên bản.
+
+Điểm Giải thế: `round(B × (0,7 + 0,3 × e) × h)`.
+
+- B là 100, 200, 300 theo độ khó Dễ, Vừa, Khó.
+- e là số nước thắng ngắn nhất đã chứng minh chia cho số nước đã đi, nhiều nhất là 1. Thế hòa luôn có e = 1.
+- h là 1 khi không gợi ý, 0,85 khi gợi ý quân nên đi, 0,6 khi gợi ý cả nước. Đã xem lời giải thì không có điểm.
+
+Chất lượng nước đi trong ván thường, do `review` chấm sau khi ván xong:
+
+- Mỗi nước tìm hai lần ở cùng thế: nước tốt nhất, rồi riêng nước đã đi. So ở cùng độ sâu, mỗi lần 100.000 nút.
+- `chất lượng = 100 × exp(−mất / 100)`. Phần điểm vượt quá 1.000 không tính, nên đang thắng rõ mà chọn cách chắc chắn thì không bị trừ.
+- Mất tới 10 là tốt nhất, 50 là tốt, 120 là chưa chính xác, 300 là sai, hơn nữa là sai nặng. Một Tốt là 90.
+- Thắng chắc hay thua chắc chỉ xếp loại, không cho số. Nước duy nhất là `forced`. Tìm chưa sâu 4 lượt thì là `unclear`.
+
+Ván tự đấu, điểm trung bình mỗi ván. Hai cặp đầu là ván dùng để chọn ngưỡng, hai cặp sau là ván khác để kiểm lại:
+
+| Trận | Số ván khác nhau | Bên thứ nhất | Bên thứ hai |
+|---|---:|---:|---:|
+| Dễ gặp Vừa | 16 | 82 | 93 |
+| Vừa gặp Khó | 8 | 94 | 97 |
+| Dễ gặp Dễ | 8 | 75 | 75 |
+| Vừa gặp Vừa | 8 | 92 | 92 |
+
+Mức ước lượng trong hồ sơ: tới 87 là gần mức Dễ, tới 95 là gần mức Vừa, hơn nữa là gần mức Khó. Giới hạn đã biết:
+
+- Điểm một ván dao động khoảng 10, nên hồ sơ cần ít nhất 5 ván và 30 nước mới có mức.
+- Đi bừa cũng được khoảng 71, vì ván ngắn và nhiều nước không mất gì. Thang này không tách được người mới với mức Dễ.
+- Chưa đối chiếu với người chơi thật. Mức Khó gần giống engine chấm, nên điểm của nó có thể cao hơn thực lực.
+
 ## Đo
 
 ```sh
@@ -53,6 +85,7 @@ cargo run --release -p dt-engine --bin cino-engine-bench -- cancel 200
 cargo run --release -p dt-engine --bin cino-engine-bench -- ablate 6
 cargo run --release -p dt-engine --bin cino-engine-bench -- levels
 cargo run --release -p dt-engine --bin cino-engine-bench -- match easy medium 40
+cargo run --release -p dt-engine --bin cino-engine-bench -- review easy medium 8
 ```
 
 Bộ thế ở `fixtures/positions.json`. Kết quả gốc ở [`bench/`](bench/).

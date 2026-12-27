@@ -18,9 +18,9 @@ use dt_protocol::{
     Action, Board, DrawAction, DrawOffer, Move, Ruleset, Side, Snapshot, Square, Status, Winner,
 };
 use dt_render::{
-    BoardGeometry, BoardPainter, BoardView, Canvas, CoUpFlip, MaterialFace, MaterialPart,
-    MaterialResponse, Orientation, Rect, GOLD, INK, IVORY, JADE, MUTED, PIECE_CENTER_LIFT_FACTOR,
-    PIECE_HIT_Y_FACTOR, PIECE_RADIUS_FACTOR,
+    BoardGeometry, BoardMaterial, BoardPainter, BoardView, Canvas, CoUpFlip, MaterialFace,
+    MaterialPair, MaterialPart, MaterialResponse, Orientation, PieceMaterial, Rect, GOLD, INK,
+    IVORY, JADE, MUTED, PIECE_CENTER_LIFT_FACTOR, PIECE_HIT_Y_FACTOR, PIECE_RADIUS_FACTOR,
 };
 use fontdue::{Font, FontSettings};
 use gpu::Gpu;
@@ -37,7 +37,7 @@ use winit::{
     event::{ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, ModifiersState, PhysicalKey},
-    window::{Icon, Window, WindowId},
+    window::{CursorIcon, Icon, Window, WindowId},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +82,10 @@ enum Click {
     Live,
     Flip,
     Glaze,
+    Materials,
+    MaterialsClose,
+    BoardChoice(BoardMaterial),
+    PieceChoice(PieceMaterial),
     ConfirmResign,
     Rematch,
     CancelResign,
@@ -183,6 +187,10 @@ impl Click {
             Self::StudyPrevLine => 108,
             Self::StudyNextLine => 109,
             Self::StudyClose => 110,
+            Self::Materials => 130,
+            Self::MaterialsClose => 131,
+            Self::BoardChoice(m) => 40_000 + m as u64,
+            Self::PieceChoice(m) => 41_000 + m as u64,
             Self::PuzzleSelect(i) => 30_000 + i as u64,
             Self::PuzzleStart(i) => 10_000 + i as u64,
             Self::PuzzleSaved(i) => 20_000 + i as u64,
@@ -325,43 +333,51 @@ struct MoveFx {
     to: Square,
     started: Instant,
     drop_point: Option<[f32; 2]>,
+    material: PieceMaterial,
 }
 impl MoveFx {
     fn duration(&self) -> Duration {
+        let (lift, travel, settle, _) = self.material.motion();
         Duration::from_millis(if self.drop_point.is_some() && self.from != self.to {
-            60
+            settle
         } else {
-            240
+            lift + travel + settle
         })
     }
     fn position(&self, geo: BoardGeometry, now: Instant) -> ([f32; 2], f32) {
         let from = self.drop_point.unwrap_or_else(|| geo.point(self.from));
         let to = geo.point(self.to);
         let ms = now.saturating_duration_since(self.started).as_secs_f32() * 1000.;
-        let travel = if self.drop_point.is_some() && self.from != self.to {
-            60.
-        } else {
-            180.
+        let (raise, travel, settle, height) = self.material.motion();
+        let (raise, travel, settle) = (raise as f32, travel as f32, settle as f32);
+        // Click: lift first, travel at a held height, then settle. A
+        // direct drag is already raised and has only the final set.
+        let curve = |t: f32| {
+            let t = t.clamp(0., 1.);
+            t * t * (3. - 2. * t)
         };
-        let t = (ms / travel).clamp(0., 1.);
-        let ease = 1. - (1. - t).powi(3);
-        let lift = if self.drop_point.is_some() && self.from != self.to {
-            (1. - t) * 0.34
+        let transit_end = raise + travel;
+        let (t, lift) = if self.drop_point.is_some() && self.from != self.to {
+            let t = curve(ms / settle);
+            (t, height * (1. - t))
         } else if self.drop_point.is_some() {
-            if ms <= travel {
-                0.34 - 0.27 * t
-            } else {
-                0.07 * (1. - ((ms - travel) / 60.).clamp(0., 1.))
-            }
-        } else if ms <= travel {
-            (std::f32::consts::PI * t).sin() * 0.22 + 0.055 * t
+            let t = curve(ms / transit_end);
+            (
+                t,
+                height * (1. - 0.28 * t) * (1. - curve((ms - transit_end) / settle)),
+            )
+        } else if ms < raise {
+            (0., height * curve(ms / raise))
+        } else if ms < transit_end {
+            (curve((ms - raise) / travel), height)
         } else {
-            0.055 * (1. - ((ms - travel) / 60.).clamp(0., 1.))
+            (1., height * (1. - curve((ms - transit_end) / settle)))
         };
+
         (
             [
-                from[0] + (to[0] - from[0]) * ease,
-                from[1] + (to[1] - from[1]) * ease,
+                from[0] + (to[0] - from[0]) * t,
+                from[1] + (to[1] - from[1]) * t,
             ],
             lift,
         )
@@ -421,6 +437,8 @@ struct App {
     a11y_active: bool,
     proxy: Option<winit::event_loop::EventLoopProxy<accesskit_winit::Event>>,
     board: BoardPainter,
+    material_preview: BoardPainter,
+    materials_open: bool,
     ambient: Option<Canvas>,
     faces: Faces,
     orientation: Orientation,
@@ -435,6 +453,7 @@ struct App {
     pressed: Option<Click>,
     drag_origin: Option<Square>,
     select_fx: Option<(Square, Instant, [f32; 2])>,
+    hover_fx: Option<(Square, Instant)>,
     off_fx: Option<(Square, Instant, [f32; 2])>,
     button_release: Option<(Click, Instant, [f32; 2])>,
     pending_cue: Option<sound::GameCue>,
@@ -471,6 +490,78 @@ struct App {
     started: Instant,
 }
 impl App {
+    fn play_material(&self, cue: sound::GameCue) {
+        sound::play_for(cue, self.board.materials());
+    }
+    fn choose_materials(&mut self, pair: MaterialPair) {
+        // Complete any audible contact with the former material before
+        // changing the physical pair. Model and Host state do not change.
+        if let Some(cue) = self.pending_cue.take() {
+            if self.sound {
+                self.play_material(cue);
+            }
+        }
+        self.animation = None;
+        self.co_up_fx = None;
+        self.co_up_motion_key = None;
+        self.hover_fx = None;
+        self.board.set_materials(pair);
+        self.material_preview.set_materials(pair);
+        self.request();
+    }
+    fn board_cursor_at(&self, square: Option<Square>) -> CursorIcon {
+        if self.drag_origin.is_some() || self.setup_down.is_some() {
+            return CursorIcon::Grabbing;
+        }
+        if !self.model.can_play() || self.materials_open || self.confirm_resign {
+            return CursorIcon::Default;
+        }
+        if let Some(sq) = square {
+            if self.model.selected.is_some_and(|from| {
+                self.model
+                    .legal_moves()
+                    .iter()
+                    .any(|m| m.from() == from && m.to() == sq)
+            }) {
+                return CursorIcon::Pointer;
+            }
+            if self.model.legal_moves().iter().any(|m| m.from() == sq) {
+                return CursorIcon::Grab;
+            }
+        }
+        CursorIcon::Default
+    }
+
+    fn cursor_for_pointer(&self) {
+        if let Some(window) = &self.window {
+            let icon = if self.drag_origin.is_some() || self.setup_down.is_some() {
+                CursorIcon::Grabbing
+            } else if self.hits.iter().any(|h| h.rect.contains(self.pointer)) {
+                CursorIcon::Pointer
+            } else if self.start_edit.is_some() && !self.materials_open {
+                if self.setup_hit(self.pointer).is_some_and(|sq| {
+                    self.start_edit
+                        .as_ref()
+                        .and_then(|d| d.board_draft().ok())
+                        .is_some_and(|d| {
+                            d.selectable.contains(&sq)
+                                || self.setup_selected.is_some_and(|from| {
+                                    d.legal.iter().any(|m| m.from() == from && m.to() == sq)
+                                })
+                        })
+                }) {
+                    CursorIcon::Grab
+                } else {
+                    CursorIcon::Default
+                }
+            } else if !self.blocks_board(self.pointer) {
+                self.board_cursor_at(self.hit_square(self.pointer))
+            } else {
+                CursorIcon::Default
+            };
+            window.set_cursor(icon);
+        }
+    }
     fn request(&self) {
         if !self.occluded {
             if let Some(w) = &self.window {
@@ -819,7 +910,7 @@ impl App {
                         if interrupted {
                             if let Some(cue) = self.pending_cue.take() {
                                 if self.sound {
-                                    sound::play(cue);
+                                    self.play_material(cue);
                                 }
                             }
                         }
@@ -827,9 +918,33 @@ impl App {
                 }
                 Click::Sound => self.sound = !self.sound,
                 Click::Rules => self.show_rules = !self.show_rules,
+                Click::Materials => {
+                    self.materials_open = true;
+                    self.focus_button = None;
+                    self.hover_fx = None;
+                }
+                Click::MaterialsClose => {
+                    self.materials_open = false;
+                    self.focus_button = None;
+                }
+                Click::BoardChoice(board) => {
+                    if self.materials_open {
+                        let mut p = self.board.materials();
+                        p.board = board;
+                        self.choose_materials(p);
+                    }
+                }
+                Click::PieceChoice(piece) => {
+                    if self.materials_open {
+                        let mut p = self.board.materials();
+                        p.piece = piece;
+                        self.choose_materials(p);
+                    }
+                }
                 Click::Glaze => {
                     self.dark_glaze = !self.dark_glaze;
                     self.board.dark_glaze(self.dark_glaze);
+                    self.material_preview.dark_glaze(self.dark_glaze);
                 }
             }
             Ok(())
@@ -870,7 +985,8 @@ impl App {
         self.request();
     }
     fn blocks_board(&self, p: [f32; 2]) -> bool {
-        self.draw_dialog
+        self.materials_open
+            || self.draw_dialog
             || self
                 .layout()
                 .is_some_and(|l| self.drawer_open && l.panel.contains(p))
@@ -918,7 +1034,7 @@ impl App {
         } else {
             self.model.message.clear();
             if self.sound {
-                sound::play(sound::GameCue::Touch);
+                self.play_material(sound::GameCue::Touch);
             }
         }
         self.request();
@@ -940,7 +1056,7 @@ impl App {
             Ok(()) => {
                 self.model.message.clear();
                 if self.sound {
-                    sound::play(sound::GameCue::Move);
+                    self.play_material(sound::GameCue::Move);
                 }
             }
             Err(e) => self.model.message = e,
@@ -950,6 +1066,7 @@ impl App {
 
     fn begin_pointer(&mut self) {
         self.focus_button = None;
+        self.hover_fx = None;
         self.editing_start_text = false;
         self.edit_select_all = false;
         self.pointer_down = Some(self.pointer);
@@ -960,7 +1077,7 @@ impl App {
         if interrupted {
             if let Some(cue) = self.pending_cue.take() {
                 if self.sound {
-                    sound::play(cue);
+                    self.play_material(cue);
                 }
             }
         }
@@ -980,27 +1097,28 @@ impl App {
         {
             self.setup_down = self.setup_hit(self.pointer);
             if self.setup_down.is_some() && self.sound {
-                sound::play(sound::GameCue::Touch);
+                self.play_material(sound::GameCue::Touch);
             }
         }
         if self.pressed.is_none()
             && !self.blocks_board(self.pointer)
-            && !self.model.home
+            && self.model.can_play()
             && !self.confirm_resign
-            && self.model.review.is_none()
+            && self.start_edit.is_none()
         {
             if let Some(sq) = self.hit_square(self.pointer) {
                 if self.model.legal_moves().iter().any(|m| m.from() == sq) {
                     self.drag_origin = Some(sq);
                     if self.sound {
-                        sound::play(sound::GameCue::Touch);
+                        self.play_material(sound::GameCue::Touch);
                     }
                 }
             }
         }
         if self.pressed.is_some() && self.sound {
-            sound::play(sound::GameCue::KeyPress);
+            self.play_material(sound::GameCue::KeyPress);
         }
+        self.cursor_for_pointer();
         self.request();
     }
     fn release_pointer(&mut self) {
@@ -1019,7 +1137,7 @@ impl App {
             if Some(pressed) == released {
                 self.action(pressed);
                 if self.sound {
-                    sound::play(sound::GameCue::KeyRelease);
+                    self.play_material(sound::GameCue::KeyRelease);
                 }
             }
         } else if self.start_edit.is_some() {
@@ -1057,6 +1175,7 @@ impl App {
                 to: from,
                 started: Instant::now(),
                 drop_point: Some(self.pointer),
+                material: self.board.materials().piece,
             });
             if self.sound {
                 self.pending_cue = Some(sound::GameCue::Move);
@@ -1068,6 +1187,7 @@ impl App {
         self.pointer_time = None;
         self.drag_origin = None;
         self.setup_down = None;
+        self.cursor_for_pointer();
         self.request();
     }
     fn hit_square(&self, point: [f32; 2]) -> Option<Square> {
@@ -1148,6 +1268,7 @@ impl App {
         &self,
         geo: BoardGeometry,
     ) -> (MaterialResponse, Option<(Square, MaterialResponse)>) {
+        let (press_ms, on_ms, off_ms) = self.board.materials().piece.touch_timings();
         let elapsed = |t: Instant, duration: f32| {
             (t.elapsed().as_secs_f32() * 1000. / duration).clamp(0., 1.)
         };
@@ -1159,9 +1280,10 @@ impl App {
                     on: if self.reduced_motion {
                         1.
                     } else {
-                        elapsed(t, 190.)
+                        elapsed(t, on_ms as f32)
                     },
                     press: 0.,
+                    hover: 0.,
                     touch,
                 }
             });
@@ -1176,31 +1298,55 @@ impl App {
                         on: if self.model.selected == Some(sq) {
                             selected.on
                         } else {
-                            elapsed(t, 190.)
+                            elapsed(t, on_ms as f32)
                         },
                         press: if self.reduced_motion {
                             1.
                         } else {
-                            elapsed(t, 60.)
+                            elapsed(t, press_ms as f32)
                         },
+                        hover: 0.,
                         touch: Self::material_touch(geo, sq, point),
                     },
                 )
             });
         let off = self
             .off_fx
-            .filter(|(_, t, _)| !self.reduced_motion && elapsed(*t, 170.) < 1.)
+            .filter(|(_, t, _)| !self.reduced_motion && elapsed(*t, off_ms as f32) < 1.)
             .map(|(sq, t, touch)| {
                 (
                     sq,
                     MaterialResponse {
-                        on: 1. - elapsed(t, 170.),
+                        on: 1. - elapsed(t, off_ms as f32),
                         press: 0.,
+                        hover: 0.,
                         touch,
                     },
                 )
             });
-        (selected, pressed.or(off))
+        let hover = self
+            .hover_fx
+            .filter(|(sq, _)| {
+                self.model.can_play()
+                    && self.model.legal_moves().iter().any(|m| m.from() == *sq)
+                    && self.model.selected != Some(*sq)
+            })
+            .map(|(sq, t)| {
+                (
+                    sq,
+                    MaterialResponse {
+                        on: 0.,
+                        press: 0.,
+                        hover: if self.reduced_motion {
+                            1.
+                        } else {
+                            elapsed(t, 90.)
+                        },
+                        touch: [0.5, 0.5],
+                    },
+                )
+            });
+        (selected, pressed.or(off).or(hover))
     }
     fn drag_preview(&self) -> Option<(Square, [f32; 2])> {
         let from = self.drag_origin?;
@@ -1211,7 +1357,12 @@ impl App {
     /// Shared board input for mouse, keyboard and AccessKit. Only a Host
     /// accepted state transition produces movement/reveal feedback.
     fn board_intent(&mut self, square: Square, drag: Option<(Square, [f32; 2])>) {
-        if self.model.home || self.confirm_resign || self.draw_dialog || self.start_edit.is_some() {
+        if self.materials_open
+            || self.model.home
+            || self.confirm_resign
+            || self.draw_dialog
+            || self.start_edit.is_some()
+        {
             return;
         }
         let before = self.model.snapshot().cloned();
@@ -1249,9 +1400,12 @@ impl App {
         };
         if self.sound {
             if self.reduced_motion {
-                sound::play(cue);
+                self.play_material(cue);
             } else {
                 self.pending_cue = Some(cue);
+                if drop_point.is_none() {
+                    self.play_material(sound::GameCue::Lift);
+                }
             }
         }
 
@@ -1261,6 +1415,7 @@ impl App {
                 to: mv.to(),
                 started: Instant::now(),
                 drop_point,
+                material: self.board.materials().piece,
             });
         }
     }
@@ -1343,7 +1498,7 @@ impl App {
         self.pending_cue = None;
         if self.reduced_motion {
             if self.sound {
-                sound::play(sound_cue);
+                self.play_material(sound_cue);
             }
         } else {
             let now = Instant::now();
@@ -1352,6 +1507,7 @@ impl App {
                 to: mv.to(),
                 started: now,
                 drop_point,
+                material: self.board.materials().piece,
             };
             if let Some(cue) = cue {
                 self.co_up_fx = Some(CoUpFx {
@@ -1364,10 +1520,18 @@ impl App {
             self.co_up_motion_key = Some(motion_key);
             if self.sound {
                 self.pending_cue = Some(sound_cue);
+                if drop_point.is_none() {
+                    self.play_material(sound::GameCue::Lift);
+                }
             }
         }
     }
     fn keyboard(&mut self, key: KeyCode) {
+        self.hover_fx = None;
+        if self.materials_open && key == KeyCode::Escape {
+            self.action(Click::MaterialsClose);
+            return;
+        }
         if key == KeyCode::Escape {
             if self.start_edit.is_some() && self.setup_selected.is_some() {
                 self.setup_selected = None;
@@ -1429,7 +1593,7 @@ impl App {
                 self.action(action);
                 return;
             }
-            if self.draw_dialog {
+            if self.materials_open || self.draw_dialog {
                 return;
             }
             if self.start_edit.is_some() {
@@ -1469,7 +1633,7 @@ impl App {
             }
             return;
         }
-        if self.model.home || self.drawer_open || self.draw_dialog {
+        if self.materials_open || self.model.home || self.drawer_open || self.draw_dialog {
             return;
         }
         let dir = match key {
@@ -1556,6 +1720,21 @@ impl App {
             [100, 69, 39, 255],
         );
         self.hits.clear();
+        if self.model.home && !self.puzzle_catalog_open {
+            self.button(
+                &mut frame,
+                Rect {
+                    x: size.width as f32 - 270. * s,
+                    y: 16. * s,
+                    width: 120. * s,
+                    height: 40. * s,
+                },
+                "Chất liệu",
+                Click::Materials,
+                false,
+                s,
+            );
+        }
         if self.model.home && !self.puzzle_catalog_open && !self.model.puzzles.is_empty() {
             self.button(
                 &mut frame,
@@ -1595,6 +1774,10 @@ impl App {
             if self.draw_dialog {
                 self.draw_draw_dialog(&mut frame, &layout, size);
             }
+        }
+        if self.materials_open {
+            self.hits.clear();
+            self.draw_material_selector(&mut frame, &layout, size);
         }
         Ok(frame)
     }
@@ -1800,6 +1983,146 @@ impl App {
         }
     }
 
+    fn draw_material_selector(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        let s = l.scale;
+        let w = size.width as f32;
+        let h = size.height as f32;
+        // Preview belongs to a separate material painter; no game mutation.
+        let r = Rect {
+            x: 20. * s,
+            y: 76. * s,
+            width: w - 40. * s,
+            height: h - 96. * s,
+        };
+        self.faces
+            .draw(c, r, MaterialPart::Card, 12. * s, false, None);
+        c.text(
+            &self.heading,
+            "Thưởng cờ · Chất liệu",
+            [w / 2., r.y + 26. * s],
+            22. * s,
+            IVORY,
+            true,
+        );
+        let left = Rect {
+            x: r.x + 14. * s,
+            y: r.y + 52. * s,
+            width: r.width * 0.48,
+            height: r.height - 113. * s,
+        };
+        let preview = self.model.board().unwrap_or_else(|| {
+            Board::try_from(dt_rules::Position::initial().board().to_vec()).expect("initial board")
+        });
+        let pair = self.board.materials();
+        self.material_preview.set_materials(pair);
+        if let Some(geo) = BoardGeometry::fit(left, Orientation::RedBelow) {
+            self.material_preview.paint(
+                c,
+                geo,
+                &self.font,
+                &BoardView {
+                    board: &preview,
+                    legal: &[],
+                    selected: None,
+                    focus: None,
+                    last_move: None,
+                    drag: None,
+                    animation: None,
+                    drag_lift: 0.,
+                    checked: None,
+                    selected_response: MaterialResponse::default(),
+                    pressed_response: None,
+                },
+            );
+        }
+        c.text(
+            &self.font,
+            &format!("{} · {}", pair.board.label(), pair.piece.label()),
+            [left.x + left.width / 2., r.y + r.height - 35. * s],
+            14. * s,
+            GOLD,
+            true,
+        );
+        let x = r.x + r.width * 0.53;
+        let bw = r.width * 0.44;
+        let mut y = r.y + 60. * s;
+        c.text(&self.heading, "Bàn cờ", [x, y], 15. * s, IVORY, false);
+        y += 19. * s;
+        let bwidth = (bw - 8. * s) / 3.;
+        for (i, m) in BoardMaterial::ALL.into_iter().enumerate() {
+            self.choice(
+                c,
+                Rect {
+                    x: x + i as f32 * (bwidth + 4. * s),
+                    y,
+                    width: bwidth,
+                    height: 34. * s,
+                },
+                m.label(),
+                Click::BoardChoice(m),
+                pair.board == m,
+                s,
+            );
+        }
+        y += 54. * s;
+        c.text(&self.heading, "Quân cờ", [x, y], 15. * s, IVORY, false);
+        y += 19. * s;
+        let pwidth = (bw - 5. * s) / 2.;
+        for (i, m) in PieceMaterial::ALL.into_iter().enumerate() {
+            self.choice(
+                c,
+                Rect {
+                    x: x + (i % 2) as f32 * (pwidth + 5. * s),
+                    y: y + (i / 2) as f32 * 39. * s,
+                    width: pwidth,
+                    height: 34. * s,
+                },
+                m.label(),
+                Click::PieceChoice(m),
+                pair.piece == m,
+                s,
+            );
+        }
+        y += 85. * s;
+        if pair.piece == PieceMaterial::Porcelain {
+            self.choice(
+                c,
+                Rect {
+                    x,
+                    y,
+                    width: bw,
+                    height: 34. * s,
+                },
+                "Men đêm (Đen)",
+                Click::Glaze,
+                self.dark_glaze,
+                s,
+            );
+            y += 42. * s;
+        }
+        let mut yy = y + 8. * s;
+        self.puzzle_text(
+            c,
+            "Cặp vật liệu đổi ánh sáng, bóng đổ và âm chạm; không đổi thế cờ.",
+            [x, bw],
+            &mut yy,
+            s,
+            MUTED,
+        );
+        self.button(
+            c,
+            Rect {
+                x: r.x + r.width - 115. * s,
+                y: r.y + r.height - 49. * s,
+                width: 100. * s,
+                height: 36. * s,
+            },
+            "Xong",
+            Click::MaterialsClose,
+            true,
+            s,
+        );
+    }
     fn puzzle_text(
         &self,
         c: &mut Canvas,
@@ -2144,6 +2467,19 @@ impl App {
                 MUTED,
             );
         }
+        self.button(
+            c,
+            Rect {
+                x,
+                y: h - 55. * s,
+                width: bw,
+                height: 36. * s,
+            },
+            "Chất liệu",
+            Click::Materials,
+            false,
+            s,
+        );
         if study {
             let label = self.model.study_label().unwrap_or_default();
             self.puzzle_text(c, &label, [right, bw], &mut (88. * s), s, GOLD);
@@ -2956,6 +3292,7 @@ impl App {
                             MaterialResponse {
                                 on: 1.,
                                 press: 0.85,
+                                hover: 0.,
                                 touch: Self::material_touch(
                                     geo,
                                     sq,
@@ -3375,7 +3712,11 @@ impl App {
             0.
         } else {
             self.lift_started
-                .map(|t| (t.elapsed().as_secs_f32() / 0.09).clamp(0., 1.))
+                .map(|t| {
+                    (t.elapsed().as_secs_f32()
+                        / (self.board.materials().piece.motion().0 as f32 / 1000.))
+                        .clamp(0., 1.)
+                })
                 .unwrap_or(0.)
         };
         let checked = if snapshot.check
@@ -4045,7 +4386,7 @@ impl App {
                     "Đảo bàn"
                 },
             ),
-            (Click::Glaze, "Đổi men"),
+            (Click::Materials, "Chất liệu"),
             (
                 Click::Rules,
                 if self.show_rules {
@@ -4255,6 +4596,23 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                 ..
             } => {
                 self.pointer = [x as f32, y as f32];
+                let hovered = if self.drag_origin.is_none()
+                    && !self.model.home
+                    && self.model.can_play()
+                    && !self.confirm_resign
+                    && self.start_edit.is_none()
+                    && !self.blocks_board(self.pointer)
+                {
+                    self.hit_square(self.pointer)
+                        .filter(|sq| self.model.legal_moves().iter().any(|m| m.from() == *sq))
+                } else {
+                    None
+                };
+                if self.hover_fx.map(|(sq, _)| sq) != hovered {
+                    self.hover_fx = hovered.map(|sq| (sq, Instant::now()));
+                    self.request();
+                }
+                self.cursor_for_pointer();
                 if self.setup_down.is_some() {
                     self.request();
                 }
@@ -4266,10 +4624,18 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                         if self.lift_started.is_none() {
                             self.lift_started = Some(Instant::now());
                             if self.sound {
-                                sound::play(sound::GameCue::Lift);
+                                self.play_material(sound::GameCue::Lift);
                             }
                         }
                     }
+                    self.request();
+                }
+            }
+            WindowEvent::CursorLeft { .. } => {
+                if let Some(window) = &self.window {
+                    window.set_cursor(CursorIcon::Default);
+                }
+                if self.hover_fx.take().is_some() {
                     self.request();
                 }
             }
@@ -4409,21 +4775,31 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                 self.co_up_motion_key = None;
                 if let Some(cue) = self.pending_cue.take() {
                     if self.sound {
-                        sound::play(cue);
+                        self.play_material(cue);
                     }
                 }
             }
             self.request();
         }
+        let (_, piece_on, piece_off) = self.board.materials().piece.touch_timings();
         let material_motion = !self.reduced_motion
-            && (self.pointer_time.is_some_and(|t| {
-                t.elapsed().as_millis() < if self.pressed.is_some() { 420 } else { 190 }
-            }) || self
-                .select_fx
-                .is_some_and(|(_, t, _)| t.elapsed().as_millis() < 190)
+            && (self
+                .hover_fx
+                .is_some_and(|(_, t)| t.elapsed().as_millis() < 90)
+                || self.pointer_time.is_some_and(|t| {
+                    t.elapsed().as_millis()
+                        < if self.pressed.is_some() {
+                            420
+                        } else {
+                            u128::from(piece_on)
+                        }
+                })
+                || self
+                    .select_fx
+                    .is_some_and(|(_, t, _)| t.elapsed().as_millis() < u128::from(piece_on))
                 || self
                     .off_fx
-                    .is_some_and(|(_, t, _)| t.elapsed().as_millis() < 170)
+                    .is_some_and(|(_, t, _)| t.elapsed().as_millis() < u128::from(piece_off))
                 || self
                     .button_release
                     .is_some_and(|(_, t, _)| t.elapsed().as_millis() < 170));
@@ -4440,8 +4816,9 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
         if motion
             || material_motion
             || self.drag_preview().is_some_and(|_| {
-                self.lift_started
-                    .is_some_and(|t| t.elapsed() < Duration::from_millis(90))
+                self.lift_started.is_some_and(|t| {
+                    t.elapsed() < Duration::from_millis(self.board.materials().piece.motion().0)
+                })
             })
         {
             self.request();
@@ -4514,6 +4891,8 @@ impl App {
             a11y_active: false,
             proxy: None,
             board: BoardPainter::default(),
+            material_preview: BoardPainter::default(),
+            materials_open: false,
             ambient: None,
             faces: Faces::default(),
             orientation,
@@ -4528,6 +4907,7 @@ impl App {
             pressed: None,
             drag_origin: None,
             select_fx: None,
+            hover_fx: None,
             off_fx: None,
             button_release: None,
             pending_cue: None,
@@ -5003,6 +5383,7 @@ mod view_tests {
                     to: target,
                     started: Instant::now() - Duration::from_millis(((n - 25) * 30) as u64),
                     drop_point: Some(destination),
+                    material: app.board.materials().piece,
                 });
                 capture(&mut app, n);
             }
@@ -5467,6 +5848,227 @@ mod view_tests {
             assert!(app.hits.iter().any(|h| h.action == Click::Continue));
             app.action(Click::Continue);
             assert_eq!(app.orientation, Orientation::BlackBelow);
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn material_pair_selection_is_independent_and_preserves_real_game() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-pair-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let output = std::env::var_os("DT_MATERIAL_PAIR_DIR").map(PathBuf::from);
+        if let Some(dir) = &output {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let save = |frame: &Canvas, name: &str| {
+            if let Some(dir) = &output {
+                frame.save_png(dir.join(format!("{name}.png"))).unwrap();
+            }
+        };
+        let size = PhysicalSize::new(760, 520);
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("games.sqlite")).unwrap(), None).unwrap();
+            app.sound = false;
+            app.action(Click::New);
+            let original = app.model.snapshot().unwrap().clone();
+            let default = app.board.materials();
+            let initial = app.render_canvas(size, 1.).unwrap();
+            app.action(Click::Materials);
+            let selector = app.render_canvas(size, 1.).unwrap();
+            save(&selector, "selector");
+            assert_eq!(
+                app.hits
+                    .iter()
+                    .filter(|h| matches!(h.action, Click::BoardChoice(_)))
+                    .count(),
+                BoardMaterial::ALL.len()
+            );
+            assert_eq!(
+                app.hits
+                    .iter()
+                    .filter(|h| matches!(h.action, Click::PieceChoice(_)))
+                    .count(),
+                PieceMaterial::ALL.len()
+            );
+            let geo = Layout::new(size, 1., app.orientation).unwrap();
+            assert!(!app
+                .accessibility_tree(&geo)
+                .nodes
+                .iter()
+                .any(|(id, _)| (100..190).contains(&id.0)));
+            for (board, piece, name) in [
+                (
+                    BoardMaterial::Wood,
+                    PieceMaterial::Porcelain,
+                    "wood-porcelain",
+                ),
+                (
+                    BoardMaterial::Lacquer,
+                    PieceMaterial::Porcelain,
+                    "lacquer-porcelain",
+                ),
+                (
+                    BoardMaterial::Wood,
+                    PieceMaterial::CarvedWood,
+                    "wood-carved",
+                ),
+                (
+                    BoardMaterial::Lacquer,
+                    PieceMaterial::CarvedWood,
+                    "lacquer-carved",
+                ),
+                (BoardMaterial::Wood, PieceMaterial::Jade, "wood-jade"),
+                (
+                    BoardMaterial::Lacquer,
+                    PieceMaterial::Bronze,
+                    "lacquer-bronze",
+                ),
+                (
+                    BoardMaterial::Paper,
+                    PieceMaterial::CarvedWood,
+                    "paper-carved",
+                ),
+            ] {
+                let previous = app.board.materials();
+                app.action(Click::BoardChoice(board));
+                assert_eq!(app.board.materials().piece, previous.piece);
+                app.action(Click::PieceChoice(piece));
+                assert_eq!(app.board.materials(), MaterialPair { board, piece });
+                app.action(Click::MaterialsClose);
+                let frame = app.render_canvas(size, 1.).unwrap();
+                save(&frame, name);
+                assert_eq!(app.model.snapshot().unwrap(), &original);
+                if board != default.board || piece != default.piece {
+                    assert_ne!(frame.rgba(), initial.rgba());
+                }
+                app.action(Click::Materials);
+            }
+            app.action(Click::BoardChoice(default.board));
+            app.action(Click::PieceChoice(default.piece));
+            app.action(Click::MaterialsClose);
+            assert_eq!(app.board.materials(), default);
+            assert_eq!(app.model.snapshot().unwrap(), &original);
+            let restored = app.render_canvas(size, 1.).unwrap();
+            assert_eq!(
+                restored.rgba(),
+                initial.rgba(),
+                "material caches must recover A after A→B→A"
+            );
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn material_board_hover_lift_travel_settle_are_physical_and_read_only() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-material-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let output = std::env::var_os("DT_MATERIAL_EVIDENCE_DIR").map(PathBuf::from);
+        if let Some(dir) = &output {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let save = |frame: &Canvas, name: &str| {
+            if let Some(dir) = &output {
+                frame.save_png(dir.join(format!("{name}.png"))).unwrap();
+            }
+        };
+        let size = PhysicalSize::new(760, 520);
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("games.sqlite")).unwrap(), None).unwrap();
+            app.sound = false;
+            app.action(Click::New);
+            let source = app.model.snapshot().unwrap().clone();
+            let mv: Move = "h2e2".parse().unwrap();
+            let origin = mv.from();
+            assert_eq!(app.board_cursor_at(Some(origin)), CursorIcon::Grab);
+            assert_eq!(app.board_cursor_at(Some(mv.to())), CursorIcon::Default);
+            app.model.selected = Some(origin);
+            assert_eq!(app.board_cursor_at(Some(mv.to())), CursorIcon::Pointer);
+            app.materials_open = true;
+            assert_eq!(app.board_cursor_at(Some(mv.to())), CursorIcon::Default);
+            app.materials_open = false;
+            app.drag_origin = Some(origin);
+            assert_eq!(app.board_cursor_at(Some(mv.to())), CursorIcon::Grabbing);
+            app.drag_origin = None;
+            app.model.selected = None;
+            let geometry = Layout::new(size, 1., app.orientation).unwrap().geo;
+            let rest = app.render_canvas(size, 1.).unwrap();
+            save(&rest, "00-rest");
+            app.hover_fx = Some((origin, Instant::now() - Duration::from_millis(95)));
+            let hover = app.render_canvas(size, 1.).unwrap();
+            assert_ne!(hover.rgba(), rest.rgba());
+            assert_eq!(app.model.snapshot().unwrap(), &source);
+            save(&hover, "01-hover");
+            app.hover_fx = None;
+            app.drag_origin = Some(origin);
+            app.pointer_down = Some(geometry.point(origin));
+            app.pointer_time = Some(Instant::now() - Duration::from_millis(70));
+            let press = app.render_canvas(size, 1.).unwrap();
+            assert_ne!(press.rgba(), hover.rgba());
+            save(&press, "02-press");
+            app.drag_origin = None;
+            app.pointer_down = None;
+            app.pointer_time = None;
+            app.board_intent(origin, None);
+            app.board_intent(mv.to(), None);
+            let committed = app.model.snapshot().unwrap().clone();
+            assert_eq!(committed.ply, source.ply + 1);
+            let fx = app.animation.as_ref().unwrap();
+            let started = fx.started;
+            assert_eq!(fx.duration(), Duration::from_millis(260));
+            let (start_p, start_h) = fx.position(geometry, started);
+            let (lift_p, lift_h) = fx.position(geometry, started + Duration::from_millis(60));
+            let (mid_p, mid_h) = fx.position(geometry, started + Duration::from_millis(130));
+            let (drop_p, drop_h) = fx.position(geometry, started + Duration::from_millis(260));
+            assert_eq!(start_p, geometry.point(origin));
+            assert_eq!(start_h, 0.);
+            assert_eq!(lift_p, start_p);
+            assert!(lift_h > 0.3 && mid_h > 0.3);
+            assert_ne!(mid_p, lift_p);
+            assert_ne!(mid_p, drop_p);
+            assert_eq!(drop_p, geometry.point(mv.to()));
+            assert_eq!(drop_h, 0.);
+            let mut previous = None;
+            for ms in [
+                0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 260,
+            ] {
+                let frame = app
+                    .render_canvas_at(size, 1., started + Duration::from_millis(ms))
+                    .unwrap();
+                if let Some(prev) = previous {
+                    assert_ne!(frame.rgba(), prev);
+                }
+                previous = Some(frame.rgba().to_vec());
+                assert_eq!(app.model.snapshot().unwrap(), &committed);
+                save(&frame, &format!("motion-{ms:03}"));
+            }
+            app.animation = None;
+            save(&app.render_canvas(size, 1.).unwrap(), "03-settled");
+            if let Some(dir) = &output {
+                for (name, cue) in [
+                    ("touch", sound::GameCue::Touch),
+                    ("lift", sound::GameCue::Lift),
+                    ("drop", sound::GameCue::Move),
+                ] {
+                    std::fs::write(dir.join(format!("{name}.wav")), sound::wave(cue)).unwrap();
+                }
+                let large = app.render_canvas(PhysicalSize::new(1100, 720), 1.).unwrap();
+                save(&large, "04-wide");
+            }
         }
         std::fs::remove_dir_all(temp).unwrap();
     }

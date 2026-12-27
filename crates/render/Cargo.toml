@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 dt-protocol = { path = "../protocol" }
-cino-ui = { git = "https://github.com/iamcino/Cino-UI", rev = "994a9eff88ad2bd1b58c54314a4214e14d720efe", default-features = false, features = ["draw"] }
+cino-ui = { git = "https://github.com/iamcino/Cino-UI", rev = "cc66ceff6c6e8f2863aab73064adcd9a29209979", default-features = false, features = ["draw"] }
 tiny-skia = "=0.12.0"
 fontdue = "=0.9.5"
 

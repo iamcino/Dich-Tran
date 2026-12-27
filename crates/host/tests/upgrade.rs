@@ -233,7 +233,7 @@ fn a_failed_puzzle_step_leaves_version_three() {
     let (_, sql, states) = VERSIONS[2];
     let file = File::new("retry-4", sql);
     // Bảng cuối của bước này đã có sẵn.
-    file.sql("CREATE TABLE attempt_reports (x)");
+    file.sql("CREATE TABLE game_reports (x)");
     assert!(matches!(
         Host::open(file.path()),
         Err(HostError::Storage(_))
@@ -241,7 +241,7 @@ fn a_failed_puzzle_step_leaves_version_three() {
     assert_eq!(file.version(), 3);
     let made = "SELECT count(*) FROM sqlite_master WHERE name = 'attempts'";
     assert_eq!(file.read::<u32>(made), 0);
-    file.sql("DROP TABLE attempt_reports");
+    file.sql("DROP TABLE game_reports");
     let host = Host::open(file.path()).unwrap();
     check_games(&host, &serde_json::from_str(states).unwrap(), 3);
 }

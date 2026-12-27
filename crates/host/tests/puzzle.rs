@@ -204,7 +204,7 @@ fn nothing_is_offered_without_a_library() {
     let host = Host::open(":memory:").unwrap();
     let capabilities = host.capabilities().unwrap();
     assert_eq!(capabilities.puzzles_v1, None);
-    assert!(!capabilities.analysis_v1 && !capabilities.profiles_v1);
+    assert!(capabilities.analysis_v1 && capabilities.profiles_v1);
     assert_eq!(host.puzzles().unwrap(), []);
     assert!(matches!(
         try_start(&host, "me", WIN, "s"),
@@ -278,13 +278,43 @@ fn a_solved_attempt_survives_reopening() {
         )
     );
     assert!(grade.independent_eligible);
-    assert_eq!(grade.points, None);
+    assert_eq!(grade.points, Some(200));
+    let profile = host.profile(&me()).unwrap();
+    assert_eq!(profile.challenge_points, 200);
+    assert_eq!(profile.independent_puzzles, 1);
     drop(host);
 
     let host = file.open();
     assert_eq!(host.attempt(&me(), &done.attempt_id).unwrap(), done);
     let saved = host.attempt_report(&me(), &done.attempt_id).unwrap();
     assert_eq!(saved, Some(report));
+    assert_eq!(host.profile(&me()).unwrap(), profile);
+}
+
+/// Đánh giá lại, giải lại, giải kém hơn hay mượn hồ sơ người khác đều không thêm điểm.
+#[test]
+fn points_cannot_be_farmed() {
+    let host = memory();
+    let points = |who: &str| host.profile(&id(who)).unwrap().challenge_points;
+    let helped = start(&host, WIN, "helped");
+    let hint = json!({ "op": "hint", "level": "move" });
+    let helped = play_all(&host, ok(&host, &helped, "h", hint), BOOK);
+    let assess = |attempt: &AttemptView| {
+        let report = assess_now(&host, attempt).attempt_assessment.unwrap();
+        (report.points, report.independent_eligible)
+    };
+    assert_eq!(points("me"), 0, "chưa đánh giá thì chưa có điểm");
+    assert_eq!(assess(&helped), (Some(120), false));
+    assert_eq!(assess(&helped), (Some(120), false));
+    assert_eq!(points("me"), 120);
+    let alone = play_all(&host, start(&host, WIN, "alone"), BOOK);
+    assert_eq!(assess(&alone), (Some(200), true));
+    assert_eq!(assess(&helped), (Some(120), false));
+    let profile = host.profile(&me()).unwrap();
+    assert_eq!(profile.challenge_points, 200);
+    assert_eq!(profile.independent_puzzles, 1);
+    assert!(!profile.recommendations.contains(&alone.puzzle));
+    assert_eq!(points("nguoi-khac"), 0);
 }
 
 #[test]
@@ -417,6 +447,7 @@ fn hints_are_recorded_before_they_are_searched() {
     let grade = assess_now(&host, &done).attempt_assessment.unwrap();
     assert_eq!(grade.status, GoalStatus::SolvedVerified);
     assert!(!grade.independent_eligible);
+    assert_eq!(grade.points, Some(120));
 }
 
 /// Ván đã nộp, đã hủy hoặc đang học thì không ai làm nó chạy tiếp hay kết thúc được.
@@ -552,6 +583,13 @@ fn having_seen_the_solution_is_never_forgotten() {
     let grade = assess_now(&host, &done).attempt_assessment.unwrap();
     assert_eq!(grade.status, GoalStatus::SolvedVerified);
     assert!(!grade.independent_eligible);
+    assert_eq!(grade.points, None);
+    let profile = host.profile(&me()).unwrap();
+    assert_eq!(
+        (profile.challenge_points, profile.independent_puzzles),
+        (0, 0)
+    );
+    assert!(!profile.recommendations.contains(&done.puzzle));
 }
 
 #[test]

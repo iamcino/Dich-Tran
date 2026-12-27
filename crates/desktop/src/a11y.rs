@@ -46,7 +46,17 @@ impl App {
         let mut nodes = Vec::new();
         let mut children = Vec::new();
         let mut focus = ROOT;
-        if self.puzzle_catalog_open || (self.model.home && self.model.puzzle.is_some()) {
+        if self.materials_open {
+            let mut status = Node::new(Role::Label);
+            let pair = self.board.materials();
+            status.set_label(format!(
+                "Chất liệu. Bàn {}, quân {}.",
+                pair.board.label(),
+                pair.piece.label()
+            ));
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+        } else if self.puzzle_catalog_open || (self.model.home && self.model.puzzle.is_some()) {
             let mut status = Node::new(Role::Label);
             status.set_label(if self.puzzle_catalog_open {
                 "Danh mục Giải thế"
@@ -183,7 +193,7 @@ impl App {
             nodes.push((STATUS, status));
             children.push(STATUS);
         }
-        if !(self.model.home || self.drawer_open || self.draw_dialog) {
+        if !(self.materials_open || self.model.home || self.drawer_open || self.draw_dialog) {
             if let Some(live) = self.model.co_up_state() {
                 let projected = if self.model.review.is_some() {
                     self.model.co_up_board().map(|board| {
@@ -273,54 +283,56 @@ impl App {
                 nodes.push((BOARD, group));
             }
         }
-        if let (Some(draft), Some(geo)) = (self.start_edit.as_ref(), self.setup_geo) {
-            if let Ok(board) = draft.board_draft() {
-                let mut group = Node::new(Role::Group);
-                group.set_label("Bàn chọn thế bắt đầu");
-                group.set_bounds(rect(geo.bounds()));
-                let mut squares = Vec::with_capacity(90);
-                for (i, &cell) in board.board.cells().iter().enumerate() {
-                    let sq = Square::from_index(i as u8).expect("square");
-                    let id = NodeId(SQUARE_BASE + i as u64);
-                    let mut node = Node::new(Role::Button);
-                    let [x, y] = geo.point(sq);
-                    let rx = geo.pitch() * geo.scale_at([x, y]) * 0.48;
-                    let ry = geo.vertical_pitch() * 0.48;
-                    node.set_bounds(rect(Rect {
-                        x: x - rx,
-                        y: y - ry,
-                        width: rx * 2.,
-                        height: ry * 2.,
-                    }));
-                    let legal = self.setup_selected.is_some_and(|from| {
-                        board.legal.iter().any(|m| m.from() == from && m.to() == sq)
-                    });
-                    let selectable = board.selectable.contains(&sq);
-                    let mut label =
-                        square_name(sq, cell, self.setup_selected == Some(sq), false, legal);
-                    if board.removed.contains(&sq) {
-                        label = format!("Ô {sq}, đã bỏ quân, khôi phục");
-                    } else if draft.mode == Mode::Pieces && selectable {
-                        label.push_str(", bỏ quân");
-                    } else if draft.mode == Mode::Moves && selectable && !legal {
-                        label.push_str(", có thể chấp nước");
+        if !self.materials_open {
+            if let (Some(draft), Some(geo)) = (self.start_edit.as_ref(), self.setup_geo) {
+                if let Ok(board) = draft.board_draft() {
+                    let mut group = Node::new(Role::Group);
+                    group.set_label("Bàn chọn thế bắt đầu");
+                    group.set_bounds(rect(geo.bounds()));
+                    let mut squares = Vec::with_capacity(90);
+                    for (i, &cell) in board.board.cells().iter().enumerate() {
+                        let sq = Square::from_index(i as u8).expect("square");
+                        let id = NodeId(SQUARE_BASE + i as u64);
+                        let mut node = Node::new(Role::Button);
+                        let [x, y] = geo.point(sq);
+                        let rx = geo.pitch() * geo.scale_at([x, y]) * 0.48;
+                        let ry = geo.vertical_pitch() * 0.48;
+                        node.set_bounds(rect(Rect {
+                            x: x - rx,
+                            y: y - ry,
+                            width: rx * 2.,
+                            height: ry * 2.,
+                        }));
+                        let legal = self.setup_selected.is_some_and(|from| {
+                            board.legal.iter().any(|m| m.from() == from && m.to() == sq)
+                        });
+                        let selectable = board.selectable.contains(&sq);
+                        let mut label =
+                            square_name(sq, cell, self.setup_selected == Some(sq), false, legal);
+                        if board.removed.contains(&sq) {
+                            label = format!("Ô {sq}, đã bỏ quân, khôi phục");
+                        } else if draft.mode == Mode::Pieces && selectable {
+                            label.push_str(", bỏ quân");
+                        } else if draft.mode == Mode::Moves && selectable && !legal {
+                            label.push_str(", có thể chấp nước");
+                        }
+                        node.set_label(label);
+                        node.add_action(AAction::Focus);
+                        if selectable || legal {
+                            node.add_action(AAction::Click);
+                        } else {
+                            node.set_disabled();
+                        }
+                        if self.setup_focus == Some(sq) && self.focus_button.is_none() {
+                            focus = id;
+                        }
+                        squares.push(id);
+                        nodes.push((id, node));
                     }
-                    node.set_label(label);
-                    node.add_action(AAction::Focus);
-                    if selectable || legal {
-                        node.add_action(AAction::Click);
-                    } else {
-                        node.set_disabled();
-                    }
-                    if self.setup_focus == Some(sq) && self.focus_button.is_none() {
-                        focus = id;
-                    }
-                    squares.push(id);
-                    nodes.push((id, node));
+                    group.set_children(squares);
+                    nodes.push((BOARD, group));
+                    children.push(BOARD);
                 }
-                group.set_children(squares);
-                nodes.push((BOARD, group));
-                children.push(BOARD);
             }
         }
         for (i, hit) in self.hits.iter().enumerate() {

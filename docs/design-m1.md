@@ -7,7 +7,7 @@ Bàn cờ là vật chính, không phải dashboard trang trí.
 3. Họ chọn quân/đích nhiều lần mỗi ván, xem kỳ phổ hoặc tạm dừng ít hơn.
 4. Họ sợ đi sai lượt, mất nước đã lưu, hoặc mất giờ khi đóng ứng dụng.
 
-Bản M1 gốc dùng Cino UI ca89749; chuẩn cập nhật theo [ngôn ngữ thiết kế](design-language.md) (0.20.3, 994a9ef): docs/agents.md, docs/core.md,
+Bản M1 gốc dùng Cino UI ca89749; chuẩn cập nhật theo [ngôn ngữ thiết kế](design-language.md) (0.20.4, cc66cef): docs/agents.md, docs/core.md,
 docs/design-system.md, tools/skills/cino-ui-design và cino-ui-material;
 themes/porcelain/theory.md, themes/materials/porcelain.md,
 themes/materials/lacquer.md. Không sửa kit upstream.

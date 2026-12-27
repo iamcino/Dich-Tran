@@ -18,7 +18,7 @@ use dt_host::{CoUpSetup, EngineSeat, Host, Setup, Start};
 use dt_protocol::{
     co_up::CoUpQuery,
     puzzle::{AttemptCommand, StartAttempt},
-    Command, EngineEvent, Id, Query,
+    Command, EngineEvent, Id, Query, Side,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -56,10 +56,10 @@ enum Local {
     ListCoUp {},
 }
 
-/// Giải thế. `start` và `command` đúng kiểu của giao ước `puzzle-v1`.
+/// Giải thế, phân tích ván và hồ sơ. `start` và `command` đúng kiểu của giao ước `puzzle-v1`.
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum Puzzle {
+enum Training {
     Capabilities {},
     Puzzles {},
     Attempts {},
@@ -86,6 +86,16 @@ enum Puzzle {
     AttemptReport {
         attempt_id: Id,
     },
+    /// Phân tích một bên của ván thường đã xong. Trả lời khi đã lưu báo cáo.
+    ReviewGame {
+        match_id: Id,
+        subject: Side,
+    },
+    GameReport {
+        match_id: Id,
+        subject: Side,
+    },
+    Profile {},
 }
 
 fn main() -> ExitCode {
@@ -158,8 +168,9 @@ fn answer(host: &Host, engine: &Engine, who: &Id, line: &[u8]) -> Result<Value, 
         }
         Some(
             "capabilities" | "puzzles" | "attempts" | "start_attempt" | "attempt"
-            | "command_attempt" | "attempt_hint" | "study" | "assess" | "attempt_report",
-        ) => answer_puzzle(host, engine, who, serde_json::from_value(request)?)?,
+            | "command_attempt" | "attempt_hint" | "study" | "assess" | "attempt_report"
+            | "review_game" | "game_report" | "profile",
+        ) => answer_training(host, engine, who, serde_json::from_value(request)?)?,
         Some("view" | "view_history" | "view_subscribe") => {
             match serde_json::from_value(request)? {
                 CoUpQuery::View { match_id, viewer } => json!(host.view(who, &match_id, viewer)?),
@@ -212,24 +223,38 @@ fn answer(host: &Host, engine: &Engine, who: &Id, line: &[u8]) -> Result<Value, 
     Ok(reply)
 }
 
-fn answer_puzzle(host: &Host, engine: &Engine, who: &Id, request: Puzzle) -> Result<Value, Error> {
+fn answer_training(
+    host: &Host,
+    engine: &Engine,
+    who: &Id,
+    request: Training,
+) -> Result<Value, Error> {
     Ok(match request {
-        Puzzle::Capabilities {} => json!(host.capabilities()?),
-        Puzzle::Puzzles {} => json!(host.puzzles()?),
-        Puzzle::Attempts {} => json!(host.attempts(who)?),
-        Puzzle::StartAttempt { start } => json!(host.start_attempt(who, start)?),
-        Puzzle::Attempt { attempt_id } => json!(host.attempt(who, &attempt_id)?),
-        Puzzle::CommandAttempt { command } => json!(host.command_attempt(who, command)?),
-        Puzzle::AttemptHint { attempt_id } => {
+        Training::Capabilities {} => json!(host.capabilities()?),
+        Training::Puzzles {} => json!(host.puzzles()?),
+        Training::Attempts {} => json!(host.attempts(who)?),
+        Training::StartAttempt { start } => json!(host.start_attempt(who, start)?),
+        Training::Attempt { attempt_id } => json!(host.attempt(who, &attempt_id)?),
+        Training::CommandAttempt { command } => json!(host.command_attempt(who, command)?),
+        Training::AttemptHint { attempt_id } => {
             json!({ "hint": think(engine, host.attempt_hint(who, &attempt_id)?)? })
         }
-        Puzzle::Study { attempt_id } => json!(host.study(who, &attempt_id)?),
-        Puzzle::Assess { attempt_id } => {
+        Training::Study { attempt_id } => json!(host.study(who, &attempt_id)?),
+        Training::Assess { attempt_id } => {
             let waiting = host.assess(who, &attempt_id)?;
             let findings = assess(&waiting.job, &waiting.cancel)?;
             json!(host.finish_assessment(&waiting.job.analysis_id, findings)?)
         }
-        Puzzle::AttemptReport { attempt_id } => json!(host.attempt_report(who, &attempt_id)?),
+        Training::AttemptReport { attempt_id } => json!(host.attempt_report(who, &attempt_id)?),
+        Training::ReviewGame { match_id, subject } => {
+            let waiting = host.review_game(who, &match_id, subject)?;
+            let done = dt_engine::review(&waiting.job, &waiting.cancel, |_, _| {})?;
+            json!(host.finish_review(done)?)
+        }
+        Training::GameReport { match_id, subject } => {
+            json!(host.game_report(who, &match_id, subject)?)
+        }
+        Training::Profile {} => json!(host.profile(who)?),
     })
 }
 

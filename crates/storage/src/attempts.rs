@@ -134,12 +134,12 @@ impl Store {
             .collect()
     }
 
-    /// Người này đã từng xem lời giải của thế này chưa.
+    /// Người này đã từng xem lời giải của thế này chưa, ở bất kỳ phiên bản nào của kho.
     pub fn solution_seen(&self, profile_id: &Id, puzzle: &PuzzleKey) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM solutions_seen
-             WHERE profile_id = ?1 AND puzzle_id = ?2 AND catalog_version = ?3)",
-            key(profile_id, puzzle),
+             WHERE profile_id = ?1 AND puzzle_id = ?2)",
+            [profile_id.as_str(), puzzle.puzzle_id.as_str()],
             |row| row.get(0),
         )?)
     }
@@ -169,27 +169,6 @@ impl Store {
             })
         })
         .transpose()
-    }
-
-    /// Giữ báo cáo đánh giá mới nhất của lượt giải, thay báo cáo cũ.
-    pub fn save_report(&mut self, attempt_id: &Id, report: &str, at_ms: i64) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO attempt_reports (attempt_id, report, at_ms) VALUES (?1, ?2, ?3)
-             ON CONFLICT (attempt_id) DO UPDATE SET report = ?2, at_ms = ?3",
-            params![attempt_id.as_str(), report, at_ms],
-        )?;
-        Ok(())
-    }
-
-    pub fn report(&self, attempt_id: &Id) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT report FROM attempt_reports WHERE attempt_id = ?1",
-                [attempt_id.as_str()],
-                |row| row.get(0),
-            )
-            .optional()?)
     }
 }
 
@@ -239,18 +218,25 @@ pub(crate) fn update(conn: &Connection, attempt: &Attempt, at_ms: i64) -> Result
 }
 
 fn reveal(conn: &Connection, attempt: &Attempt, at_ms: i64) -> Result<()> {
-    let [profile_id, puzzle_id, catalog_version] = key(&attempt.profile_id, &attempt.puzzle);
+    let (profile_id, puzzle_id) = (
+        attempt.profile_id.as_str(),
+        attempt.puzzle.puzzle_id.as_str(),
+    );
     conn.execute(
         "INSERT INTO solutions_seen (profile_id, puzzle_id, catalog_version, seen_ms)
          VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-        params![profile_id, puzzle_id, catalog_version, at_ms],
+        params![
+            profile_id,
+            puzzle_id,
+            attempt.puzzle.catalog_version.as_str(),
+            at_ms
+        ],
     )?;
     // Lượt đã nộp hoặc đã xong thì nước đi có trước khi xem, nên giữ nguyên.
     conn.execute(
-        "UPDATE attempts SET solution_seen = 1, rev = rev + 1, updated_ms = ?4
-         WHERE profile_id = ?1 AND puzzle_id = ?2 AND catalog_version = ?3
-             AND phase = 'active' AND solution_seen = 0",
-        params![profile_id, puzzle_id, catalog_version, at_ms],
+        "UPDATE attempts SET solution_seen = 1, rev = rev + 1, updated_ms = ?3
+         WHERE profile_id = ?1 AND puzzle_id = ?2 AND phase = 'active' AND solution_seen = 0",
+        params![profile_id, puzzle_id, at_ms],
     )?;
     Ok(())
 }
@@ -274,14 +260,6 @@ fn insert_receipt(conn: &Connection, answered: &AttemptReceipt) -> Result<()> {
 /// `Id` không bao giờ rỗng, nên chuỗi rỗng chỉ dành cho lệnh bắt đầu.
 fn scope_text(scope: Option<&Id>) -> &str {
     scope.map_or("", Id::as_str)
-}
-
-fn key<'a>(profile_id: &'a Id, puzzle: &'a PuzzleKey) -> [&'a str; 3] {
-    [
-        profile_id.as_str(),
-        puzzle.puzzle_id.as_str(),
-        puzzle.catalog_version.as_str(),
-    ]
 }
 
 fn read(row: &Row) -> Result<AttemptRow> {

@@ -1,6 +1,6 @@
 # Dịch Trận M3 · thiết kế Giải thế / Phân tích / Hồ sơ
 
-Kế thừa `design-m1.md`, [ngôn ngữ thiết kế cập nhật](design-language.md), Cino UI draw-only 0.20.3 pinned 994a9ef và gói thiết kế owner. A2 thử trên Host B2 thật, chưa phải nghiệm thu native hoặc mỹ thuật; A3 chờ scoring/profile.
+Kế thừa `design-m1.md`, [ngôn ngữ thiết kế cập nhật](design-language.md), Cino UI draw-only 0.20.4 pinned cc66cef và gói thiết kế owner. A2 thử trên Host B2 thật, chưa phải nghiệm thu native hoặc mỹ thuật; A3 chờ scoring/profile.
 
 ## Truy cập / trạng thái
 

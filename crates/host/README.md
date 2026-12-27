@@ -119,9 +119,9 @@ let saved = host.attempt_report(&who, &attempt_id)?;
 - `reveal_solution` ghi `solution_seen` trước khi `study` trả lời giải. Dấu này theo người và thế: các lượt đang giải dở khác của cùng thế bị đánh dấu ngay, và mọi lượt sau này cũng vậy. Lượt đã nộp hoặc đã xong trước đó giữ nguyên. Khi đang chơi mà xem lời giải thì `phase` vẫn là `active`, `mode` là `study`.
 - `study` trả `Study`: `view` là `StudyView`, và `book_lines` dòng đầu của `view.lines` là biến in trong sách, còn lại là phương án đã chứng minh. Sách có thể chỉ in vài nước đầu, như thế Thu binh bãi chiến, khi đó `explanation` ghi rõ là chưa phải cả lời giải.
 - `retry` tạo lượt mới từ thế gốc. Lượt cũ còn dở thì thành `cancelled`. `reply.attempt` là lượt mới.
-- Lượt giải đổi hoặc xin việc đánh giá mới thì việc đánh giá cũ bị hủy, và `finish_assessment` trả `None` cho việc cũ. Chỉ báo cáo gần nhất được giữ. Báo cáo chưa có điểm, xem [kho thế](../engine/puzzles/README.md).
+- Lượt giải đổi hoặc xin việc đánh giá mới thì việc đánh giá cũ bị hủy, và `finish_assessment` trả `None` cho việc cũ. Mỗi bộ phiên bản giữ một báo cáo, chấm lại thì thay chỗ.
 - Kho đổi phiên bản thì lượt giải cũ vẫn mở và đi tiếp được. Học, đánh giá và giải lại cần đúng phiên bản cũ, nếu không thì trả `UnknownPuzzle`.
-- `analysis_v1` và `profiles_v1` luôn là `false`: phân tích ván thường và hồ sơ người chơi chưa có.
+- Dấu đã xem lời giải và điểm đều tính theo mã thế, không theo phiên bản kho. Kho mới không làm quên lời giải và không cho lấy điểm lần nữa.
 
 Qua `cino-host`: `capabilities`, `puzzles`, `attempts`, `start_attempt`, `attempt`, `command_attempt`, `attempt_hint`, `study`, `assess` và `attempt_report`.
 
@@ -129,6 +129,34 @@ Qua `cino-host`: `capabilities`, `puzzles`, `attempts`, `start_attempt`, `attemp
 {"op":"start_attempt","start":{"v":1,"puzzle":{"puzzle_id":"song-lo-khuy-ngu","catalog_version":"catalog-1"},"profile_id":"me","request_id":"1"}}
 {"op":"command_attempt","command":{"v":1,"attempt_id":"...","expected_attempt_rev":0,"expected_match_rev":0,"request_id":"2","action":{"op":"submit"}}}
 {"op":"assess","attempt_id":"..."}
+```
+
+## Phân tích ván và hồ sơ
+
+Theo giao ước ở [analysis-v1.md](../../contracts/analysis-v1.md). Công thức và ngưỡng ở [README của engine](../engine/README.md#chấm-điểm).
+
+```rust
+let waiting = host.review_game(&who, &match_id, Side::Red)?;            // ván thường đã xong
+let done = dt_engine::review(&waiting.job, &waiting.cancel, |n, all| { /* tiến độ */ })?;
+let report = host.finish_review(done)?;                                 // luồng khác, rồi mới lưu
+let saved = host.game_report(&who, &match_id, Side::Red)?;
+let profile = host.profile(&who)?;                                      // ProfileSummary
+```
+
+- Người giữ một ghế xem được phân tích của cả hai bên. Ván của lượt giải thế và người ngoài nhận `forbidden`.
+- `review` mất cỡ một phần mười giây mỗi nước và dùng trọn một nhân. Đến lượt máy ở ván khác thì nên gọi `waiting.cancel.cancel()` trước. Báo cáo `cancelled` không được lưu.
+- Ván chỉ vào hồ sơ của người giữ đúng một ghế. Một danh tính giữ cả hai ghế thì `profile_id` trống, vì không biết nước nào của ai.
+- Hồ sơ cộng lại từ báo cáo đã lưu mỗi lần hỏi, chỉ gồm phiên bản chấm hiện tại. Mỗi ván tính một lần. Mỗi thế tính lượt cao điểm nhất. Lượt chưa đánh giá thì chưa có điểm, nên giao diện nên gọi `assess` ngay khi lượt giải xong.
+- `independent_puzzles` chỉ đếm thế tự giải được, không gợi ý và chưa xem lời giải.
+- `estimate` cần ít nhất 5 ván và 30 nước được chấm. `band` là `easy`, `medium` hoặc `hard`: mức máy có chất lượng nước đi gần nhất, không phải Elo. Tin cậy là `low` khi chưa đủ 20 ván.
+- `facets`: khai cuộc là 20 lượt đầu, tàn cuộc là khi hai bên còn nhiều nhất bốn quân Xe, Mã, Pháo. Chiến thuật lấy từ thế thắng, phòng thủ lấy từ thế hòa.
+- Giới hạn: Host không ghi lại việc xin gợi ý và số lần hoãn trong ván thường, nên các ván đó vẫn được tính như tự chơi.
+
+Qua `cino-host`: `review_game`, `game_report` và `profile`.
+
+```sh
+{"op":"review_game","match_id":"M1","subject":"red"}
+{"op":"profile"}
 ```
 
 ## Cờ úp

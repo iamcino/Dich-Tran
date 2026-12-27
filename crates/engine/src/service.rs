@@ -304,12 +304,12 @@ fn color(side: Side) -> Color {
     }
 }
 
-fn wire_move(mv: dt_rules::Move) -> Move {
+pub(crate) fn wire_move(mv: dt_rules::Move) -> Move {
     let square = |sq| Square::from_index(sq).expect("ô của luật luôn trong bàn");
     Move::new(square(mv.from()), square(mv.to())).expect("nước đi luôn đổi ô")
 }
 
-fn wire_line(pv: &[dt_rules::Move]) -> Vec<Move> {
+pub(crate) fn wire_line(pv: &[dt_rules::Move]) -> Vec<Move> {
     pv.iter().copied().map(wire_move).collect()
 }
 

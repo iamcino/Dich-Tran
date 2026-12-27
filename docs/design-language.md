@@ -1,7 +1,7 @@
 # Dịch Trận · Ngôn ngữ thiết kế và design theory
 
 **Bản đề xuất cập nhật 27/12/2026 — chờ Cino duyệt mỹ thuật.** Chuẩn nền:
-[Cino UI 0.20.3 / 994a9ef](https://github.com/iamcino/Cino-UI/tree/994a9eff88ad2bd1b58c54314a4214e14d720efe).
+[Cino UI 0.20.4 / cc66cef](https://github.com/iamcino/Cino-UI/tree/cc66ceff6c6e8f2863aab73064adcd9a29209979).
 Đối chiếu DESIGN.md, design-system.md, themes/{porcelain,tet}/theory.md,
 themes/materials/{porcelain,lacquer}.md và skill motion. Các quyết định
 owner về bàn cờ trung tâm, 2.5D, quân đẹp/nổi bật, vật lý, ánh sáng và âm
@@ -97,7 +97,7 @@ là hoàn chỉnh toàn bộ cặp âm dương.
 3. Test trạng thái kết thúc/tạm dừng, hậu quả dùng gợi ý, hủy phân tích,
    không lộ Study, người giải đỏ dưới, không tái tạo luật ngoài Host.
 4. Đo contrast trên màu đã compositing, không đo token thô; đo frame/âm
-   vật liệu trên Evo-X1. Test Cino UI draw-only 0.20.3, không kéo Slint
+   vật liệu trên Evo-X1. Test Cino UI draw-only 0.20.4, không kéo Slint
    vào renderer wgpu.
 5. Owner xem sáng/tối/chạm và typography, chấm mỹ thuật; CI/ảnh code-render
    xanh không tự thay phê duyệt. Không bật chức năng khi Host chưa thật.
@@ -114,3 +114,77 @@ là hoàn chỉnh toàn bộ cặp âm dương.
 Kiểm ảnh code-render 1100×720 (catalog) với nền pixel ghép thực, lấy mẫu
 4 vùng: ivory 15,93:1; gold 10,16:1; muted 8,81:1; chữ nút vàng 11,50:1.
 Chỉ là mẫu cụ thể, không xác nhận mọi màu/nền, chủ đề sáng hay DPI/Windows.
+
+### Phản hồi vật liệu 19:53–19:54 · bàn và quân
+
+Cino chưa duyệt vì bản 2.5D trước còn quá ít tương tác vật lý; bàn và quân
+phải được coi như **một bộ vật thể**. Sửa renderer trực tiếp thay vì dán
+phủ texture: sơn mài có các lớp cạnh, vân thớ gỗ liên tục có xoáy nhẹ và
+phản xạ satin một đèn, đường lưới và dấu vị trí Pháo/Tốt khắc chìm. Mặt bàn
+giữ hình chiếu và hit geometry cũ. Quân sứ dùng thành tiện tròn theo tầng
+vật liệu, bóng tiếp xúc sát chân, vệt phản sáng gỗ dưới men, bóng mềm dời
+theo độ nhấc; không phát sáng, không nảy. Chạm men không lún gỗ. Các lớp
+thành và bóng nghỉ được raster hóa một lần theo pitch/men, chỉ phản ứng
+đang nhấc/nhấn mới vẽ lại.
+
+Hover quân có thể đi chỉ đổi ánh bóng trong 90 ms, không đổi lựa chọn hoặc
+luật, không chạy loop. Khi kéo tới đúng đích Host cho phép, vân gỗ/viền
+khắc nhận một dấu đích ngắn (không tự gửi nước). Click có ba pha vật lý:
+nhấc ở ô gốc 60 ms, di chuyển 140 ms với độ cao giữ ổn định, đặt 60 ms.
+Kéo trực tiếp chỉ chạy đoạn đặt 60 ms vì người đã nhấc/quét tay. Bóng đổ,
+phản xạ và âm cue nhấc/đặt theo đúng pha sau receipt Host, reduced motion
+bỏ chuyển động. Đây là đề xuất mỹ thuật thứ hai, không đánh dấu đã duyệt.
+
+### Bộ vật liệu độc lập · mở rộng theo yêu cầu Cino 20:03–20:05
+
+Không tạo skin tùy tiện. Giữ bàn 90 giao điểm, sông/cung, đĩa đồng cỡ,
+14 chữ Hán, phân phía son/mực; không thay đổi luật, FEN, lịch sử, cơ chế chấp.
+Tư liệu hiện vật cho thiết kế ân cần, **không sao chép ảnh hay tuyên bố tái
+tạo nguyên bản cụ thể**:
+
+- [Tokyo National Museum K-26027](https://colbase.nich.go.jp/collection_items/tnm/K-26027):
+  bộ tượng kỳ bằng gỗ, Ryukyu thế kỷ XIX.
+- [Horniman Museum 2002.153](https://www.horniman.ac.uk/object/2002.153/):
+  bộ cờ từ Thành phố Hồ Chí Minh, quân gỗ tròn khảm xà cừ và bàn giấy in màu.
+- [Chengdu Museum, quân đồng thời Tống](https://www.cdmuseum.com/en/tangsong/201901/50.html):
+  vật liệu đồng có căn cứ khảo cổ, không suy bộ khai quật là bộ luật hiện đại đầy đủ.
+- [National Palace Museum, 玉象棋 2465](https://digitalarchive.npm.gov.tw/Collection/Detail/2465?dep=U):
+  quân cờ ngọc; [GIA](https://www.gia.edu/jade) ghi nhận độ dai và ánh nhìn xuyên
+  một phần; ngọc có màu không đều chứ không phát sáng như kính.
+- [Asian Civilisations Museum, Xiangqi](https://www.roots.gov.sg/MUSE/articles/LETS-PLAY-THE-ART-AND-DESIGN-OF-ASIAN-GAMES-AT-THE-ASIAN-CIVILISATIONS-MUSEUM):
+  dạng đĩa cùng cỡ, nhận diện qua chữ. Chất liệu phục vụ hình thức này.
+
+**Bàn chọn độc lập**: Gỗ mật (Mộc/Kim; vân, dầu, âm tròn), Sơn mài (Mộc/Kim;
+lớp sơn, vệt bóng cứng và nét vàng khắc; lõi draw Tet Cino UI), Giấy mực
+(Mộc/Thủy theo cảm nhận giấy-mực; mặt mờ, viền mỏng, nét in thay khắc, âm
+hút/dập). Giấy là hướng lấy cảm hứng bộ cờ Việt trên, không giả thành
+bàn gỗ mềm. Sơn mài không phát sáng hoặc lún.
+
+**Quân chọn độc lập**: Sứ men (Thổ/Kim, lõi Porcelain, dừng cứng và màu dưới
+men, ấn/chọn/thả 60/190/170 ms); Gỗ khắc (Mộc/Kim, vân và viền ánh sơn,
+polish Cino Tet 60/420/170 ms); Ngọc (Thổ + Kim/Thủy phụ theo độ trong,
+vân không đều, cứng dai, phản xạ dịu, 65/160/180); Đồng (Kim/Thổ, vệt sáng
+kim loại và patina lì, 45/140/210). Ngọc và đồng dùng xử lý màu/ánh sáng
+app-specific trên nền cứng Cino, không gắn nhãn vật liệu Cino nguyên bản
+hay giả ngọc thành kính. Đây là đề xuất mỹ thuật có căn cứ, không phải mô
+phỏng vật lý hay âm học đo từ di vật.
+
+Độ nhấc/đặt/cảm giác khối lượng riêng: gỗ 50/130/50ms cao .38 pitch, sứ
+60/140/60ms cao .34, ngọc 65/140/65ms cao .30, đồng 70/145/70ms cao .25.
+Bàn điều chỉnh bóng/phản sáng và cộng hưởng điểm chạm; giấy hấp thụ,
+sơn mài phản sáng rõ hơn, gỗ satin ở giữa. Âm nhấc/chạm lấy Cino UI,
+với ngọc/đồng chỉnh cộng hưởng từ nguồn Cino (mô hình âm, không phải thu
+âm cổ vật); đặt quân trộn thêm phản hồi bàn. Cache WAV theo sự kiện/cặp
+vật liệu; nút thao tác vẫn âm sơn mài. Cache renderer theo vật liệu và
+pitch; đổi A→B→A phải trở lại hình/âm A, không sửa snapshot.
+Con trỏ native theo ngữ cảnh: pointer nút, grab quân đi được, grabbing
+khi đang kéo; không có con trỏ tay trên ô cấm/Study/đang lượt máy. Hover
+ánh men hữu hạn 90ms; chọn vật liệu riêng dưới men/viền inlay, bóng chuyển
+theo cao độ; đích hợp lệ được chú giải tiếp xúc trên mặt bàn, không commit
+trước receipt. Không dùng trò chơi để "sinh/khắc" ngũ hành thay luật.
+
+Menu Chất liệu cho chọn 3 bàn × 4 quân độc lập, preview trực tiếp cùng
+geometry. Mỗi nhóm chỉ một chọn, nút chính Xong. Chuyển chỉ trạng thái
+trình bày, không tạo ván mới hoặc đổi luật. Cặp gỗ–sứ mặc định, không ép
+cặp. Ưu tiên người dùng có thể đọc chữ trên mọi cặp; cặp không đạt
+tương phản sẽ phải sửa hoặc khóa trước release. Không tự thêm kính neon.
