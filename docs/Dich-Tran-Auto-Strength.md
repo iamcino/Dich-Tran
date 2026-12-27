@@ -14,3 +14,7 @@ Cino 27/12 21:09–21:12: Chơi nhanh giữ thiết lập máy gần nhất; D�
 4. Test: người mới / người giỏi, mẫu thiếu, rank khác version, đánh lại không cộng trùng, ván đang chạy/reopen không đổi strength, profile đổi khi finished chỉ ảnh hưởng ván kế, vượt Hard thực tế, cancel latency/đồng hồ Windows, CPU/RAM. Đánh giá trải nghiệm bằng người chơi thật, không chỉ speed benchmark.
 
 Chưa khóa giao ước wire mới cho tới khi A/B thống nhất tên trường và B có API thật. A sẽ nối capability mới sau khi B bàn giao.
+
+### Đồng bộ scoring-v2 (PR 32, 27/12)
+Host B trả band mới `beginner` khi có dữ liệu dưới mức Dễ. Nhãn hồ sơ là **Đang làm quen**. Với Tự động và band có độ tin cậy xác định, dùng Dễ (mức thực thấp nhất Host đang có), không dùng lại mức Khó gần nhất; mức chọn tay không bị thay đổi. Khi chưa có band / confidence Unknown, vẫn dùng thiết lập trước. Không giả có engine dưới Dễ hoặc trên Khó.
+Báo cáo `complete` đã xếp loại mọi nước thuộc đối tượng dù chỉ một phần có điểm numeric theo scoring-v2. UI giữ số nước có điểm, ghi đã xét đủ và chỉ dùng "tạm tính" khi status thật là provisional; không đổi điểm, không tính lại ở UI.

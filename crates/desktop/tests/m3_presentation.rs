@@ -108,3 +108,62 @@ fn unsuccessful_terminal_is_not_described_as_success() {
     assert_eq!(goal.outcome, "Chưa đạt mục tiêu");
     assert_eq!(goal.evidence, "Kết quả ván chưa đạt mục tiêu");
 }
+
+#[test]
+fn scoring_v2_complete_classification_does_not_mean_every_move_has_points() {
+    use dt_protocol::analysis::ReportState;
+    // Contract-valid fixture: two black plies, only the first has numeric
+    // quality. The second was classified, but not scored.
+    let mut complete = report(3);
+    complete.job.scoring_version = id("scoring-v2");
+    complete.status = ReportState::Complete;
+    let mut excluded = complete.moves[0].clone();
+    excluded.ply = 4;
+    excluded.played = "b9c7".parse().unwrap();
+    for eval in [&mut excluded.best, &mut excluded.played_eval]
+        .into_iter()
+        .flatten()
+    {
+        eval.mv = excluded.played;
+        eval.pv = vec![excluded.played];
+        eval.score = dt_protocol::Score::Cp(650);
+    }
+    excluded.quality = None;
+    complete.moves.push(excluded);
+    assert!(complete.validate().is_ok());
+    let summary = analysis_summary(&complete, &complete.job.source, Some(&complete.job)).unwrap();
+    assert_eq!(summary.quality, "Chất lượng nước đi: 100/100");
+    assert_eq!(summary.coverage, "1/2 nước có điểm · đã xét đủ");
+    assert!(!summary.limitation.contains("chưa phải"));
+    complete.moves[0].quality = None;
+    complete.assessed_moves = 0;
+    complete.game_quality = None;
+    let summary = analysis_summary(&complete, &complete.job.source, Some(&complete.job)).unwrap();
+    assert_eq!(summary.quality, "Chưa đủ căn cứ chấm điểm");
+    assert_eq!(summary.coverage, "0/2 nước có điểm · đã xét đủ");
+}
+
+#[test]
+fn beginner_profile_has_a_localized_label_not_a_raw_band() {
+    use dt_protocol::analysis::{Confidence, SkillEstimate};
+    let mut p: ProfileSummary = from_value(fixtures()["profile"].clone()).unwrap();
+    p.scoring_version = id("scoring-v2");
+    p.quality = Some(30);
+    p.estimate = Some(SkillEstimate {
+        band: id("beginner"),
+        confidence: Confidence::Low,
+    });
+    let summary = profile_presentation(
+        &p,
+        &p.profile_id,
+        &p.scoring_version,
+        &p.model,
+        &p.eval_version,
+    )
+    .unwrap();
+    assert_eq!(
+        summary.estimate,
+        "Trình độ luyện tập: Đang làm quen · độ tin cậy thấp"
+    );
+    assert!(!summary.estimate.contains("beginner"));
+}

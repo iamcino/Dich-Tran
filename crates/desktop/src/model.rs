@@ -91,7 +91,10 @@ fn rank_level(profile: &ProfileSummary) -> Option<Level> {
         return None;
     }
     match estimate.band.as_str() {
-        "easy" => Some(Level::Easy),
+        // Host currently exposes three actual strengths. A known beginner
+        // should get the lowest available strength, never a saved Hard
+        // fallback; do not invent a fourth engine level.
+        "beginner" | "easy" => Some(Level::Easy),
         "medium" => Some(Level::Medium),
         "hard" => Some(Level::Hard),
         _ => None,
@@ -2509,6 +2512,22 @@ mod tests {
                 level: Level::Hard
             }
         );
+        sample.estimate.as_mut().unwrap().band = "beginner".to_owned().try_into().unwrap();
+        let hard = EngineSeat {
+            side: Side::Red,
+            level: Level::Hard,
+        };
+        assert_eq!(rank_level(&sample), Some(Level::Easy));
+        assert_eq!(
+            select_strength(hard, true, rank_level(&sample)).level,
+            Level::Easy
+        );
+        assert_eq!(
+            select_strength(hard, false, rank_level(&sample)).level,
+            Level::Hard
+        );
+        sample.estimate.as_mut().unwrap().confidence = dt_protocol::analysis::Confidence::Unknown;
+        assert_eq!(rank_level(&sample), None);
     }
 
     #[test]

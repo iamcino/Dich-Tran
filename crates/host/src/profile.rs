@@ -27,18 +27,20 @@ pub(crate) const VERSIONS: Versions = Versions {
 /// Ít hơn thì chưa ước lượng trình độ.
 const MIN_GAMES: u32 = 5;
 const MIN_MOVES: u32 = 30;
-/// Điểm trung bình của một ván dao động khoảng 10, nên cần chừng này ván mới bớt dè dặt.
+/// Với 5 ván, điểm hồ sơ của cùng một người còn dao động tới khoảng 10, với 20 ván thì khoảng 5.
 const STEADY_GAMES: u32 = 20;
 /// Ít thế hơn chừng này thì nhận xét về chiến thuật và phòng thủ còn yếu.
 const STEADY_PUZZLES: u32 = 10;
 const RECOMMENDED: usize = 3;
+/// Còn dưới mức Dễ của máy.
+const BEGINNER: &str = "beginner";
 const DAY_MS: i64 = 86_400_000;
 
 impl Host {
     /// Hồ sơ luyện tập của `who`, chỉ gồm kết quả chấm bằng phiên bản hiện tại.
     ///
-    /// Đây không phải Elo. `estimate.band` là mức máy có chất lượng nước đi gần nhất, và chỉ có
-    /// khi đã đủ ván.
+    /// Đây không phải Elo. `estimate.band` là mức máy có chất lượng nước đi gần nhất, hoặc
+    /// `beginner` khi còn dưới mức Dễ, và chỉ có khi đã đủ ván.
     pub fn profile(&self, who: &Id) -> Result<ProfileSummary> {
         let who = who.clone();
         self.call(move |w, _| w.profile(&who))
@@ -77,8 +79,8 @@ impl<'a> Totals<'a> {
             return;
         }
         self.games += 1;
-        for (total, &(moves, quality)) in self.stages.iter_mut().zip(&game.stages) {
-            total.add(Tally { moves, quality });
+        for (total, &(moves, loss)) in self.stages.iter_mut().zip(&game.stages) {
+            total.add(Tally { moves, loss });
         }
     }
 
@@ -115,7 +117,7 @@ impl<'a> Totals<'a> {
         FacetSummary {
             facet,
             samples: tally.moves,
-            quality: tally.mean(),
+            quality: tally.quality(),
             confidence: match tally.moves {
                 0 => Confidence::Unknown,
                 moves if moves < MIN_MOVES || self.games < STEADY_GAMES => Confidence::Low,
@@ -126,19 +128,18 @@ impl<'a> Totals<'a> {
 
     /// Phần trăm điểm đạt được trên các thế có mục tiêu này.
     fn puzzles(&self, facet: SkillFacet, goal: PuzzleGoal) -> FacetSummary {
-        let mut tally = Tally::default();
+        let (mut samples, mut percents) = (0, 0);
         for (_, score) in self.best.values().filter(|(g, _)| *g == goal) {
-            let percent = (score.points * 100 + score.max_points / 2) / score.max_points;
-            tally.add(Tally {
-                moves: 1,
-                quality: percent,
-            });
+            samples += 1;
+            percents += (score.points * 100 + score.max_points / 2) / score.max_points;
         }
         FacetSummary {
             facet,
-            samples: tally.moves,
-            quality: tally.mean(),
-            confidence: match tally.moves {
+            samples,
+            quality: (percents + samples / 2)
+                .checked_div(samples)
+                .map(|mean| mean as u8),
+            confidence: match samples {
                 0 => Confidence::Unknown,
                 n if n < STEADY_PUZZLES => Confidence::Low,
                 _ => Confidence::Medium,
@@ -154,7 +155,7 @@ impl<'a> Totals<'a> {
             independent_puzzles: self.independent.len() as u32,
             scored_moves: moves.moves,
             challenge_points: self.points(),
-            quality: moves.mean(),
+            quality: moves.quality(),
         }
     }
 }
@@ -197,12 +198,12 @@ fn summarize(
         games_assessed: totals.games,
         independent_puzzles: totals.independent.len() as u32,
         scored_moves: moves.moves,
-        quality: moves.mean(),
+        quality: moves.quality(),
         estimate: moves
-            .mean()
+            .quality()
             .filter(|_| totals.games >= MIN_GAMES && moves.moves >= MIN_MOVES)
             .map(|quality| SkillEstimate {
-                band: name(band(quality).as_str()),
+                band: name(band(quality, totals.games)),
                 confidence: if totals.games < STEADY_GAMES {
                     Confidence::Low
                 } else {
@@ -221,12 +222,16 @@ fn summarize(
     }
 }
 
-/// Mức máy gần nhất. Ở ván tự đấu, Dễ được 75 đến 82, Vừa 92 đến 94, Khó 97.
-fn band(quality: u8) -> Level {
+/// Mức gần nhất. Trên ván mô phỏng, đi bừa được 1 đến 15, Dễ 59, Vừa 90, Khó 94.
+///
+/// Vừa và Khó sát nhau, nên phải đủ ván mới nói là gần mức Khó. Các mốc đo với `eval-1`; đổi
+/// điểm tĩnh hay số nút chấm thì phải đo lại, xem `crates/engine/README.md`, mục "Chấm điểm".
+fn band(quality: u8, games: u32) -> &'static str {
     match quality {
-        ..=87 => Level::Easy,
-        88..=95 => Level::Medium,
-        _ => Level::Hard,
+        ..=44 => BEGINNER,
+        45..=74 => Level::Easy.as_str(),
+        93.. if games >= STEADY_GAMES => Level::Hard.as_str(),
+        _ => Level::Medium.as_str(),
     }
 }
 
@@ -272,9 +277,10 @@ mod tests {
         name(s)
     }
 
-    fn game(day: i64, moves: u32, quality: u32) -> ScoredGame {
+    /// Ván có `moves` nước được chấm, mỗi nước mất `loss` điểm.
+    fn game(day: i64, moves: u32, loss: u32) -> ScoredGame {
         ScoredGame {
-            stages: [(moves, moves * quality), (0, 0), (0, 0)],
+            stages: [(moves, moves * loss), (0, 0), (0, 0)],
             at_ms: day * DAY_MS + 5,
         }
     }
@@ -339,17 +345,37 @@ mod tests {
 
     #[test]
     fn a_level_needs_enough_games_and_moves() {
-        let games: Vec<_> = (0..5).map(|day| game(day, 6, 93)).collect();
+        let games: Vec<_> = (0..5).map(|day| game(day, 6, 10)).collect();
         assert_eq!(sum(&games[..4], &[]).estimate, None);
         let estimate = sum(&games, &[]).estimate.unwrap();
         assert_eq!(estimate.band.as_str(), "medium");
         assert_eq!(estimate.confidence, Confidence::Low);
-        let short: Vec<_> = (0..5).map(|day| game(day, 5, 93)).collect();
+        let short: Vec<_> = (0..5).map(|day| game(day, 5, 10)).collect();
         assert_eq!(sum(&short, &[]).estimate, None);
         // Ván không chấm được nước nào thì không làm đủ số ván.
         let padded = [&games[..4], &[game(9, 0, 0)]].concat();
         assert_eq!(sum(&padded, &[]).games_assessed, 4);
         assert_eq!(sum(&[], &[]).scored_moves, 0);
+    }
+
+    #[test]
+    fn levels_split_where_they_were_measured() {
+        let bands = |games| [0, 44, 45, 74, 75, 92, 93, 100].map(|quality| band(quality, games));
+        let (easy, medium) = ("easy", "medium");
+        let few = [
+            BEGINNER, BEGINNER, easy, easy, medium, medium, medium, medium,
+        ];
+        assert_eq!(bands(STEADY_GAMES - 1), few);
+        assert_eq!(bands(STEADY_GAMES)[..6], few[..6]);
+        assert_eq!(bands(STEADY_GAMES)[6..], ["hard", "hard"]);
+    }
+
+    #[test]
+    fn long_games_weigh_by_their_moves() {
+        let games = [game(1, 30, 0), game(2, 10, 400)];
+        let summary = sum(&games, &[]);
+        assert_eq!((summary.scored_moves, summary.quality), (40, Some(37)));
+        assert_eq!(summary.facets[0].quality, summary.quality);
     }
 
     #[test]
