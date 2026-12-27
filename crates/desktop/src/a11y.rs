@@ -9,6 +9,7 @@ use accesskit::{
 const ROOT: NodeId = NodeId(1);
 const STATUS: NodeId = NodeId(2);
 const BOARD: NodeId = NodeId(3);
+const REVEAL: NodeId = NodeId(4);
 const SQUARE_BASE: u64 = 100;
 const BUTTON_BASE: u64 = 1000;
 fn rect(r: Rect) -> accesskit::Rect {
@@ -45,7 +46,51 @@ impl App {
         let mut nodes = Vec::new();
         let mut children = Vec::new();
         let mut focus = ROOT;
-        if let Some(live) = self.model.snapshot() {
+        if let Some(covered) = self.model.co_up_state() {
+            let live = &covered.snapshot;
+            let mut status = Node::new(Role::Label);
+            status.set_live(Live::Polite);
+            let side = if live.turn == Side::Red {
+                "Đỏ"
+            } else {
+                "Đen"
+            };
+            let description = if let Some(ply) = self.model.review {
+                format!("Cờ úp, đang xem kỳ phổ {ply}/{}", live.ply)
+            } else {
+                match live.status {
+                    Status::Active => format!("Cờ úp, {side} đến lượt"),
+                    Status::Paused => "Cờ úp, đã tạm dừng".into(),
+                    Status::Finished => match live.winner {
+                        Some(Winner::Red) => "Cờ úp, Đỏ thắng".into(),
+                        Some(Winner::Black) => "Cờ úp, Đen thắng".into(),
+                        _ => "Cờ úp, hòa".into(),
+                    },
+                }
+            };
+            status.set_label(format!(
+                "{description}, {} nước{}",
+                live.ply,
+                if self.model.review.is_none() && live.check {
+                    "; Chiếu"
+                } else {
+                    ""
+                }
+            ));
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+            if let Some(cue) = self
+                .co_up_notice
+                .as_ref()
+                .filter(|cue| self.valid_co_up_cue(cue))
+            {
+                let mut reveal = Node::new(Role::Label);
+                reveal.set_live(Live::Polite);
+                reveal.set_label(cue.announcement.clone());
+                nodes.push((REVEAL, reveal));
+                children.push(REVEAL);
+            }
+        } else if let Some(live) = self.model.snapshot() {
             let mut status = Node::new(Role::Label);
             status.set_live(Live::Polite);
             let side = if live.turn == Side::Red {
@@ -79,7 +124,50 @@ impl App {
             children.push(STATUS);
         }
         if !(self.model.home || self.drawer_open || self.draw_dialog) {
-            if let (Some(board), Some(live)) = (self.model.board(), self.model.snapshot()) {
+            if let Some(live) = self.model.co_up_state() {
+                let projected = if self.model.review.is_some() {
+                    self.model.co_up_board().map(|board| {
+                        dt_desktop::co_up_accessibility::read_only_squares(
+                            &board, layout.geo, self.focus,
+                        )
+                    })
+                } else {
+                    dt_desktop::co_up_accessibility::live_squares(
+                        &live.snapshot,
+                        layout.geo,
+                        self.model.selected,
+                        self.focus,
+                        !self.confirm_resign,
+                    )
+                    .ok()
+                };
+                if let Some(projected) = projected {
+                    let mut group = Node::new(Role::Group);
+                    group.set_label("Bàn cờ úp công khai, 9 cột, 10 hàng");
+                    group.set_bounds(rect(layout.geo.bounds()));
+                    let mut squares = Vec::with_capacity(90);
+                    for square in projected {
+                        let id = NodeId(SQUARE_BASE + square.square.index() as u64);
+                        let mut node = Node::new(Role::Button);
+                        node.set_label(square.label);
+                        node.set_bounds(rect(square.bounds));
+                        node.add_action(AAction::Focus);
+                        if square.enabled {
+                            node.add_action(AAction::Click);
+                        } else {
+                            node.set_disabled();
+                        }
+                        if square.focused {
+                            focus = id;
+                        }
+                        squares.push(id);
+                        nodes.push((id, node));
+                    }
+                    group.set_children(squares);
+                    children.push(BOARD);
+                    nodes.push((BOARD, group));
+                }
+            } else if let (Some(board), Some(live)) = (self.model.board(), self.model.snapshot()) {
                 let mut group = Node::new(Role::Group);
                 group.set_label("Bàn cờ 9 cột, 10 hàng");
                 group.set_bounds(rect(layout.geo.bounds()));
@@ -279,12 +367,7 @@ impl App {
             self.focus_button = None;
             if request.action == AAction::Click {
                 let prior = self.model.selected;
-                let before = self.model.snapshot().cloned();
-                if let Err(e) = self.model.choose(sq) {
-                    self.model.message = e.to_string();
-                } else if let Some(before) = before {
-                    self.move_feedback(&before, None);
-                }
+                self.board_intent(sq, None);
                 self.selection_changed(prior, None);
             }
         }

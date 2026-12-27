@@ -67,3 +67,20 @@ khai cuộc và số lần đề nghị. Host xác nhận cuối cùng.
 Bản tích hợp PR 14 nâng schema DB; không dùng lại tệp đã nâng cấp với
 bản PR 9. Khi kiểm thử dùng `--db` đường dẫn riêng. Ván cũ replay theo
 edition đã lưu. Windows CI và kiểm thử desktop thật là hai cổng riêng.
+
+
+## Biến thể cờ úp (public local)
+
+Chọn Cờ úp trong bộ luật trên trang chủ để chơi hai người cùng máy, từ thế
+chuẩn. Host chịu trách nhiệm nước hợp lệ, bốc quân và lưu SQLite; desktop
+luôn yêu cầu projection công khai, kể cả cùng một danh tính giữ hai ghế.
+Quân úp không có chữ chỉ danh tính; sau nước được commit mới xuất hiện mặt
+lật (giảm chuyển động: hiện ngay) và âm/lời thông báo phù hợp. Có xem kỳ phổ,
+đảo bàn, đồng hồ, tạm dừng/tiếp tục, xin thua, tái đấu; không chấp quân/nước,
+không đi lại, không đề nghị hòa tùy ý. Số “chưa rõ” tính cả quân bị ăn úp chưa
+được công khai; khi xem lại chỉ hiển thị bàn theo số nước đã chọn.
+
+Kiểm thử headless App dùng thật Host/SQLite và các pha hình ảnh; đặt
+`DT_CO_UP_EVIDENCE_DIR` để lưu ảnh bằng test
+`co_up_app_real_host_board_flip_review_accessibility_and_reopen`.
+Ảnh render và CI không thay nghiệm thu native Windows/AccessKit trên máy thật.

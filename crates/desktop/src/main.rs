@@ -10,14 +10,16 @@ mod sound;
 mod starts;
 
 use brand::Brand;
+use dt_desktop::co_up_accessibility::RevealCue;
 use dt_host::TimeControl;
+use dt_protocol::co_up::CoUpSnapshot;
 use dt_protocol::{
     Action, Board, DrawAction, DrawOffer, Move, Ruleset, Side, Snapshot, Square, Status, Winner,
 };
 use dt_render::{
-    BoardGeometry, BoardPainter, BoardView, Canvas, MaterialFace, MaterialPart, MaterialResponse,
-    Orientation, Rect, GOLD, INK, IVORY, JADE, MUTED, PIECE_CENTER_LIFT_FACTOR, PIECE_HIT_Y_FACTOR,
-    PIECE_RADIUS_FACTOR,
+    BoardGeometry, BoardPainter, BoardView, Canvas, CoUpFlip, MaterialFace, MaterialPart,
+    MaterialResponse, Orientation, Rect, GOLD, INK, IVORY, JADE, MUTED, PIECE_CENTER_LIFT_FACTOR,
+    PIECE_HIT_Y_FACTOR, PIECE_RADIUS_FACTOR,
 };
 use fontdue::{Font, FontSettings};
 use gpu::Gpu;
@@ -48,6 +50,7 @@ enum Click {
     Casual,
     Wxf,
     Cxa,
+    CoUp,
     Pause,
     Undo,
     Resign,
@@ -265,6 +268,48 @@ impl MoveFx {
         )
     }
 }
+/// The actual Host-committed reveal follows the transit pose. A stale cue
+/// cannot be rendered or heard after changing the live revision or display.
+struct CoUpMotionKey {
+    match_id: dt_protocol::Id,
+    viewer: dt_protocol::co_up::Viewer,
+    rev: u64,
+    ply: u32,
+}
+impl CoUpMotionKey {
+    fn from_state(state: &CoUpSnapshot) -> Self {
+        Self {
+            match_id: state.match_id.clone(),
+            viewer: state.viewer,
+            rev: state.rev,
+            ply: state.ply,
+        }
+    }
+    fn matches(&self, state: &CoUpSnapshot) -> bool {
+        self.match_id == state.match_id
+            && self.viewer == state.viewer
+            && self.rev == state.rev
+            && self.ply == state.ply
+    }
+}
+struct CoUpFx {
+    cue: RevealCue,
+    started: Instant,
+    transit: Duration,
+}
+impl CoUpFx {
+    fn duration(&self) -> Duration {
+        self.transit + Duration::from_millis(220)
+    }
+    fn flip(&self, state: &CoUpSnapshot, now: Instant) -> Option<CoUpFlip> {
+        if !self.cue.matches_snapshot(state) {
+            return None;
+        }
+        let elapsed = now.saturating_duration_since(self.started);
+        let progress = elapsed.saturating_sub(self.transit).as_secs_f32() / 0.22;
+        CoUpFlip::from_committed_ply(state.plies.last()?, progress.clamp(0., 1.))
+    }
+}
 struct App {
     model: GameModel,
     font: Font,
@@ -285,6 +330,9 @@ struct App {
     pointer_down: Option<[f32; 2]>,
     pointer_time: Option<Instant>,
     animation: Option<MoveFx>,
+    co_up_fx: Option<CoUpFx>,
+    co_up_motion_key: Option<CoUpMotionKey>,
+    co_up_notice: Option<RevealCue>,
     pressed: Option<Click>,
     drag_origin: Option<Square>,
     select_fx: Option<(Square, Instant, [f32; 2])>,
@@ -337,7 +385,9 @@ impl App {
             match action {
                 Click::New => {
                     if self.model.home {
-                        if let Some(start) = self.start_draft.start()? {
+                        if self.model.co_up_choice {
+                            self.model.start_new()?;
+                        } else if let Some(start) = self.start_draft.start()? {
                             self.model.start_from(Some(&start))?;
                         } else {
                             self.model.start_new()?;
@@ -358,16 +408,29 @@ impl App {
                 Click::Standard => self.model.time = TimeControl::STANDARD,
                 Click::Rapid => self.model.time = TimeControl::RAPID,
                 Click::Blitz => self.model.time = TimeControl::BLITZ,
-                Click::Casual => self.model.ruleset = Ruleset::CasualV1,
-                Click::Wxf => self.model.ruleset = Ruleset::Wxf2018,
-                Click::Cxa => self.model.ruleset = Ruleset::Cxa2020,
+                Click::Casual => {
+                    self.model.co_up_choice = false;
+                    self.model.ruleset = Ruleset::CasualV1;
+                }
+                Click::Wxf => {
+                    self.model.co_up_choice = false;
+                    self.model.ruleset = Ruleset::Wxf2018;
+                }
+                Click::Cxa => {
+                    self.model.co_up_choice = false;
+                    self.model.ruleset = Ruleset::Cxa2020;
+                }
+                Click::CoUp => {
+                    self.model.co_up_choice = true;
+                    self.start_edit = None;
+                }
                 Click::Pause => {
                     if self.draw_dialog {
                         self.draw_shown_offer = None;
                         self.focus_button = None;
                     }
-                    if let Some(s) = self.model.snapshot() {
-                        match s.status {
+                    if let Some(status) = self.model.match_status() {
+                        match status {
                             Status::Active => self.model.intent(Action::Pause {})?,
                             Status::Paused => self.model.intent(Action::Resume {})?,
                             Status::Finished => {}
@@ -378,6 +441,9 @@ impl App {
                 Click::Undo => {}
                 Click::Resign => self.confirm_resign = true,
                 Click::DrawPanel => {
+                    if self.model.co_up.is_some() {
+                        return Ok(());
+                    }
                     self.draw_dialog = true;
                     self.focus_button = None;
                     self.draw_shown_offer = None;
@@ -427,6 +493,9 @@ impl App {
                 }
                 Click::Rematch => self.model.rematch()?,
                 Click::StartEditor => {
+                    if self.model.co_up_choice {
+                        return Ok(());
+                    }
                     self.start_edit = Some(self.start_draft.clone());
                     self.setup_selected = None;
                     self.setup_focus = None;
@@ -533,7 +602,21 @@ impl App {
                 }
                 Click::Drawer => self.drawer_open = !self.drawer_open,
                 Click::Coordinates => self.coordinates = !self.coordinates,
-                Click::ReducedMotion => self.reduced_motion = !self.reduced_motion,
+                Click::ReducedMotion => {
+                    self.reduced_motion = !self.reduced_motion;
+                    if self.reduced_motion {
+                        let interrupted =
+                            self.animation.take().is_some() | self.co_up_fx.take().is_some();
+                        self.co_up_motion_key = None;
+                        if interrupted {
+                            if let Some(cue) = self.pending_cue.take() {
+                                if self.sound {
+                                    sound::play(cue);
+                                }
+                            }
+                        }
+                    }
+                }
                 Click::Sound => self.sound = !self.sound,
                 Click::Rules => self.show_rules = !self.show_rules,
                 Click::Glaze => {
@@ -545,7 +628,23 @@ impl App {
         })();
         if let Err(e) = result {
             self.model.message = e.to_string();
+        } else if matches!(
+            action,
+            Click::New | Click::Home | Click::Continue | Click::Rematch
+        ) {
+            self.confirm_resign = false;
+            self.draw_dialog = false;
+            self.draw_shown_offer = None;
+            self.drawer_open = false;
+            self.focus = None;
+            self.focus_button = None;
+            self.co_up_fx = None;
+            self.co_up_motion_key = None;
+            self.co_up_notice = None;
+            self.animation = None;
+            self.pending_cue = None;
         }
+        self.prune_co_up_feedback();
         self.request();
     }
     fn blocks_board(&self, p: [f32; 2]) -> bool {
@@ -633,7 +732,10 @@ impl App {
         self.edit_select_all = false;
         self.pointer_down = Some(self.pointer);
         self.pointer_time = Some(Instant::now());
-        if self.animation.take().is_some() {
+        self.prune_co_up_feedback();
+        let interrupted = self.animation.take().is_some() | self.co_up_fx.take().is_some();
+        self.co_up_motion_key = None;
+        if interrupted {
             if let Some(cue) = self.pending_cue.take() {
                 if self.sound {
                     sound::play(cue);
@@ -666,11 +768,7 @@ impl App {
             && self.model.review.is_none()
         {
             if let Some(sq) = self.hit_square(self.pointer) {
-                if self
-                    .model
-                    .snapshot()
-                    .is_some_and(|s| s.legal.iter().any(|m| m.from() == sq))
-                {
+                if self.model.legal_moves().iter().any(|m| m.from() == sq) {
                     self.drag_origin = Some(sq);
                     if self.sound {
                         sound::play(sound::GameCue::Touch);
@@ -719,20 +817,12 @@ impl App {
                 let target = self.hit_square(self.pointer);
                 if let Some(sq) = target {
                     let moved = (down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > 5.;
-                    let before = self.model.snapshot().cloned();
-                    let r = if moved {
+                    if moved {
                         if let Some(from) = self.drag_origin {
-                            self.model.drag_to(from, sq)
-                        } else {
-                            Ok(())
+                            self.board_intent(sq, Some((from, self.pointer)));
                         }
                     } else {
-                        self.model.choose(sq)
-                    };
-                    if let Err(e) = r {
-                        self.model.message = e.to_string();
-                    } else if let Some(before) = before {
-                        self.move_feedback(&before, if moved { Some(self.pointer) } else { None });
+                        self.board_intent(sq, None);
                     }
                 }
             }
@@ -760,6 +850,9 @@ impl App {
     }
     fn hit_square(&self, point: [f32; 2]) -> Option<Square> {
         let geo = self.layout()?.geo;
+        if let Some(board) = self.model.co_up_board() {
+            return Self::hit_cells(geo, board.cells(), self.orientation, point);
+        }
         self.model.board().map_or_else(
             || geo.square_at(point),
             |board| Self::hit_board(geo, &board, self.orientation, point),
@@ -772,13 +865,21 @@ impl App {
         orientation: Orientation,
         point: [f32; 2],
     ) -> Option<Square> {
+        Self::hit_cells(geo, board.cells(), orientation, point)
+    }
+    fn hit_cells(
+        geo: BoardGeometry,
+        cells: &[i8],
+        orientation: Orientation,
+        point: [f32; 2],
+    ) -> Option<Square> {
         let order: Box<dyn Iterator<Item = usize>> = if orientation == Orientation::RedBelow {
             Box::new((0..90).rev())
         } else {
             Box::new(0..90)
         };
         for i in order {
-            if board.cells()[i] == 0 {
+            if cells[i] == 0 {
                 continue;
             }
             let sq = Square::from_index(i as u8).expect("board point");
@@ -885,6 +986,28 @@ impl App {
         ((down[0] - self.pointer[0]).hypot(down[1] - self.pointer[1]) > 5.)
             .then_some((from, self.pointer))
     }
+    /// Shared board input for mouse, keyboard and AccessKit. Only a Host
+    /// accepted state transition produces movement/reveal feedback.
+    fn board_intent(&mut self, square: Square, drag: Option<(Square, [f32; 2])>) {
+        if self.model.home || self.confirm_resign || self.draw_dialog || self.start_edit.is_some() {
+            return;
+        }
+        let before = self.model.snapshot().cloned();
+        let before_co_up = self.model.co_up_state().map(|s| s.snapshot.clone());
+        let result = if let Some((from, _)) = drag {
+            self.model.drag_to(from, square)
+        } else {
+            self.model.choose(square)
+        };
+        if let Err(error) = result {
+            self.model.message = error.to_string();
+            self.prune_co_up_feedback();
+        } else if let Some(before) = before {
+            self.move_feedback(&before, drag.map(|(_, point)| point));
+        } else {
+            self.co_up_feedback(before_co_up.as_ref(), drag.map(|(_, point)| point));
+        }
+    }
     fn move_feedback(&mut self, before: &Snapshot, drop_point: Option<[f32; 2]>) {
         let Some(after) = self.model.snapshot() else {
             return;
@@ -919,6 +1042,109 @@ impl App {
             });
         }
     }
+    fn valid_co_up_cue(&self, cue: &RevealCue) -> bool {
+        !self.model.home
+            && self.model.review.is_none()
+            && self
+                .model
+                .co_up_state()
+                .is_some_and(|s| cue.matches_snapshot(&s.snapshot))
+    }
+    fn prune_co_up_feedback(&mut self) {
+        let stale_motion = self.co_up_motion_key.as_ref().is_some_and(|key| {
+            self.model.home
+                || self.model.review.is_some()
+                || self
+                    .model
+                    .co_up_state()
+                    .is_none_or(|s| !key.matches(&s.snapshot))
+        });
+        let stale = stale_motion
+            || self
+                .co_up_fx
+                .as_ref()
+                .is_some_and(|fx| !self.valid_co_up_cue(&fx.cue))
+            || self
+                .co_up_notice
+                .as_ref()
+                .is_some_and(|cue| !self.valid_co_up_cue(cue));
+        if stale {
+            self.co_up_fx = None;
+            self.co_up_motion_key = None;
+            self.co_up_notice = None;
+            self.animation = None;
+            self.pending_cue = None;
+        }
+    }
+    fn co_up_feedback(&mut self, before: Option<&CoUpSnapshot>, drop_point: Option<[f32; 2]>) {
+        self.prune_co_up_feedback();
+        let cue = self
+            .model
+            .take_co_up_reveal()
+            .filter(|c| self.valid_co_up_cue(c));
+        let Some(after) = self.model.co_up_state().map(|s| &s.snapshot) else {
+            return;
+        };
+        if self.model.review.is_some() || self.model.home {
+            return;
+        }
+        let adjacent = before.is_some_and(|b| {
+            b.match_id == after.match_id
+                && b.viewer == after.viewer
+                && b.rev.checked_add(1) == Some(after.rev)
+                && b.ply.checked_add(1) == Some(after.ply)
+        });
+        if !adjacent && cue.is_none() {
+            return;
+        }
+        let Some(ply) = after.plies.last() else {
+            return;
+        };
+        // A covered move without the matching live cue is a baseline change,
+        // not a new reveal animation. Never replay during reconnect or review.
+        if ply.revealed.is_some() && cue.is_none() {
+            return;
+        }
+        let sound_cue = if after.check {
+            sound::GameCue::Check
+        } else if ply.captured.is_some() {
+            sound::GameCue::Capture
+        } else {
+            sound::GameCue::Move
+        };
+        let mv = ply.mv;
+        let motion_key = CoUpMotionKey::from_state(after);
+        self.co_up_notice = cue.clone();
+        self.co_up_motion_key = None;
+        self.co_up_fx = None;
+        self.animation = None;
+        self.pending_cue = None;
+        if self.reduced_motion {
+            if self.sound {
+                sound::play(sound_cue);
+            }
+        } else {
+            let now = Instant::now();
+            let movement = MoveFx {
+                from: mv.from(),
+                to: mv.to(),
+                started: now,
+                drop_point,
+            };
+            if let Some(cue) = cue {
+                self.co_up_fx = Some(CoUpFx {
+                    cue,
+                    started: now,
+                    transit: movement.duration(),
+                });
+            }
+            self.animation = Some(movement);
+            self.co_up_motion_key = Some(motion_key);
+            if self.sound {
+                self.pending_cue = Some(sound_cue);
+            }
+        }
+    }
     fn keyboard(&mut self, key: KeyCode) {
         if key == KeyCode::Escape {
             if self.start_edit.is_some() && self.setup_selected.is_some() {
@@ -936,11 +1162,12 @@ impl App {
                 self.drawer_open = false;
             } else {
                 let prior = self.model.selected;
-                self.model.selected = None;
+                self.model.clear_selection();
                 self.selection_changed(prior, None);
                 self.focus = None;
                 self.focus_button = None;
             }
+            self.prune_co_up_feedback();
             self.request();
             return;
         }
@@ -997,12 +1224,7 @@ impl App {
             }
             if let Some(sq) = self.focus {
                 let prior = self.model.selected;
-                let before = self.model.snapshot().cloned();
-                if let Err(e) = self.model.choose(sq) {
-                    self.model.message = e.to_string();
-                } else if let Some(before) = before {
-                    self.move_feedback(&before, None);
-                }
+                self.board_intent(sq, None);
                 self.selection_changed(prior, None);
                 self.request();
             }
@@ -1055,6 +1277,14 @@ impl App {
         }
     }
     fn render_canvas(&mut self, size: PhysicalSize<u32>, dpi: f64) -> Result<Canvas, String> {
+        self.render_canvas_at(size, dpi, Instant::now())
+    }
+    fn render_canvas_at(
+        &mut self,
+        size: PhysicalSize<u32>,
+        dpi: f64,
+        now: Instant,
+    ) -> Result<Canvas, String> {
         let layout = Layout::new(size, dpi, self.orientation).ok_or("window too small")?;
         let mut frame = Canvas::new(size.width, size.height).ok_or("frame allocation")?;
         if self
@@ -1124,7 +1354,7 @@ impl App {
         } else if self.model.home {
             self.draw_home(&mut frame, &layout, size);
         } else {
-            self.draw_game(&mut frame, &layout);
+            self.draw_game(&mut frame, &layout, now);
             if self.draw_dialog {
                 self.draw_draw_dialog(&mut frame, &layout, size);
             }
@@ -1209,11 +1439,19 @@ impl App {
         let key_focus = self.focus_button == Some(self.hits.len());
         self.faces
             .draw(c, r, MaterialPart::Key, 7. * s, primary, pose);
+        // The four rules share one row. Fit long names within the material
+        // rim at narrow widths rather than clipping or touching neighbours.
+        let nominal = 14. * s;
+        let advance = label
+            .chars()
+            .map(|ch| self.font.metrics(ch, nominal).advance_width)
+            .sum::<f32>();
+        let size = nominal * ((r.width - 12. * s).max(1.) / advance.max(1.)).min(1.);
         c.text(
             &self.font,
             label,
             r.center(),
-            14. * s,
+            size,
             if primary { INK } else { IVORY },
             true,
         );
@@ -1248,13 +1486,19 @@ impl App {
     ) {
         self.button(c, r, label, action, false, s);
         if chosen {
-            let x = r.x + 11. * s;
-            let y = r.y + r.height / 2.;
-            c.line([x, y], [x + 4. * s, y + 4. * s], 1.8 * s, GOLD);
+            let compact = r.width < 105. * s;
+            let x = r.x + if compact { 7. * s } else { 11. * s };
+            let y = if compact {
+                r.y + 8. * s
+            } else {
+                r.y + r.height / 2.
+            };
+            let d = if compact { 0.72 * s } else { s };
+            c.line([x, y], [x + 4. * d, y + 4. * d], 1.8 * d, GOLD);
             c.line(
-                [x + 4. * s, y + 4. * s],
-                [x + 10. * s, y - 4. * s],
-                1.8 * s,
+                [x + 4. * d, y + 4. * d],
+                [x + 10. * d, y - 4. * d],
+                1.8 * d,
                 GOLD,
             );
         }
@@ -1291,19 +1535,30 @@ impl App {
             IVORY,
             true,
         );
-        self.button(
-            c,
-            Rect {
-                x: r.x + 20. * s,
-                y: r.y + r.height - 56. * s,
-                width: r.width * 0.46,
-                height: 38. * s,
-            },
-            self.start_draft.label(),
-            Click::StartEditor,
-            false,
-            s,
-        );
+        if !self.model.co_up_choice {
+            self.button(
+                c,
+                Rect {
+                    x: r.x + 20. * s,
+                    y: r.y + r.height - 56. * s,
+                    width: r.width * 0.46,
+                    height: 38. * s,
+                },
+                self.start_draft.label(),
+                Click::StartEditor,
+                false,
+                s,
+            );
+        } else {
+            c.text(
+                &self.font,
+                "Cờ úp · thế chuẩn",
+                [r.x + r.width * 0.25, r.y + r.height - 36. * s],
+                14. * s,
+                GOLD,
+                true,
+            );
+        }
         let x = r.x + r.width * 0.52;
         let rw = r.x + r.width - 30. * s - x;
         let mut y = r.y + 35. * s;
@@ -1316,8 +1571,13 @@ impl App {
             false,
         );
         y += 40. * s;
-        if let Some(live) = self.model.snapshot() {
-            let label = format!("Tiếp tục {}", live.match_id.as_str());
+        if let Some(id) = self
+            .model
+            .co_up_state()
+            .map(|s| &s.snapshot.match_id)
+            .or_else(|| self.model.snapshot().map(|s| &s.match_id))
+        {
+            let label = format!("Tiếp tục {}", id.as_str());
             self.button(
                 c,
                 Rect {
@@ -1368,11 +1628,12 @@ impl App {
             false,
         );
         y += 24. * s;
-        let bw = (rw - 12. * s) / 3.;
+        let bw = (rw - 18. * s) / 4.;
         for (i, (action, label, rule)) in [
-            (Click::Casual, "Phổ thông", Ruleset::CasualV1),
-            (Click::Wxf, "WXF 2018", Ruleset::Wxf2018),
-            (Click::Cxa, "CXA 2020", Ruleset::Cxa2020),
+            (Click::Casual, "Phổ thông", Some(Ruleset::CasualV1)),
+            (Click::Wxf, "WXF 2018", Some(Ruleset::Wxf2018)),
+            (Click::Cxa, "CXA 2020", Some(Ruleset::Cxa2020)),
+            (Click::CoUp, "Cờ úp", None),
         ]
         .into_iter()
         .enumerate()
@@ -1387,12 +1648,25 @@ impl App {
                 },
                 label,
                 action,
-                self.model.ruleset == rule,
+                if let Some(rule) = rule {
+                    !self.model.co_up_choice && self.model.ruleset == rule
+                } else {
+                    self.model.co_up_choice
+                },
                 s,
             );
         }
         y += 61. * s;
-        if self.model.ruleset == Ruleset::Cxa2020 {
+        if self.model.co_up_choice {
+            c.text(
+                &self.font,
+                "Chỉ hiện thông tin công khai.",
+                [x, y - 12. * s],
+                13. * s,
+                MUTED,
+                false,
+            );
+        } else if self.model.ruleset == Ruleset::Cxa2020 {
             c.text(
                 &self.font,
                 if self.model.time.is_rapid() {
@@ -2098,14 +2372,80 @@ impl App {
             s,
         );
     }
-    fn draw_game(&mut self, c: &mut Canvas, l: &Layout) {
-        let Some(live) = self.model.live.clone() else {
-            return;
-        };
-        let snapshot = &live.snapshot;
-        let Some(board) = self.model.board() else {
-            return;
-        };
+    fn draw_game(&mut self, c: &mut Canvas, l: &Layout, now: Instant) {
+        struct Presentation {
+            match_id: dt_protocol::Id,
+            rev: u64,
+            ply: u32,
+            status: Status,
+            turn: Side,
+            check: bool,
+            winner: Option<Winner>,
+            reason: Option<String>,
+            ruleset: Option<Ruleset>,
+            history: Vec<Move>,
+            legal: Vec<Move>,
+        }
+        enum DisplayBoard {
+            Standard(Board),
+            Covered(dt_protocol::co_up::CoUpBoard),
+        }
+        let (snapshot, board, control, draw_offer, clocks, moves) =
+            if let Some(live) = self.model.co_up_state() {
+                let q = &live.snapshot;
+                let Some(board) = self.model.co_up_board() else {
+                    return;
+                };
+                let moves = notation::co_up_history(q, self.coordinates);
+                (
+                    Presentation {
+                        match_id: q.match_id.clone(),
+                        rev: q.rev,
+                        ply: q.ply,
+                        status: q.status,
+                        turn: q.turn,
+                        check: q.check,
+                        winner: q.winner,
+                        reason: q.reason.map(|r| r.as_str().to_owned()),
+                        ruleset: None,
+                        history: q.plies.iter().map(|p| p.mv).collect(),
+                        legal: q.legal.clone(),
+                    },
+                    DisplayBoard::Covered(board),
+                    live.setup.control,
+                    None,
+                    live.clock
+                        .map(|clock| (clock.red_ms.div_ceil(1000), clock.black_ms.div_ceil(1000))),
+                    moves,
+                )
+            } else if let Some(live) = self.model.live.as_ref() {
+                let q = &live.snapshot;
+                let Some(board) = self.model.board() else {
+                    return;
+                };
+                (
+                    Presentation {
+                        match_id: q.match_id.clone(),
+                        rev: q.rev,
+                        ply: q.ply,
+                        status: q.status,
+                        turn: q.turn,
+                        check: q.check,
+                        winner: q.winner,
+                        reason: q.reason.clone(),
+                        ruleset: Some(q.ruleset),
+                        history: q.history.clone(),
+                        legal: q.legal.clone(),
+                    },
+                    DisplayBoard::Standard(board),
+                    live.setup.control,
+                    live.draw_offer,
+                    clock_seconds(live),
+                    notation::history(q, self.coordinates),
+                )
+            } else {
+                return;
+            };
         let s = l.scale;
         let legal = if self.model.review.is_none() {
             snapshot.legal.as_slice()
@@ -2114,53 +2454,74 @@ impl App {
         };
         let drag = self.drag_preview();
         let (selected_response, pressed_response) = self.material_pose(l.geo);
-        self.board.paint(
-            c,
-            l.geo,
-            &self.font,
-            &BoardView {
-                board: &board,
-                legal,
-                selected: self.model.selected,
-                focus: self.focus,
-                last_move: if let Some(n) = self.model.review {
-                    snapshot
-                        .history
-                        .get(n.saturating_sub(1))
-                        .copied()
-                        .filter(|_| n > 0)
-                } else {
-                    snapshot.history.last().copied()
-                },
-                drag,
-                animation: self.animation.as_ref().map(|fx| {
-                    let (p, lift) = fx.position(l.geo, Instant::now());
-                    (fx.to, p, lift)
-                }),
-                drag_lift: if self.reduced_motion {
-                    0.
-                } else {
-                    self.lift_started
-                        .map(|t| (t.elapsed().as_secs_f32() / 0.09).clamp(0., 1.))
-                        .unwrap_or(0.)
-                },
-                selected_response,
-                pressed_response,
-                checked: if snapshot.check && self.model.review.is_none() {
-                    let code = if snapshot.turn == Side::Red { 1 } else { -1 };
-                    board
-                        .cells()
-                        .iter()
-                        .position(|&p| p == code)
-                        .and_then(|n| Square::from_index(n as u8))
-                } else {
-                    None
-                },
-            },
-        );
+        let cells = match &board {
+            DisplayBoard::Standard(b) => b.cells(),
+            DisplayBoard::Covered(b) => b.cells(),
+        };
+        let last_move = if let Some(n) = self.model.review {
+            snapshot
+                .history
+                .get(n.saturating_sub(1))
+                .copied()
+                .filter(|_| n > 0)
+        } else {
+            snapshot.history.last().copied()
+        };
+        let animation = self.animation.as_ref().map(|fx| {
+            let (p, lift) = fx.position(l.geo, now);
+            (fx.to, p, lift)
+        });
+        let drag_lift = if self.reduced_motion {
+            0.
+        } else {
+            self.lift_started
+                .map(|t| (t.elapsed().as_secs_f32() / 0.09).clamp(0., 1.))
+                .unwrap_or(0.)
+        };
+        let checked = if snapshot.check && self.model.review.is_none() {
+            let code = if snapshot.turn == Side::Red { 1 } else { -1 };
+            cells
+                .iter()
+                .position(|&p| p == code)
+                .and_then(|n| Square::from_index(n as u8))
+        } else {
+            None
+        };
+        macro_rules! view {
+            ($board:expr) => {
+                BoardView {
+                    board: $board,
+                    legal,
+                    selected: self.model.selected,
+                    focus: self.focus,
+                    last_move,
+                    drag,
+                    animation,
+                    drag_lift,
+                    selected_response,
+                    pressed_response,
+                    checked,
+                }
+            };
+        }
+        match &board {
+            DisplayBoard::Standard(b) => self.board.paint(c, l.geo, &self.font, &view!(b)),
+            DisplayBoard::Covered(b) => {
+                let flip = self
+                    .co_up_fx
+                    .as_ref()
+                    .filter(|fx| self.valid_co_up_cue(&fx.cue))
+                    .and_then(|fx| {
+                        self.model
+                            .co_up_state()
+                            .and_then(|s| fx.flip(&s.snapshot, now))
+                    });
+                self.board.paint_co_up(c, l.geo, &view!(b), flip);
+            }
+        }
         let w = c.width() as f32;
         let h = c.height() as f32;
-        let (red, black) = clock_seconds(&live).unwrap_or((0, 0));
+        let (red, black) = clocks.unwrap_or((0, 0));
         let top_side = if self.orientation == Orientation::RedBelow {
             Side::Black
         } else {
@@ -2217,8 +2578,39 @@ impl App {
                 true,
             );
         }
-        if snapshot.status != Status::Finished {
-            let label = match live.draw_offer {
+        if snapshot.ruleset.is_none() {
+            c.text(
+                &self.font,
+                "Cờ úp · Công khai",
+                [20. * s, 85. * s],
+                13. * s,
+                GOLD,
+                false,
+            );
+            if let Some(live) = self
+                .model
+                .co_up_state()
+                .filter(|_| self.model.review.is_none())
+            {
+                let red: u16 = live.snapshot.unseen.red.iter().map(|&n| u16::from(n)).sum();
+                let black: u16 = live
+                    .snapshot
+                    .unseen
+                    .black
+                    .iter()
+                    .map(|&n| u16::from(n))
+                    .sum();
+                c.text(
+                    &self.font,
+                    &format!("Chưa rõ: Đỏ {red} · Đen {black}"),
+                    [20. * s, 102. * s],
+                    11. * s,
+                    MUTED,
+                    false,
+                );
+            }
+        } else if snapshot.status != Status::Finished {
+            let label = match draw_offer {
                 Some(offer) if offer.offered_by == Side::Red => "Đỏ mời hòa",
                 Some(_) => "Đen mời hòa",
                 None => "Đề nghị hòa",
@@ -2233,7 +2625,7 @@ impl App {
                 },
                 label,
                 Click::DrawPanel,
-                live.draw_offer.is_some(),
+                draw_offer.is_some(),
                 s,
             );
         }
@@ -2340,9 +2732,10 @@ impl App {
                 "Ván {} · {}",
                 snapshot.match_id.as_str(),
                 match snapshot.ruleset {
-                    Ruleset::CasualV1 => "Phổ thông",
-                    Ruleset::Wxf2018 => "WXF 2018",
-                    Ruleset::Cxa2020 => "CXA 2020",
+                    Some(Ruleset::CasualV1) => "Phổ thông",
+                    Some(Ruleset::Wxf2018) => "WXF 2018",
+                    Some(Ruleset::Cxa2020) => "CXA 2020",
+                    None => "Cờ úp",
                 }
             ),
             [x, y],
@@ -2446,15 +2839,27 @@ impl App {
             );
             y += 30. * s;
             let desc = match snapshot.ruleset {
-                Ruleset::CasualV1 => "Phổ thông: lặp 3 lần hòa.",
-                Ruleset::Wxf2018 => "WXF 2018: xét chiếu/đuổi dai.",
-                Ruleset::Cxa2020 if live.setup.control.is_some_and(TimeControl::is_rapid) => {
+                Some(Ruleset::CasualV1) => "Phổ thông: lặp 3 lần hòa.",
+                Some(Ruleset::Wxf2018) => "WXF 2018: xét chiếu/đuổi dai.",
+                Some(Ruleset::Cxa2020) if control.is_some_and(TimeControl::is_rapid) => {
                     "CXA 2020: luật cờ nhanh."
                 }
-                Ruleset::Cxa2020 => "CXA 2020: luật cờ tiêu chuẩn.",
+                Some(Ruleset::Cxa2020) => "CXA 2020: luật cờ tiêu chuẩn.",
+                None => "Cờ úp: góc nhìn công khai, không đi lại.",
             };
             c.text(&self.font, desc, [x, y], 13. * s, MUTED, false);
             y += 24. * s;
+            if snapshot.ruleset.is_none() && r.y + r.height - y > 170. * s {
+                c.text(
+                    &self.font,
+                    "Chưa rõ: gồm quân bị ăn úp.",
+                    [x, y],
+                    12. * s,
+                    MUTED,
+                    false,
+                );
+                y += 20. * s;
+            }
             let rows = [
                 (
                     Click::Coordinates,
@@ -2530,8 +2935,7 @@ impl App {
                     false,
                 );
             }
-            let notation = notation::history(snapshot, self.coordinates);
-            let rows = notation.chunks(2).collect::<Vec<_>>();
+            let rows = moves.chunks(2).collect::<Vec<_>>();
             let selected_row = self
                 .model
                 .review
@@ -2905,8 +3309,14 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
             if self.retry_frame {
                 self.request();
             }
+            let before = self.model.co_up_state().map(|s| s.snapshot.clone());
             match self.model.refresh() {
-                Ok(true) => self.request(),
+                Ok(true) => {
+                    if before.is_some() {
+                        self.co_up_feedback(before.as_ref(), None);
+                    }
+                    self.request();
+                }
                 Err(e) => {
                     self.model.message = e.to_string();
                     self.request();
@@ -2914,15 +3324,30 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                 Ok(false) => {}
             }
         }
-        let motion = self
+        self.prune_co_up_feedback();
+        let transit = self
             .animation
             .as_ref()
             .is_some_and(|fx| fx.started.elapsed() < fx.duration());
-        if self.animation.is_some() && !motion {
-            self.animation = None;
-            if let Some(cue) = self.pending_cue.take() {
-                if self.sound {
-                    sound::play(cue);
+        let flip = self
+            .co_up_fx
+            .as_ref()
+            .is_some_and(|fx| fx.started.elapsed() < fx.duration());
+        let mut ended = false;
+        if !transit && self.animation.take().is_some() {
+            ended = true;
+        }
+        if !flip && self.co_up_fx.take().is_some() {
+            ended = true;
+        }
+        let motion = transit || flip;
+        if ended {
+            if !motion {
+                self.co_up_motion_key = None;
+                if let Some(cue) = self.pending_cue.take() {
+                    if self.sound {
+                        sound::play(cue);
+                    }
                 }
             }
             self.request();
@@ -3038,6 +3463,9 @@ impl App {
             pointer_down: None,
             pointer_time: None,
             animation: None,
+            co_up_fx: None,
+            co_up_motion_key: None,
+            co_up_notice: None,
             pressed: None,
             drag_origin: None,
             select_fx: None,
@@ -3570,6 +3998,251 @@ mod view_tests {
             && h.rect.x + h.rect.width <= 760.
             && h.rect.y + h.rect.height <= 520.));
         drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn co_up_app_real_host_board_flip_review_accessibility_and_reopen() {
+        use accesskit::{Action as AAction, NodeId};
+        use dt_protocol::co_up::{CoUpBoard, Viewer};
+        let temp = std::env::temp_dir().join(format!(
+            "dt-co-up-app-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let db = temp.join("co-up.sqlite3");
+        let size = PhysicalSize::new(1100, 720);
+        let evidence = std::env::var_os("DT_CO_UP_EVIDENCE_DIR").map(PathBuf::from);
+        if let Some(path) = &evidence {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let save = |frame: &Canvas, name: &str| {
+            if let Some(path) = &evidence {
+                frame.save_png(path.join(format!("{name}.png"))).unwrap();
+            }
+        };
+        let sq = |coord: &str| {
+            format!("{coord}{}", if coord == "a0" { "a1" } else { "a0" })
+                .parse::<Move>()
+                .unwrap()
+                .from()
+        };
+        let first = sq("b2");
+        let target = sq("e2");
+        let id;
+        let committed;
+        {
+            let mut app = App::new(GameModel::open(&db).unwrap(), None).unwrap();
+            app.sound = false;
+            app.render_canvas(size, 1.).unwrap();
+            assert!(app.hits.iter().any(|h| h.action == Click::CoUp));
+            app.action(Click::CoUp);
+            let home = app.render_canvas(size, 1.).unwrap();
+            save(&home, "co-up-home");
+            assert!(!app.hits.iter().any(|h| h.action == Click::StartEditor));
+            let small_home = app.render_canvas(PhysicalSize::new(760, 520), 1.).unwrap();
+            save(&small_home, "co-up-home-small");
+            assert!(app.hits.iter().all(|h| h.rect.x >= 0.
+                && h.rect.y >= 0.
+                && h.rect.x + h.rect.width <= 760.
+                && h.rect.y + h.rect.height <= 520.));
+            app.action(Click::New);
+            let opening = app.model.co_up_state().unwrap().snapshot.clone();
+            assert_eq!(opening.viewer, Viewer::Public);
+            assert_eq!(opening.board, CoUpBoard::initial());
+            assert_eq!(opening.turn, Side::Red);
+            assert!(app.model.snapshot().is_none());
+            id = opening.match_id.clone();
+            let frame = app.render_canvas(size, 1.).unwrap();
+            save(&frame, "co-up-opening");
+            assert!(!app
+                .hits
+                .iter()
+                .any(|h| h.action == Click::DrawPanel || h.action == Click::Undo));
+            let geo = Layout::new(size, 1., app.orientation).unwrap().geo;
+            assert_eq!(
+                App::hit_cells(
+                    geo,
+                    opening.board.cells(),
+                    app.orientation,
+                    geo.point(first)
+                ),
+                Some(first)
+            );
+            app.focus = Some(first);
+            app.keyboard(KeyCode::Enter);
+            assert_eq!(app.model.selected, Some(first));
+            assert_eq!(app.model.co_up_state().unwrap().snapshot.rev, 0);
+            let layout = Layout::new(size, 1., app.orientation).unwrap();
+            let tree = app.accessibility_tree(&layout);
+            let square_node = |sq: Square| NodeId(100 + sq.index() as u64);
+            assert_eq!(tree.focus, square_node(first));
+            assert!(tree.nodes.iter().any(|(id, node)| *id == square_node(first)
+                && node.label() == Some("Đỏ Quân úp, ô b2, đã chọn")
+                && node.supports_action(AAction::Click)));
+            assert!(tree
+                .nodes
+                .iter()
+                .any(|(id, node)| *id == square_node(target)
+                    && node.label().is_some_and(|s| s.contains("đích hợp lệ"))));
+            app.focus = Some(target);
+            app.keyboard(KeyCode::Enter);
+            let moved = app.model.co_up_state().unwrap().snapshot.clone();
+            assert_eq!(moved.ply, 1);
+            let cue = app.co_up_notice.as_ref().unwrap().clone();
+            assert!(cue.matches_snapshot(&moved));
+            assert!(app.co_up_fx.as_ref().unwrap().cue.matches_snapshot(&moved));
+            assert!(app.animation.is_some());
+            // Fixed presentation phases from the actual committed Host ply.
+            // One timestamp per frame avoids CPU-side composition stretching
+            // the pose. This is a code-render preview, not Windows runtime.
+            let started = app.co_up_fx.as_ref().unwrap().started;
+            let transit_duration = app.co_up_fx.as_ref().unwrap().transit;
+            let transit = app
+                .render_canvas_at(size, 1., started + Duration::from_millis(35))
+                .unwrap();
+            save(&transit, "co-up-transit");
+            app.animation = None;
+            let early = app
+                .render_canvas_at(
+                    size,
+                    1.,
+                    started + transit_duration + Duration::from_millis(35),
+                )
+                .unwrap();
+            save(&early, "co-up-flip-early");
+            let late = app
+                .render_canvas_at(
+                    size,
+                    1.,
+                    started + transit_duration + Duration::from_millis(155),
+                )
+                .unwrap();
+            save(&late, "co-up-flip-late");
+            assert!(
+                transit.rgba() != early.rgba(),
+                "transit and early flip must differ"
+            );
+            assert!(
+                early.rgba() != late.rgba(),
+                "covered and revealed flip phases must differ"
+            );
+            let tree = app.accessibility_tree(&layout);
+            assert_eq!(
+                tree.nodes
+                    .iter()
+                    .filter(
+                        |(id, n)| *id == NodeId(4) && n.label() == Some(cue.announcement.as_str())
+                    )
+                    .count(),
+                1
+            );
+            app.action(Click::ReducedMotion);
+            assert!(app.co_up_fx.is_none() && app.animation.is_none());
+            assert!(app.model.take_co_up_reveal().is_none());
+            // Drag enters the same shared App path as mouse release, with
+            // the real black cannon capture accepted by the Host.
+            let from = sq("h7");
+            let to = sq("h0");
+            app.board_intent(to, Some((from, geo.point(to))));
+            let state = app.model.co_up_state().unwrap().snapshot.clone();
+            assert_eq!(state.ply, 2);
+            assert!(state.plies[1].captured.unwrap().was_dark);
+            assert!(state.plies[1].captured.unwrap().piece.is_none());
+            assert!(app.co_up_notice.as_ref().unwrap().matches_snapshot(&state));
+            assert!(app.co_up_fx.is_none() && app.animation.is_none());
+            let frame = app.render_canvas(size, 1.).unwrap();
+            save(&frame, "co-up-public-capture");
+            app.action(Click::Drawer);
+            let drawer = app.render_canvas(PhysicalSize::new(760, 520), 1.).unwrap();
+            save(&drawer, "co-up-small-drawer");
+            assert!(!app
+                .hits
+                .iter()
+                .any(|h| h.action == Click::Undo || h.action == Click::DrawPanel));
+            assert!(app.hits.iter().all(|h| h.rect.x >= 0.
+                && h.rect.y >= 0.
+                && h.rect.x + h.rect.width <= 760.
+                && h.rect.y + h.rect.height <= 520.));
+            app.action(Click::Previous);
+            app.action(Click::Drawer);
+            assert_eq!(app.model.review, Some(1));
+            assert!(app.co_up_notice.is_none());
+            assert_eq!(app.model.co_up_board().unwrap(), moved.board);
+            app.action(Click::Flip);
+            let reversed = Layout::new(size, 1., app.orientation).unwrap();
+            let tree = app.accessibility_tree(&reversed);
+            assert!(!tree.nodes.iter().any(|(id, _)| *id == NodeId(4)));
+            assert_eq!(
+                tree.nodes
+                    .iter()
+                    .filter(|(id, _)| (100..190).contains(&id.0))
+                    .count(),
+                90
+            );
+            assert!(tree
+                .nodes
+                .iter()
+                .filter(|(id, _)| (100..190).contains(&id.0))
+                .all(|(_, n)| !n.supports_action(AAction::Click)));
+            assert!(tree
+                .nodes
+                .iter()
+                .any(|(id, n)| *id == square_node(from) && n.label() == Some("Đen Quân úp, ô h7")));
+            let reversed_frame = app.render_canvas(size, 1.).unwrap();
+            save(&reversed_frame, "co-up-review-reversed");
+            app.board_intent(sq("a3"), None);
+            assert_eq!(app.model.co_up_state().unwrap().snapshot.rev, state.rev);
+            app.action(Click::Live);
+            assert!(app.co_up_notice.is_none());
+            app.keyboard(KeyCode::KeyU);
+            app.action(Click::DrawPanel);
+            assert!(!app.draw_dialog);
+            assert_eq!(app.model.co_up_state().unwrap().snapshot.rev, state.rev);
+            app.action(Click::Pause);
+            assert_eq!(app.model.match_status(), Some(Status::Paused));
+            committed = app.model.co_up_state().unwrap().snapshot.clone();
+        }
+        {
+            let mut app = App::new(GameModel::open(&db).unwrap(), None).unwrap();
+            app.sound = false;
+            assert!(!app.model.home);
+            let loaded = &app.model.co_up_state().unwrap().snapshot;
+            assert_eq!(loaded.match_id, id);
+            assert_eq!(loaded.board, committed.board);
+            assert_eq!(loaded.plies, committed.plies);
+            assert_eq!(loaded.status, Status::Paused);
+            assert!(app.co_up_notice.is_none() && app.co_up_fx.is_none());
+            app.action(Click::Home);
+            let saved_home = app.render_canvas(PhysicalSize::new(760, 520), 1.).unwrap();
+            save(&saved_home, "co-up-home-saved-small");
+            assert!(app.hits.iter().any(|h| h.action == Click::Continue));
+            assert!(app.hits.iter().all(|h| h.rect.x >= 0.
+                && h.rect.y >= 0.
+                && h.rect.x + h.rect.width <= 760.
+                && h.rect.y + h.rect.height <= 520.));
+            app.action(Click::Continue);
+            assert_eq!(app.model.match_status(), Some(Status::Paused));
+            app.action(Click::Pause);
+            assert_eq!(app.model.match_status(), Some(Status::Active));
+            app.action(Click::Home);
+            app.action(Click::Casual);
+            app.action(Click::New);
+            assert!(app.model.co_up_state().is_none());
+            assert_eq!(app.model.snapshot().unwrap().ruleset, Ruleset::CasualV1);
+            assert!(app.co_up_notice.is_none());
+            app.board_intent(sq("h2"), None);
+            app.board_intent(sq("e2"), None);
+            assert_eq!(app.model.snapshot().unwrap().ply, 1);
+            app.action(Click::Home);
+            app.action(Click::CoUp);
+            app.action(Click::New);
+            assert_eq!(app.model.co_up_state().unwrap().snapshot.ply, 0);
+            assert_ne!(app.model.co_up_state().unwrap().snapshot.match_id, id);
+        }
         std::fs::remove_dir_all(temp).unwrap();
     }
 }
