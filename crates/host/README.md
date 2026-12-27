@@ -42,8 +42,8 @@ Bộ luật chọn ở `setup.ruleset` lúc tạo ván: `casual-v1`, `wxf-2018` 
 
 ## Quy ước lệnh
 
-1. Người giữ ghế nào cũng được tạm dừng và chạy tiếp, kể cả ván có tính giờ.
-2. Hoãn nước lùi về lượt gần nhất của người xin, nên có thể gỡ cả nước đối phương vừa đáp. Người giữ cả hai ghế lùi một lượt. Chỉ dùng được khi ván bật `allow_undo` và chưa kết thúc.
+1. Người giữ ghế nào cũng được tạm dừng và chạy tiếp. Riêng ván `wxf-2018` hoặc `cxa-2020` có tính giờ giữa hai người khác nhau thì người chơi không tự tạm dừng được, vì sách chỉ cho trọng tài dừng đồng hồ (WXF 6.4, CXA 22.2). Một người giữ cả hai ghế thì vẫn tạm dừng được. Host vẫn tự dừng khi đóng.
+2. Hoãn nước lùi về lượt gần nhất của người xin, nên có thể gỡ cả nước đối phương vừa đáp. Người giữ cả hai ghế lùi một lượt. Chỉ dùng được khi ván bật `allow_undo` và chưa kết thúc. Ván `wxf-2018` và `cxa-2020` luôn tắt `allow_undo` (WXF 4.3, CXA 5.7).
 3. Nhận thua được cả khi không đến lượt hoặc đang tạm dừng. Người giữ cả hai ghế thì bên đang đến lượt thua.
 4. `resume` khi ván đang chạy, hoặc hoãn khi chưa có nước của mình, trả `forbidden`.
 
@@ -61,7 +61,7 @@ Bộ luật chọn ở `setup.ruleset` lúc tạo ván: `casual-v1`, `wxf-2018` 
 
 Ba mốc lấy từ tài liệu của WXF: [giải vô địch thế giới lần 19](https://www.wxf-xiangqi.org/images/2025wxf_shanghai/19th_WXF__World_Xiangqi_Championship_Regulations.pdf), [giải cờ nhanh lần 3](https://www.wxf-xiangqi.org/images/2025wxf_shanghai/19th_WXF__3rd_World_Open_Rapid_Tournament_Regulation.pdf) và [ván phụ cờ chớp](https://www.wxf-xiangqi.org/images/2025wxf_shanghai/19th_supplementary__rules19_.pdf). Giải trong nước có thể dùng mốc khác, khi đó tạo `TimeControl` riêng. Ván không tính giờ thì không tạo `Clock`.
 
-Luật đi quân và mã `ruleset` không đổi theo loại thời gian.
+Mã `ruleset` không đổi theo loại thời gian. Với `cxa-2020`, ván mỗi bên không quá 15 phút được xử theo điều riêng của cờ nhanh: hòa sau 50 hiệp không bắt quân, chỉ tính 8 nước chiếu.
 
 ## Dùng riêng đồng hồ
 
@@ -81,7 +81,7 @@ let clock = Clock::from(saved);     // đọc lên, luôn đang dừng
 
 ## Quy ước đồng hồ
 
-1. Hết giờ là thua, kể cả khi đối phương không còn quân tấn công. `reason` là `timeout`.
+1. Hết giờ là thua, kể cả khi đối phương không còn quân tấn công, đúng như WXF 6.1 và CXA 21.1. `reason` là `timeout`.
 2. Nước đến đúng lúc hết giờ bị tính là trễ và không được cộng giây.
 3. Tạm dừng thì cả hai đồng hồ dừng.
 4. Hoãn nước không trả lại giờ đã dùng.
