@@ -613,11 +613,20 @@ fn the_bundled_library_matches_the_files() {
     for (puzzle, entry) in library.puzzles().iter().zip(&catalog.puzzles) {
         assert_eq!(*puzzle, catalog.public(entry).unwrap());
         assert!(puzzle.can_start_mvp());
-        let study = library.study(&puzzle.key, &id("luot"), 3).unwrap();
+        let Study {
+            view: study,
+            book_lines,
+        } = library.study(&puzzle.key, &id("luot"), 3).unwrap();
         let solution = solution_of(entry.puzzle_id.as_str());
         assert_eq!(study.solution_sha256, digest(&solution));
         assert_eq!(library.solution(&puzzle.key), Some(&solution));
-        assert!(!study.lines.is_empty());
+        // Sách in một biến cho mỗi thế. Phần còn lại không được ghi là của sách.
+        assert_eq!(book_lines, 1);
+        assert!(study.lines.len() > book_lines);
+        assert_eq!(study.lines[0].moves, solution.book_line);
+        for (i, line) in study.lines.iter().enumerate() {
+            assert_eq!(line.explanation.contains("ách"), i < book_lines);
+        }
         let goal = match entry.goal {
             dt_protocol::puzzle::PuzzleGoal::RedWin => Winner::Red,
             dt_protocol::puzzle::PuzzleGoal::Draw => Winner::Draw,

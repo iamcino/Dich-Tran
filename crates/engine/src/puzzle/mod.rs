@@ -20,7 +20,7 @@ pub use catalog::*;
 pub use digest::digest;
 pub use force::{Force, Forcer};
 pub use hold::{Graph, Worth};
-pub use library::Library;
+pub use library::{Library, Study};
 pub use proof::{HoldTable, ProofError, WinNode, WinSummary, verify_hold, verify_win};
 
 use std::time::Instant;

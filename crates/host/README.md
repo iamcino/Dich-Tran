@@ -117,6 +117,7 @@ let saved = host.attempt_report(&who, &attempt_id)?;
 - Lượt đã nộp, đã hủy hoặc đang học thì ván đứng yên: đi, chạy tiếp, nhận thua đều trả `forbidden`. Biên nhận của lệnh cũ vẫn trả lại được.
 - `hint` ghi mức trợ giúp trước, rồi mới xin được việc tìm. `Host::hint` từ chối ván của lượt giải, nên không có gợi ý nào không bị ghi. Mức `idea` chỉ được hiện quân nên đi, tức ô đi của nước tìm được.
 - `reveal_solution` ghi `solution_seen` trước khi `study` trả lời giải. Dấu này theo người và thế: các lượt đang giải dở khác của cùng thế bị đánh dấu ngay, và mọi lượt sau này cũng vậy. Lượt đã nộp hoặc đã xong trước đó giữ nguyên. Khi đang chơi mà xem lời giải thì `phase` vẫn là `active`, `mode` là `study`.
+- `study` trả `Study`: `view` là `StudyView`, và `book_lines` dòng đầu của `view.lines` là biến in trong sách, còn lại là phương án đã chứng minh. Sách có thể chỉ in vài nước đầu, như thế Thu binh bãi chiến, khi đó `explanation` ghi rõ là chưa phải cả lời giải.
 - `retry` tạo lượt mới từ thế gốc. Lượt cũ còn dở thì thành `cancelled`. `reply.attempt` là lượt mới.
 - Lượt giải đổi hoặc xin việc đánh giá mới thì việc đánh giá cũ bị hủy, và `finish_assessment` trả `None` cho việc cũ. Chỉ báo cáo gần nhất được giữ. Báo cáo chưa có điểm, xem [kho thế](../engine/puzzles/README.md).
 - Kho đổi phiên bản thì lượt giải cũ vẫn mở và đi tiếp được. Học, đánh giá và giải lại cần đúng phiên bản cũ, nếu không thì trả `UnknownPuzzle`.

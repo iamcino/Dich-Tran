@@ -10,7 +10,7 @@
 use std::{collections::HashMap, time::Instant};
 
 use dt_engine::{
-    puzzle::{digest, grade, rules_terms, Findings, Library, SOLVER_VERSION},
+    puzzle::{digest, grade, rules_terms, Findings, Library, Study, SOLVER_VERSION},
     CancelToken, EngineJob, Level, MODEL,
 };
 use dt_protocol::{
@@ -18,7 +18,7 @@ use dt_protocol::{
     puzzle::{
         AttemptAction, AttemptCommand, AttemptMode, AttemptPhase, AttemptView, Capabilities,
         HintLevel, HintRequestLevel, Pace, PuzzleGoal, PuzzleKey, PuzzlePublic, RuleTerms,
-        StartAttempt, StudyView,
+        StartAttempt,
     },
     ErrorCode, Id, Limits, Receipt, Ruleset, Side, Status, V1,
 };
@@ -206,7 +206,7 @@ impl Host {
     }
 
     /// Lời giải, chỉ sau khi lệnh `reveal_solution` đã được nhận.
-    pub fn study(&self, who: &Id, attempt_id: &Id) -> Result<StudyView> {
+    pub fn study(&self, who: &Id, attempt_id: &Id) -> Result<Study> {
         let (who, id) = (who.clone(), attempt_id.clone());
         self.call(move |w, _| w.study(&who, &id))
     }
@@ -586,7 +586,7 @@ impl Worker {
         Ok(job)
     }
 
-    fn study(&mut self, who: &Id, id: &Id) -> Result<StudyView> {
+    fn study(&mut self, who: &Id, id: &Id) -> Result<Study> {
         let attempt = self.own_attempt(who, id)?;
         if attempt.mode != AttemptMode::Study {
             return Err(HostError::Refused(ErrorCode::Forbidden));
@@ -596,6 +596,7 @@ impl Worker {
             .study(&attempt.puzzle, id, attempt.rev)
             .ok_or(HostError::UnknownPuzzle)?;
         study
+            .view
             .validate_for(&self.view_attempt(&attempt)?)
             .map_err(|e| HostError::Corrupt(e.to_owned()))?;
         Ok(study)

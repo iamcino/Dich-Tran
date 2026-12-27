@@ -4,9 +4,10 @@ use std::collections::HashMap;
 
 use dt_protocol::{
     Id, Move, V1, Winner,
-    puzzle::{PuzzleKey, PuzzlePublic, Sha256, SolutionLine, StudyView},
+    puzzle::{PuzzleGoal, PuzzleKey, PuzzlePublic, Sha256, SolutionLine, StudyView},
 };
 use dt_rules::{Color, Position, Terms};
+use serde::Serialize;
 
 use super::{
     Catalog, CatalogError, HoldTable, Proof, PuzzleSolution, Solutions, WinNode,
@@ -30,6 +31,16 @@ struct Answer {
     solution: PuzzleSolution,
     sha256: Sha256,
     lines: Vec<SolutionLine>,
+    book_lines: usize,
+}
+
+/// Nội dung của chế độ Học lời giải.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Study {
+    pub view: StudyView,
+    /// Chừng này dòng đầu của `view.lines` là biến in trong sách, còn lại là phương án đã chứng
+    /// minh. Giao ước chưa có chỗ ghi nguồn của từng dòng. Một biến có thể nằm ở cả hai phần.
+    pub book_lines: usize,
 }
 
 impl Library {
@@ -71,9 +82,14 @@ impl Library {
                 why: "thiếu lời giải".into(),
             })?;
             verify(entry, &solution)?;
+            let (start, terms) = (entry.position()?, entry.terms()?);
+            let mut lines = Vec::from_iter(book_line(&start, terms, entry.goal, &solution));
+            let book_lines = lines.len();
+            lines.extend(proven_lines(&start, terms, &solution));
             let answer = Answer {
                 sha256: digest(&solution),
-                lines: study_lines(&entry.position()?, entry.terms()?, &solution),
+                lines,
+                book_lines,
                 solution,
             };
             puzzles.push(catalog.public(entry)?);
@@ -116,10 +132,10 @@ impl Library {
         self.answer(key).map(|answer| &answer.solution)
     }
 
-    /// Nội dung của chế độ Học lời giải. Nơi gọi phải kiểm quyền xem trước.
-    pub fn study(&self, key: &PuzzleKey, attempt_id: &Id, attempt_rev: u64) -> Option<StudyView> {
+    /// Lời giải để học. Nơi gọi phải kiểm quyền xem trước.
+    pub fn study(&self, key: &PuzzleKey, attempt_id: &Id, attempt_rev: u64) -> Option<Study> {
         let answer = self.answer(key)?;
-        Some(StudyView {
+        let view = StudyView {
             v: V1,
             puzzle: key.clone(),
             attempt_id: attempt_id.clone(),
@@ -127,46 +143,78 @@ impl Library {
             solution_version: answer.solution.solution_version.clone(),
             solution_sha256: answer.sha256.clone(),
             lines: answer.lines.clone(),
+        };
+        Some(Study {
+            view,
+            book_lines: answer.book_lines,
         })
     }
 }
 
-/// Các biến để đọc, đều đã đi thử bằng luật tới hết ván. Biến trong sách đứng đầu, nếu có.
+/// Biến in trong sách, nếu có. Sách có thể chỉ in vài nước đầu, khi đó ghi rõ là chưa hết.
+fn book_line(
+    start: &Position,
+    terms: Terms,
+    goal: PuzzleGoal,
+    solution: &PuzzleSolution,
+) -> Option<SolutionLine> {
+    let moves = solution.book_line.clone();
+    if moves.is_empty() {
+        return None;
+    }
+    let (winner, explanation) = match winner_after(start, terms, &moves) {
+        Some(winner) => (winner, "Biến in trong sách.".to_owned()),
+        // Kết quả của cả thế, do phần chứng minh bên dưới cho biết.
+        None => (
+            match goal {
+                PuzzleGoal::RedWin => Winner::Red,
+                PuzzleGoal::Draw => Winner::Draw,
+            },
+            format!(
+                "Sách chỉ in {} nước đầu, chưa phải cả lời giải.",
+                moves.len()
+            ),
+        ),
+    };
+    Some(SolutionLine {
+        moves,
+        winner,
+        explanation,
+    })
+}
+
+/// Phương án đã chứng minh, đều đi thử bằng luật tới hết ván.
 ///
 /// Thế thắng: mọi nhánh của cây thắng, tới [`MAX_LINES`]. Thế hòa: một biến mà cả hai bên cùng
 /// theo bảng giữ của mình.
-fn study_lines(start: &Position, terms: Terms, solution: &PuzzleSolution) -> Vec<SolutionLine> {
-    let mut lines: Vec<SolutionLine> = Vec::new();
-    let mut add = |moves: Vec<Move>, explanation: &str| {
-        let Some(winner) = winner_after(start, terms, &moves) else {
-            return;
-        };
-        if lines.iter().all(|line| line.moves != moves) {
-            lines.push(SolutionLine {
-                moves,
-                winner,
-                explanation: explanation.to_owned(),
-            });
-        }
+fn proven_lines(start: &Position, terms: Terms, solution: &PuzzleSolution) -> Vec<SolutionLine> {
+    let line = |moves: Vec<Move>, explanation: String| {
+        winner_after(start, terms, &moves).map(|winner| SolutionLine {
+            moves,
+            winner,
+            explanation,
+        })
     };
-    add(solution.book_line.clone(), "Biến ghi trong sách.");
     match &solution.proof {
         Proof::Win { lines: trees, .. } => {
             let mut all = Vec::new();
             for tree in trees {
                 branches(tree, &mut Vec::new(), &mut all);
             }
-            for moves in all.iter().take(MAX_LINES) {
+            let explain = |moves: &Vec<&str>| {
                 let count = moves.len().div_ceil(2);
-                add(wire(moves), &format!("Đỏ thắng sau {count} nước."));
-            }
+                line(
+                    wire(moves),
+                    format!("Đã chứng minh: Đỏ thắng sau {count} nước."),
+                )
+            };
+            all.iter().take(MAX_LINES).filter_map(explain).collect()
         }
-        Proof::Draw { red, black } => add(
+        Proof::Draw { red, black } => Vec::from_iter(line(
             both_hold(start, terms, red, black),
-            "Hai bên cùng đi những nước đã chứng minh là không thua.",
-        ),
+            "Đã chứng minh: hai bên đều đi những nước không thua, nên ván hòa.".to_owned(),
+        )),
     }
-    lines
 }
 
 /// Mọi đường từ gốc tới lúc Đen hết nước.

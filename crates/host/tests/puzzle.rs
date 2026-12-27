@@ -487,7 +487,7 @@ fn the_solution_stays_hidden_until_it_is_asked_for() {
         (study.mode, study.solution_seen),
         (AttemptMode::Study, true)
     );
-    let answer = host.study(&me(), attempt_id).unwrap();
+    let answer = host.study(&me(), attempt_id).unwrap().view;
     answer.validate_for(&study).unwrap();
     let book: Vec<String> = answer.lines[0].moves.iter().map(|&m| m.into()).collect();
     assert_eq!(book.join(" "), BOOK);
