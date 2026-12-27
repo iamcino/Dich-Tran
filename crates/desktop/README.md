@@ -5,9 +5,10 @@ UI core cho quân sứ, thẻ sơn mài, hốc đồng hồ và nút; glyph truy
 được đóng cùng ứng dụng và có bản quyền OFL trong gói.
 
 Mở EXE, chọn thời gian và luật, bắt đầu. Ván đang lưu tự mở lại khi chạy
-lần sau, Host tạm dừng ván trước khi nhận nước. Cờ CXA 2020 chỉ chọn thời
-gian tiêu chuẩn, không tự tuyên bố hỗ trợ luật riêng nhanh/chớp. Đổi men
-quân và đảo hướng xem không thay luật hay mã tọa độ.
+lần sau, Host tạm dừng ván trước khi nhận nước. CXA 2020 có các lựa
+chọn tiêu chuẩn, nhanh và chớp; tối đa 15 phút cơ bản mỗi bên được Host
+xử theo luật cờ nhanh. WXF/CXA không cho đi lại. Đổi men quân và đảo
+hướng xem không thay luật hay mã tọa độ.
 
 Chọn/quân và đích hoặc kéo thả, dùng Tab tới các nút, phím mũi tên chọn
 giao điểm, Enter đi, F đảo bàn, P dừng/tiếp tục, U đi lại, PgUp/PgDn xem
@@ -28,3 +29,7 @@ Font UI Inter Regular/Medium/Semibold của Cino UI pinned ca89749 được
 giữ OFL riêng. Nếu cần đo chi phí CPU đến present trong lần test, đặt
 DT_FRAME_LOG là đường dẫn tệp CSV của phiên test, chỉ ghi thời gian,
 trạng thái kéo/present và kích thước cửa sổ; không ghi nước đi.
+`cpu_submit_us` đo chi phí CPU tới lời gọi submit/present, không đo GPU
+hoàn tất hoặc thời điểm khung hình thực sự xuất hiện trên màn hình.
+Đo idle khi ván tạm dừng/không tính giờ riêng với ván đang tính giờ;
+đồng hồ thay đổi mỗi giây có thể làm redraw khi không có thao tác.
