@@ -8,3 +8,6 @@ pub mod co_up_model;
 
 // Read-only M3 result projections, no playable mode enabled.
 pub mod m3_presentation;
+
+// Read-only job lifecycle; actual Host integration remains capability gated.
+pub mod m3_analysis_session;

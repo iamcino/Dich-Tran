@@ -97,3 +97,31 @@ active source/job/current profile-version, không mở chế độ. Fixture:
 - Không render report hủy/stale/khác profile/model/scoring, không chèn đáp án
   vào summary; quyền đọc solution vẫn theo Host StudyView. Đây là test
   presentation trên fixture, không phải chế độ chạy thật.
+
+### A2/A3 · trạng thái phân tích (chưa bật giao diện)
+
+Bộ điều khiển `dt_desktop::m3_analysis_session::AnalysisSession` chỉ nhận job
+thật do Host cấp. Tách trạng thái job đang chạy khỏi báo cáo gần nhất và kết
+luận mục tiêu đã chứng minh. Nút Dừng lập tức vô hiệu job tại client rồi gửi
+`AnalysisCancel`; không chờ ACK, không tự retry. Báo cáo cũ, trùng, sai nguồn,
+sai context hoặc sai cấu trúc không thay đổi UI. Một job có một kết quả cuối
+(complete/provisional/cancelled); nếu B muốn streaming phải thống nhất riêng.
+
+Chỉ giữ báo cáo/kết luận cũ trong cùng toàn bộ context (source, digest,
+model, eval, scoring và limits). Job khác id nhưng cùng context có thể phân
+tích lại; khi đổi ván, attempt, model hoặc về Home gọi reset, gửi cancel nếu
+có. Không gộp kết luận cũ với điểm tạm tính mới: nhãn riêng “Kết luận đã kiểm
+chứng trước đó”, “Báo cáo gần nhất”; nếu B báo kết quả mâu thuẫn thì cần
+đối chiếu trước khi trình bày như kết luận mới. Không biến 1/2 nước đã chấm
+thành 50% tiến độ công việc. Khi chạy chỉ hiện “Đang phân tích”; không có
+phần trăm giả. Trạng thái Dừng/lỗi không xóa kết quả trước đó. Khi renderer
+nối thật, tham chiếu tinh thần Cino UI StepFlow: một trạng thái hiện tại nổi
+bật, giữ kết quả xong, thông báo trợ năng mỗi transition một lần không cướp
+focus. Test màn nhỏ/chữ lớn, xuống dòng và không che nút bàn cờ. Component
+Slint/Web không được đưa vào desktop wgpu, không nâng dependency vì mục này.
+
+Học lời giải: B cần thống nhất nguồn biến sách và phương án đã kiểm chứng,
+outcome chỉ khi replay thật kết thúc. Thế Thu binh bãi chiến chỉ có một nước
+in trong sách; không gắn winner hòa giả cho đoạn trích. Replay từ bàn gốc,
+không từ vị trí người chơi đã rẽ nhánh; chỉ đọc, không sửa kết quả/rev chính
+thức sau reveal; không hiển thị liên kết đáp án trong chế độ Tự giải/UIA.
