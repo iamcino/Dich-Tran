@@ -630,3 +630,79 @@ fn killing_the_process_never_loses_or_doubles_a_move() {
     drop(host.child.stdin.take());
     assert!(host.child.wait().unwrap().success());
 }
+
+/// Cờ chấp và cờ thế đi hết đường: tạo, tắt máy, mở lại, chơi đến hết.
+#[test]
+fn handicaps_and_puzzles_survive_a_restart() {
+    let dir = Dir::new();
+    let starts = [
+        (
+            json!({"kind": "piece_odds", "giver": "red", "remove": ["b0", "h0"]}),
+            "red",
+            "h2e2",
+        ),
+        (
+            json!({"kind": "piece_odds", "giver": "red", "remove": ["a0"], "first": "black"}),
+            "black",
+            "h7e7",
+        ),
+        (
+            json!({"kind": "move_odds", "moves": ["h2e2", "h0g2"]}),
+            "black",
+            "h7e7",
+        ),
+        (
+            json!({"kind": "fen", "fen": "4k4/R8/1R7/9/9/9/9/9/9/3K5 w - - 0 1"}),
+            "red",
+            "b7b9",
+        ),
+    ];
+    let state = |id: &str| json!({"op": "get_state", "match_id": id});
+    let mut host = Headless::start(&dir);
+    let mut created = Vec::new();
+    for (i, (start, turn, _)) in starts.iter().enumerate() {
+        let made = host.ask(&json!({
+            "op": "create", "match_id": format!("G{i}"), "start": start,
+            "setup": {"red": "me", "black": "me", "ruleset": "wxf-2018",
+                      "control": {"base_s": 600, "increment_s": 5}}
+        }));
+        assert_eq!(made["snapshot"]["turn"], *turn, "{made}");
+        assert_eq!(made["clock"]["turn"], *turn);
+        assert_eq!(made["snapshot"]["board"], made["setup"]["initial_board"]);
+        created.push(made["snapshot"].clone());
+    }
+    host.child.kill().unwrap();
+    host.child.wait().unwrap();
+
+    let mut host = Headless::start(&dir);
+    for (i, (_, _, mv)) in starts.iter().enumerate() {
+        let id = format!("G{i}");
+        let opened = host.ask(&state(&id));
+        assert_eq!(opened["snapshot"]["board"], created[i]["board"]);
+        for (rev, op) in [(1, "resume"), (2, "move")] {
+            let mut request = json!({"v": 1, "op": op, "match_id": id,
+                "expected_rev": rev, "request_id": op});
+            if op == "move" {
+                request["move"] = json!(mv);
+            }
+            assert_eq!(host.ask(&request)["applied_rev"], rev + 1);
+        }
+    }
+    let solved = host.ask(&state("G3"));
+    assert_eq!(solved["snapshot"]["winner"], "red");
+    assert_eq!(solved["snapshot"]["reason"], "checkmate");
+
+    for start in [
+        json!({"kind": "piece_odds", "giver": "red", "remove": ["z0"]}),
+        json!({"kind": "move_odds", "moves": ["h2e2"]}),
+        json!({"kind": "fen", "fen": "9 w"}),
+        // Đen đã bị chiếu hết.
+        json!({"kind": "fen", "fen": "1R2k4/R8/9/9/9/9/9/9/9/3K5 b"}),
+    ] {
+        let reply = host.ask(&json!({
+            "op": "create", "match_id": "bad", "start": start,
+            "setup": {"red": "me", "black": "me", "ruleset": "casual-v1"}
+        }));
+        assert!(reply["failed"].is_string(), "{reply}");
+    }
+}
