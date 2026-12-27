@@ -45,3 +45,19 @@ một lần; không phát khi bắt kịp nhiều rev, trễ, trùng, mở lại
 AccessKit dùng `SquareAccess` để tạo node/focus; cue hợp lệ mới phát lời thông
 báo, hiệu ứng lật và âm sứ (nếu bật) sau khi `matches_snapshot` xác nhận đúng match/viewer/rev/ply. Chưa có Windows UIA cờ úp
 thật, không coi fixture là nghiệm thu chế độ chơi.
+
+## Nối model với Host thật (đội A, dựa trên PR #22)
+`dt_desktop::co_up_model::CoUpSession` nhận cùng `&Host` với ván thường,
+không mở SQLite worker thứ hai. Tạo ván local giữ cả hai ghế, luôn yêu cầu
+`Viewer::Public`, không xin góc nhìn riêng dù Host cho phép. Chọn/kéo thả
+chỉ theo legal moves, lệnh v1 đúng rev nhận từ Host; nếu bị từ chối thì đọc
+lại public baseline, không tự gửi lại hay phát hiệu ứng sai nước. UI không
+cung cấp đi lại hoặc đề nghị hòa trong biến thể này. Kỳ phổ lấy prefix các
+nước đã lọc, không đọc nhật ký riêng, không bốc lại danh tính. Khi xem lại
+không gửi lệnh. Mở lại ván/dừng/tiếp tục/xin thua theo chính Host.
+
+Đã có test tích hợp Host/SQLite thật cho hai nước lật và ăn úp, công khai
+không lộ quân được ăn dù cùng danh tính có thể xin góc nhìn riêng, xem lại,
+reopen giữ quân đã ghi, va chạm ID ván thường, từ chối rev cũ. Chưa bật
+menu/chế độ cờ úp trong cửa sổ M1 ở mốc adapter; tiếp theo nối App, renderer,
+AccessKit, kỳ phổ/đồng hồ, hiệu ứng sau receipt thực và nghiệm thu Windows.

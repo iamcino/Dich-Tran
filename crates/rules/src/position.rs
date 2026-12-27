@@ -7,7 +7,7 @@ use crate::{
 };
 
 #[rustfmt::skip]
-const INITIAL: Board = [
+pub(crate) const INITIAL: Board = [
     -5,-4,-3,-2,-1,-2,-3,-4,-5,
      0, 0, 0, 0, 0, 0, 0, 0, 0,
      0,-6, 0, 0, 0, 0, 0,-6, 0,
