@@ -23,13 +23,16 @@ fn goal_summary(grade: &AttemptAssessment) -> GoalSummary {
         GoalStatus::Provisional => "Chưa đủ căn cứ",
         GoalStatus::Cancelled => "Đã hủy phân tích",
     };
-    let evidence = match grade.evidence {
-        GoalEvidence::Proven => "Đã kiểm chứng mục tiêu",
-        GoalEvidence::ObservedTerminal => {
+    let evidence = match (grade.status, grade.evidence) {
+        (GoalStatus::SolvedVerified, GoalEvidence::Proven) => "Đã kiểm chứng mục tiêu",
+        (GoalStatus::SolvedVerified, GoalEvidence::ObservedTerminal) => {
             "Đạt qua kết quả ván; chưa chứng minh bắt buộc hoặc tối ưu"
         }
-        GoalEvidence::Estimated => "Ước tính theo ngân sách tìm kiếm",
-        GoalEvidence::Unknown => "Chưa đủ bằng chứng",
+        (GoalStatus::NotSolved, GoalEvidence::ObservedTerminal) => "Kết quả ván chưa đạt mục tiêu",
+        (_, GoalEvidence::Proven) => "Kết luận đã kiểm chứng",
+        (_, GoalEvidence::ObservedTerminal) => "Có kết quả ván; chưa đủ căn cứ xác nhận lời giải",
+        (_, GoalEvidence::Estimated) => "Ước tính theo ngân sách tìm kiếm",
+        (_, GoalEvidence::Unknown) => "Chưa đủ bằng chứng",
     };
     let proven =
         grade.status == GoalStatus::SolvedVerified && grade.evidence == GoalEvidence::Proven;
