@@ -1,0 +1,214 @@
+//! Ghế máy: danh tính do Host cấp, việc tìm nước và giới hạn của nó.
+
+use std::{
+    num::{NonZeroU16, NonZeroU64},
+    time::{Duration, Instant},
+};
+
+use dt_engine::{CancelToken, EngineJob, Level, MODEL};
+use dt_protocol::{EngineRequest, ErrorCode, Id, Limits, Side, Status};
+use dt_rules::{Pace, Terms};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    clock::{opposite, SavedClock},
+    game::{Game, Setup},
+    host::HostError,
+};
+
+/// Danh tính của ghế máy. Chỉ Host dùng được, người chơi không đăng ký được.
+pub const ENGINE_ID: &str = "cino-engine";
+
+/// Ghế do máy cầm, cố định từ lúc tạo ván.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineSeat {
+    pub side: Side,
+    pub level: Level,
+}
+
+/// Bối cảnh luật thật của ván, đi kèm snapshot v1 khi giao cho engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct RuleContext {
+    /// `standard` hoặc `rapid`.
+    pub pace: &'static str,
+    /// Bản cài luật lúc tạo ván.
+    pub rule_edition: u32,
+}
+
+impl From<Terms> for RuleContext {
+    fn from(terms: Terms) -> Self {
+        Self {
+            pace: match terms.pace {
+                Pace::Standard => "standard",
+                Pace::Rapid => "rapid",
+            },
+            rule_edition: terms.edition,
+        }
+    }
+}
+
+pub(crate) fn identity() -> Id {
+    Id::try_from(ENGINE_ID.to_owned()).expect("danh tính cố định hợp lệ")
+}
+
+pub(crate) fn holder(setup: &Setup, side: Side) -> &Id {
+    match side {
+        Side::Red => &setup.red,
+        Side::Black => &setup.black,
+    }
+}
+
+/// Đặt danh tính của máy vào ghế của nó và bảo đảm ghế kia là người.
+pub(crate) fn seat(mut setup: Setup, engine: Option<EngineSeat>) -> Result<Setup, String> {
+    let mut people = vec![Side::Red, Side::Black];
+    if let Some(engine) = engine {
+        match engine.side {
+            Side::Red => setup.red = identity(),
+            Side::Black => setup.black = identity(),
+        }
+        people.retain(|&side| side != engine.side);
+    }
+    if people
+        .iter()
+        .any(|&side| holder(&setup, side).as_str() == ENGINE_ID)
+    {
+        return Err(format!("danh tính {ENGINE_ID:?} chỉ dành cho ghế máy"));
+    }
+    Ok(setup)
+}
+
+/// Bên mà `who` được xin gợi ý: ghế của chính mình, khi không có người khác ngồi đối diện.
+pub(crate) fn own_side(game: &Game, who: &Id, engine: Option<EngineSeat>) -> Option<Side> {
+    let turn = game.turn();
+    let own = if game.holds(who, turn) {
+        turn
+    } else {
+        opposite(turn)
+    };
+    let alone =
+        game.holds(who, opposite(own)) || engine.is_some_and(|seat| seat.side == opposite(own));
+    (game.holds(who, own) && alone).then_some(own)
+}
+
+/// Ván đang chạy và đến lượt `side`.
+pub(crate) fn ready(game: &Game, side: Side) -> Result<(), HostError> {
+    let refused = match game.status() {
+        Status::Paused => ErrorCode::Paused,
+        Status::Finished => ErrorCode::Finished,
+        Status::Active if game.turn() != side => ErrorCode::WrongTurn,
+        Status::Active => return Ok(()),
+    };
+    Err(HostError::Refused(refused))
+}
+
+/// Yêu cầu tìm cho bên đang đến lượt, theo mức chơi và số giờ còn lại.
+pub(crate) fn job(game: &Game, level: Level, now: Instant) -> Result<EngineJob, HostError> {
+    let state = game.snapshot();
+    let limits = level.limits();
+    let most = limits.time.unwrap_or(Duration::from_secs(5));
+    let time = match game.saved_clock(now) {
+        Some(clock) => most.min(share_of_clock(clock)),
+        None => most,
+    };
+    let time_ms = u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
+    let one = NonZeroU64::MIN;
+    Ok(EngineJob {
+        request: EngineRequest::Search {
+            search_id: search_id()?,
+            match_id: state.match_id.clone(),
+            rev: state.rev,
+            state: Box::new(state),
+            limits: Limits {
+                time_ms: NonZeroU64::new(time_ms).unwrap_or(one),
+                nodes: NonZeroU64::new(limits.nodes).unwrap_or(one),
+                threads: NonZeroU16::MIN,
+            },
+            model: Id::try_from(MODEL.to_owned()).expect("mã model hợp lệ"),
+        },
+        terms: game.terms(),
+        cancel: CancelToken::default(),
+    })
+}
+
+/// Phần giờ dùng cho một nước, chừa lại đủ cho khoảng ba mươi nước nữa.
+fn share_of_clock(clock: SavedClock) -> Duration {
+    let left = match clock.turn {
+        Side::Red => clock.red_ms,
+        Side::Black => clock.black_ms,
+    };
+    let bonus = u64::from(clock.control.increment_s) * 1000;
+    Duration::from_millis((left / 30 + bonus * 3 / 4).min(left / 3))
+}
+
+/// Mã này cũng là `request_id` của nước máy đi, nên không được trùng cả sau khi mở lại tệp.
+fn search_id() -> Result<Id, HostError> {
+    let random = getrandom::u64().map_err(|e| HostError::Random(e.to_string()))?;
+    Ok(Id::try_from(format!("search-{random:016x}")).expect("mã tìm hợp lệ"))
+}
+
+/// Các lần tìm đang chờ của một ván. Bỏ một lần tìm là hủy nó.
+#[derive(Default)]
+pub(crate) struct Searches {
+    play: Option<Search>,
+    hint: Option<Search>,
+}
+
+struct Search {
+    request: EngineRequest,
+    cancel: CancelToken,
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+impl Search {
+    fn new(job: &EngineJob) -> Self {
+        Self {
+            request: job.request.clone(),
+            cancel: job.cancel.clone(),
+        }
+    }
+}
+
+impl Searches {
+    pub fn play(&mut self, job: &EngineJob) {
+        self.play = Some(Search::new(job));
+    }
+
+    pub fn hint(&mut self, job: &EngineJob) {
+        self.hint = Some(Search::new(job));
+    }
+
+    /// Lần tìm được phép ghi nước. Gợi ý không bao giờ ở đây.
+    pub fn playing(&self) -> Option<&EngineRequest> {
+        self.play.as_ref().map(|search| &search.request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::TimeControl;
+
+    #[test]
+    fn never_spends_more_than_the_clock_allows() {
+        for (control, left, most) in [
+            (TimeControl::BLITZ, 300_000, 12_250),
+            (TimeControl::BLITZ, 3_000, 1_000),
+            (TimeControl::BLITZ, 2, 0),
+            (TimeControl::STANDARD, 3_600_000, 142_500),
+        ] {
+            let clock = SavedClock {
+                control,
+                red_ms: 1,
+                black_ms: left,
+                turn: Side::Black,
+            };
+            assert_eq!(share_of_clock(clock), Duration::from_millis(most));
+        }
+    }
+}

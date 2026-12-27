@@ -58,6 +58,38 @@ Qua `cino-host`, thêm `start` vào lệnh `create`:
 - Cờ thế kết thúc theo bộ luật của ván. Host chưa lưu mục tiêu như "Đỏ thắng" hay "Đỏ hòa".
 - Thế sai luật hoặc đã hết ván thì không tạo được.
 
+## Đấu với máy
+
+```rust
+let engine = Engine::start(64 << 20)?;                  // dt-engine, một luồng, giữ suốt đời ứng dụng
+let seat = EngineSeat { side: Side::Black, level: Level::Medium };
+host.create_vs_engine(&match_id, setup, seat)?;         // Host tự đặt danh tính máy vào ghế Đen
+
+let job = host.engine_turn(&who, &match_id)?;           // khi đến lượt máy
+engine.search(job, move |event| { /* chuyển event về luồng giao diện */ })?;
+let receipt = host.submit_best(event)?;                 // ghi nước, hoặc None nếu kết quả đã cũ
+
+let job = host.hint(&who, &match_id, Level::Medium)?;   // gợi ý, không bao giờ ghi vào ván
+```
+
+- Ghế máy lưu cùng ván ở `MatchState.engine` và `Summary.engine`, không đổi `Setup` hay giao ước v1. Danh tính của máy là `ENGINE_ID`. Lệnh gửi bằng danh tính này qua `submit` nhận `forbidden`.
+- `EngineJob` mang snapshot, giới hạn và `terms`: luật, nhịp, bản cài luật thật của ván. Hai giá trị sau cũng có ở `MatchState.rules` (`pace`, `rule_edition`).
+- Mỗi ván có một lần tìm cho lượt máy và một lần tìm gợi ý. `rev` đổi vì bất cứ lý do gì thì Host hủy cả hai. Ván vẫn đang ở lượt máy thì gọi `engine_turn` lại. Các việc làm đổi `rev`: đi, tạm dừng, chạy tiếp, hoãn, đề nghị hòa, hết giờ.
+- `submit_best` nhận mọi sự kiện của engine. Sự kiện không khớp ván, `rev`, mã tìm, model hoặc snapshot thì trả `None`. Khớp thì kiểm lại ghế, `rev` và luật rồi ghi như lệnh của người, với `request_id` là mã tìm. Mỗi lần tìm chỉ ghi được một nước.
+- `engine_turn` và `hint` trả `HostError::Refused` kèm `wrong_turn`, `paused`, `finished` hoặc `forbidden`. Không gợi ý được khi đối diện là một người khác.
+- Ván tính giờ: máy dùng tối đa giờ còn lại chia 30, cộng ba phần tư số giây cộng, và không quá giới hạn của mức chơi.
+- Máy không trả lời đề nghị hòa: nó đi tiếp, tức là từ chối. Máy không tự nhận thua.
+- Ván `wxf-2018` và `cxa-2020` có tính giờ vẫn theo giao ước: người chơi không tự tạm dừng được, kể cả khi đấu với máy.
+
+Qua `cino-host`:
+
+```sh
+{"op":"create","match_id":"M1","setup":{"red":"me","black":"me","ruleset":"casual-v1"},"engine":{"side":"black","level":"easy"}}
+{"v":1,"op":"move","match_id":"M1","expected_rev":0,"request_id":"1","move":"h2e2"}
+{"op":"engine_move","match_id":"M1"}
+{"op":"hint","match_id":"M1","level":"medium"}
+```
+
 ## Cờ úp
 
 Theo giao ước ở [co-up-v2.md](../../contracts/co-up-v2.md). Ván cờ úp dùng API đọc riêng, vì mỗi người chỉ được nhận phần mình được biết:
@@ -123,7 +155,7 @@ Khi sai, thông báo có số hạt để chạy lại đúng ván đó.
 
 ## Chưa có
 
-- Gọi engine và kết nối cho agent.
+- Kết nối cho agent.
 
 ## Loại thời gian
 

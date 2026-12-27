@@ -4,7 +4,7 @@ use dt_protocol::{
     Action, Board, DrawAction, DrawOffer, ErrorCode, Id, Move, Ruleset, Side, Snapshot, Square,
     Status, Winner, V1,
 };
-use dt_rules::{Color, Outcome, Pace, Position, Reason};
+use dt_rules::{Color, Outcome, Pace, Position, Terms};
 use serde::{Deserialize, Serialize};
 
 use crate::clock::{opposite, Clock, SavedClock, TimeControl, REASON_TIMEOUT};
@@ -15,9 +15,8 @@ pub const REASON_RESIGN: &str = "resign";
 /// Giá trị của trường `reason` khi hai bên đồng ý hòa.
 pub const REASON_AGREEMENT: &str = "agreement";
 
-/// Bản cài luật dùng cho ván mới, lưu cùng ván. Khi đổi cách xử của một `ruleset` thì
-/// tăng số này và giữ cách cũ trong [`Game::outcome`], để ván cũ phát lại không đổi.
-pub(crate) const EDITION: u32 = 2;
+/// Bản cài luật dùng cho ván mới, lưu cùng ván.
+pub(crate) const EDITION: u32 = Terms::EDITION;
 
 /// Cách bày một ván, cố định từ lúc tạo.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,13 +91,12 @@ pub struct Event {
 pub(crate) struct Game {
     id: Id,
     setup: Setup,
-    rules: dt_rules::Ruleset,
+    terms: Terms,
     pos: Position,
     rev: u64,
     status: Status,
     result: Option<(Winner, String)>,
     clock: Option<Clock>,
-    edition: u32,
     draw_offer: Option<DrawOffer>,
     /// Số lần Đỏ và Đen đã đề nghị hòa.
     offers: [u32; 2],
@@ -112,7 +110,12 @@ impl Game {
     }
 
     fn with_edition(id: Id, mut setup: Setup, edition: u32) -> Result<Self, String> {
-        if !(1..=EDITION).contains(&edition) {
+        let terms = Terms {
+            ruleset: rules(setup.ruleset)?,
+            pace: pace(&setup),
+            edition,
+        };
+        if !terms.is_supported() {
             return Err(format!("không có bản cài luật {edition}"));
         }
         let pos = match (&setup.initial_board, setup.initial_turn) {
@@ -123,20 +126,18 @@ impl Game {
             }
             _ => return Err("thế tự chọn phải có cả bàn và lượt".into()),
         };
-        let rules = rules(setup.ruleset)?;
         // WXF 4.3, CXA 5.7: đi rồi thì không được đi lại.
-        setup.allow_undo &= rules == dt_rules::Ruleset::CasualV1;
+        setup.allow_undo &= terms.ruleset == dt_rules::Ruleset::CasualV1;
         let clock = setup.control.map(|c| Clock::new(c, side(pos.turn())));
         let game = Self {
             id,
             setup,
-            rules,
+            terms,
             pos,
             rev: 0,
             status: Status::Active,
             result: None,
             clock,
-            edition,
             draw_offer: None,
             offers: [0; 2],
             last_offer: None,
@@ -177,15 +178,16 @@ impl Game {
 
     /// Kết quả theo luật tại thế hiện tại, đúng như bản cài luật lúc tạo ván.
     fn outcome(&self) -> Option<Outcome> {
-        let end = self.pos.outcome_at(self.rules, pace(&self.setup))?;
-        match end.reason {
-            Reason::EarlyRepetition if self.edition < 2 => Some(Outcome {
-                winner: dt_rules::Winner::Draw,
-                reason: Reason::Repetition,
-            }),
-            Reason::NoWinningChance if self.edition < 2 => None,
-            _ => Some(end),
-        }
+        self.pos.outcome_under(self.terms)
+    }
+
+    /// Luật của ván, cố định từ lúc tạo.
+    pub fn terms(&self) -> Terms {
+        self.terms
+    }
+
+    pub fn turn(&self) -> Side {
+        side(self.pos.turn())
     }
 
     pub fn start_clock(&mut self, now: Instant) {
@@ -215,7 +217,7 @@ impl Game {
         *who == self.setup.red || *who == self.setup.black
     }
 
-    fn holds(&self, who: &Id, side: Side) -> bool {
+    pub fn holds(&self, who: &Id, side: Side) -> bool {
         match side {
             Side::Red => *who == self.setup.red,
             Side::Black => *who == self.setup.black,
@@ -226,7 +228,7 @@ impl Game {
     pub fn permits(&self, who: &Id, action: &Action) -> bool {
         // Chỉ trọng tài được dừng đồng hồ (WXF 6.4, CXA 22.2). Một người giữ cả
         // hai ghế thì tự làm trọng tài.
-        let clock_must_run = self.rules != dt_rules::Ruleset::CasualV1
+        let clock_must_run = self.terms.ruleset != dt_rules::Ruleset::CasualV1
             && self.clock.is_some()
             && self.setup.red != self.setup.black;
         self.seated(who)
@@ -265,7 +267,7 @@ impl Game {
                 } else {
                     opposite(turn)
                 };
-                match self.rules {
+                match self.terms.ruleset {
                     dt_rules::Ruleset::CasualV1 => {}
                     dt_rules::Ruleset::Wxf2018 => {
                         // WXF 17.3.H: chỉ đề nghị sau khi đi xong nước của mình. Người giữ cả

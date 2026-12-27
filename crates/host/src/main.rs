@@ -6,15 +6,20 @@
 use std::{
     io::{self, BufRead, Write},
     process::ExitCode,
+    sync::mpsc,
     thread,
 };
 
-use dt_host::{CoUpSetup, Host, Setup, Start};
-use dt_protocol::{co_up::CoUpQuery, Command, Id, Query};
+use dt_engine::{Engine, EngineJob, Level};
+use dt_host::{CoUpSetup, EngineSeat, Host, Setup, Start};
+use dt_protocol::{co_up::CoUpQuery, Command, EngineEvent, Id, Query};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 type Error = Box<dyn std::error::Error>;
+
+/// Trần RAM của bảng chuyển vị.
+const TABLE_BYTES: usize = 64 << 20;
 
 /// Các yêu cầu chưa có trong giao ước, chỉ dùng tại máy.
 #[derive(Deserialize)]
@@ -25,6 +30,16 @@ enum Local {
         setup: Setup,
         /// Cờ chấp hoặc cờ thế, thay cho `initial_board` và `initial_turn`.
         start: Option<Start>,
+        /// Ghế do máy cầm.
+        engine: Option<EngineSeat>,
+    },
+    /// Máy tìm rồi đi nước của mình. Trả lời khi đã ghi xong.
+    EngineMove {
+        match_id: Id,
+    },
+    Hint {
+        match_id: Id,
+        level: Level,
     },
     CreateCoUp {
         match_id: Id,
@@ -52,34 +67,47 @@ fn main() -> ExitCode {
 fn serve(path: &str, who: &str) -> Result<(), Error> {
     let who = Id::try_from(who.to_owned())?;
     let host = Host::open(path)?;
+    let engine = Engine::start(TABLE_BYTES)?;
     // Đọc theo byte: một dòng không phải UTF-8 chỉ là lệnh sai, không được làm dừng ván.
     for line in io::stdin().lock().split(b'\n') {
         let line = line?;
         if line.trim_ascii().is_empty() {
             continue;
         }
-        let reply =
-            answer(&host, &who, &line).unwrap_or_else(|e| json!({ "failed": e.to_string() }));
+        let reply = answer(&host, &engine, &who, &line)
+            .unwrap_or_else(|e| json!({ "failed": e.to_string() }));
         print(&reply)?;
     }
     Ok(())
 }
 
-fn answer(host: &Host, who: &Id, line: &[u8]) -> Result<Value, Error> {
+fn answer(host: &Host, engine: &Engine, who: &Id, line: &[u8]) -> Result<Value, Error> {
     let request: Value = serde_json::from_slice(line)?;
     let reply = match request["op"].as_str() {
-        Some("create" | "create_co_up" | "list" | "list_co_up") => {
+        Some("create" | "engine_move" | "hint" | "create_co_up" | "list" | "list_co_up") => {
             match serde_json::from_value(request)? {
                 Local::Create {
                     match_id,
                     setup,
                     start,
+                    engine,
                 } => {
                     let setup = match start {
                         Some(start) => setup.starting_from(&start)?,
                         None => setup,
                     };
-                    json!(host.create(&match_id, setup)?)
+                    json!(match engine {
+                        Some(seat) => host.create_vs_engine(&match_id, setup, seat)?,
+                        None => host.create(&match_id, setup)?,
+                    })
+                }
+                Local::EngineMove { match_id } => {
+                    let best = think(engine, host.engine_turn(who, &match_id)?)?;
+                    let receipt = host.submit_best(best.clone())?;
+                    json!({ "best": best, "receipt": receipt })
+                }
+                Local::Hint { match_id, level } => {
+                    json!({ "hint": think(engine, host.hint(who, &match_id, level)?)? })
                 }
                 Local::CreateCoUp { match_id, setup } => {
                     json!(host.create_co_up(&match_id, setup)?)
@@ -138,6 +166,15 @@ fn answer(host: &Host, who: &Id, line: &[u8]) -> Result<Value, Error> {
         _ => json!(host.submit(who, serde_json::from_value::<Command>(request)?)?),
     };
     Ok(reply)
+}
+
+/// Chờ sự kiện cuối của một lần tìm.
+fn think(engine: &Engine, job: EngineJob) -> Result<EngineEvent, Error> {
+    let (events, inbox) = mpsc::channel();
+    engine.search(job, move |event| {
+        let _ = events.send(event);
+    })?;
+    Ok(inbox.iter().last().ok_or("engine không trả lời")?)
 }
 
 /// Ghi trọn một dòng dưới khóa stdout, để sự kiện không chen vào giữa câu trả lời.
