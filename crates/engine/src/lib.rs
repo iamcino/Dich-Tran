@@ -7,12 +7,15 @@
 mod eval;
 mod level;
 pub mod puzzle;
+mod review;
+pub mod scoring;
 mod search;
 mod service;
 mod table;
 
 pub use eval::{EVAL_VERSION, evaluate};
 pub use level::Level;
+pub use review::{REVIEW_VERSION, Review, ReviewError, Stages, Tally, review};
 pub use search::{
     CancelToken, Finish, Limits, MATE, MAX_PLY, Options, Report, Searcher, mate_distance,
 };

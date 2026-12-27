@@ -15,7 +15,9 @@ mod hold;
 mod library;
 mod proof;
 
+pub(crate) use assess::replay;
 pub use assess::*;
+pub(crate) use catalog::rules_move;
 pub use catalog::*;
 pub use digest::digest;
 pub use force::{Force, Forcer};

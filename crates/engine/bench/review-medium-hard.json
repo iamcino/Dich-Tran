@@ -1,0 +1,78 @@
+{
+  "games": 8,
+  "machine": {
+    "arch": "x86_64",
+    "commit": "6ce0c5dc72aa8487a41d5f07c5d10e0ddf40456a",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.60GHz",
+    "eval_version": 1,
+    "model": "baseline",
+    "os": "linux",
+    "release": true,
+    "threads": 1
+  },
+  "nodes": 100000,
+  "review_version": "eval-1.review-1.puzzle-solver-1",
+  "scoring_version": "scoring-v1",
+  "sides": [
+    {
+      "classes": {
+        "best": 196,
+        "blunder": 3,
+        "forced": 11,
+        "good": 27,
+        "inaccuracy": 9,
+        "mistake": 3,
+        "unclear": 0
+      },
+      "game_quality": [
+        96,
+        98,
+        96,
+        93,
+        94,
+        91,
+        90,
+        90
+      ],
+      "loss_p50": 0,
+      "loss_p75": 0,
+      "loss_p90": 25,
+      "loss_p95": 73,
+      "mean_loss": 12.807339449541285,
+      "mean_quality": 93.5,
+      "moves": 249,
+      "player": "medium",
+      "scored": 218
+    },
+    {
+      "classes": {
+        "best": 228,
+        "blunder": 0,
+        "forced": 5,
+        "good": 15,
+        "inaccuracy": 4,
+        "mistake": 0,
+        "unclear": 0
+      },
+      "game_quality": [
+        98,
+        95,
+        95,
+        99,
+        97,
+        99,
+        96,
+        99
+      ],
+      "loss_p50": 0,
+      "loss_p75": 0,
+      "loss_p90": 8,
+      "loss_p95": 20,
+      "mean_loss": 3.599099099099099,
+      "mean_quality": 97.25,
+      "moves": 252,
+      "player": "hard",
+      "scored": 222
+    }
+  ]
+}

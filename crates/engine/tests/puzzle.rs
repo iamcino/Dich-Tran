@@ -5,11 +5,11 @@ mod common;
 use std::{fs, path::PathBuf};
 
 use common::small_positions;
-use dt_engine::{CancelToken, puzzle::*};
+use dt_engine::{CancelToken, REVIEW_VERSION, puzzle::*, scoring::SCORING_VERSION};
 use dt_protocol::{
     Id, Ruleset, Winner,
     analysis::{AnalysisJob, AnalysisReport, AnalysisSource, ReportState},
-    puzzle::{AttemptPhase, AttemptView, Comparison, GoalEvidence, GoalStatus},
+    puzzle::{AttemptPhase, AttemptView, Comparison, GoalEvidence, GoalStatus, HintLevel},
 };
 use dt_rules::{Color, Position, Terms};
 use serde::de::DeserializeOwned;
@@ -117,7 +117,7 @@ fn job(attempt: AttemptView) -> AnalysisJob {
     };
     serde_json::from_value(json!({
         "v": 1, "analysis_id": "viec", "source_sha256": digest(&source), "source": source,
-        "model": "baseline", "eval_version": SOLVER_VERSION, "scoring_version": "none",
+        "model": "baseline", "eval_version": REVIEW_VERSION, "scoring_version": SCORING_VERSION,
         "limits": { "time_ms": 600_000, "nodes": 2_000_000, "threads": 1 },
     }))
     .unwrap()
@@ -541,12 +541,26 @@ fn assistance_is_never_an_independent_solve() {
         .iter()
         .map(|&mv| mv.into())
         .collect();
-    let mut seen = attempt(name, &history, None);
+    let seen = attempt(name, &history, None);
     assert_eq!(seen.phase, AttemptPhase::Finished);
-    seen.solution_seen = true;
-    let result = judge(seen).attempt_assessment.unwrap();
-    assert_eq!(result.status, GoalStatus::SolvedVerified);
-    assert!(!result.independent_eligible);
+    for (hint, solution_seen, points) in [
+        (HintLevel::None, false, Some(200)),
+        (HintLevel::Idea, false, Some(170)),
+        (HintLevel::Move, false, Some(120)),
+        (HintLevel::None, true, None),
+    ] {
+        let result = judge(AttemptView {
+            highest_hint: hint,
+            solution_seen,
+            ..seen.clone()
+        })
+        .attempt_assessment
+        .unwrap();
+        assert_eq!(result.status, GoalStatus::SolvedVerified);
+        assert_eq!(result.points, points);
+        let alone = hint == HintLevel::None && !solution_seen;
+        assert_eq!(result.independent_eligible, alone);
+    }
 }
 
 #[test]

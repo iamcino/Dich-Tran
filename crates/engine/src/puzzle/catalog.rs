@@ -395,7 +395,7 @@ pub fn verify_shortest(entry: &Entry, solution: &PuzzleSolution, work: &mut Work
     Some(best == lines.iter().map(|line| line.mv.clone()).collect())
 }
 
-pub(super) fn rules_move(mv: Move) -> dt_rules::Move {
+pub(crate) fn rules_move(mv: Move) -> dt_rules::Move {
     dt_rules::Move::new(mv.from().index() as u8, mv.to().index() as u8)
         .expect("ô của giao ước luôn trong bàn")
 }
