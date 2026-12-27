@@ -1439,11 +1439,19 @@ impl App {
         let key_focus = self.focus_button == Some(self.hits.len());
         self.faces
             .draw(c, r, MaterialPart::Key, 7. * s, primary, pose);
+        // The four rules share one row. Fit long names within the material
+        // rim at narrow widths rather than clipping or touching neighbours.
+        let nominal = 14. * s;
+        let advance = label
+            .chars()
+            .map(|ch| self.font.metrics(ch, nominal).advance_width)
+            .sum::<f32>();
+        let size = nominal * ((r.width - 12. * s).max(1.) / advance.max(1.)).min(1.);
         c.text(
             &self.font,
             label,
             r.center(),
-            14. * s,
+            size,
             if primary { INK } else { IVORY },
             true,
         );
@@ -1478,13 +1486,19 @@ impl App {
     ) {
         self.button(c, r, label, action, false, s);
         if chosen {
-            let x = r.x + 11. * s;
-            let y = r.y + r.height / 2.;
-            c.line([x, y], [x + 4. * s, y + 4. * s], 1.8 * s, GOLD);
+            let compact = r.width < 105. * s;
+            let x = r.x + if compact { 7. * s } else { 11. * s };
+            let y = if compact {
+                r.y + 8. * s
+            } else {
+                r.y + r.height / 2.
+            };
+            let d = if compact { 0.72 * s } else { s };
+            c.line([x, y], [x + 4. * d, y + 4. * d], 1.8 * d, GOLD);
             c.line(
-                [x + 4. * s, y + 4. * s],
-                [x + 10. * s, y - 4. * s],
-                1.8 * s,
+                [x + 4. * d, y + 4. * d],
+                [x + 10. * d, y - 4. * d],
+                1.8 * d,
                 GOLD,
             );
         }
@@ -4202,6 +4216,16 @@ mod view_tests {
             assert_eq!(loaded.plies, committed.plies);
             assert_eq!(loaded.status, Status::Paused);
             assert!(app.co_up_notice.is_none() && app.co_up_fx.is_none());
+            app.action(Click::Home);
+            let saved_home = app.render_canvas(PhysicalSize::new(760, 520), 1.).unwrap();
+            save(&saved_home, "co-up-home-saved-small");
+            assert!(app.hits.iter().any(|h| h.action == Click::Continue));
+            assert!(app.hits.iter().all(|h| h.rect.x >= 0.
+                && h.rect.y >= 0.
+                && h.rect.x + h.rect.width <= 760.
+                && h.rect.y + h.rect.height <= 520.));
+            app.action(Click::Continue);
+            assert_eq!(app.model.match_status(), Some(Status::Paused));
             app.action(Click::Pause);
             assert_eq!(app.model.match_status(), Some(Status::Active));
             app.action(Click::Home);
