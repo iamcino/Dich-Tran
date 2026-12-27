@@ -82,3 +82,18 @@ progress/reopen sticky; provisional không điểm giả. Code-render là chứn
 layout, không phải native. Sau khi API B và code A2 thật có, A chạy Windows
 CI đúng head rồi kiểm native Evo-X1/DPI/GPU/UIA/audio và so ảnh mẫu với Cino
 trước khi owner nghiệm thu mỹ thuật.
+
+### Projection kết quả trước khi ghép UI
+
+`dt_desktop::m3_presentation` chỉ trả nhãn từ report đã validate và khớp
+active source/job/current profile-version, không mở chế độ. Fixture:
+- Solved observed_terminal không gợi ý vẫn có kết quả hoàn thành, nhưng
+  hiện “chưa chứng minh bắt buộc hoặc tối ưu”; chỉ proven mới được gọi
+  phương án khác tương đương/tốt hơn. Independent_eligible là điều kiện để
+  B xét, không phải kết luận trình độ.
+- Report provisional có 100/100 từ một nước trong hai nước: luôn kèm
+  “1/2 nước đã chấm”, “chất lượng tạm tính”; không suy nâng trình độ.
+  Profile thiếu estimate phải hiện chưa đủ dữ liệu dù chất lượng cao.
+- Không render report hủy/stale/khác profile/model/scoring, không chèn đáp án
+  vào summary; quyền đọc solution vẫn theo Host StudyView. Đây là test
+  presentation trên fixture, không phải chế độ chạy thật.

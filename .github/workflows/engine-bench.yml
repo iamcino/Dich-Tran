@@ -1,0 +1,46 @@
+name: Engine benchmark on Windows
+# Số đo để tham khảo, không chặn PR vì tốc độ: máy của GitHub mỗi lần một khác.
+on:
+  pull_request:
+    paths:
+      - 'crates/engine/src/**'
+      - 'crates/engine/fixtures/**'
+      - '.github/workflows/engine-bench.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: rustup toolchain install 1.95.0 --profile minimal --target x86_64-pc-windows-msvc
+      - run: cargo +1.95.0 build --locked --release -p dt-engine --bin cino-engine-bench --target x86_64-pc-windows-msvc
+      - name: Measure
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $bench = 'target/x86_64-pc-windows-msvc/release/cino-engine-bench.exe'
+          New-Item -ItemType Directory -Path bench-windows -Force | Out-Null
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors, MaxClockSpeed | Format-List
+          & $bench speed 100 500 2000 | Set-Content bench-windows/speed.json -Encoding utf8
+          & $bench cancel 200 | Tee-Object bench-windows/cancel.json
+          & $bench levels | Tee-Object bench-windows/levels.json
+          $speed = Get-Content bench-windows/speed.json -Raw | ConvertFrom-Json
+          $speed.machine | Format-List
+          "peak_ram_bytes $($speed.peak_ram_bytes)"
+          foreach ($run in $speed.runs) {
+            $ms = ($run.positions.elapsed_ms | Measure-Object -Maximum).Maximum
+            "$($run.limit_ms) ms: $($run.nodes) nodes, $($run.nodes_per_second) nps, depth $($run.positions.depth -join ' '), longest $ms ms"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-bench-windows
+          path: bench-windows/
+          if-no-files-found: error

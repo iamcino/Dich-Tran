@@ -113,3 +113,13 @@ assert.equal(af.profile.estimate,null);
 assert.equal(af.profile.scored_moves,1);
 assert(af.profile.trend[0].utc_day<af.profile.trend[1].utc_day);
 console.log('OK M3 puzzle/analysis structural fixture (synthetic; Host/engine integration pending)');
+
+// Observed completion is not a forced/optimal proof; score coverage is explicit.
+assert.equal(pf.observed_completion.evidence,'observed_terminal');
+assert.equal(pf.observed_completion.comparison,'unproven');
+assert.equal(af.reports[3].status,'provisional');
+assert.equal(af.reports[3].assessed_moves,1);
+assert.equal(af.reports[3].eligible_moves,2);
+assert.equal(af.reports[3].game_quality,100);
+assert.equal(af.reports[4].attempt_assessment.evidence,'observed_terminal');
+console.log('OK M3 observed-vs-proven and partial-quality presentation fixtures');
