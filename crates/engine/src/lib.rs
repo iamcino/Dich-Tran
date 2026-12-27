@@ -1,0 +1,18 @@
+//! Engine Cờ tướng của Dịch Trận: tìm nước bằng CPU, không mạng, không tệp trọng số.
+//!
+//! Luật lấy hoàn toàn từ `dt-rules`. [`Searcher`] là phần tìm kiếm thuần Rust,
+//! [`Engine`] chạy nó trên luồng riêng và nói bằng kiểu của giao ước v1.
+#![forbid(unsafe_code)]
+
+mod eval;
+mod level;
+mod search;
+mod service;
+mod table;
+
+pub use eval::{EVAL_VERSION, evaluate};
+pub use level::Level;
+pub use search::{
+    CancelToken, Finish, Limits, MATE, MAX_PLY, Options, Report, Searcher, mate_distance,
+};
+pub use service::{Engine, EngineJob, JobError, MODEL};
