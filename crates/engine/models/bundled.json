@@ -1,0 +1,27 @@
+{
+  "id": "net-de93dac08eb959fa",
+  "eval_version": 1,
+  "engine_version": "0.1.0",
+  "ruleset": "casual-v1",
+  "parent": "net-714b42dd25033ff6",
+  "samples": 663532,
+  "recipe": {
+    "epochs": 12,
+    "batch": 2048,
+    "rate": 0.001,
+    "trust": 0.7,
+    "width": 300.0,
+    "seed": 1,
+    "threads": 4
+  },
+  "gate_nodes": 20000,
+  "verdict": {
+    "pairs": 200,
+    "wins": 176,
+    "draws": 149,
+    "losses": 75,
+    "score": 0.62625,
+    "low": 0.5925,
+    "high": 0.66
+  }
+}

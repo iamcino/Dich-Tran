@@ -633,7 +633,7 @@ impl Worker {
         }
         let entry = self.open_common(&attempt.match_id)?;
         engine::ready(&entry.game, Side::Red)?;
-        let job = engine::job(&entry.game, LEVEL, now)?;
+        let job = engine::job(&entry.game, LEVEL, &entry.model, now)?;
         entry.searches.hint(&job);
         Ok(job)
     }

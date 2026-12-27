@@ -27,6 +27,10 @@ const K: [u32; 64] = [
 ];
 
 /// FIPS 180-4. Viết tại chỗ vì chỉ cần mã kiểm dữ liệu, chưa đáng thêm thư viện vào workspace.
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    sha256(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn sha256(bytes: &[u8]) -> [u8; 32] {
     let mut state: [u32; 8] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
@@ -80,11 +84,7 @@ fn sha256(bytes: &[u8]) -> [u8; 32] {
 
 #[cfg(test)]
 mod tests {
-    use super::sha256;
-
-    fn hex(bytes: &[u8]) -> String {
-        sha256(bytes).iter().map(|b| format!("{b:02x}")).collect()
-    }
+    use super::sha256_hex as hex;
 
     /// Giá trị mẫu của NIST, gồm độ dài sát ranh giới khối.
     #[test]

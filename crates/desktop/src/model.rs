@@ -9,7 +9,10 @@ use dt_engine::{
     puzzle::{assess, Findings, Library},
     Engine, EngineJob, Level, Review,
 };
-use dt_host::{Assessment, CoUpState, EngineSeat, Host, MatchState, Setup, Start, TimeControl};
+use dt_host::{
+    Assessment, AutoUpgrade, CoUpState, EngineSeat, Host, MatchState, Setup, Start, TimeControl,
+    UpgradeEvent,
+};
 use dt_protocol::{
     analysis::{AnalysisReport, AnalysisSource, ProfileSummary, ReportState},
     puzzle::{
@@ -22,7 +25,10 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        mpsc::{self, Receiver},
+        Arc, Mutex,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -185,6 +191,52 @@ struct Search {
     hint: bool,
     idea_only: bool,
 }
+/// One learning store per canonical local match database. Keep the OS
+/// lock until AutoUpgrade has cancelled and joined; no stale PID-file lease.
+struct DesktopUpgrade {
+    _worker: AutoUpgrade,
+    _lock: fs::File,
+}
+impl DesktopUpgrade {
+    fn start(
+        host: &Arc<Host>,
+        database: &Path,
+        status: Arc<Mutex<String>>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let dir = fs::canonicalize(database)?.with_extension("learning-v1");
+        fs::create_dir_all(&dir)?;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("learning.lock"))?;
+        lock.try_lock()
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        let worker = AutoUpgrade::start(host, &dir, move |event| {
+            use dt_engine::learn::{Outcome, Step};
+            let label = match event {
+                UpgradeEvent::Step(Step::Reviewing { .. }) => "Đang học từ ván cũ".into(),
+                UpgradeEvent::Step(Step::Playing { .. }) => "Đang tự đấu".into(),
+                UpgradeEvent::Step(Step::Fitting { .. }) => "Đang luyện bộ đánh giá".into(),
+                UpgradeEvent::Step(Step::Gating { .. }) => "Đang kiểm định bản mới".into(),
+                UpgradeEvent::Round(Outcome::Promoted(_)) => "Đã nâng cấp; học tiếp".into(),
+                UpgradeEvent::Round(_) => "Giữ bản hiện tại; nghỉ".into(),
+                UpgradeEvent::Failed(error) => {
+                    eprintln!("Tự học Dịch Trận: {error}");
+                    "Tự học chờ thử lại".into()
+                }
+            };
+            if let Ok(mut current) = status.lock() {
+                *current = label;
+            }
+        })?;
+        Ok(Self {
+            _worker: worker,
+            _lock: lock,
+        })
+    }
+}
 pub struct GameModel {
     engine: Option<Engine>,
     search: Option<Search>,
@@ -199,7 +251,11 @@ pub struct GameModel {
     pub hint_depth: Option<u32>,
     pub hint_pv: Vec<Move>,
     pub search_depth: Option<u32>,
-    host: Host,
+    // Fields drop in order: stop learner before Host and release its
+    // exclusive storage lock only once the worker has joined.
+    _upgrade: Option<DesktopUpgrade>,
+    learning_status: Option<Arc<Mutex<String>>>,
+    host: Arc<Host>,
     who: Id,
     pub live: Option<MatchState>,
     pub puzzle: Option<PuzzleSession>,
@@ -232,8 +288,31 @@ pub struct GameModel {
     request_no: u64,
 }
 impl GameModel {
+    #[cfg(test)]
     pub fn open(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let host = Host::open(path)?;
+        Self::open_inner(path, false)
+    }
+    /// Real executable enables one offline learner before opening a match.
+    pub fn open_for_app(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::open_inner(path, true)
+    }
+    fn open_inner(path: &Path, learn: bool) -> Result<Self, Box<dyn std::error::Error>> {
+        let host = Arc::new(Host::open(path)?);
+        let learning_status = learn.then(|| Arc::new(Mutex::new("Tự học offline".into())));
+        let upgrade = learning_status.as_ref().and_then(|status| {
+            match DesktopUpgrade::start(&host, path, status.clone()) {
+                Ok(worker) => Some(worker),
+                Err(error) => {
+                    // Keep the main app usable if the store is busy or
+                    // inaccessible; never start a second learner on it.
+                    eprintln!("Không mở được tự học: {error}");
+                    if let Ok(mut current) = status.lock() {
+                        *current = "Tự học chưa chạy".into();
+                    }
+                    None
+                }
+            }
+        });
         let who: Id = "local-player".to_owned().try_into()?;
         // Verify the bundled B catalog before exposing its real capability.
         // Failure does not prevent ordinary matches from opening.
@@ -329,6 +408,8 @@ impl GameModel {
             hint_depth: None,
             hint_pv: Vec::new(),
             search_depth: None,
+            _upgrade: upgrade,
+            learning_status,
             host,
             who,
             live,
@@ -939,6 +1020,11 @@ impl GameModel {
         }
         self.next_background_scan = Instant::now() + Duration::from_secs(30);
         Ok(false)
+    }
+    pub fn learning_status(&self) -> Option<String> {
+        self.learning_status
+            .as_ref()
+            .and_then(|s| s.lock().ok().map(|s| s.clone()))
     }
     pub fn training_profile(&self) -> Result<ProfileSummary, Box<dyn std::error::Error>> {
         if !self.profile_available {
@@ -2507,6 +2593,39 @@ mod tests {
         model.quick_play().unwrap();
         assert_eq!(model.seat().unwrap().level, Level::Medium);
         assert_eq!(model.training_profile().unwrap().estimate, None);
+    }
+
+    #[test]
+    fn production_open_starts_one_real_offline_learner_and_pins_bundled_model() {
+        let temp = Temp::new();
+        let file = temp.0.join("game.sqlite");
+        let mut model = GameModel::open_for_app(&file).unwrap();
+        assert!(model._upgrade.is_some(), "{:?}", model.learning_status());
+        assert_eq!(model.puzzles.len(), 1_039);
+        let learning = file.with_extension("learning-v1");
+        assert!(learning.join("models").is_dir());
+        assert!(learning.join("data").is_dir());
+        assert!(
+            DesktopUpgrade::start(&model.host, &file, Arc::new(Mutex::new(String::new()))).is_err()
+        );
+        model.engine_choice = Some(EngineSeat {
+            side: Side::Red,
+            level: Level::Easy,
+        });
+        model.untimed_choice = true;
+        model.start_new().unwrap();
+        let state = model.snapshot().unwrap().clone();
+        let job = model.host.engine_turn(&model.who, &state.match_id).unwrap();
+        assert_eq!(job.model.id(), dt_engine::Model::bundled().id());
+        assert_eq!(model.snapshot().unwrap(), &state);
+        // Drop cancels and joins before releasing the store lock.
+        drop(model);
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(learning.join("learning.lock"))
+            .unwrap();
+        assert!(lock.try_lock().is_ok());
     }
 
     #[test]

@@ -34,7 +34,7 @@ use std::{
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{ElementState, MouseButton, TouchPhase, WindowEvent},
+    event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, ModifiersState, PhysicalKey},
     window::{CursorIcon, Icon, Window, WindowId},
@@ -83,6 +83,7 @@ enum Click {
     PuzzleBack,
     PuzzlePagePrev,
     PuzzlePageNext,
+    PuzzleFilter(Option<dt_protocol::puzzle::Difficulty>),
     PuzzleSelect(usize),
     PuzzleStart(usize),
     PuzzleSaved(usize),
@@ -222,6 +223,14 @@ impl Click {
             Self::PuzzleBack => 101,
             Self::PuzzlePagePrev => 151,
             Self::PuzzlePageNext => 152,
+            Self::PuzzleFilter(filter) => {
+                162 + match filter {
+                    None => 0,
+                    Some(dt_protocol::puzzle::Difficulty::Easy) => 1,
+                    Some(dt_protocol::puzzle::Difficulty::Medium) => 2,
+                    Some(dt_protocol::puzzle::Difficulty::Hard) => 3,
+                }
+            }
             Self::PuzzleIdea => 102,
             Self::PuzzleSubmit => 103,
             Self::PuzzleStudy => 104,
@@ -598,6 +607,7 @@ struct App {
     review_page: usize,
     review_detail: Option<usize>,
     profile_data: Option<dt_protocol::analysis::ProfileSummary>,
+    learning_status_seen: Option<String>,
     ambient: Option<Canvas>,
     faces: Faces,
     orientation: Orientation,
@@ -635,6 +645,8 @@ struct App {
     show_rules: bool,
     puzzle_catalog_open: bool,
     puzzle_selected: usize,
+    puzzle_filter: Option<dt_protocol::puzzle::Difficulty>,
+    puzzle_scroll: f32,
     puzzle_saved: Vec<dt_protocol::Id>,
     start_draft: StartDraft,
     start_edit: Option<StartDraft>,
@@ -971,6 +983,7 @@ impl App {
                         self.profile_data = None;
                         self.puzzle_catalog_open = true;
                         self.puzzle_selected = i;
+                        self.puzzle_filter = None;
                         self.focus_button = None;
                     }
                 }
@@ -997,19 +1010,21 @@ impl App {
                     self.puzzle_catalog_open = false;
                     self.focus_button = None;
                 }
-                Click::PuzzlePagePrev => {
-                    self.puzzle_selected = (self.puzzle_selected / 3).saturating_sub(1) * 3;
+                Click::PuzzlePagePrev => self.catalog_page_by(-1),
+                Click::PuzzlePageNext => self.catalog_page_by(1),
+                Click::PuzzleFilter(filter) => {
+                    self.puzzle_filter = filter;
+                    if let Some(&first) = self.catalog_indices().first() {
+                        self.puzzle_selected = first;
+                    }
+                    self.puzzle_scroll = 0.;
                     self.focus_button = None;
                 }
-                Click::PuzzlePageNext => {
-                    let next = (self.puzzle_selected / 3 + 1) * 3;
-                    if next < self.model.puzzles.len() {
-                        self.puzzle_selected = next;
-                        self.focus_button = None;
-                    }
-                }
                 Click::PuzzleSelect(index) => {
-                    if index < self.model.puzzles.len() {
+                    if self.model.puzzles.get(index).is_some_and(|entry| {
+                        self.puzzle_filter
+                            .is_none_or(|filter| entry.difficulty == filter)
+                    }) {
                         self.puzzle_selected = index;
                     }
                 }
@@ -2079,6 +2094,32 @@ impl App {
     }
     fn keyboard(&mut self, key: KeyCode) {
         self.hover_fx = None;
+        if self.puzzle_catalog_open && self.training_modal.is_none() && !self.materials_open {
+            match key {
+                KeyCode::PageUp => {
+                    self.catalog_page_by(-1);
+                    return;
+                }
+                KeyCode::PageDown => {
+                    self.catalog_page_by(1);
+                    return;
+                }
+                KeyCode::Home | KeyCode::End => {
+                    let entries = self.catalog_indices();
+                    if !entries.is_empty() {
+                        self.puzzle_selected = if key == KeyCode::Home {
+                            entries[0]
+                        } else {
+                            entries[(entries.len() - 1) / 3 * 3]
+                        };
+                        self.focus_button = None;
+                        self.request();
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         if self.puzzle_confirm.is_some() && key == KeyCode::Escape {
             self.action(Click::PuzzleConfirmCancel);
             return;
@@ -3476,6 +3517,49 @@ impl App {
             *y += 21. * s;
         }
     }
+    fn catalog_indices(&self) -> Vec<usize> {
+        self.model
+            .puzzles
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                self.puzzle_filter
+                    .is_none_or(|f| p.difficulty == f)
+                    .then_some(i)
+            })
+            .collect()
+    }
+    fn catalog_page_by(&mut self, delta: isize) {
+        let entries = self.catalog_indices();
+        if entries.is_empty() {
+            return;
+        }
+        let current = entries
+            .iter()
+            .position(|&i| i == self.puzzle_selected)
+            .unwrap_or(0);
+        let page = (current / 3)
+            .saturating_add_signed(delta)
+            .min((entries.len() - 1) / 3);
+        self.puzzle_selected = entries[page * 3];
+        self.focus_button = None;
+        self.request();
+    }
+    fn catalog_scroll(&mut self, delta: MouseScrollDelta) {
+        if !self.puzzle_catalog_open || self.training_modal.is_some() || self.materials_open {
+            return;
+        }
+        let amount = match delta {
+            MouseScrollDelta::LineDelta(_, y) => y * 60.,
+            MouseScrollDelta::PixelDelta(p) => p.y as f32,
+        };
+        self.puzzle_scroll += amount;
+        let steps = (self.puzzle_scroll / 60.).trunc() as isize;
+        if steps != 0 {
+            self.puzzle_scroll -= steps as f32 * 60.;
+            self.catalog_page_by(-steps.clamp(-10, 10));
+        }
+    }
     fn draw_puzzle_catalog(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
         use dt_protocol::puzzle::{Difficulty, PuzzleGoal};
         let s = l.scale;
@@ -3501,14 +3585,30 @@ impl App {
             IVORY,
             false,
         );
-        c.text(
-            &self.font,
-            "Chọn một thế để luyện tập",
-            [x, r.y + 61. * s],
-            16. * s,
-            IVORY,
-            false,
-        );
+        let filter_width = (lw - 12. * s) / 4.;
+        for (n, (filter, label)) in [
+            (None, "Tất cả"),
+            (Some(Difficulty::Easy), "Dễ"),
+            (Some(Difficulty::Medium), "Vừa"),
+            (Some(Difficulty::Hard), "Khó"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.choice(
+                c,
+                Rect {
+                    x: x + n as f32 * (filter_width + 4. * s),
+                    y: r.y + 49. * s,
+                    width: filter_width,
+                    height: 44. * s,
+                },
+                label,
+                Click::PuzzleFilter(filter),
+                self.puzzle_filter == filter,
+                s,
+            );
+        }
         self.button(
             c,
             Rect {
@@ -3522,13 +3622,15 @@ impl App {
             false,
             s,
         );
-        let entries = self.model.puzzles.clone();
+        // Keep global indices, clone only the three visible public entries
+        // and the selected preview; never clone all 1,039 boards per frame.
+        let entries = self.catalog_indices();
         let saved = self.model.saved_puzzles();
         self.puzzle_saved.clear();
         if entries.is_empty() {
             c.text(
                 &self.heading,
-                "Chưa có thế đã kiểm chứng",
+                "Không có thế ở mức này",
                 [w / 2., h / 2.],
                 20. * s,
                 IVORY,
@@ -3536,9 +3638,14 @@ impl App {
             );
             return;
         }
-        self.puzzle_selected = self.puzzle_selected.min(entries.len() - 1);
-        let page = self.puzzle_selected / 3;
-        for (i, entry) in entries.iter().enumerate().skip(page * 3).take(3) {
+        let selected_position = entries
+            .iter()
+            .position(|&i| i == self.puzzle_selected)
+            .unwrap_or(0);
+        self.puzzle_selected = entries[selected_position];
+        let page = selected_position / 3;
+        for (row_ix, &i) in entries.iter().skip(page * 3).take(3).enumerate() {
+            let entry = self.model.puzzles[i].clone();
             let goal = match entry.goal {
                 PuzzleGoal::RedWin => "Đỏ thắng",
                 PuzzleGoal::Draw => "Giữ hòa",
@@ -3550,9 +3657,9 @@ impl App {
             };
             let row = Rect {
                 x,
-                y: r.y + (80. + 85. * (i % 3) as f32) * s,
+                y: r.y + (104. + 76. * row_ix as f32) * s,
                 width: lw,
-                height: 76. * s,
+                height: 68. * s,
             };
             self.home_mode_tile(
                 c,
@@ -3596,7 +3703,7 @@ impl App {
         }
         c.text(
             &self.font,
-            &format!("{}/{}", self.puzzle_selected + 1, entries.len()),
+            &format!("{}/{}", selected_position + 1, entries.len()),
             [x + lw / 2., bottom - 39. * s],
             16. * s,
             IVORY,
@@ -3608,7 +3715,7 @@ impl App {
             1.,
             [100, 69, 39, 255],
         );
-        let entry = &entries[self.puzzle_selected];
+        let entry = self.model.puzzles[self.puzzle_selected].clone();
         let goal = match entry.goal {
             PuzzleGoal::RedWin => "Mục tiêu: Đỏ thắng",
             PuzzleGoal::Draw => "Mục tiêu: giữ hòa",
@@ -4177,6 +4284,10 @@ impl App {
             Click::MachineOptions,
             s,
         );
+        if let Some(status) = self.model.learning_status() {
+            let mut yy = 292. * s;
+            self.rail_text(c, &status, [right, rail], &mut yy, s, MUTED);
+        }
         let resumable = self
             .model
             .match_status()
@@ -6371,6 +6482,7 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
             } if self.touch_id.is_none() => {
                 self.pointer_moved([x as f32, y as f32]);
             }
+            WindowEvent::MouseWheel { delta, .. } => self.catalog_scroll(delta),
             WindowEvent::Touch(touch) => {
                 self.touch_pointer(
                     touch.id,
@@ -6460,6 +6572,13 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                 );
             if self.retry_frame {
                 self.request();
+            }
+            if self.model.home {
+                let status = self.model.learning_status();
+                if status != self.learning_status_seen {
+                    self.learning_status_seen = status;
+                    self.request();
+                }
             }
             let before = self.model.co_up_state().map(|s| s.snapshot.clone());
             match self.model.refresh() {
@@ -6670,6 +6789,7 @@ impl App {
             review_page: 0,
             review_detail: None,
             profile_data: None,
+            learning_status_seen: None,
             ambient: None,
             faces: Faces::default(),
             orientation,
@@ -6707,6 +6827,8 @@ impl App {
             show_rules: false,
             puzzle_catalog_open: false,
             puzzle_selected: 0,
+            puzzle_filter: None,
+            puzzle_scroll: 0.,
             puzzle_saved: Vec::new(),
             start_draft: StartDraft::default(),
             start_edit: None,
@@ -6737,7 +6859,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(file)
         })
         .transpose()?;
-    let model = GameModel::open(&database()?)?;
+    let model = GameModel::open_for_app(&database()?)?;
     let event_loop = EventLoop::<accesskit_winit::Event>::with_user_event().build()?;
     let mut app = App::new(model, metrics)?;
     app.proxy = Some(event_loop.create_proxy());
@@ -8231,6 +8353,60 @@ mod view_tests {
             assert!((digits.metrics(ch, 22.).advance_width - width).abs() < 0.01);
         }
     }
+    #[test]
+    fn full_catalog_filters_and_scrolls_without_losing_global_puzzle_identity() {
+        use dt_protocol::puzzle::Difficulty;
+        let temp = std::env::temp_dir().join(format!(
+            "dt-full-catalog-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let mut app = App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
+        app.sound = false;
+        assert_eq!(app.model.puzzles.len(), 1_039);
+        app.action(Click::PuzzleCatalog);
+        app.action(Click::PuzzleFilter(Some(Difficulty::Hard)));
+        let indices = app.catalog_indices();
+        assert!(indices.len() > 3 && indices.len() < 1_039);
+        assert!(indices
+            .iter()
+            .all(|&i| app.model.puzzles[i].difficulty == Difficulty::Hard));
+        app.catalog_scroll(MouseScrollDelta::LineDelta(0., -1.));
+        assert_eq!(app.puzzle_selected, indices[3]);
+        app.keyboard(KeyCode::End);
+        assert_eq!(app.puzzle_selected, indices[(indices.len() - 1) / 3 * 3]);
+        app.keyboard(KeyCode::Home);
+        assert_eq!(app.puzzle_selected, indices[0]);
+        let size = PhysicalSize::new(760, 520);
+        let frame = app.render_canvas(size, 1.).unwrap();
+        if let Some(dir) = std::env::var_os("DT_M3_PREVIEW_DIR") {
+            frame
+                .save_png(PathBuf::from(dir).join("catalog-filter-hard.png"))
+                .unwrap();
+        }
+        let select = app
+            .hits
+            .iter()
+            .find_map(|h| {
+                if let Click::PuzzleSelect(i) = h.action {
+                    Some(i)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(select, indices[0]);
+        let key = app.model.puzzles[select].key.clone();
+        app.action(Click::PuzzleStart(select));
+        assert_eq!(app.model.puzzle.as_ref().unwrap().attempt().puzzle, key);
+        drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
     #[test]
     fn puzzle_caution_cannot_apply_to_a_new_attempt() {
         let temp = std::env::temp_dir().join(format!(

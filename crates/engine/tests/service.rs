@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use dt_engine::{CancelToken, Engine, EngineJob, JobError, MODEL};
+use dt_engine::{CancelToken, Engine, EngineJob, JobError, MODEL, Model};
 use dt_protocol::{EngineEvent, EngineRequest, Id, Snapshot, from_slice};
 use dt_rules::{Pace, Ruleset, Terms};
 
@@ -22,6 +22,7 @@ fn states() -> Vec<Snapshot> {
 fn job(name: &str, state: Snapshot, time_ms: u64, nodes: u64) -> EngineJob {
     let limits = serde_json::json!({ "time_ms": time_ms, "nodes": nodes, "threads": 1 });
     EngineJob {
+        model: Model::default(),
         request: EngineRequest::Search {
             search_id: id(name),
             match_id: state.match_id.clone(),

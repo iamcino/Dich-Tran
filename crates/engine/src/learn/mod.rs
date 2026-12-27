@@ -1,0 +1,15 @@
+//! Engine tự học: xem lại mọi ván đã xong, tự đấu, luyện mạng, rồi chỉ thay mạng khi bản mới thắng bản cũ rõ ràng.
+//!
+//! Chạy hoàn toàn trên máy, không mạng. Cùng hạt giống và cấu hình thì ra cùng dữ liệu và mạng.
+
+mod arena;
+mod fit;
+mod games;
+mod round;
+mod store;
+
+pub use arena::{Match, Verdict, compare};
+pub use fit::{Fit, Recipe, fit};
+pub use games::{Played, Sample, opening, random, self_play, start};
+pub use round::{LearnError, Learner, Outcome, Plan, Step};
+pub use store::{Manifest, ModelStore};

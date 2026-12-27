@@ -10,6 +10,7 @@ mod profile;
 mod puzzle;
 mod review;
 mod start;
+mod upgrade;
 
 pub use clock::{Clock, ClockError, SavedClock, TimeControl, REASON_TIMEOUT};
 pub use co_up::{CoUpSetup, CoUpState, CoUpSummary};
@@ -18,3 +19,4 @@ pub use game::{Change, Event, Setup, REASON_AGREEMENT, REASON_RESIGN};
 pub use host::{Host, HostError, MatchState, Summary};
 pub use puzzle::{Assessment, AttemptReply, AttemptSummary};
 pub use start::Start;
+pub use upgrade::{AutoUpgrade, UpgradeEvent};

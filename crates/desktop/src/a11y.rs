@@ -211,6 +211,20 @@ impl App {
             nodes.push((STATUS, status));
             children.push(STATUS);
         }
+        if self.model.home
+            && !self.puzzle_catalog_open
+            && !self.materials_open
+            && self.training_modal.is_none()
+            && self.puzzle_confirm.is_none()
+        {
+            if let Some(label) = self.model.learning_status() {
+                let id = NodeId(12);
+                let mut state = Node::new(Role::Label);
+                state.set_label(label);
+                nodes.push((id, state));
+                children.push(id);
+            }
+        }
         if !self.materials_open
             && self.training_modal.is_none()
             && self.puzzle_confirm.is_none()
