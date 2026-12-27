@@ -15,6 +15,17 @@
         "https://sourceforge.net/projects/emacslocale/files/xiangqi/ (shiqingyaqu-all-551.fen.txt.zip)"
       ],
       "original_scan_checked": false
+    },
+    {
+      "source_id": "tu-dau",
+      "title": "Engine Dịch Trận tự đấu",
+      "original_title": "",
+      "authors": "Dịch Trận",
+      "year": 2026,
+      "rights": "project_original",
+      "rights_basis": "Thế nảy ra trong ván engine tự đấu với chính nó, bằng chứng do bộ giải của dự án tự tìm. Không lấy từ sách, trang web hay ứng dụng nào.",
+      "transcriptions": [],
+      "original_scan_checked": false
     }
   ],
   "puzzles": [

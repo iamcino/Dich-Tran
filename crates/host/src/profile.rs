@@ -355,7 +355,8 @@ mod tests {
     #[test]
     fn only_open_puzzles_are_recommended() {
         let library = Library::bundled().unwrap();
-        let puzzles = library.puzzles();
+        // Đủ ít để thấy được cả thế đứng cuối.
+        let puzzles = &library.puzzles()[..3];
         let keys = |attempts: &[ScoredAttempt], seen: &[String]| -> Vec<String> {
             summarize(&id("me"), &[], attempts, seen, puzzles)
                 .recommendations

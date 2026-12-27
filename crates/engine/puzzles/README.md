@@ -25,6 +25,21 @@ Cả ba thế ở *Thích Tình Nhã Thú* (適情雅趣), in năm 1570, đã h�
 
 Vị trí quân lấy ở chỗ hai bản chép trên mạng giống hệt nhau. Hai bản này khác nhau ở 37 trong 551 thế, nên thế nào lệch thì không nhận. **Chưa so với ảnh chụp sách gốc**, vì vậy `original_scan_checked` là `false`.
 
+## Thế engine tự đấu ra
+
+`self-play.txt` có các thế nảy ra khi engine đấu với chính nó, do bộ giải của dự án tự chứng minh. Không lấy từ sách, trang web hay ứng dụng nào. Mỗi dòng một thế, dạng tệp ở đầu `src/puzzle/pack.rs`.
+
+- Đỏ đi trước, thắng bắt buộc trong ít nhất hai nước, và có đúng một nước đầu nhanh nhất.
+- Đỏ chưa hơn hẳn: điểm tĩnh dưới 400, khoảng một Pháo.
+- Mỗi ván lấy nhiều nhất một thế. Thế trùng hoặc soi gương bị bỏ.
+- Độ khó chỉ theo số nước: 2 là dễ, 3 là vừa, từ 4 là khó. Chưa có người chơi thật thử.
+- Bằng chứng được đọc và kiểm khi có người mở thế đó. Test và `cino-puzzle check` kiểm cả tệp.
+- Mã thế tính từ bàn cờ, tên thế tính theo số dòng. Vì vậy chỉ thêm dòng ở cuối tệp.
+
+```sh
+cargo run --release -p dt-engine --bin cino-puzzle -- mine 1 1000 > thế-mới.txt
+```
+
 ## Thế để engine tự học
 
 `book.txt` có 514 thế của Thích Tình Nhã Thú, là các thế mà hai bản chép giống hệt nhau. Chỉ có vị trí quân, không có tên, lời giải hay lời bình. Đây là chỗ bắt đầu cho ván tự đấu, chưa phải thế đã chứng minh, nên không đưa vào kho cho người chơi.

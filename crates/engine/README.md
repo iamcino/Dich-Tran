@@ -58,7 +58,7 @@ let upgrade = AutoUpgrade::start(&host, &dir, |event| { /* UpgradeEvent, có th�
 - Dùng một luồng ở nền. Một đợt không hơn được bản cũ thì nghỉ 10 phút, rồi gấp đôi dần tới 6 giờ.
 - Ứng dụng kèm sẵn một bản đã học (`models/bundled.net`, lý lịch ở `bundled.json`). Kho trống hay hỏng thì dùng bản này.
 - Mạng nhỏ (`net.rs`, 64 nút ẩn mỗi bên, tệp 162 KB) chỉ học phần chênh so với `eval.rs`. Mạng toàn số 0 chơi đúng như engine gốc. Tính bằng số nguyên, nên máy nào cũng ra cùng điểm.
-- Một đợt gồm 4.000 ván tự đấu, luyện, rồi kiểm định. Cứ năm ván có một ván bắt đầu từ thế trong sách (`puzzles/book.txt`): engine chỉ nhận thế cờ, không có lời giải, và tự tìm cách thắng.
+- Một đợt gồm 4.000 ván tự đấu, luyện, rồi kiểm định. Cứ năm ván có một ván bắt đầu từ thế trong sách (`puzzles/book.txt`) hoặc thế engine từng tự đấu ra (`puzzles/self-play.txt`): engine chỉ nhận thế cờ, không có lời giải, và tự tìm cách thắng.
 - Dữ liệu của 16.000 ván gần nhất được giữ cho các đợt sau. Mỗi ván làm lại được từ hạt giống của nó. Thế trùng bị bỏ. Sai số đo trên các ván để riêng.
 - Kiểm định: tìm ra chiếu hết không ít hơn bản cũ trong `puzzles/tactics.txt`, rồi đấu 200 cặp ván đổi màu từ khai cuộc chưa từng dùng để học, 20.000 nút mỗi nước. Chỉ thay khi cận dưới của khoảng tin cậy 95%, lấy mẫu lại 10.000 lần theo cặp, lớn hơn 50%.
 - Dừng hay mất điện lúc nào cũng được: chạy lại thì tiếp từ chỗ dở, và bản đang dùng luôn nguyên vẹn. Tệp mạng hỏng thì tự lấy bản trước, rồi tới bản kèm ứng dụng. Quay về bản trước bằng tay: `ModelStore::roll_back`.

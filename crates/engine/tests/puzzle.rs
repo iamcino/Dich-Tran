@@ -9,7 +9,9 @@ use dt_engine::{CancelToken, REVIEW_VERSION, puzzle::*, scoring::SCORING_VERSION
 use dt_protocol::{
     Id, Ruleset, Winner,
     analysis::{AnalysisJob, AnalysisReport, AnalysisSource, ReportState},
-    puzzle::{AttemptPhase, AttemptView, Comparison, GoalEvidence, GoalStatus, HintLevel},
+    puzzle::{
+        AttemptPhase, AttemptView, Comparison, GoalEvidence, GoalStatus, HintLevel, PuzzlePublic,
+    },
 };
 use dt_rules::{Color, Position, Terms};
 use serde::de::DeserializeOwned;
@@ -623,7 +625,7 @@ fn the_bundled_library_matches_the_files() {
     let library = Library::bundled().unwrap();
     let catalog = catalog();
     assert_eq!(library.version(), &catalog.catalog_version);
-    assert_eq!(library.puzzles().len(), catalog.puzzles.len());
+    assert!(library.puzzles().len() > catalog.puzzles.len());
     for (puzzle, entry) in library.puzzles().iter().zip(&catalog.puzzles) {
         assert_eq!(*puzzle, catalog.public(entry).unwrap());
         assert!(puzzle.can_start_mvp());
@@ -654,6 +656,51 @@ fn the_bundled_library_matches_the_files() {
         assert!(library.solution(&other).is_none());
         assert!(library.study(&other, &id("luot"), 3).is_none());
     }
+}
+
+/// Thế engine tự đấu ra: thế nào cũng có bằng chứng đủ mọi nước đáp, đúng một nước đầu nhanh
+/// nhất, và biến để học đi tới Đỏ thắng.
+#[test]
+fn every_self_play_puzzle_has_a_whole_proof() {
+    let library = Library::bundled().unwrap();
+    let ours = |p: &&PuzzlePublic| p.key.puzzle_id.as_str().starts_with("tu-dau-");
+    let mut count = 0;
+    for puzzle in library.puzzles().iter().filter(ours) {
+        let name = puzzle.key.puzzle_id.as_str();
+        assert!(puzzle.can_start_mvp(), "{name}");
+        // `None` khi bằng chứng không qua được `verify`.
+        let solution = library.solution(&puzzle.key).expect(name);
+        let Proof::Win { lines, .. } = &solution.proof else {
+            panic!("{name}");
+        };
+        assert_eq!(lines.len(), 1, "{name}");
+        let study = library.study(&puzzle.key, &id("luot"), 0).unwrap();
+        assert_eq!(study.book_lines, 0);
+        assert!(study.view.lines.iter().all(|l| l.winner == Winner::Red));
+        count += 1;
+    }
+    assert_eq!(
+        count,
+        include_str!("../puzzles/self-play.txt").lines().count()
+    );
+}
+
+#[test]
+fn packed_lines_round_trip_and_reject_damage() {
+    for line in include_str!("../puzzles/self-play.txt").lines().take(50) {
+        let packed = Packed::parse(line).unwrap();
+        let solution = packed.solution(&id("v")).unwrap();
+        let Proof::Win {
+            shortest, lines, ..
+        } = &solution.proof
+        else {
+            panic!("{line}");
+        };
+        assert_eq!(Packed::line(*shortest, packed.board, lines), line);
+        let cut = Packed::parse(&line[..line.len() - 1]).and_then(|p| p.solution(&id("v")));
+        assert!(cut.is_none(), "{line}");
+    }
+    assert!(Packed::parse("3 4k4").is_none());
 }
 
 #[test]

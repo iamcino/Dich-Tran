@@ -8,15 +8,26 @@
 //! cino-puzzle samples <thư mục kho>             ghi samples.json: việc và báo cáo mẫu
 //! cino-puzzle win    <FEN> <số nước>            tìm đường Đỏ thắng ngắn nhất
 //! cino-puzzle draw   <FEN>                      giải đúng một thế ít quân
+//! cino-puzzle solve  <tệp FEN>                  engine tự giải từng thế, in thế có đường thắng đã chứng minh
+//! cino-puzzle mine   <ván đầu> <số ván>         như solve, với thế nảy ra khi engine tự đấu
 //! ```
 
-use std::{error::Error, fs, path::Path, process::ExitCode};
+use std::{
+    error::Error,
+    fs,
+    path::Path,
+    process::ExitCode,
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
+};
 
 use dt_engine::{
-    CancelToken, REVIEW_VERSION,
+    CancelToken, Finish, Limits, Model, Options, REVIEW_VERSION, Searcher, evaluate,
+    learn::opening,
+    mate_distance,
     puzzle::{
-        Catalog, Entry, Force, Forcer, Graph, Proof, PuzzleSolution, Sample, Solutions, Work,
-        assess, digest, grade, verify, verify_shortest,
+        Catalog, Entry, Force, Forcer, Graph, Packed, Proof, PuzzleSolution, Sample, Solutions,
+        WinNode, Work, assess, digest, grade, verify, verify_shortest,
     },
     scoring::SCORING_VERSION,
 };
@@ -25,7 +36,7 @@ use dt_protocol::{
     analysis::{AnalysisJob, AnalysisReport, AnalysisSource},
     puzzle::{AttemptView, PuzzleGoal, PuzzleKey, PuzzlePublic},
 };
-use dt_rules::{Color, Position};
+use dt_rules::{Color, Pace, Position, Terms};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 
@@ -47,6 +58,8 @@ fn main() -> ExitCode {
         ["samples", dir] => samples(Path::new(dir)),
         ["win", fen, moves] => win(fen, moves),
         ["draw", fen] => draw(fen),
+        ["solve", list] => solve(Path::new(list)),
+        ["mine", first, games] => mine(first, games),
         _ => Err("cách dùng ở đầu src/bin/puzzle.rs".into()),
     };
     match result {
@@ -108,7 +121,34 @@ fn check(dir: &Path) -> Result<()> {
             None => return Err(format!("{}: hết ngân sách", id).into()),
         }
     }
-    Ok(())
+    check_packed(&dir.join("self-play.txt"), &catalog)
+}
+
+fn check_packed(path: &Path, catalog: &Catalog) -> Result<()> {
+    let text = fs::read_to_string(path)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let like = catalog.puzzles.first().ok_or("kho trống")?;
+    let good = AtomicUsize::new(0);
+    each(lines.len(), |i, _| {
+        let right = || {
+            let packed = Packed::parse(lines[i])?;
+            let entry = packed.entry(i + 1, &like.source_id, like);
+            let solution = packed.solution(&like.puzzle_id)?;
+            verify(&entry, &solution).ok()?;
+            verify_shortest(&entry, &solution, &mut work())
+        };
+        match right() {
+            Some(true) => _ = good.fetch_add(1, Ordering::Relaxed),
+            _ => eprintln!("thế tự đấu {}: không đạt", i + 1),
+        }
+    });
+    let good = good.into_inner();
+    println!("thế tự đấu: đạt {good}/{}", lines.len());
+    if good == lines.len() {
+        Ok(())
+    } else {
+        Err("có thế không đạt".into())
+    }
 }
 
 fn build(dir: &Path) -> Result<()> {
@@ -338,6 +378,133 @@ fn win(fen: &str, moves: &str) -> Result<()> {
     }
     println!("{} nút", work.used());
     Ok(())
+}
+
+/// Số nút để engine tự thấy đòn, rồi để vét cạn chứng minh đòn đó. Thế quá sức thì bỏ qua.
+const LOOK: u64 = 1_000_000;
+const PROVE: u64 = 20_000_000;
+
+/// Mỗi dòng in ra là một thế đã chứng minh, theo dạng của [`Packed`].
+fn solve(list: &Path) -> Result<()> {
+    let text = fs::read_to_string(list)?;
+    let fens: Vec<&str> = text.lines().collect();
+    each(fens.len(), |i, searcher| {
+        if let Ok(pos) = Position::from_fen(fens[i])
+            && let Some((moves, trees)) = solve_one(searcher, &pos)
+        {
+            println!("{}", line(&pos, moves, &trees));
+        }
+    });
+    Ok(())
+}
+
+/// Chạy `job` cho từng số dưới `count` trên mọi nhân, mỗi luồng một engine.
+fn each(count: usize, job: impl Fn(usize, &mut Searcher) + Sync) {
+    let next = AtomicUsize::new(0);
+    let threads = thread::available_parallelism().map_or(1, usize::from);
+    thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let mut searcher = Model::bundled().searcher(32 << 20);
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= count {
+                        return;
+                    }
+                    job(i, &mut searcher);
+                }
+            });
+        }
+    });
+}
+
+/// Số nút mỗi nước khi tự đấu để tìm thế.
+const PLAY: u64 = 3_000;
+/// Đỏ đã hơn hẳn chừng này thì thắng là đương nhiên, không thành câu đố.
+const LEAD: i32 = 400;
+
+/// Thế nảy ra khi tự đấu: bên đến lượt có đúng một nước đầu nhanh nhất, từ hai nước trở lên, và
+/// chưa hơn hẳn quân. Mỗi ván lấy nhiều nhất một thế, đường thắng dài nhất.
+fn mine(first: &str, games: &str) -> Result<()> {
+    let first: u64 = first.parse()?;
+    let terms = terms();
+    each(games.parse()?, |i, searcher| {
+        let mut pos = opening(first + i as u64, 8, terms);
+        let mut best: Option<(u32, String)> = None;
+        while pos.ply() < 200 && pos.outcome_under(terms).is_none() {
+            let Some((mv, value)) = look(searcher, &pos, PLAY) else {
+                return;
+            };
+            if value > 0 && mate_distance(value).is_some_and(|plies| plies >= 3) {
+                let red = as_red(&pos);
+                if evaluate(&red) < LEAD
+                    && let Some((moves, trees)) = solve_one(searcher, &red)
+                    && trees.len() == 1
+                    && moves >= 2
+                    && best.as_ref().is_none_or(|(most, _)| moves > *most)
+                {
+                    best = Some((moves, line(&red, moves, &trees)));
+                }
+            }
+            pos.make(mv);
+        }
+        if let Some((_, line)) = best {
+            println!("{line}");
+        }
+    });
+    Ok(())
+}
+
+fn line(pos: &Position, moves: u32, trees: &[WinNode]) -> String {
+    let fen = pos.fen();
+    let board = fen.split(' ').next().unwrap_or_default();
+    Packed::line(moves, board, trees)
+}
+
+/// Cùng thế cờ, đổi màu và lật bàn nếu cần để Đỏ là bên đến lượt.
+fn as_red(pos: &Position) -> Position {
+    let board = match pos.turn() {
+        Color::Red => *pos.board(),
+        Color::Black => std::array::from_fn(|sq| -pos.board()[(9 - sq / 9) * 9 + sq % 9]),
+    };
+    Position::from_board(board, Color::Red).expect("lật bàn không làm thế cờ sai luật")
+}
+
+fn terms() -> Terms {
+    Terms::new(dt_rules::Ruleset::CasualV1, Pace::Standard)
+}
+
+fn look(searcher: &mut Searcher, pos: &Position, nodes: u64) -> Option<(dt_rules::Move, i32)> {
+    let limits = Limits {
+        nodes,
+        ..Limits::default()
+    };
+    let cancel = CancelToken::default();
+    match searcher.search(pos, terms(), limits, Options::default(), &cancel, |_| {}) {
+        Finish::Best { mv, report } => Some((mv, report.value)),
+        _ => None,
+    }
+}
+
+fn solve_one(searcher: &mut Searcher, pos: &Position) -> Option<(u32, Vec<WinNode>)> {
+    let (_, value) = look(searcher, pos, LOOK)?;
+    let plies = mate_distance(value).filter(|_| value > 0)?;
+    let mut work = Work::new(PROVE, CancelToken::default());
+    let mut forcer = Forcer::new(pos.turn(), &mut work);
+    let Force::Win(moves) = forcer.solve(pos, plies.div_ceil(2)) else {
+        return None;
+    };
+    let keys = forcer.moves(pos, moves);
+    // Hết ngân sách giữa chừng thì chưa biết còn nước đầu nào khác.
+    if keys
+        .iter()
+        .any(|(_, force)| matches!(force, Force::Unknown { .. }))
+    {
+        return None;
+    }
+    let best = keys.iter().filter(|(_, force)| *force == Force::Win(moves));
+    let trees = best.map(|&(mv, _)| forcer.tree(pos, mv, moves));
+    Some((moves, trees.collect::<Option<_>>()?))
 }
 
 fn draw(fen: &str) -> Result<()> {

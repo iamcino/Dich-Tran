@@ -13,6 +13,7 @@ mod digest;
 mod force;
 mod hold;
 mod library;
+mod pack;
 mod proof;
 
 pub(crate) use assess::replay;
@@ -24,6 +25,7 @@ pub(crate) use digest::sha256_hex;
 pub use force::{Force, Forcer};
 pub use hold::{Graph, Worth};
 pub use library::{Library, Study};
+pub use pack::Packed;
 pub use proof::{HoldTable, ProofError, WinNode, WinSummary, verify_hold, verify_win};
 
 use std::time::Instant;

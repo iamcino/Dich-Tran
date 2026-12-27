@@ -101,19 +101,24 @@ pub fn opening(seed: u64, plies: usize, terms: Terms) -> Position {
 /// Thế cờ trong sách, mỗi dòng một FEN. Nguồn ở `puzzles/README.md`. Engine chỉ thấy thế cờ,
 /// không có lời giải, và phải tự tìm.
 const BOOK: &str = include_str!("../../puzzles/book.txt");
+/// Thế engine từng tự đấu ra, kèm bằng chứng. Ở đây chỉ đọc bàn cờ, không đọc cây thắng.
+const MINED: &str = include_str!("../../puzzles/self-play.txt");
 /// Cứ chừng này ván thì một ván bắt đầu từ thế trong sách.
 const BOOK_EVERY: u64 = 5;
 
-/// Thế bắt đầu của ván tự đấu `seed`: khai cuộc ngẫu nhiên, hoặc một thế trong sách. Lần đầu gặp
-/// thì đúng thế trong sách, các lần sau đi lệch một hai lượt để không lặp lại ván cũ.
+/// Thế bắt đầu của ván tự đấu `seed`: khai cuộc ngẫu nhiên, hoặc một thế cờ có sẵn. Lần đầu gặp
+/// thì đúng thế đó, các lần sau đi lệch một hai lượt để không lặp lại ván cũ.
 pub fn start(seed: u64, terms: Terms) -> Position {
     if !seed.is_multiple_of(BOOK_EVERY) {
         return opening(seed, 6 + (seed % 7) as usize, terms);
     }
     let turn = seed / BOOK_EVERY;
-    let count = BOOK.lines().count() as u64;
-    let fen = BOOK.lines().nth((turn % count) as usize);
-    let mut pos = Position::from_fen(fen.expect("số dư nằm trong tệp")).expect("tệp luôn đúng");
+    let mined = MINED.lines().filter_map(|line| line.split(' ').nth(1));
+    let boards = BOOK.lines().filter_map(|fen| fen.split(' ').next());
+    let boards: Vec<&str> = boards.chain(mined).collect();
+    let count = boards.len() as u64;
+    let fen = format!("{} w - - 0 1", boards[(turn % count) as usize]);
+    let mut pos = Position::from_fen(&fen).expect("tệp luôn đúng");
     let mut below = random(seed);
     for _ in 0..turn / count % 3 {
         let moves = pos.legal_moves();

@@ -294,7 +294,7 @@ impl Catalog {
     }
 }
 
-fn unmirrored(board: &Board) -> Board {
+pub(super) fn unmirrored(board: &Board) -> Board {
     let mut mirror = *board;
     mirror.chunks_mut(9).for_each(<[i8]>::reverse);
     mirror.min(*board)
