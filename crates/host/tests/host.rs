@@ -835,6 +835,13 @@ fn killing_the_process_never_loses_or_doubles_a_move() {
     assert_eq!(state["snapshot"]["reason"], "agreement");
     assert_eq!(state["snapshot"]["history"], json!(OPENING));
     assert!(host.ask(&json!({"op": "nonsense"}))["failed"].is_string());
+    // Dòng không phải UTF-8 cũng chỉ là một lệnh sai, Host vẫn chạy.
+    let stdin = host.child.stdin.as_mut().unwrap();
+    stdin.write_all(b"\xff\xfe\n").unwrap();
+    assert!(host.ask(&get)["failed"].is_string());
+    let mut line = String::new();
+    host.out.read_line(&mut line).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), state);
     drop(host.child.stdin.take());
     assert!(host.child.wait().unwrap().success());
 }

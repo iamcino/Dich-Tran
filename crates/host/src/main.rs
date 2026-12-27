@@ -52,9 +52,10 @@ fn main() -> ExitCode {
 fn serve(path: &str, who: &str) -> Result<(), Error> {
     let who = Id::try_from(who.to_owned())?;
     let host = Host::open(path)?;
-    for line in io::stdin().lock().lines() {
+    // Đọc theo byte: một dòng không phải UTF-8 chỉ là lệnh sai, không được làm dừng ván.
+    for line in io::stdin().lock().split(b'\n') {
         let line = line?;
-        if line.trim().is_empty() {
+        if line.trim_ascii().is_empty() {
             continue;
         }
         let reply =
@@ -64,8 +65,8 @@ fn serve(path: &str, who: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn answer(host: &Host, who: &Id, line: &str) -> Result<Value, Error> {
-    let request: Value = serde_json::from_str(line)?;
+fn answer(host: &Host, who: &Id, line: &[u8]) -> Result<Value, Error> {
+    let request: Value = serde_json::from_slice(line)?;
     let reply = match request["op"].as_str() {
         Some("create" | "create_co_up" | "list" | "list_co_up") => {
             match serde_json::from_value(request)? {
