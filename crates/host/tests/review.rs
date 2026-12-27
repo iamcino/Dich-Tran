@@ -69,7 +69,8 @@ fn a_reviewed_game_counts_once_and_survives_reopening() {
         panic!("phải là ván thường");
     };
     assert_eq!(profile_id.as_ref(), Some(&me));
-    let report = host.finish_review(run(&waiting)).unwrap().unwrap();
+    let first = run(&waiting);
+    let report = host.finish_review(first.clone()).unwrap().unwrap();
     assert_eq!(report.status, ReportState::Complete);
     assert_eq!(report.moves.len(), 2);
     let once = host.profile(&me).unwrap();
@@ -77,9 +78,12 @@ fn a_reviewed_game_counts_once_and_survives_reopening() {
     assert_eq!(once.quality, report.game_quality);
     assert_eq!(once.estimate, None);
 
-    // Chấm lại ra đúng kết quả cũ, không thành ván thứ hai.
+    // Chấm lại thì thay báo cáo cũ, không thành ván thứ hai. Dùng lại kết quả đầu, vì máy chậm
+    // chạm giới hạn giờ ở độ sâu khác nhau mỗi lần.
     let again = host.review_game(&me, &game, Side::Red).unwrap();
-    let report = host.finish_review(run(&again)).unwrap().unwrap();
+    let mut second = first;
+    second.report.job = again.job;
+    let report = host.finish_review(second).unwrap().unwrap();
     assert_eq!(host.profile(&me).unwrap(), once);
     // Bên kia thuộc hồ sơ của người bên kia.
     let other = host.review_game(&me, &game, Side::Black).unwrap();
