@@ -138,8 +138,8 @@ fn committed_reveal_only_shows_face_after_flip_midpoint() {
     let right = render(&mut painter, &b, Some(0.85), false);
     assert_ne!(left.rgba(), right.rgba());
     let final_pose = render(&mut painter, &a, Some(1.), false);
-    assert_eq!(
-        final_pose.rgba(),
-        render(&mut painter, &a, None, false).rgba()
+    assert!(
+        final_pose.rgba() == render(&mut painter, &a, None, false).rgba(),
+        "completed flip must match normal public face"
     );
 }

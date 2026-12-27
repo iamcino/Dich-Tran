@@ -914,11 +914,29 @@ impl CoUpFlip {
     }
 }
 
-/// Cached static wooden board and 14 porcelain sprites. During a drag the renderer
-/// only copies the background and sprites, then paints the changing highlights.
+/// Public, non-moving composition. Positions are keyed exactly in physical
+/// pixels; no hidden co-up data or transient moving piece is ever stored.
+#[derive(PartialEq)]
+struct StaticBoardKey {
+    geometry: BoardGeometry,
+    dimensions: (u32, u32),
+    cells: Vec<i8>,
+    legal: Vec<Move>,
+    selected: Option<Square>,
+    focus: Option<Square>,
+    checked: Option<Square>,
+    last_move: Option<Move>,
+    drag_origin: Option<Square>,
+    animation_dest: Option<Square>,
+    selected_response: MaterialResponse,
+    pressed_response: Option<(Square, MaterialResponse)>,
+}
+/// The board and stationary pieces can be composited once, with only the
+/// moving disc, its contact shadow, and receiving square changing during drag.
 #[derive(Default)]
 pub struct BoardPainter {
-    cached: Option<(u32, u32, Canvas)>,
+    cached: Option<(u32, u32, f32, Canvas)>,
+    static_board: Option<(StaticBoardKey, Canvas)>,
     materials: MaterialPair,
     pieces: Vec<Canvas>,
     hidden_pieces: Option<[Canvas; 2]>,
@@ -937,6 +955,7 @@ impl BoardPainter {
             self.cached = None;
         }
         if self.materials != new {
+            self.static_board = None;
             self.layers = None;
             self.pieces.clear();
             self.hidden_pieces = None;
@@ -948,6 +967,7 @@ impl BoardPainter {
     pub fn dark_glaze(&mut self, enabled: bool) {
         if self.dark_glaze != enabled {
             self.dark_glaze = enabled;
+            self.static_board = None;
             self.pieces.clear();
             self.hidden_pieces = None;
             self.selected_piece = None;
@@ -976,6 +996,9 @@ impl BoardPainter {
     ) {
         let flip = flip.filter(|f| {
             f.progress.is_finite()
+                // Finished flip is the normal public face; share the exact
+                // stationary composition path (during transit it stays sealed).
+                && (f.progress < 1. || view.animation.is_some())
                 && view.last_move.is_some_and(|m| m.to() == f.square)
                 && view.board.cells()[f.square.index()] == f.revealed
                 && view.drag.is_none()
@@ -991,6 +1014,72 @@ impl BoardPainter {
         cells: &[i8],
         flip: Option<CoUpFlip>,
     ) {
+        let drag_origin = view.drag.map(|(sq, _)| sq);
+        let animation_dest = view.animation.map(|(sq, _, _)| sq);
+        let stationary = |sq| Some(sq) != drag_origin && Some(sq) != animation_dest;
+        // During a co-up flip the public face changes continuously; bypass
+        // this cache to retain depth ordering and avoid any stale reveal.
+        if flip.is_none() && u64::from(canvas.width()) * u64::from(canvas.height()) <= 8_300_000 {
+            let key = StaticBoardKey {
+                geometry,
+                dimensions: (canvas.width(), canvas.height()),
+                cells: cells.to_vec(),
+                legal: if view.selected.is_some() || drag_origin.is_some() {
+                    view.legal.to_vec()
+                } else {
+                    Vec::new()
+                },
+                selected: view.selected,
+                focus: view.focus,
+                checked: view.checked,
+                last_move: view.last_move,
+                drag_origin,
+                animation_dest,
+                selected_response: if view.selected.is_some_and(stationary) {
+                    view.selected_response
+                } else {
+                    MaterialResponse::default()
+                },
+                pressed_response: view.pressed_response.filter(|(sq, _)| stationary(*sq)),
+            };
+            if self
+                .static_board
+                .as_ref()
+                .is_none_or(|(prev, _)| prev != &key)
+            {
+                let old = self
+                    .static_board
+                    .take()
+                    .map(|(_, layer)| layer)
+                    .filter(|layer| (layer.width(), layer.height()) == key.dimensions);
+                if let Some(mut layer) =
+                    old.or_else(|| Canvas::new(key.dimensions.0, key.dimensions.1))
+                {
+                    layer.fill([0, 0, 0, 0]);
+                    self.paint_stationary(&mut layer, geometry, view, cells, None);
+                    self.static_board = Some((key, layer));
+                }
+            }
+            if let Some((_, layer)) = &self.static_board {
+                canvas.blit(layer, 0, 0);
+            } else {
+                self.paint_stationary(canvas, geometry, view, cells, None);
+            }
+        } else {
+            self.static_board = None;
+            self.paint_stationary(canvas, geometry, view, cells, flip);
+        }
+        self.paint_moving(canvas, geometry, view, cells, flip);
+    }
+
+    fn paint_stationary<B>(
+        &mut self,
+        canvas: &mut Canvas,
+        geometry: BoardGeometry,
+        view: &BoardView<'_, B>,
+        cells: &[i8],
+        flip: Option<CoUpFlip>,
+    ) {
         let bounds = geometry.bounds();
         let w = bounds.width.ceil() as u32;
         let h = bounds.height.ceil() as u32;
@@ -998,14 +1087,14 @@ impl BoardPainter {
         if self
             .cached
             .as_ref()
-            .is_none_or(|(cw, ch, _)| *cw != w || *ch != h)
+            .is_none_or(|(cw, ch, cp, _)| *cw != w || *ch != h || *cp != pitch)
         {
             self.cached = Canvas::new(w, h).map(|mut base| {
                 make_projected_board(&mut base, pitch, self.materials.board);
-                (w, h, base)
+                (w, h, pitch, base)
             });
         }
-        if let Some((_, _, base)) = &self.cached {
+        if let Some((_, _, _, base)) = &self.cached {
             // The physical board rests on the dark tabletop. Broad diffuse
             // contact shadow extends just outside its footprint; a weak
             // warm reflected edge grounds the lacquer, not a glow halo.
@@ -1079,32 +1168,6 @@ impl BoardPainter {
             }
         }
         let mut captures = Vec::new();
-        if let Some((origin, position)) = view.drag {
-            if let Some(dest) = geometry.square_at(position).filter(|sq| {
-                view.legal
-                    .iter()
-                    .any(|mv| mv.from() == origin && mv.to() == *sq)
-            }) {
-                let p = at(dest);
-                let q = pitch * geometry.scale_at(p);
-                // A shallow polished well marks a legal receiving point.
-                // It is a UI cue in wood, not a fake committed move.
-                canvas.oval_ring(
-                    p,
-                    q * 0.40,
-                    q * 0.29,
-                    (q * 0.034).max(1.),
-                    [73, 43, 23, 180],
-                );
-                canvas.oval_ring(
-                    [p[0] - q * 0.015, p[1] - q * 0.015],
-                    q * 0.38,
-                    q * 0.27,
-                    (q * 0.018).max(0.6),
-                    [255, 215, 151, 210],
-                );
-            }
-        }
         if let Some(sq) = view.selected {
             for mark in targets_cells(cells, view.legal, sq) {
                 match mark {
@@ -1194,6 +1257,52 @@ impl BoardPainter {
                 2.5,
                 [212, 58, 38, 255],
             );
+        }
+    }
+    fn paint_moving<B>(
+        &mut self,
+        canvas: &mut Canvas,
+        geometry: BoardGeometry,
+        view: &BoardView<'_, B>,
+        cells: &[i8],
+        flip: Option<CoUpFlip>,
+    ) {
+        // Draw the receiving well independently of the stationary board.
+        // For a capture, place a thin accent around the occupied disc
+        // rather than painting a wooden well over its material face.
+        if let Some((origin, position)) = view.drag {
+            if let Some(dest) = geometry.square_at(position).filter(|sq| {
+                view.legal
+                    .iter()
+                    .any(|mv| mv.from() == origin && mv.to() == *sq)
+            }) {
+                let p = geometry.point(dest);
+                let q = geometry.pitch() * geometry.scale_at(p);
+                if cells[dest.index()] == 0 {
+                    canvas.oval_ring(
+                        p,
+                        q * 0.40,
+                        q * 0.29,
+                        (q * 0.034).max(1.),
+                        [73, 43, 23, 180],
+                    );
+                    canvas.oval_ring(
+                        [p[0] - q * 0.015, p[1] - q * 0.015],
+                        q * 0.38,
+                        q * 0.27,
+                        (q * 0.018).max(0.6),
+                        [255, 215, 151, 210],
+                    );
+                } else {
+                    canvas.oval_ring(
+                        [p[0], p[1] - q * 0.11],
+                        q * 0.50,
+                        q * 0.40,
+                        (q * 0.025).max(1.),
+                        [255, 215, 151, 210],
+                    );
+                }
+            }
         }
         if let Some((sq, p, lift)) = view.animation {
             let cell = cells[sq.index()];

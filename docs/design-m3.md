@@ -150,3 +150,9 @@ Chưa phải nghiệm thu native Windows hoặc phê duyệt mỹ thuật.
 - Kết quả đến từ Host.finish_review, reload bằng game_report, score và coverage riêng. Từng nước có class, confidence, điểm nếu B đã chấm, chi tiết điểm cp/mate/cận/độ sâu và PV (tối đa 7 nước hiển thị), tag do B trả. Xem thế trước nước bằng kỳ phổ chỉ đọc; không thực thi biến máy. Không cộng điểm cho hai ghế chung danh tính hoặc ghế máy. Báo cáo tạm tính không biến thành trình độ.
 - Hồ sơ đọc Host.profile đúng người dùng và đúng ba phiên bản; điểm giải thế, chất lượng/100, ước lượng luyện tập kèm cỡ mẫu, năm facet, mốc đầu/cuối UTC nếu có và hai đề xuất có key/version khớp catalog thật. Không có Elo, không tự tính điểm/cấp độ hay dựng dữ liệu; không tạo đường biểu đồ giả khi thiếu mẫu. Giao diện hiện tại là tóm tắt các mốc, biểu đồ theo ngày đầy đủ có thể mở rộng.
 - Modal sơn mài có hit/focus riêng, che board trong AccessKit; ngăn action stale dưới modal, Escape/Đóng/Bàn phím Tab và live status. Giữ nguyên renderer, vật liệu và bàn chính diện. Kiểm ảnh thực trên 760×520 trước; phải kiểm native Windows trước nghiệm thu.
+
+Khi đánh giá lại rơi vào tạm tính nhưng Host giữ bản đầy đủ đã lưu, UI đọc lại
+`game_report` và hiển thị đúng bản được lưu, thông báo lần chấm mới chưa đủ
+căn cứ. Test tính điểm dựa trên số nước Host thật đã chấm (có thể bằng 0 nếu
+hết ngân sách), không buộc máy yếu phải đạt độ sâu cố định; kiểm tổng hồ sơ
+khớp báo cáo bền vững, không cộng lặp hay quy danh tính ghế máy.

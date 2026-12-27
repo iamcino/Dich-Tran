@@ -188,3 +188,14 @@ geometry. Mỗi nhóm chỉ một chọn, nút chính Xong. Chuyển chỉ trạ
 trình bày, không tạo ván mới hoặc đổi luật. Cặp gỗ–sứ mặc định, không ép
 cặp. Ưu tiên người dùng có thể đọc chữ trên mọi cặp; cặp không đạt
 tương phản sẽ phải sửa hoặc khóa trước release. Không tự thêm kính neon.
+
+### Cache bố cục vật lý (QA M3)
+
+Tái sử dụng lớp đã ghép bàn và các quân đứng yên theo đúng hình học vật lý,
+hướng bàn, quân công khai, nước hợp lệ/đánh dấu, lựa chọn và trạng thái vật liệu.
+Quân đang nhấc/đặt và vòng nhận ở đích hợp lệ được vẽ riêng mỗi frame; không
+đổi luật, độ cao/hit geometry hoặc cue âm thanh. Khi lật Cờ úp, bỏ cache lớp
+đứng yên trong pha lật; khi đã lật xong dùng đúng mặt công khai bình thường.
+Giới hạn bộ nhớ cache, hủy cache khi đổi vật liệu/men. Kiểm đối chiếu từng
+pixel với painter mới khi đổi hướng, lựa chọn, vật liệu và kéo; test Cờ úp
+vẫn phải không lộ mặt trước thời điểm lật và pose cuối khớp mặt công khai.
