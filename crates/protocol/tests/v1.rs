@@ -295,7 +295,7 @@ fn draw_negotiation_wire_roundtrip_is_strict_without_breaking_legacy_host() {
         );
         assert!(
             from_value::<Command>(row).is_err(),
-            "old Host must reject unsupported draw command"
+            "legacy Game Command decoder must reject a DrawCommand"
         );
     }
     let pending: DrawOffer = from_value(f["pending"].clone()).unwrap();

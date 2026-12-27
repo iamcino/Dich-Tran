@@ -1,6 +1,9 @@
 //! UI intent only. Host owns live revision, move legality and durable state.
 use dt_host::{Host, MatchState, Setup, Start, TimeControl};
-use dt_protocol::{Action, Board, Command, Id, Move, Ruleset, Snapshot, Square, Status, V1};
+use dt_protocol::{
+    Action, Board, Command, DrawAction, DrawCommand, Id, Move, Ruleset, Side, Snapshot, Square,
+    Status, WireCommand, V1,
+};
 use std::{
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
@@ -157,6 +160,101 @@ impl GameModel {
                     && live.snapshot.ply > 0
             })
     }
+    /// A local request is deliberately gated before obtaining a request ID.
+    /// Host still performs the authoritative seat/rev/rules check on submit.
+    pub fn offer_block(&self) -> Option<&'static str> {
+        let Some(live) = self.live.as_ref() else {
+            return Some("Chưa có ván.");
+        };
+        if self.review.is_some() {
+            return Some("Hãy về trực tiếp.");
+        }
+        if live.snapshot.status != Status::Active {
+            return Some("Ván không đang chạy.");
+        }
+        if live.draw_offer.is_some() {
+            return Some("Đã có lời đề nghị hòa.");
+        }
+        if live.snapshot.ruleset == Ruleset::Cxa2020 {
+            let original = live
+                .setup
+                .initial_board
+                .as_ref()
+                .map(|b| b.cells().try_into().expect("board"))
+                .unwrap_or_else(|| *dt_rules::Position::initial().board());
+            let first = if live.setup.initial_turn == Some(Side::Black) {
+                dt_rules::Color::Black
+            } else {
+                dt_rules::Color::Red
+            };
+            if (live.snapshot.ply as usize) < dt_rules::Position::EARLY_PLIES
+                && dt_rules::Position::from_board(original, first).is_ok_and(|p| p.from_opening())
+            {
+                return Some("CXA: chưa đủ 25 hiệp.");
+            }
+            let Ok(events) = self.host.history(&live.snapshot.match_id) else {
+                return Some("Không đọc được kỳ phổ.");
+            };
+            let mut own = 0;
+            let mut other = 0;
+            for event in events {
+                if let dt_host::Change::OfferDraw { side } = event.change {
+                    if side == live.snapshot.turn {
+                        own += 1;
+                    } else {
+                        other += 1;
+                    }
+                }
+            }
+            if own > other {
+                return Some("CXA: bên này đã đề nghị nhiều hơn đối phương.");
+            }
+        }
+        None
+    }
+
+    pub fn can_answer_draw(&self) -> bool {
+        self.review.is_none()
+            && self.live.as_ref().is_some_and(|live| {
+                live.snapshot.status == Status::Active && live.draw_offer.is_some()
+            })
+    }
+
+    pub fn draw_intent(&mut self, action: DrawAction) -> Result<(), Box<dyn std::error::Error>> {
+        match action {
+            DrawAction::OfferDraw {} => {
+                if let Some(reason) = self.offer_block() {
+                    self.message = reason.into();
+                    return Ok(());
+                }
+            }
+            DrawAction::AnswerDraw { .. } => {
+                if !self.can_answer_draw() {
+                    self.message = "Chỉ trả lời hòa trong ván đang chạy.".into();
+                    return Ok(());
+                }
+            }
+        }
+        let Some(live) = self.live.as_ref() else {
+            return Ok(());
+        };
+        self.request_no = self
+            .request_no
+            .checked_add(1)
+            .ok_or("request ID exhausted")?;
+        let command = DrawCommand {
+            v: V1,
+            match_id: live.snapshot.match_id.clone(),
+            expected_rev: live.snapshot.rev,
+            request_id: format!("{}-{}", self.request_prefix, self.request_no).try_into()?,
+            action,
+        };
+        let receipt = self
+            .host
+            .submit_wire(&self.who, WireCommand::Draw(command))?;
+        self.finish_receipt(receipt)
+    }
+
     pub fn intent(&mut self, action: Action) -> Result<(), Box<dyn std::error::Error>> {
         if self.review.is_some() {
             self.message = "Đang xem kỳ phổ; hãy về trực tiếp.".into();
@@ -180,6 +278,13 @@ impl GameModel {
             action,
         };
         let receipt = self.host.submit(&self.who, command)?;
+        self.finish_receipt(receipt)
+    }
+
+    fn finish_receipt(
+        &mut self,
+        receipt: dt_protocol::Receipt,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         self.message = if receipt.ok {
             String::new()
         } else {
@@ -448,6 +553,103 @@ mod tests {
             assert_eq!(model.snapshot().unwrap(), &before);
             assert_eq!(model.host.list().unwrap().len(), 1);
         }
+    }
+
+    #[test]
+    fn draw_offer_survives_pause_restart_and_requires_explicit_resume() {
+        let temp = Temp::new();
+        let file = temp.0.join("draw.sqlite");
+        let mut model = GameModel::open(&file).unwrap();
+        model.start_new().unwrap();
+        let start = model.snapshot().unwrap().clone();
+        model.draw_intent(DrawAction::OfferDraw {}).unwrap();
+        let offer = model.live.as_ref().unwrap().draw_offer.unwrap();
+        assert_eq!(offer.offered_by, Side::Red);
+        assert_eq!(offer.offer_rev, start.rev + 1);
+        assert_eq!(model.snapshot().unwrap().ply, 0);
+        assert_eq!(model.snapshot().unwrap().board, start.board);
+        model.intent(Action::Pause {}).unwrap();
+        let paused = model.snapshot().unwrap().clone();
+        let requests = model.request_no;
+        model
+            .draw_intent(DrawAction::AnswerDraw { accept: true })
+            .unwrap();
+        assert_eq!(model.request_no, requests);
+        assert_eq!(model.snapshot().unwrap(), &paused);
+        drop(model);
+        let mut model = GameModel::open(&file).unwrap();
+        assert_eq!(model.live.as_ref().unwrap().draw_offer, Some(offer));
+        assert_eq!(model.snapshot().unwrap().status, Status::Paused);
+        assert!(!model.can_answer_draw());
+        model.intent(Action::Resume {}).unwrap();
+        assert!(model.can_answer_draw());
+        let rev = model.snapshot().unwrap().rev;
+        model
+            .draw_intent(DrawAction::AnswerDraw { accept: true })
+            .unwrap();
+        let saved = model.snapshot().unwrap().clone();
+        assert_eq!(
+            (saved.rev, saved.ply, saved.status),
+            (rev + 1, 0, Status::Finished)
+        );
+        assert_eq!(saved.winner, Some(dt_protocol::Winner::Draw));
+        assert_eq!(saved.reason.as_deref(), Some("agreement"));
+        assert!(saved.legal.is_empty());
+        assert!(model.live.as_ref().unwrap().draw_offer.is_none());
+        let clock = model.live.as_ref().unwrap().clock;
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        model.refresh().unwrap();
+        assert_eq!(model.live.as_ref().unwrap().clock, clock);
+        drop(model);
+        let reopened = GameModel::open(&file).unwrap();
+        assert_eq!(reopened.snapshot().unwrap(), &saved);
+        assert!(reopened.live.as_ref().unwrap().draw_offer.is_none());
+    }
+
+    #[test]
+    fn draw_decline_and_cxa_gate_use_real_match_history() {
+        let temp = Temp::new();
+        let mut model = GameModel::open(&temp.0.join("draw.sqlite")).unwrap();
+        model.start_new().unwrap();
+        model.draw_intent(DrawAction::OfferDraw {}).unwrap();
+        model
+            .draw_intent(DrawAction::AnswerDraw { accept: false })
+            .unwrap();
+        assert!(model.live.as_ref().unwrap().draw_offer.is_none());
+        assert_eq!(model.snapshot().unwrap().ply, 0);
+        model.draw_intent(DrawAction::OfferDraw {}).unwrap();
+        model
+            .intent(Action::Move {
+                mv: "h2e2".parse().unwrap(),
+            })
+            .unwrap();
+        assert!(model.live.as_ref().unwrap().draw_offer.is_some());
+        model
+            .intent(Action::Move {
+                mv: "h7e7".parse().unwrap(),
+            })
+            .unwrap();
+        assert!(model.live.as_ref().unwrap().draw_offer.is_none());
+
+        model.ruleset = Ruleset::Cxa2020;
+        model.start_new().unwrap();
+        let rev = model.snapshot().unwrap().rev;
+        let requests = model.request_no;
+        assert!(model.offer_block().unwrap().contains("25"));
+        model.draw_intent(DrawAction::OfferDraw {}).unwrap();
+        assert_eq!(model.request_no, requests);
+        assert_eq!(model.snapshot().unwrap().rev, rev);
+        model
+            .start_from(Some(&Start::Fen {
+                fen: "4k4/R8/1R7/9/9/9/9/9/9/3K5 w".into(),
+            }))
+            .unwrap();
+        assert!(model.offer_block().is_none());
+        model.draw_intent(DrawAction::OfferDraw {}).unwrap();
+        model
+            .draw_intent(DrawAction::AnswerDraw { accept: false })
+            .unwrap();
+        assert!(model.offer_block().unwrap().contains("nhiều hơn"));
     }
 
     #[test]

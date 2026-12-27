@@ -85,9 +85,124 @@ fn perpetual_chase_loses() {
 #[test]
 fn idle_repetition_is_a_draw() {
     let cycle = "h0g2 h9g7 g2h0 g7h9";
-    for ruleset in [WXF, CXA] {
-        assert_eq!(repeat(&mut Position::initial(), cycle, ruleset), (DRAW, 4));
+    assert_eq!(repeat(&mut Position::initial(), cycle, WXF), (DRAW, 4));
+    // Cờ thế không tính là 25 hiệp đầu, nên luật Trung Quốc cũng xử hòa.
+    let mut puzzle = at(&[("d9", -1), ("e0", 1), ("a3", 5), ("i6", -5)], Color::Red);
+    let cycle = "a3a4 i6i7 a4a3 i7i6";
+    assert_eq!(repeat(&mut puzzle, cycle, CXA), (DRAW, 4));
+}
+
+/// Đi `idle` lượt không lặp từ khai cuộc rồi lặp một vòng nhàn.
+fn repeat_after(mut pos: Position, idle: usize) -> (Outcome, usize) {
+    let mut random = Random(11);
+    while pos.ply() < idle {
+        let mut moves = pos.legal_moves();
+        moves.retain(|&mv| {
+            pos.make(mv);
+            let fresh = pos.repetitions() == 1 && !pos.in_check();
+            pos.unmake();
+            // Hai Xe ở góc phải đứng yên để dành cho vòng lặp.
+            fresh && ![mv.from(), mv.to()].iter().any(|sq| sq % 9 == 8)
+        });
+        pos.make(moves[random.below(moves.len())]);
+        assert_eq!(pos.outcome(CXA), None);
     }
+    let cycle = match pos.turn() {
+        Color::Red => "i0i1 i9i8 i1i0 i8i9",
+        Color::Black => "i9i8 i0i1 i8i9 i1i0",
+    };
+    let (outcome, _) = repeat(&mut pos, cycle, CXA);
+    (outcome, pos.ply())
+}
+
+/// CXA 4.3: trong 25 hiệp đầu, lặp mà không ai phạm thì Đỏ phải đổi nước.
+#[test]
+fn red_loses_an_idle_repetition_in_the_first_25_rounds() {
+    let early = black_wins(Reason::EarlyRepetition);
+    assert_eq!(repeat_after(Position::initial(), 0), (early, 12));
+    assert_eq!(repeat_after(Position::initial(), 38), (early, 50));
+    assert_eq!(repeat_after(Position::initial(), 39), (DRAW, 51));
+
+    // Đỏ chấp Mã vẫn là khai cuộc. Bên phạm luật thì vẫn thua theo lỗi của mình.
+    let mut odds = *Position::initial().board();
+    odds[82] = 0;
+    let odds = Position::from_board(odds, Color::Red).unwrap();
+    assert!(odds.from_opening() && !checking().from_opening());
+    assert_eq!(repeat_after(odds, 0), (early, 12));
+}
+
+/// Hết quân tấn công thì hòa ngay, nhưng `casual-v1` giữ như cũ.
+#[test]
+fn no_attacking_piece_left_is_a_draw() {
+    let bare = [("d9", -1), ("e8", -2), ("e0", 1), ("e2", 3)];
+    let draw = Outcome {
+        winner: Winner::Draw,
+        reason: Reason::NoWinningChance,
+    };
+    for ruleset in [WXF, CXA] {
+        for (piece, square) in [(4, "a5"), (5, "a5"), (6, "a5"), (7, "a5")] {
+            for sign in [1, -1] {
+                let mut pieces = bare.to_vec();
+                pieces.push((square, piece * sign));
+                assert_eq!(at(&pieces, Color::Red).outcome(ruleset), None);
+            }
+        }
+        // Tướng bắt quân tấn công cuối cùng.
+        let mut pieces = bare.to_vec();
+        pieces.push(("e1", -7));
+        let mut pos = at(&pieces, Color::Red);
+        pos.try_make("e0e1".parse().unwrap()).unwrap();
+        assert_eq!(pos.outcome(ruleset), Some(draw));
+        assert_eq!(pos.outcome(Ruleset::CasualV1), None);
+    }
+}
+
+/// Vét mọi cách đứng của Tướng, Sĩ, Tượng: không bên nào chiếu được hay hết nước đi,
+/// nên xử hòa khi hết quân tấn công không bao giờ sai. Quân Đỏ chỉ có thể đứng giữa
+/// hai Tướng, khi đó Đen có thêm nước, nên chỉ cần xét Đỏ còn một Tướng.
+#[test]
+fn generals_advisors_and_elephants_can_never_win() {
+    let subsets = |squares: &[&'static str], piece: i8| -> Vec<Vec<(&'static str, i8)>> {
+        (0u32..1 << squares.len())
+            .filter(|set| set.count_ones() <= 2)
+            .map(|set| {
+                (0..squares.len())
+                    .filter(|i| set >> i & 1 == 1)
+                    .map(|i| (squares[i], piece))
+                    .collect()
+            })
+            .collect()
+    };
+    let advisors = subsets(&["d9", "f9", "e8", "d7", "f7"], -2);
+    let elephants = subsets(&["c9", "g9", "a7", "e7", "i7", "c5", "g5"], -3);
+    let mut seen = 0;
+    for black in ["d9", "e9", "f9", "d8", "e8", "f8", "d7", "e7", "f7"] {
+        for red in ["d0", "e0", "f0"] {
+            for a in &advisors {
+                for e in &elephants {
+                    let mut pieces = vec![(black, -1), (red, 1)];
+                    pieces.extend(a.iter().chain(e));
+                    let mut squares: Vec<_> = pieces.iter().map(|p| p.0).collect();
+                    squares.sort_unstable();
+                    squares.dedup();
+                    if squares.len() < pieces.len() {
+                        continue;
+                    }
+                    let mut board: Board = [0; 90];
+                    for (square, cell) in pieces {
+                        let mv: Move = format!("{square}{square}").parse().unwrap();
+                        board[usize::from(mv.from())] = cell;
+                    }
+                    // Hai Tướng đối mặt là thế không thể có.
+                    if let Ok(pos) = Position::from_board(board, Color::Black) {
+                        assert!(!pos.in_check() && !pos.legal_moves().is_empty());
+                        seen += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen > 5_000, "{seen}");
 }
 
 /// Đi một vòng nhàn rồi mới chiếu dai thì vẫn thua, chỉ chậm hơn một vòng.

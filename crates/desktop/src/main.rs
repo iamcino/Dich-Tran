@@ -11,7 +11,7 @@ mod starts;
 
 use brand::Brand;
 use dt_host::TimeControl;
-use dt_protocol::{Action, Ruleset, Side, Snapshot, Square, Status, Winner};
+use dt_protocol::{Action, DrawAction, DrawOffer, Ruleset, Side, Snapshot, Square, Status, Winner};
 use dt_render::{
     BoardGeometry, BoardPainter, BoardView, Canvas, MaterialFace, MaterialPart, MaterialResponse,
     Orientation, Rect, GOLD, INK, IVORY, JADE, MUTED,
@@ -77,6 +77,11 @@ enum Click {
     StartClear,
     StartApply,
     StartCancel,
+    DrawPanel,
+    DrawOffer,
+    DrawAccept,
+    DrawDecline,
+    DrawClose,
 }
 #[derive(Clone)]
 struct Hit {
@@ -289,6 +294,8 @@ struct App {
     hits: Vec<Hit>,
     occluded: bool,
     confirm_resign: bool,
+    draw_dialog: bool,
+    draw_shown_offer: Option<(DrawOffer, u64)>,
     drawer_open: bool,
     coordinates: bool,
     reduced_motion: bool,
@@ -347,6 +354,10 @@ impl App {
                 Click::Wxf => self.model.ruleset = Ruleset::Wxf2018,
                 Click::Cxa => self.model.ruleset = Ruleset::Cxa2020,
                 Click::Pause => {
+                    if self.draw_dialog {
+                        self.draw_shown_offer = None;
+                        self.focus_button = None;
+                    }
                     if let Some(s) = self.model.snapshot() {
                         match s.status {
                             Status::Active => self.model.intent(Action::Pause {})?,
@@ -358,6 +369,54 @@ impl App {
                 Click::Undo if self.model.can_undo() => self.model.intent(Action::Undo {})?,
                 Click::Undo => {}
                 Click::Resign => self.confirm_resign = true,
+                Click::DrawPanel => {
+                    self.draw_dialog = true;
+                    self.focus_button = None;
+                    self.draw_shown_offer = None;
+                }
+                Click::DrawClose => {
+                    self.draw_dialog = false;
+                    self.focus_button = None;
+                    self.draw_shown_offer = None;
+                }
+                Click::DrawOffer => {
+                    self.model.draw_intent(DrawAction::OfferDraw {})?;
+                    self.focus_button = None;
+                    self.draw_shown_offer = None;
+                }
+                Click::DrawAccept => {
+                    if !self.confirmed_draw_offer() {
+                        return Ok(());
+                    }
+                    self.focus_button = None;
+                    self.draw_shown_offer = None;
+                    self.model
+                        .draw_intent(DrawAction::AnswerDraw { accept: true })?;
+                    if self
+                        .model
+                        .snapshot()
+                        .is_some_and(|s| s.status == Status::Finished)
+                    {
+                        self.draw_dialog = false;
+                    }
+                }
+                Click::DrawDecline => {
+                    if !self.confirmed_draw_offer() {
+                        return Ok(());
+                    }
+                    self.focus_button = None;
+                    self.draw_shown_offer = None;
+                    self.model
+                        .draw_intent(DrawAction::AnswerDraw { accept: false })?;
+                    if self
+                        .model
+                        .live
+                        .as_ref()
+                        .is_some_and(|s| s.draw_offer.is_none())
+                    {
+                        self.draw_dialog = false;
+                    }
+                }
                 Click::Rematch => self.model.rematch()?,
                 Click::StartEditor => {
                     self.start_edit = Some(self.start_draft.clone());
@@ -468,8 +527,10 @@ impl App {
         self.request();
     }
     fn blocks_board(&self, p: [f32; 2]) -> bool {
-        self.layout()
-            .is_some_and(|l| self.drawer_open && l.panel.contains(p))
+        self.draw_dialog
+            || self
+                .layout()
+                .is_some_and(|l| self.drawer_open && l.panel.contains(p))
     }
     fn begin_pointer(&mut self) {
         self.focus_button = None;
@@ -734,6 +795,9 @@ impl App {
         if key == KeyCode::Escape {
             if self.start_edit.is_some() {
                 self.action(Click::StartCancel);
+            } else if self.draw_dialog {
+                self.draw_dialog = false;
+                self.focus_button = None;
             } else if self.confirm_resign {
                 self.confirm_resign = false;
             } else if self.model.review.is_some() {
@@ -774,6 +838,9 @@ impl App {
                 self.action(action);
                 return;
             }
+            if self.draw_dialog {
+                return;
+            }
             if self.start_edit.is_some() {
                 self.action(Click::StartApply);
                 return;
@@ -795,7 +862,7 @@ impl App {
             }
             return;
         }
-        if self.model.home || self.drawer_open {
+        if self.model.home || self.drawer_open || self.draw_dialog {
             return;
         }
         let dir = match key {
@@ -895,6 +962,9 @@ impl App {
             self.draw_home(&mut frame, &layout, size);
         } else {
             self.draw_game(&mut frame, &layout);
+            if self.draw_dialog {
+                self.draw_draw_dialog(&mut frame, &layout, size);
+            }
         }
         Ok(frame)
     }
@@ -1597,6 +1667,206 @@ impl App {
         self.request();
         true
     }
+    fn confirmed_draw_offer(&mut self) -> bool {
+        let current = self
+            .model
+            .live
+            .as_ref()
+            .and_then(|live| live.draw_offer.map(|offer| (offer, live.snapshot.rev)));
+        if current.is_none() || current != self.draw_shown_offer || !self.model.can_answer_draw() {
+            self.model.message = "Lời đề nghị hoặc trạng thái đã đổi; xem lại rồi xác nhận.".into();
+            false
+        } else {
+            true
+        }
+    }
+
+    /// Modal confirmation is separate from offering and always uses fresh Host metadata.
+    fn draw_draw_dialog(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        let Some(live) = self.model.live.clone() else {
+            self.draw_dialog = false;
+            return;
+        };
+        let s = l.scale;
+        let width = (size.width as f32 - 40. * s).min(460. * s);
+        let height = 240. * s;
+        let r = Rect {
+            x: (size.width as f32 - width) / 2.,
+            y: (size.height as f32 - height) / 2.,
+            width,
+            height,
+        };
+        self.hits.clear();
+        self.focus = None;
+        self.draw_shown_offer = live.draw_offer.map(|offer| (offer, live.snapshot.rev));
+        self.faces
+            .draw(c, r, MaterialPart::Card, 12. * s, false, None);
+        let x = r.x + 18. * s;
+        let inner = r.width - 36. * s;
+        let half = (inner - 6. * s) / 2.;
+        c.text(
+            &self.heading,
+            "Đề nghị hòa",
+            [x, r.y + 24. * s],
+            22. * s,
+            IVORY,
+            false,
+        );
+        if self.model.review.is_some() {
+            c.text(
+                &self.font,
+                "Đang xem kỳ phổ. Hãy về trực tiếp.",
+                [x, r.y + 62. * s],
+                15. * s,
+                MUTED,
+                false,
+            );
+            self.button(
+                c,
+                Rect {
+                    x,
+                    y: r.y + 108. * s,
+                    width: inner,
+                    height: 36. * s,
+                },
+                "Trực tiếp",
+                Click::Live,
+                true,
+                s,
+            );
+        } else if let Some(offer) = live.draw_offer {
+            let (from, to) = if offer.offered_by == Side::Red {
+                ("Đỏ", "Đen")
+            } else {
+                ("Đen", "Đỏ")
+            };
+            c.text(
+                &self.font,
+                &format!("{from} đã đề nghị hòa."),
+                [x, r.y + 62. * s],
+                16. * s,
+                GOLD,
+                false,
+            );
+            if self.model.can_answer_draw() {
+                c.text(
+                    &self.font,
+                    &format!("{to} xác nhận riêng; ván chưa kết thúc."),
+                    [x, r.y + 85. * s],
+                    14. * s,
+                    MUTED,
+                    false,
+                );
+                self.button(
+                    c,
+                    Rect {
+                        x,
+                        y: r.y + 108. * s,
+                        width: half,
+                        height: 38. * s,
+                    },
+                    &format!("{to} từ chối"),
+                    Click::DrawDecline,
+                    false,
+                    s,
+                );
+                self.button(
+                    c,
+                    Rect {
+                        x: x + half + 6. * s,
+                        y: r.y + 108. * s,
+                        width: half,
+                        height: 38. * s,
+                    },
+                    &format!("{to} đồng ý hòa"),
+                    Click::DrawAccept,
+                    true,
+                    s,
+                );
+            } else if live.snapshot.status == Status::Paused {
+                c.text(
+                    &self.font,
+                    "Lời đề nghị còn lưu. Tiếp tục ván để trả lời.",
+                    [x, r.y + 86. * s],
+                    14. * s,
+                    MUTED,
+                    false,
+                );
+                self.button(
+                    c,
+                    Rect {
+                        x,
+                        y: r.y + 108. * s,
+                        width: inner,
+                        height: 38. * s,
+                    },
+                    "Tiếp tục ván",
+                    Click::Pause,
+                    true,
+                    s,
+                );
+            }
+        } else if let Some(reason) = self.model.offer_block() {
+            c.text(
+                &self.font,
+                reason,
+                [x, r.y + 64. * s],
+                14. * s,
+                MUTED,
+                false,
+            );
+        } else {
+            let side = if live.snapshot.turn == Side::Red {
+                "Đỏ"
+            } else {
+                "Đen"
+            };
+            c.text(
+                &self.font,
+                &format!("{side} đang đến lượt. Đề nghị không dừng giờ."),
+                [x, r.y + 64. * s],
+                14. * s,
+                MUTED,
+                false,
+            );
+            self.button(
+                c,
+                Rect {
+                    x,
+                    y: r.y + 108. * s,
+                    width: inner,
+                    height: 38. * s,
+                },
+                &format!("{side} đề nghị hòa"),
+                Click::DrawOffer,
+                true,
+                s,
+            );
+        }
+        if !self.model.message.is_empty() {
+            c.text(
+                &self.font,
+                &self.model.message.chars().take(60).collect::<String>(),
+                [x, r.y + 164. * s],
+                12. * s,
+                GOLD,
+                false,
+            );
+        }
+        self.button(
+            c,
+            Rect {
+                x,
+                y: r.y + r.height - 50. * s,
+                width: inner,
+                height: 34. * s,
+            },
+            "Đóng",
+            Click::DrawClose,
+            false,
+            s,
+        );
+    }
     fn draw_game(&mut self, c: &mut Canvas, l: &Layout) {
         let Some(live) = self.model.live.clone() else {
             return;
@@ -1714,6 +1984,26 @@ impl App {
                 22. * s,
                 IVORY,
                 true,
+            );
+        }
+        if snapshot.status != Status::Finished {
+            let label = match live.draw_offer {
+                Some(offer) if offer.offered_by == Side::Red => "Đỏ mời hòa",
+                Some(_) => "Đen mời hòa",
+                None => "Đề nghị hòa",
+            };
+            self.button(
+                c,
+                Rect {
+                    x: 20. * s,
+                    y: 73. * s,
+                    width: 145. * s,
+                    height: 36. * s,
+                },
+                label,
+                Click::DrawPanel,
+                live.draw_offer.is_some(),
+                s,
             );
         }
         let status = if let Some(p) = self.model.review {
@@ -2527,6 +2817,8 @@ impl App {
             hits: Vec::new(),
             occluded: false,
             confirm_resign: false,
+            draw_dialog: false,
+            draw_shown_offer: None,
             drawer_open: false,
             coordinates: false,
             reduced_motion: false,
@@ -2715,6 +3007,63 @@ mod view_tests {
             assert!(!app.model.message.is_empty());
             app.action(Click::StartCancel);
             assert_eq!(app.start_draft.mode, Mode::Pieces);
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn draw_modal_requires_fresh_offer_and_paused_resume() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-draw-ui-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("draw.sqlite")).unwrap(), None).unwrap();
+            let size = PhysicalSize::new(1100, 720);
+            app.action(Click::New);
+            app.action(Click::DrawPanel);
+            app.render_canvas(size, 1.).unwrap();
+            assert!(app.hits.iter().any(|h| h.action == Click::DrawOffer));
+            assert!(!app.hits.iter().any(|h| h.action == Click::DrawAccept));
+            app.action(Click::DrawOffer);
+            let offered = app.render_canvas(size, 1.).unwrap();
+            assert!(app
+                .hits
+                .iter()
+                .any(|h| h.action == Click::DrawAccept && h.label == "Đen đồng ý hòa"));
+            app.model.intent(Action::Pause {}).unwrap();
+            let before = app.model.snapshot().unwrap().clone();
+            app.action(Click::DrawAccept);
+            assert_eq!(app.model.snapshot().unwrap(), &before);
+            let paused = app.render_canvas(size, 1.).unwrap();
+            assert!(!app.hits.iter().any(|h| h.action == Click::DrawAccept));
+            assert!(app.hits.iter().any(|h| h.action == Click::Pause));
+            app.action(Click::Pause);
+            // Cannot answer stale visual state after Resume before repaint.
+            let before = app.model.snapshot().unwrap().clone();
+            app.action(Click::DrawAccept);
+            assert_eq!(app.model.snapshot().unwrap(), &before);
+            app.render_canvas(size, 1.).unwrap();
+            app.action(Click::DrawAccept);
+            assert!(!app.draw_dialog);
+            assert_eq!(app.model.snapshot().unwrap().winner, Some(Winner::Draw));
+            let finished = app.render_canvas(size, 1.).unwrap();
+            if let Some(dir) = std::env::var_os("DT_DRAW_EVIDENCE_DIR") {
+                let dir = PathBuf::from(dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                for (frame, name) in [
+                    (offered, "draw-offered"),
+                    (paused, "draw-paused"),
+                    (finished, "draw-finished"),
+                ] {
+                    frame.save_png(dir.join(format!("{name}.png"))).unwrap();
+                }
+            }
         }
         std::fs::remove_dir_all(temp).unwrap();
     }

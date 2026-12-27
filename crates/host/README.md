@@ -63,6 +63,7 @@ Qua `cino-host`, thêm `start` vào lệnh `create`:
 - Sự kiện, ảnh trạng thái và biên nhận ghi trong một giao dịch, xuống đĩa rồi mới trả lời. Đồng hồ nằm trong sự kiện.
 - Mở ván là chạy lại nhật ký bằng luật, kiểm số giờ từng bước, rồi đối chiếu ảnh trạng thái. Ảnh hỏng được dựng lại. Nhật ký hỏng thì chỉ ván đó báo `Corrupt`.
 - Ván đang chạy được tạm dừng khi đóng Host, hoặc ở lần mở sau nếu Host tắt đột ngột. Khi tắt đột ngột, giờ nghĩ từ nước cuối không bị trừ.
+- Mỗi ván giữ số bản cài luật lúc tạo (`edition`). Khi cách xử thay đổi, ván cũ vẫn phát lại theo cách cũ. Bản 2 thêm `early_repetition` và `no_winning_chance`.
 - Cấu trúc tệp nằm ở `migrations/`, chỉ thêm tệp mới. Bản cũ không mở tệp của bản mới hơn.
 
 ## Quy ước lệnh
@@ -70,7 +71,13 @@ Qua `cino-host`, thêm `start` vào lệnh `create`:
 1. Người giữ ghế nào cũng được tạm dừng và chạy tiếp. Riêng ván `wxf-2018` hoặc `cxa-2020` có tính giờ giữa hai người khác nhau thì người chơi không tự tạm dừng được, vì sách chỉ cho trọng tài dừng đồng hồ (WXF 6.4, CXA 22.2). Một người giữ cả hai ghế thì vẫn tạm dừng được. Host vẫn tự dừng khi đóng.
 2. Hoãn nước lùi về lượt gần nhất của người xin, nên có thể gỡ cả nước đối phương vừa đáp. Người giữ cả hai ghế lùi một lượt. Chỉ dùng được khi ván bật `allow_undo` và chưa kết thúc. Ván `wxf-2018` và `cxa-2020` luôn tắt `allow_undo` (WXF 4.3, CXA 5.7).
 3. Nhận thua được cả khi không đến lượt hoặc đang tạm dừng. Người giữ cả hai ghế thì bên đang đến lượt thua.
-4. `resume` khi ván đang chạy, hoặc hoãn khi chưa có nước của mình, trả `forbidden`.
+4. Đề nghị hòa: gửi `offer_draw` rồi `answer_draw` qua `host.submit_wire`. Lời đang chờ nằm ở `MatchState.draw_offer`.
+   - Chỉ có một lời chờ tại một lúc, và chỉ đối phương được trả lời. Người giữ cả hai ghế thì đề nghị thay bên đang đến lượt, rồi tự trả lời cho ghế kia.
+   - Đồng hồ vẫn chạy trong lúc chờ. Bên nhận đi một nước hợp lệ là từ chối. Bên đề nghị đi tiếp thì lời vẫn chờ.
+   - Tạm dừng hoặc tắt máy không làm mất lời đề nghị, nhưng phải `resume` rồi mới trả lời được. Hoãn nước hoặc hết ván thì xóa lời đó.
+   - Ván `cxa-2020` theo sách: không được đề nghị trong 25 hiệp đầu (CXA 4.3, `forbidden`), chỉ đề nghị khi đến lượt mình (CXA 22.1, `wrong_turn`), và đã đề nghị nhiều hơn đối phương một lần thì phải chờ đối phương đề nghị (CXA 8.1.3, 22.1, `forbidden`). Cờ thế không tính 25 hiệp đầu.
+   - `wxf-2018` và `casual-v1` chỉ theo giao ước, không giới hạn thêm.
+5. `resume` khi ván đang chạy, hoặc hoãn khi chưa có nước của mình, trả `forbidden`.
 
 ## Chưa có
 

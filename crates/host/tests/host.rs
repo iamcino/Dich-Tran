@@ -9,7 +9,9 @@ use std::{
 };
 
 use dt_host::{Change, Host, HostError, Setup, TimeControl};
-use dt_protocol::{Command, ErrorCode, Id, Receipt, Ruleset, Status, Winner};
+use dt_protocol::{
+    Command, DrawOffer, ErrorCode, Id, Receipt, Ruleset, Side, Status, Winner, WireCommand,
+};
 use dt_storage::Store;
 use serde_json::{from_value, json, Value};
 
@@ -384,6 +386,200 @@ fn tournament_rules_judge_perpetuals_across_a_crash() {
     }
 }
 
+fn offer(rev: u64, request: &str) -> WireCommand {
+    from_value(json!({
+        "v": 1, "op": "offer_draw", "match_id": "DT01", "expected_rev": rev, "request_id": request
+    }))
+    .unwrap()
+}
+
+fn answer(rev: u64, request: &str, accept: bool) -> WireCommand {
+    from_value(json!({
+        "v": 1, "op": "answer_draw", "match_id": "DT01", "expected_rev": rev,
+        "request_id": request, "accept": accept
+    }))
+    .unwrap()
+}
+
+/// Chạy đúng các lệnh mẫu của giao ước và so với kết quả mẫu.
+#[test]
+fn draw_offers_match_the_contract_fixture() {
+    let data: Value =
+        serde_json::from_str(include_str!("../../../contracts/draw-negotiation.json")).unwrap();
+    for (reply, result) in [
+        ("accept", "accepted_result"),
+        ("decline", "rejected_result"),
+    ] {
+        let dir = Dir::new();
+        let host = Host::open(dir.db()).unwrap();
+        host.create(&id("DT01"), setup(Some(TimeControl::BLITZ)))
+            .unwrap();
+        for ply in 0..4 {
+            play(&host, ply).unwrap();
+        }
+        let send = |who, name: &str| {
+            let command = from_value(data[name].clone()).unwrap();
+            error(host.submit_wire(&id(who), command).unwrap())
+        };
+        let before = host.state(&id("DT01")).unwrap();
+        assert_eq!(send("r", "offer"), None);
+        let pending = host.state(&id("DT01")).unwrap();
+        assert_eq!(json!(pending.draw_offer), data["pending"]);
+        assert_eq!(pending.snapshot.board, before.snapshot.board);
+        assert_eq!(pending.snapshot.legal, before.snapshot.legal);
+        // Không ai được cộng giờ, và chỉ bên đang đi mất giờ.
+        let (old, new) = (before.clock.unwrap(), pending.clock.unwrap());
+        assert!(new.red_ms <= old.red_ms && new.black_ms == old.black_ms);
+
+        assert_eq!(send("b", reply), None);
+        let end = host.state(&id("DT01")).unwrap();
+        for (key, want) in data[result].as_object().unwrap() {
+            assert_eq!(json!(end.snapshot)[key], *want, "{reply} {key}");
+        }
+        assert_eq!(end.draw_offer, None);
+        assert_eq!(end.snapshot.legal.is_empty(), reply == "accept");
+        if reply == "accept" {
+            thread::sleep(Duration::from_millis(20));
+            assert_eq!(host.state(&id("DT01")).unwrap(), end);
+        }
+        // Gửi lại lệnh cũ thì nhận biên nhận cũ, đổi nội dung thì trùng mã.
+        assert_eq!(send("r", "offer"), None);
+        let other = answer(4, "draw-offer-01", true);
+        assert_eq!(
+            error(host.submit_wire(&id("r"), other).unwrap()),
+            Some(ErrorCode::IdConflict)
+        );
+    }
+}
+
+#[test]
+fn only_the_opponent_can_answer_a_draw_offer() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    host.create(&id("DT01"), setup(None)).unwrap();
+    let send = |who, command| error(host.submit_wire(&id(who), command).unwrap());
+    let forbidden = Some(ErrorCode::Forbidden);
+    let pending = || host.state(&id("DT01")).unwrap().draw_offer;
+
+    assert_eq!(send("guest", offer(0, "1")), forbidden);
+    assert_eq!(send("b", answer(0, "2", true)), forbidden);
+    assert_eq!(send("r", offer(7, "3")), Some(ErrorCode::StaleRev));
+    // Ngoài luật Trung Quốc, đề nghị được cả khi chưa đến lượt.
+    assert_eq!(send("b", offer(0, "4")), None);
+    let offered = Some(DrawOffer {
+        offered_by: Side::Black,
+        offer_rev: 1,
+    });
+    assert_eq!(pending(), offered);
+    assert_eq!(send("r", offer(1, "5")), forbidden);
+    assert_eq!(send("b", offer(1, "6")), forbidden);
+    assert_eq!(send("b", answer(1, "7", true)), forbidden);
+    assert_eq!(send("guest", answer(1, "8", true)), forbidden);
+
+    // Nước sai không từ chối lời đề nghị, nước đúng của bên nhận thì có.
+    let mv = |rev, request, mv| WireCommand::Game(command("move", rev, request, Some(mv)));
+    assert_eq!(send("r", mv(1, "9", "a0a9")), Some(ErrorCode::IllegalMove));
+    assert_eq!(pending(), offered);
+    assert_eq!(send("r", mv(1, "10", "h2e2")), None);
+    assert_eq!(pending(), None);
+
+    // Bên đề nghị đi tiếp thì lời đề nghị vẫn chờ.
+    assert_eq!(send("b", offer(2, "11")), None);
+    assert_eq!(send("b", mv(3, "12", "h9g7")), None);
+    assert!(pending().is_some());
+    let pause = WireCommand::Game(command("pause", 4, "13", None));
+    assert_eq!(send("r", pause), None);
+    assert_eq!(send("r", answer(5, "14", true)), Some(ErrorCode::Paused));
+    // Hết ván vì lý do khác cũng xóa lời đề nghị.
+    let resign = WireCommand::Game(command("resign", 5, "15", None));
+    assert_eq!(send("r", resign), None);
+    assert_eq!(pending(), None);
+    assert_eq!(send("b", offer(6, "16")), Some(ErrorCode::Finished));
+}
+
+#[test]
+fn a_draw_offer_and_its_answer_survive_a_crash() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    host.create(&id("DT01"), setup(Some(TimeControl::RAPID)))
+        .unwrap();
+    play(&host, 0).unwrap();
+    let asked = host.submit_wire(&id("b"), offer(1, "ask")).unwrap();
+    let pending = host.state(&id("DT01")).unwrap().draw_offer;
+    assert_eq!(pending.unwrap().offer_rev, 2);
+
+    let copy = crash(&dir);
+    let again = Host::open(copy.db()).unwrap();
+    let state = again.state(&id("DT01")).unwrap();
+    assert_eq!(
+        (state.snapshot.rev, state.snapshot.status),
+        (3, Status::Paused)
+    );
+    assert_eq!(state.draw_offer, pending);
+    assert_eq!(again.submit_wire(&id("b"), offer(1, "ask")).unwrap(), asked);
+    again
+        .submit(&id("r"), command("resume", 3, "go", None))
+        .unwrap();
+    let yes = answer(4, "yes", true);
+    assert_eq!(
+        error(again.submit_wire(&id("r"), yes.clone()).unwrap()),
+        None
+    );
+    let end = again.state(&id("DT01")).unwrap();
+    assert_eq!(end.snapshot.winner, Some(Winner::Draw));
+
+    let last = crash(&copy);
+    let last_host = Host::open(last.db()).unwrap();
+    assert_eq!(last_host.state(&id("DT01")).unwrap(), end);
+    let receipt = last_host.submit_wire(&id("r"), yes).unwrap();
+    assert_eq!(receipt.applied_rev, Some(5));
+}
+
+#[test]
+fn undo_withdraws_the_draw_offer() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    let mut with_undo = setup(None);
+    with_undo.allow_undo = true;
+    host.create(&id("DT01"), with_undo).unwrap();
+    play(&host, 0).unwrap();
+    host.submit_wire(&id("r"), offer(1, "ask")).unwrap();
+    let undo = command("undo", 2, "undo", None);
+    assert_eq!(error(host.submit(&id("r"), undo).unwrap()), None);
+    assert_eq!(host.state(&id("DT01")).unwrap().draw_offer, None);
+}
+
+/// Ván lưu trước khi có luật lặp sớm mở lại vẫn hòa như cũ.
+#[test]
+fn a_game_saved_before_the_early_repetition_rule_stays_a_draw() {
+    let dir = Dir::new();
+    let host = Host::open(dir.db()).unwrap();
+    let mut cxa = setup(None);
+    cxa.ruleset = Ruleset::Cxa2020;
+    host.create(&id("DT01"), cxa).unwrap();
+    let cycle = ["h0g2", "h9g7", "g2h0", "g7h9"];
+    for (ply, mv) in cycle.iter().cycle().take(12).enumerate() {
+        let step = command("move", ply as u64, &format!("s{ply}"), Some(mv));
+        let who = ["r", "b"][ply % 2];
+        assert_eq!(error(host.submit(&id(who), step).unwrap()), None);
+    }
+    let result = |host: &Host| {
+        let state = host.state(&id("DT01")).unwrap().snapshot;
+        (state.winner.unwrap(), state.reason.unwrap())
+    };
+    assert_eq!(result(&host), (Winner::Black, "early_repetition".into()));
+    drop(host);
+    let host = Host::open(dir.db()).unwrap();
+    assert_eq!(result(&host), (Winner::Black, "early_repetition".into()));
+    drop(host);
+
+    let db = rusqlite::Connection::open(dir.db()).unwrap();
+    db.execute("UPDATE matches SET edition = 1", []).unwrap();
+    drop(db);
+    let host = Host::open(dir.db()).unwrap();
+    assert_eq!(result(&host), (Winner::Draw, "repetition".into()));
+}
+
 #[test]
 fn undo_survives_a_crash() {
     let dir = Dir::new();
@@ -624,7 +820,19 @@ fn killing_the_process_never_loses_or_doubles_a_move() {
             rev += 1;
         }
     }
+    // Một người giữ cả hai ghế tự đề nghị rồi tự xác nhận cho ghế kia.
+    let mut draw = json!({"v": 1, "op": "offer_draw", "match_id": "DT01",
+        "expected_rev": rev, "request_id": "offer"});
+    assert_eq!(host.ask(&draw)["applied_rev"], rev + 1);
+    assert_eq!(host.ask(&get)["draw_offer"]["offer_rev"], rev + 1);
+    draw["op"] = json!("answer_draw");
+    draw["expected_rev"] = json!(rev + 1);
+    draw["request_id"] = json!("answer");
+    assert!(host.ask(&draw)["failed"].is_string());
+    draw["accept"] = json!(true);
+    assert_eq!(host.ask(&draw)["applied_rev"], rev + 2);
     let state = host.ask(&get);
+    assert_eq!(state["snapshot"]["reason"], "agreement");
     assert_eq!(state["snapshot"]["history"], json!(OPENING));
     assert!(host.ask(&json!({"op": "nonsense"}))["failed"].is_string());
     drop(host.child.stdin.take());

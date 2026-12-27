@@ -10,13 +10,15 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use dt_protocol::{Command, ErrorCode, Id, Receipt, Snapshot, Status, Winner};
+use dt_protocol::{
+    Command, DrawOffer, ErrorCode, Id, Receipt, Snapshot, Status, Winner, WireCommand,
+};
 use dt_storage::{Answered, Commit, Store};
 use serde::Serialize;
 
 use crate::{
     clock::SavedClock,
-    game::{Change, Event, Game, Setup},
+    game::{Change, Event, Game, Setup, EDITION},
 };
 
 /// Số sự kiện mới mà một người theo dõi được chậm lại, trước khi bị ngắt.
@@ -73,6 +75,9 @@ pub struct MatchState {
     pub setup: Setup,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock: Option<SavedClock>,
+    /// Lời đề nghị hòa đang chờ trả lời, còn nguyên khi ván tạm dừng.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draw_offer: Option<DrawOffer>,
 }
 
 /// Một dòng trong danh sách ván đã lưu.
@@ -139,6 +144,11 @@ impl Host {
     /// Lệnh bị luật hoặc trạng thái ván từ chối trả biên nhận có `error`, ván không đổi.
     /// Gửi lại cùng lệnh thì nhận đúng biên nhận cũ, kể cả khi lần trước bị từ chối.
     pub fn submit(&self, who: &Id, command: Command) -> Result<Receipt> {
+        self.submit_wire(who, WireCommand::Game(command))
+    }
+
+    /// Như [`Host::submit`], nhận thêm lệnh đề nghị hòa và trả lời đề nghị hòa.
+    pub fn submit_wire(&self, who: &Id, command: WireCommand) -> Result<Receipt> {
         let who = who.clone();
         self.call(move |w, now| w.submit(&who, command, now))
     }
@@ -213,6 +223,7 @@ impl Entry {
             snapshot: self.game.snapshot(),
             setup: self.game.setup().clone(),
             clock: self.game.saved_clock(now),
+            draw_offer: self.game.draw_offer(),
         }
     }
 
@@ -315,7 +326,8 @@ impl Worker {
     fn create(&mut self, id: Id, setup: Setup, now: Instant) -> Result<MatchState> {
         let mut game = Game::new(id.clone(), setup).map_err(HostError::BadSetup)?;
         let setup = to_json(game.setup())?;
-        self.store.create(&setup, &game.snapshot(), wall_ms())?;
+        self.store
+            .create(&setup, EDITION, &game.snapshot(), wall_ms())?;
         game.start_clock(now);
         let entry = Entry {
             game,
@@ -328,18 +340,26 @@ impl Worker {
     }
 
     /// Thứ tự kiểm tra theo giao ước: quyền, lệnh trùng, rev, rồi mới đến trạng thái và luật.
-    fn submit(&mut self, who: &Id, command: Command, now: Instant) -> Result<Receipt> {
-        let id = &command.match_id;
+    fn submit(&mut self, who: &Id, command: WireCommand, now: Instant) -> Result<Receipt> {
+        let (id, request_id, expected_rev) = match &command {
+            WireCommand::Game(c) => (&c.match_id, &c.request_id, c.expected_rev),
+            WireCommand::Draw(c) => (&c.match_id, &c.request_id, c.expected_rev),
+        };
         let reject = |error| Receipt {
             ok: false,
-            request_id: command.request_id.clone(),
+            request_id: request_id.clone(),
             applied_rev: None,
             error: Some(error),
         };
-        if !self.open_match(id)?.game.permits(who, &command.action) {
+        let game = &self.open_match(id)?.game;
+        let permitted = match &command {
+            WireCommand::Game(c) => game.permits(who, &c.action),
+            WireCommand::Draw(_) => game.seated(who),
+        };
+        if !permitted {
             return Ok(reject(ErrorCode::Forbidden));
         }
-        if let Some((old, receipt)) = self.store.receipt(id, who, &command.request_id)? {
+        if let Some((old, receipt)) = self.store.receipt(id, who, request_id)? {
             return Ok(if old == command {
                 receipt
             } else {
@@ -350,15 +370,18 @@ impl Worker {
         self.expire_match(id, now)?;
         let entry = self.open_match(id)?;
         let rev = entry.events.len() as u64;
-        let decision = if command.expected_rev == rev {
-            entry.game.decide(who, &command.action)
-        } else {
+        let decision = if expected_rev != rev {
             Err(ErrorCode::StaleRev)
+        } else {
+            match &command {
+                WireCommand::Game(c) => entry.game.decide(who, &c.action),
+                WireCommand::Draw(c) => entry.game.decide_draw(who, &c.action),
+            }
         };
         let receipt = match decision {
             Ok(_) => Receipt {
                 ok: true,
-                request_id: command.request_id.clone(),
+                request_id: request_id.clone(),
                 applied_rev: Some(rev + 1),
                 error: None,
             },
@@ -425,7 +448,8 @@ impl Worker {
             .map(|event| serde_json::from_str(event))
             .collect::<Result<_, _>>()
             .map_err(corrupt)?;
-        let game = Game::replay(id.clone(), setup, &events).map_err(HostError::Corrupt)?;
+        let game =
+            Game::replay(id.clone(), setup, saved.edition, &events).map_err(HostError::Corrupt)?;
         let snapshot = game.snapshot();
         match Snapshot::decode(saved.snapshot.as_bytes()) {
             Ok(old) if old == snapshot => {}
@@ -543,7 +567,7 @@ mod tests {
         worker.store.set_read_only(true).unwrap();
         worker.expire(end);
         assert_eq!(worker.next_deadline(), Some(end + RETRY));
-        let late = Command {
+        let late = WireCommand::Game(Command {
             v: V1,
             match_id: name.clone(),
             expected_rev: 0,
@@ -551,7 +575,7 @@ mod tests {
             action: Action::Move {
                 mv: "h2e2".parse().unwrap(),
             },
-        };
+        });
         let sent = worker.submit(&id("r"), late.clone(), end);
         assert!(matches!(sent, Err(HostError::Storage(_))));
         let state = worker.open_match(&name).unwrap().state(end).snapshot;

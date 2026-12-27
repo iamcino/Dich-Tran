@@ -49,3 +49,16 @@ Host là nguồn xác nhận cuối cùng; giao diện không sửa luật hay j
 Mục tiêu giải thế (“Đỏ thắng”, “Đỏ hòa”) là metadata riêng chưa được Host
 lưu. Không hiển thị trạng thái đã giải giả; cần giao ước lưu bền rồi mới
 mở tính năng chấm giải. Kết thúc ván vẫn tuân bộ luật được chọn.
+
+
+## Đề nghị hòa
+
+Bấm Đề nghị hòa cạnh đồng hồ; bên đến lượt đề nghị riêng, bên còn lại
+chọn đồng ý hoặc từ chối trong hộp xác nhận. Lời chờ hiển thị theo
+`MatchState.draw_offer`, cả khi mở lại ván đang dừng. Chỉ tiếp tục ván
+mới trả lời được (không tự resume). UI xác nhận đúng lời chờ và rev đang
+hiển thị, không tự retry khi Host trả stale_rev. Xem kỳ phổ không gửi lệnh.
+
+Bản tích hợp PR 14 nâng schema DB; không dùng lại tệp đã nâng cấp với
+bản PR 9. Khi kiểm thử dùng `--db` đường dẫn riêng. Ván cũ replay theo
+edition đã lưu. Windows CI và kiểm thử desktop thật là hai cổng riêng.

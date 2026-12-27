@@ -64,10 +64,21 @@ impl App {
                 if live.check { "; Chiếu" } else { "" },
                 live.ply
             ));
+            if let Some(offer) = self.model.live.as_ref().and_then(|s| s.draw_offer) {
+                status.set_label(format!(
+                    "{} đề nghị hòa; {}",
+                    if offer.offered_by == Side::Red {
+                        "Đỏ"
+                    } else {
+                        "Đen"
+                    },
+                    description
+                ));
+            }
             nodes.push((STATUS, status));
             children.push(STATUS);
         }
-        if !(self.model.home || self.drawer_open) {
+        if !(self.model.home || self.drawer_open || self.draw_dialog) {
             if let (Some(board), Some(live)) = (self.model.board(), self.model.snapshot()) {
                 let mut group = Node::new(Role::Group);
                 group.set_label("Bàn cờ 9 cột, 10 hàng");
@@ -199,6 +210,7 @@ impl App {
             }
         } else if (SQUARE_BASE..SQUARE_BASE + 90).contains(&id)
             && !self.model.home
+            && !self.draw_dialog
             && self.layout().is_some_and(|_| !self.drawer_open)
         {
             let sq = Square::from_index((id - SQUARE_BASE) as u8).expect("board cell");
