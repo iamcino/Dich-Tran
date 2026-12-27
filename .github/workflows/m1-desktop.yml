@@ -1,0 +1,60 @@
+name: M1 Windows desktop
+on:
+  pull_request:
+    paths:
+      - 'crates/desktop/**'
+      - 'crates/render/**'
+      - 'crates/host/**'
+      - 'crates/storage/**'
+      - 'crates/protocol/**'
+      - 'crates/rules/**'
+      - 'assets/brand/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/m1-desktop.yml'
+  push:
+    branches: [main, 'dt/a-desktop']
+    paths:
+      - 'crates/**'
+      - 'assets/brand/**'
+      - 'contracts/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/m1-desktop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: rustup toolchain install 1.95.0 --profile minimal --component clippy,rustfmt --target x86_64-pc-windows-msvc
+      - run: node contracts/check.mjs
+      - run: cargo +1.95.0 fmt --all --check
+      - run: cargo +1.95.0 clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo +1.95.0 test --locked --workspace
+      - run: cargo +1.95.0 build --locked --workspace --release --target x86_64-pc-windows-msvc
+      - name: Stage native executable and exact source identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $PWD 'dist'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          $exe = Join-Path $PWD 'target/x86_64-pc-windows-msvc/release/Dich-Tran.exe'
+          Copy-Item -LiteralPath $exe -Destination $dir
+          Copy-Item -LiteralPath 'crates/render/assets/OFL.txt' -Destination (Join-Path $dir 'OFL-Han-font.txt')
+          Copy-Item -LiteralPath 'assets/brand/fonts/OFL-Inter.txt' -Destination $dir
+          Copy-Item -LiteralPath 'assets/brand/fonts/OFL-Serif-Title.txt' -Destination $dir
+          Copy-Item -LiteralPath 'crates/desktop/README.md' -Destination (Join-Path $dir 'README.md')
+          $sha = (Get-FileHash -LiteralPath (Join-Path $dir 'Dich-Tran.exe') -Algorithm SHA256).Hash
+          [ordered]@{ head = (git rev-parse HEAD); event_head = '${{ github.event.pull_request.head.sha || github.sha }}'; target = 'x86_64-pc-windows-msvc'; rust = (rustc +1.95.0 --version); sha256 = $sha; size_bytes = (Get-Item -LiteralPath $exe).Length; test = 'workspace tests, not interactive GUI' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'build.json') -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dich-Tran-M1-windows-x64-${{ github.event.pull_request.head.sha || github.sha }}
+          path: dist/
+          if-no-files-found: error

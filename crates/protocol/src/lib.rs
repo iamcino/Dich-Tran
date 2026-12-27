@@ -8,6 +8,8 @@ use std::{
 
 pub use serde_json::{from_slice, to_vec};
 
+pub mod co_up;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
 pub struct V1;

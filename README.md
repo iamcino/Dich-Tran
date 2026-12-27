@@ -1,6 +1,6 @@
 # Dịch Trận — Sở Hà Hán Giới
 
-Game Cờ tướng cho Windows. Dự án đang ở M0, giai đoạn thống nhất giao thức. Chưa có bản chơi được.
+Game Cờ tướng cho Windows. M1 có bản desktop chơi cục bộ hai người trên cùng máy; chưa phải bản phát hành đã nghiệm thu. Giao diện cần kiểm tra trên Windows thật và duyệt mỹ thuật. Chưa hỗ trợ đấu máy, đấu mạng hoặc cờ úp.
 
 ## Bắt đầu
 
@@ -21,14 +21,14 @@ node contracts/check.mjs
 
 Dự án bảo lưu quyền theo [LICENSE](LICENSE). Liên hệ chủ sở hữu trước khi sử dụng lại ngoài phạm vi pháp luật và điều khoản GitHub cho phép.
 
-## M0 · Đội A
+## M1 · Đội A
 
 | Thành phần | Mốc tương thích |
 |---|---|
 | Windows x64 | x86_64-pc-windows-msvc, Visual Studio Build Tools với C++ và Windows SDK |
 | Rust | 1.95.0, edition 2021, resolver 2 |
 | dt-protocol | 0.1.0, JSON v1, phụ thuộc theo Cargo.lock |
-| Cino UI | 0.20.0, draw-gpu, [commit ca89749](https://github.com/iamcino/Cino-UI/commit/ca8974986817a0c715501740a0abcb4d4b513e18) |
+| Cino UI | 0.20.0, draw, [commit ca89749](https://github.com/iamcino/Cino-UI/commit/ca8974986817a0c715501740a0abcb4d4b513e18) |
 | Node | 18+ cho kiểm tra mẫu JSON độc lập |
 
 Trong PowerShell tại gốc dự án, sau khi cài rustup và công cụ MSVC:
@@ -41,7 +41,11 @@ cargo +1.95.0 test --locked --workspace
 cargo +1.95.0 build --locked --workspace --release --target x86_64-pc-windows-msvc
 ```
 
-M0 tạo thư viện, chưa tạo game .exe. Kiểm tra tích hợp Cino UI riêng với Rust stable bằng lệnh dưới đây. Bài thử chỉ biên dịch kiểu Card, không khởi tạo GPU. Bản thử có workspace riêng, khóa commit Cino UI nhưng chưa khóa các phụ thuộc gián tiếp của phần đồ họa.
+EXE Windows x64 nằm tại `target/x86_64-pc-windows-msvc/release/Dich-Tran.exe`. Workflow [M1 Windows desktop](.github/workflows/m1-desktop.yml) lưu EXE, giấy phép font, README và `build.json` ghi SHA nguồn và SHA-256 EXE. Workflow chạy cho thay đổi build liên quan trên main và có thể chạy thủ công từ Actions. Chỉ dùng artifact của đúng commit cần thử; CI xanh không thay nghiệm thu UI thực tế.
+
+Đọc [hướng dẫn desktop](crates/desktop/README.md) để chơi, nhập thế, chấp quân/nước và kiểm tra bằng `--db <file>` riêng. Không dùng lại DB đã nâng schema với bản cũ. M1 hỗ trợ luật cơ bản, WXF 2018, CXA 2020, đồng hồ, xem kỳ phổ và đề nghị hòa theo Host.
+
+Kiểm tra tích hợp Cino UI riêng với Rust stable bằng lệnh dưới đây. Bài thử chỉ biên dịch kiểu Card, không khởi tạo GPU. Bản thử có workspace riêng, khóa commit Cino UI nhưng chưa khóa các phụ thuộc gián tiếp của phần đồ họa.
 
 ```powershell
 cargo +stable build --manifest-path contracts/ui-probe/Cargo.toml --target x86_64-pc-windows-msvc
