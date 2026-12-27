@@ -23,9 +23,9 @@ engine.cancel(&search_id);                  // gọi nhiều lần cũng đượ
 
 | Mức | Số nút | Thời gian tối đa |
 |---|---:|---:|
-| `easy` | 1.500 | 1 giây |
+| `easy` | 600 | 1 giây |
 | `medium` | 20.000 | 2 giây |
-| `hard` | 2.000.000 | 5 giây |
+| `hard` | 4.000.000 | 5 giây |
 
 Số nút quyết định sức chơi, nên cùng thế cờ thì máy nào cũng ra cùng nước, trừ khi hết thời gian trước. Hệ quả là máy đi lại đúng nước cũ nếu người chơi lặp lại đúng ván cũ.
 
