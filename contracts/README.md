@@ -130,3 +130,10 @@ Hai lệnh dùng vỏ v1 hiện có, danh tính lấy từ phiên, không tự k
   WXF/CXA, state machine hòa và SQLite/replay (PR 14). Bản lưu cũ giữ
   edition luật ban đầu; bản mới nâng schema và không mở lại bằng bản cũ.
   Không dùng chung DB kiểm thử giữa bản cũ và bản nâng schema.
+
+
+## Cờ úp · v2 riêng
+
+Xem [giao ước cờ úp v2](co-up-v2.md) và fixture [co-up-views.json](co-up-views.json).
+Không đổi Snapshot/Board/Ruleset v1. Lệnh Move/Receipt giữ v1; Host
+xác thực người xem rồi mới chiếu trạng thái. Dùng module dt_protocol::co_up.

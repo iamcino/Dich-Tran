@@ -44,3 +44,27 @@ assert.equal(draw.decline.expected_rev,draw.pending.offer_rev)
 assert.deepEqual(draw.accepted_result,{status:'finished',winner:'draw',reason:'agreement',rev:6,ply:4})
 assert.deepEqual(draw.rejected_result,{status:'active',rev:6,ply:4})
 console.log('OK v1 draw negotiation wire fixture')
+
+const coup = JSON.parse(fs.readFileSync(new URL('co-up-views.json', import.meta.url)));
+assert.equal(coup.v,2);
+assert.equal(coup.ruleset,'co-up-v1');
+const [cr,cb,cp] = coup.views;
+for (const v of coup.views) {
+  assert.equal(v.v,2);
+  assert.equal(v.board.length,90);
+  assert.equal(v.ply,v.plies.length);
+  assert.equal(v.rev,2);
+  assert.equal(v.ruleset,'co-up-v1');
+  assert.equal(v.board.every(x=>Number.isInteger(x)&&x>=-8&&x<=8),true);
+  assert.equal(v.board.filter(x=>Math.abs(x)===8).length,27);
+}
+assert.deepEqual(cr.plies, cp.plies);
+assert.deepEqual(cr.unseen, cp.unseen);
+assert.equal(Object.hasOwn(cr.plies[1].captured,'piece'),false);
+assert.equal(Object.hasOwn(cp.plies[1].captured,'piece'),false);
+assert.equal(cb.plies[1].captured.piece,7);
+assert.deepEqual(cr.unseen.red,[2,2,1,2,2,5]);
+assert.deepEqual(cb.unseen.red,[2,2,1,2,2,4]);
+assert.deepEqual(cr.board,cb.board);
+assert.deepEqual(cr.legal,cb.legal);
+console.log('OK co-up v2 projected golden views (Host integration pending)');
