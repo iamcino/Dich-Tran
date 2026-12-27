@@ -16,3 +16,7 @@ serde_json.workspace = true
 [[bin]]
 name = "cino-engine-bench"
 path = "src/bin/bench.rs"
+
+[[bin]]
+name = "cino-puzzle"
+path = "src/bin/puzzle.rs"
