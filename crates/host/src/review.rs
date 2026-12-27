@@ -110,7 +110,7 @@ impl Worker {
                 middlegame,
                 endgame,
             } = stages;
-            let sums = [opening, middlegame, endgame].map(|t: Tally| (t.moves, t.quality));
+            let sums = [opening, middlegame, endgame].map(|t: Tally| (t.moves, t.loss));
             self.store.save_game_report(
                 &state.match_id,
                 side_name(*subject),

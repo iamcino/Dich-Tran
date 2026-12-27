@@ -64,7 +64,7 @@ fn a_thrown_rook_is_the_turning_point() {
     assert_eq!(report.status, ReportState::Complete);
     assert_eq!((report.assessed_moves, report.eligible_moves), (3, 3));
     assert_eq!(done.stages.opening.moves, 3);
-    assert_eq!(done.stages.total().mean(), report.game_quality);
+    assert_eq!(done.stages.total().quality(), report.game_quality);
     let last = &report.moves[2];
     assert_eq!((last.ply, last.class), (5, MoveClass::Blunder));
     assert_eq!(last.tags, [MoveTag::TurningPoint]);
@@ -96,6 +96,21 @@ fn the_same_job_gives_the_same_grades() {
     let first = play(&Position::initial(), LOSES_A_ROOK, "red");
     let again = play(&Position::initial(), LOSES_A_ROOK, "red");
     assert_eq!(verdicts(&first), verdicts(&again));
+}
+
+#[test]
+fn moves_in_a_settled_game_are_named_but_not_scored() {
+    // Đen hơn hai Xe: nước nào của hai bên cũng chỉ được xếp loại.
+    let start = Position::from_fen("r2ak1b1r/9/9/p3p3p/9/9/P3P3P/9/9/2BAK1B2 w").unwrap();
+    for subject in ["red", "black"] {
+        let done = play(&start, "a3a4 a6a5", subject);
+        assert_eq!(done.report.status, ReportState::Complete);
+        assert_eq!(done.report.moves.len(), 1);
+        assert_ne!(done.report.moves[0].class, MoveClass::Unclear);
+        assert_eq!(done.report.game_quality, None);
+        let coverage = (done.report.assessed_moves, done.report.eligible_moves);
+        assert_eq!(coverage, (0, 1));
+    }
 }
 
 #[test]

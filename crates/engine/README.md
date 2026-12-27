@@ -47,7 +47,7 @@ Giới hạn đã biết:
 
 ## Chấm điểm
 
-`scoring-v1` nằm trọn trong `src/scoring.rs`. Các số dưới đây là lựa chọn của đội B, chờ Cino duyệt. Đổi số nào cũng phải đổi tên phiên bản.
+`scoring-v2` nằm trọn trong `src/scoring.rs`, Cino duyệt ngày 2026-12-27. Đổi số nào cũng phải đổi tên phiên bản. Bản này khác `scoring-v1` ở điểm ván và mức hồ sơ; điểm Giải thế và xếp loại nước đi giữ nguyên.
 
 Điểm Giải thế: `round(B × (0,7 + 0,3 × e) × h)`.
 
@@ -58,24 +58,28 @@ Giới hạn đã biết:
 Chất lượng nước đi trong ván thường, do `review` chấm sau khi ván xong:
 
 - Mỗi nước tìm hai lần ở cùng thế: nước tốt nhất, rồi riêng nước đã đi. So ở cùng độ sâu, mỗi lần 100.000 nút.
-- `chất lượng = 100 × exp(−mất / 100)`. Phần điểm vượt quá 1.000 không tính, nên đang thắng rõ mà chọn cách chắc chắn thì không bị trừ.
+- `chất lượng một nước = 100 × exp(−mất / 100)`.
+- `điểm ván = 100 × exp(−mất trung bình / 100)`, tức trung bình nhân của chất lượng từng nước. Điểm hồ sơ tính như vậy trên mọi nước của mọi ván.
 - Mất tới 10 là tốt nhất, 50 là tốt, 120 là chưa chính xác, 300 là sai, hơn nữa là sai nặng. Một Tốt là 90.
-- Thắng chắc hay thua chắc chỉ xếp loại, không cho số. Nước duy nhất là `forced`. Tìm chưa sâu 4 lượt thì là `unclear`.
+- Chỉ xếp loại, không cho số: nước ở thế mà một bên đã hơn từ 600, và nước dính thắng chắc hay thua chắc. Nước duy nhất là `forced`. Tìm chưa sâu 4 lượt thì là `unclear`.
 
-Ván tự đấu, điểm trung bình mỗi ván. Hai cặp đầu là ván dùng để chọn ngưỡng, hai cặp sau là ván khác để kiểm lại:
+Đo trên 836 ván của 25 kiểu người chơi mô phỏng, `eval-1`, gộp mọi đối thủ:
 
-| Trận | Số ván khác nhau | Bên thứ nhất | Bên thứ hai |
-|---|---:|---:|---:|
-| Dễ gặp Vừa | 16 | 82 | 93 |
-| Vừa gặp Khó | 8 | 94 | 97 |
-| Dễ gặp Dễ | 8 | 75 | 75 |
-| Vừa gặp Vừa | 8 | 92 | 92 |
+| Người chơi | `scoring-v1` | `scoring-v2` |
+|---|---:|---:|
+| Đi bừa gặp máy | 73 | 13 |
+| Đi bừa, mọi đối thủ | 43 | 1 |
+| Một phần tư số nước là đi bừa | 76 | 31 |
+| Dễ | 82 | 59 |
+| Vừa | 95 | 90 |
+| Khó | 97 | 94 |
 
-Mức ước lượng trong hồ sơ: tới 87 là gần mức Dễ, tới 95 là gần mức Vừa, hơn nữa là gần mức Khó. Giới hạn đã biết:
+Mức ước lượng trong hồ sơ: dưới 45 là `beginner`, tới 74 là gần mức Dễ, từ 75 là gần mức Vừa, từ 93 và đủ 20 ván là gần mức Khó. Giới hạn đã biết:
 
-- Điểm một ván dao động khoảng 10, nên hồ sơ cần ít nhất 5 ván và 30 nước mới có mức.
-- Đi bừa cũng được khoảng 71, vì ván ngắn và nhiều nước không mất gì. Thang này không tách được người mới với mức Dễ.
-- Chưa đối chiếu với người chơi thật. Mức Khó gần giống engine chấm, nên điểm của nó có thể cao hơn thực lực.
+- Điểm một ván dao động nhiều và còn theo đối thủ, nên hồ sơ cần ít nhất 5 ván và 30 nước được chấm mới có mức.
+- Từ khoảng 90 thang gần chạm trần: engine 40.000 nút cũng được 94 như mức Khó.
+- Chưa đối chiếu với người chơi thật.
+- Các mốc gắn với `eval-1` và 100.000 nút. Chấm bằng ít nút hơn thì điểm cao lên. Đổi một trong hai thì phải đo lại mốc.
 
 ## Đo
 
