@@ -2,11 +2,13 @@
 #![forbid(unsafe_code)]
 
 mod clock;
+mod co_up;
 mod game;
 mod host;
 mod start;
 
 pub use clock::{Clock, ClockError, SavedClock, TimeControl, REASON_TIMEOUT};
+pub use co_up::{CoUpSetup, CoUpState, CoUpSummary};
 pub use game::{Change, Event, Setup, REASON_AGREEMENT, REASON_RESIGN};
 pub use host::{Host, HostError, MatchState, Summary};
 pub use start::Start;

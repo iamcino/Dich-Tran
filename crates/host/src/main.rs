@@ -9,14 +9,14 @@ use std::{
     thread,
 };
 
-use dt_host::{Host, Setup, Start};
-use dt_protocol::{Command, Id, Query};
+use dt_host::{CoUpSetup, Host, Setup, Start};
+use dt_protocol::{co_up::CoUpQuery, Command, Id, Query};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 type Error = Box<dyn std::error::Error>;
 
-/// Hai yêu cầu chưa có trong giao ước v1, chỉ dùng tại máy.
+/// Các yêu cầu chưa có trong giao ước, chỉ dùng tại máy.
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Local {
@@ -26,7 +26,12 @@ enum Local {
         /// Cờ chấp hoặc cờ thế, thay cho `initial_board` và `initial_turn`.
         start: Option<Start>,
     },
+    CreateCoUp {
+        match_id: Id,
+        setup: CoUpSetup,
+    },
     List {},
+    ListCoUp {},
 }
 
 fn main() -> ExitCode {
@@ -62,20 +67,50 @@ fn serve(path: &str, who: &str) -> Result<(), Error> {
 fn answer(host: &Host, who: &Id, line: &str) -> Result<Value, Error> {
     let request: Value = serde_json::from_str(line)?;
     let reply = match request["op"].as_str() {
-        Some("create" | "list") => match serde_json::from_value(request)? {
-            Local::Create {
-                match_id,
-                setup,
-                start,
-            } => {
-                let setup = match start {
-                    Some(start) => setup.starting_from(&start)?,
-                    None => setup,
-                };
-                json!(host.create(&match_id, setup)?)
+        Some("create" | "create_co_up" | "list" | "list_co_up") => {
+            match serde_json::from_value(request)? {
+                Local::Create {
+                    match_id,
+                    setup,
+                    start,
+                } => {
+                    let setup = match start {
+                        Some(start) => setup.starting_from(&start)?,
+                        None => setup,
+                    };
+                    json!(host.create(&match_id, setup)?)
+                }
+                Local::CreateCoUp { match_id, setup } => {
+                    json!(host.create_co_up(&match_id, setup)?)
+                }
+                Local::List {} => json!(host.list()?),
+                Local::ListCoUp {} => json!(host.list_co_up()?),
             }
-            Local::List {} => json!(host.list()?),
-        },
+        }
+        Some("view" | "view_history" | "view_subscribe") => {
+            match serde_json::from_value(request)? {
+                CoUpQuery::View { match_id, viewer } => json!(host.view(who, &match_id, viewer)?),
+                CoUpQuery::ViewHistory { match_id, viewer } => {
+                    json!(host.view_history(who, &match_id, viewer)?)
+                }
+                CoUpQuery::ViewSubscribe {
+                    match_id,
+                    after_rev,
+                    viewer,
+                } => {
+                    let states = host.view_subscribe(who, &match_id, after_rev, viewer)?;
+                    let id = match_id.clone();
+                    thread::spawn(move || {
+                        for state in states {
+                            if print(&json!({ "match_id": id, "view": state })).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                    json!({ "subscribed": match_id })
+                }
+            }
+        }
         Some("get_state" | "history" | "subscribe") => match serde_json::from_value(request)? {
             Query::GetState { match_id } => json!(host.state(&match_id)?),
             Query::History { match_id } => json!(host.history(&match_id)?),

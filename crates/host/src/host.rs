@@ -11,18 +11,20 @@ use std::{
 };
 
 use dt_protocol::{
-    Command, DrawOffer, ErrorCode, Id, Receipt, Snapshot, Status, Winner, WireCommand,
+    co_up::{CoUpHistory, CoUpSnapshot, Viewer},
+    Command, DrawOffer, ErrorCode, Id, Receipt, Side, Snapshot, Status, Winner, WireCommand,
 };
-use dt_storage::{Answered, Commit, Store};
+use dt_storage::{Answered, Commit, Saved, Store};
 use serde::Serialize;
 
 use crate::{
     clock::SavedClock,
+    co_up::{self, system_dice, CoUpSetup, CoUpState, CoUpSummary, Dice},
     game::{Change, Event, Game, Setup, EDITION},
 };
 
 /// Số sự kiện mới mà một người theo dõi được chậm lại, trước khi bị ngắt.
-const SUBSCRIBER_BACKLOG: usize = 256;
+pub(crate) const SUBSCRIBER_BACKLOG: usize = 256;
 
 /// Khoảng chờ trước khi thử ghi lại kết quả hết giờ, sau khi ghi đĩa lỗi.
 const RETRY: Duration = Duration::from_secs(1);
@@ -33,6 +35,10 @@ pub enum HostError {
     BadSetup(String),
     /// Nhật ký của ván không dựng lại được.
     Corrupt(String),
+    /// Cờ úp chỉ đọc qua `view*`, ván thường chỉ đọc qua `state`, `history`, `subscribe`.
+    WrongView,
+    /// Hệ điều hành không cho số ngẫu nhiên. Chưa có gì được ghi.
+    Random(String),
     /// Chưa có gì được ghi. Gửi lại đúng lệnh cũ là an toàn.
     Storage(dt_storage::Error),
     /// Host đã dừng.
@@ -45,6 +51,8 @@ impl fmt::Display for HostError {
             HostError::UnknownMatch => f.write_str("không có ván này"),
             HostError::BadSetup(e) => write!(f, "không tạo được ván: {e}"),
             HostError::Corrupt(e) => write!(f, "nhật ký ván bị hỏng: {e}"),
+            HostError::WrongView => f.write_str("loại ván này phải đọc bằng lệnh khác"),
+            HostError::Random(e) => write!(f, "không bốc được quân: {e}"),
             HostError::Storage(e) => write!(f, "không lưu được: {e}"),
             HostError::Stopped => f.write_str("Host đã dừng"),
         }
@@ -113,9 +121,15 @@ impl Host {
     }
 
     pub fn start(store: Store) -> Result<Self> {
+        Self::start_with(store, system_dice())
+    }
+
+    /// `dice` thay được để test chọn trước quân bốc ra.
+    pub(crate) fn start_with(store: Store, dice: Dice) -> Result<Self> {
         let gate = Arc::new(Mutex::new(()));
         let mut worker = Worker {
             store,
+            dice,
             matches: HashMap::new(),
             retry_at: None,
         };
@@ -155,13 +169,13 @@ impl Host {
 
     pub fn state(&self, match_id: &Id) -> Result<MatchState> {
         let id = match_id.clone();
-        self.call(move |w, now| Ok(w.open_match(&id)?.state(now)))
+        self.call(move |w, now| Ok(w.open_common(&id)?.state(now)))
     }
 
     /// Toàn bộ nhật ký của ván, theo `rev` tăng dần từ 1.
     pub fn history(&self, match_id: &Id) -> Result<Vec<Event>> {
         let id = match_id.clone();
-        self.call(move |w, _| Ok(w.open_match(&id)?.events.clone()))
+        self.call(move |w, _| Ok(w.open_common(&id)?.events.clone()))
     }
 
     /// Nhận các sự kiện có `rev` lớn hơn `after_rev`, cả cũ lẫn mới, không sót và không lặp.
@@ -170,10 +184,70 @@ impl Host {
     /// đăng ký lại từ rev cuối đã nhận.
     pub fn subscribe(&self, match_id: &Id, after_rev: u64) -> Result<Receiver<Event>> {
         let id = match_id.clone();
-        self.call(move |w, _| Ok(w.open_match(&id)?.subscribe(after_rev)))
+        self.call(move |w, _| Ok(w.open_common(&id)?.subscribe(after_rev)))
     }
 
-    /// Mọi ván đã lưu, ván vừa đổi đứng trước. Bỏ qua hàng không đọc được.
+    /// Tạo ván cờ úp tại rev 0. Lệnh chơi vẫn gửi qua [`Host::submit`].
+    pub fn create_co_up(&self, match_id: &Id, setup: CoUpSetup) -> Result<CoUpState> {
+        let id = match_id.clone();
+        self.call(move |w, now| w.create_co_up(id, setup, now))
+    }
+
+    /// Ván cờ úp như `who` được thấy. `who` phải lấy từ phiên đã xác thực.
+    ///
+    /// `asked` chỉ là yêu cầu. Người giữ một ghế mặc định nhận góc nhìn của ghế đó,
+    /// người giữ cả hai ghế mặc định nhận bản công khai. Xin góc nhìn của ghế mình
+    /// không giữ cũng nhận bản công khai. `snapshot.viewer` cho biết bản nào.
+    pub fn view(&self, who: &Id, match_id: &Id, asked: Option<Viewer>) -> Result<CoUpState> {
+        let (who, id) = (who.clone(), match_id.clone());
+        self.call(move |w, now| {
+            let table = w.open_co_up(&id)?;
+            table
+                .state(table.viewer(&who, asked), now)
+                .map_err(HostError::Corrupt)
+        })
+    }
+
+    /// Các nước của nhánh hiện tại, lọc như [`Host::view`].
+    pub fn view_history(
+        &self,
+        who: &Id,
+        match_id: &Id,
+        asked: Option<Viewer>,
+    ) -> Result<CoUpHistory> {
+        let state = self.view(who, match_id, asked)?;
+        state
+            .snapshot
+            .history_view()
+            .map_err(|e| HostError::Corrupt(e.into()))
+    }
+
+    /// Nhận ảnh trạng thái đã lọc mỗi khi ván đổi. Nếu ván đã qua `after_rev` thì nhận
+    /// ngay ảnh hiện tại. Mỗi ảnh đủ cả ván nên không gửi bù từng rev.
+    ///
+    /// Kênh đóng khi người nhận quá chậm hoặc Host dừng, như [`Host::subscribe`].
+    pub fn view_subscribe(
+        &self,
+        who: &Id,
+        match_id: &Id,
+        after_rev: u64,
+        asked: Option<Viewer>,
+    ) -> Result<Receiver<CoUpState>> {
+        let (who, id) = (who.clone(), match_id.clone());
+        self.call(move |w, now| {
+            let table = w.open_co_up(&id)?;
+            table
+                .subscribe(table.viewer(&who, asked), after_rev, now)
+                .map_err(HostError::Corrupt)
+        })
+    }
+
+    /// Mọi ván cờ úp đã lưu. [`Host::list`] chỉ có ván thường.
+    pub fn list_co_up(&self) -> Result<Vec<CoUpSummary>> {
+        self.call(|w, _| w.list_co_up())
+    }
+
+    /// Mọi ván thường đã lưu, ván vừa đổi đứng trước. Bỏ qua hàng không đọc được.
     pub fn list(&self) -> Result<Vec<Summary>> {
         self.call(|w, _| w.list())
     }
@@ -211,13 +285,13 @@ fn lock(gate: &Mutex<()>) -> MutexGuard<'_, ()> {
     gate.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-struct Entry {
+struct Common {
     game: Game,
     events: Vec<Event>,
     subscribers: Vec<SyncSender<Event>>,
 }
 
-impl Entry {
+impl Common {
     fn state(&self, now: Instant) -> MatchState {
         MatchState {
             snapshot: self.game.snapshot(),
@@ -246,8 +320,63 @@ impl Entry {
     }
 }
 
+enum Entry {
+    Common(Box<Common>),
+    CoUp(Box<co_up::Table>),
+}
+
+impl Entry {
+    fn rev(&self) -> u64 {
+        match self {
+            Entry::Common(entry) => entry.events.len() as u64,
+            Entry::CoUp(table) => table.rev(),
+        }
+    }
+
+    fn status(&self) -> Status {
+        match self {
+            Entry::Common(entry) => entry.game.status(),
+            Entry::CoUp(table) => table.game.status(),
+        }
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        match self {
+            Entry::Common(entry) => entry.game.deadline(),
+            Entry::CoUp(table) => table.game.deadline(),
+        }
+    }
+
+    fn timed_out(&self, now: Instant) -> Option<Side> {
+        match self {
+            Entry::Common(entry) => entry.game.timed_out(now),
+            Entry::CoUp(table) => table.game.timed_out(now),
+        }
+    }
+
+    fn permits(&self, who: &Id, command: &WireCommand) -> bool {
+        match (self, command) {
+            (Entry::Common(entry), WireCommand::Game(c)) => entry.game.permits(who, &c.action),
+            (Entry::Common(entry), WireCommand::Draw(_)) => entry.game.seated(who),
+            (Entry::CoUp(table), WireCommand::Game(c)) => table.game.permits(who, &c.action),
+            // Giao ước chưa mở thỏa thuận hòa cho cờ úp.
+            (Entry::CoUp(_), WireCommand::Draw(_)) => false,
+        }
+    }
+
+    fn decide(&self, who: &Id, command: &WireCommand) -> Result<Change, ErrorCode> {
+        match (self, command) {
+            (Entry::Common(entry), WireCommand::Game(c)) => entry.game.decide(who, &c.action),
+            (Entry::Common(entry), WireCommand::Draw(c)) => entry.game.decide_draw(who, &c.action),
+            (Entry::CoUp(table), WireCommand::Game(c)) => table.game.decide(who, &c.action),
+            (Entry::CoUp(_), WireCommand::Draw(_)) => Err(ErrorCode::Forbidden),
+        }
+    }
+}
+
 struct Worker {
     store: Store,
+    dice: Dice,
     matches: HashMap<Id, Entry>,
     /// Chưa thử ghi lại kết quả hết giờ trước lúc này.
     retry_at: Option<Instant>,
@@ -287,11 +416,7 @@ impl Worker {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        let first = self
-            .matches
-            .values()
-            .filter_map(|entry| entry.game.deadline())
-            .min()?;
+        let first = self.matches.values().filter_map(Entry::deadline).min()?;
         Some(self.retry_at.map_or(first, |retry| first.max(retry)))
     }
 
@@ -304,7 +429,7 @@ impl Worker {
         let late: Vec<Id> = self
             .matches
             .iter()
-            .filter(|(_, entry)| entry.game.timed_out(now).is_some())
+            .filter(|(_, entry)| entry.timed_out(now).is_some())
             .map(|(id, _)| id.clone())
             .collect();
         for id in late {
@@ -315,7 +440,7 @@ impl Worker {
     }
 
     fn expire_match(&mut self, id: &Id, now: Instant) -> Result<()> {
-        match self.open_match(id)?.game.timed_out(now) {
+        match self.open_match(id)?.timed_out(now) {
             Some(side) => self
                 .commit(id, Change::Timeout { side }, None, now)
                 .map(drop),
@@ -329,13 +454,28 @@ impl Worker {
         self.store
             .create(&setup, EDITION, &game.snapshot(), wall_ms())?;
         game.start_clock(now);
-        let entry = Entry {
+        let entry = Common {
             game,
             events: Vec::new(),
             subscribers: Vec::new(),
         };
         let state = entry.state(now);
-        self.matches.insert(id, entry);
+        self.matches.insert(id, Entry::Common(Box::new(entry)));
+        Ok(state)
+    }
+
+    fn create_co_up(&mut self, id: Id, setup: CoUpSetup, now: Instant) -> Result<CoUpState> {
+        let saved = to_json(&setup)?;
+        let mut game = co_up::Game::new(id.clone(), setup);
+        let image = game.snapshot(Viewer::Public).map_err(HostError::Corrupt)?;
+        self.store
+            .create(&saved, co_up::EDITION, &image, wall_ms())?;
+        game.start_clock(now);
+        let table = co_up::Table::new(game, Vec::new());
+        let state = table
+            .state(Viewer::Public, now)
+            .map_err(HostError::Corrupt)?;
+        self.matches.insert(id, Entry::CoUp(Box::new(table)));
         Ok(state)
     }
 
@@ -351,12 +491,7 @@ impl Worker {
             applied_rev: None,
             error: Some(error),
         };
-        let game = &self.open_match(id)?.game;
-        let permitted = match &command {
-            WireCommand::Game(c) => game.permits(who, &c.action),
-            WireCommand::Draw(_) => game.seated(who),
-        };
-        if !permitted {
+        if !self.open_match(id)?.permits(who, &command) {
             return Ok(reject(ErrorCode::Forbidden));
         }
         if let Some((old, receipt)) = self.store.receipt(id, who, request_id)? {
@@ -369,14 +504,11 @@ impl Worker {
         // Lần ghi hết giờ trước đó có thể đã lỗi. Chưa ghi được thì không nhận nước trễ.
         self.expire_match(id, now)?;
         let entry = self.open_match(id)?;
-        let rev = entry.events.len() as u64;
+        let rev = entry.rev();
         let decision = if expected_rev != rev {
             Err(ErrorCode::StaleRev)
         } else {
-            match &command {
-                WireCommand::Game(c) => entry.game.decide(who, &c.action),
-                WireCommand::Draw(c) => entry.game.decide_draw(who, &c.action),
-            }
+            entry.decide(who, &command)
         };
         let receipt = match decision {
             Ok(_) => Receipt {
@@ -408,24 +540,48 @@ impl Worker {
         now: Instant,
     ) -> Result<()> {
         let entry = self.matches.get_mut(id).ok_or(HostError::UnknownMatch)?;
-        let mut game = entry.game.clone();
-        game.apply(change, now).map_err(HostError::Corrupt)?;
-        let snapshot = game.snapshot();
-        let event = Event {
-            rev: snapshot.rev,
-            by: answered.map(|a| a.identity.clone()),
-            change,
-            clock: game.saved_clock(now),
-            at_ms: wall_ms(),
-        };
-        self.store.commit(&Commit {
-            snapshot: &snapshot,
-            event: &to_json(&event)?,
-            answered,
-            at_ms: event.at_ms,
-        })?;
-        entry.game = game;
-        entry.publish(event);
+        let by = answered.map(|a| a.identity.clone());
+        let at_ms = wall_ms();
+        match entry {
+            Entry::Common(entry) => {
+                let mut game = entry.game.clone();
+                game.apply(change, now).map_err(HostError::Corrupt)?;
+                let snapshot = game.snapshot();
+                let event = Event {
+                    rev: snapshot.rev,
+                    by,
+                    change,
+                    clock: game.saved_clock(now),
+                    at_ms,
+                };
+                self.store.commit(&Commit {
+                    snapshot: &snapshot,
+                    event: &to_json(&event)?,
+                    answered,
+                    at_ms,
+                })?;
+                entry.game = game;
+                entry.publish(event);
+            }
+            Entry::CoUp(table) => {
+                let drawn = table
+                    .game
+                    .draw(change, &mut self.dice)
+                    .map_err(HostError::Random)?;
+                let (game, record) = table
+                    .next(change, drawn, by, now, at_ms)
+                    .map_err(HostError::Corrupt)?;
+                // Ảnh trong hàng của ván là bản công khai, danh tính chỉ nằm trong nhật ký.
+                let image = game.snapshot(Viewer::Public).map_err(HostError::Corrupt)?;
+                self.store.commit(&Commit {
+                    snapshot: &image,
+                    event: &to_json(&record)?,
+                    answered,
+                    at_ms,
+                })?;
+                table.accept(game, record, now);
+            }
+        }
         Ok(())
     }
 
@@ -437,33 +593,29 @@ impl Worker {
         self.matches.get_mut(id).ok_or(HostError::UnknownMatch)
     }
 
+    fn open_common(&mut self, id: &Id) -> Result<&mut Common> {
+        match self.open_match(id)? {
+            Entry::Common(entry) => Ok(entry),
+            Entry::CoUp(_) => Err(HostError::WrongView),
+        }
+    }
+
+    fn open_co_up(&mut self, id: &Id) -> Result<&mut co_up::Table> {
+        match self.open_match(id)? {
+            Entry::CoUp(table) => Ok(table),
+            Entry::Common(_) => Err(HostError::WrongView),
+        }
+    }
+
     /// Dựng lại ván từ nhật ký. Ảnh trạng thái chỉ để đối chiếu, sai thì được thay.
     fn load(&mut self, id: &Id) -> Result<()> {
         let saved = self.store.load(id)?.ok_or(HostError::UnknownMatch)?;
-        let corrupt = |e: serde_json::Error| HostError::Corrupt(e.to_string());
-        let setup: Setup = serde_json::from_str(&saved.setup).map_err(corrupt)?;
-        let events: Vec<Event> = saved
-            .events
-            .iter()
-            .map(|event| serde_json::from_str(event))
-            .collect::<Result<_, _>>()
-            .map_err(corrupt)?;
-        let game =
-            Game::replay(id.clone(), setup, saved.edition, &events).map_err(HostError::Corrupt)?;
-        let snapshot = game.snapshot();
-        match Snapshot::decode(saved.snapshot.as_bytes()) {
-            Ok(old) if old == snapshot => {}
-            Ok(old) if old.rev > snapshot.rev => {
-                return Err(HostError::Corrupt("nhật ký thiếu phần cuối".into()));
-            }
-            _ => self.store.repair(&snapshot)?,
-        }
-        let unfinished = game.status() == Status::Active;
-        let entry = Entry {
-            game,
-            events,
-            subscribers: Vec::new(),
+        // Mã luật cờ úp chỉ đọc được bằng CoUpSetup, nên không lẫn với ván thường.
+        let entry = match serde_json::from_str::<CoUpSetup>(&saved.setup) {
+            Ok(setup) => self.load_co_up(id, setup, &saved)?,
+            Err(_) => self.load_common(id, &saved)?,
         };
+        let unfinished = entry.status() == Status::Active;
         self.matches.insert(id.clone(), entry);
         if unfinished {
             // Ván còn ghi là đang chạy nghĩa là lần trước Host tắt đột ngột.
@@ -473,6 +625,38 @@ impl Worker {
             }
         }
         Ok(())
+    }
+
+    fn load_common(&mut self, id: &Id, saved: &Saved) -> Result<Entry> {
+        let setup: Setup = serde_json::from_str(&saved.setup).map_err(corrupt)?;
+        let events: Vec<Event> = parse_events(saved)?;
+        let game =
+            Game::replay(id.clone(), setup, saved.edition, &events).map_err(HostError::Corrupt)?;
+        let snapshot = game.snapshot();
+        match Snapshot::decode(saved.snapshot.as_bytes()) {
+            Ok(old) if old == snapshot => {}
+            Ok(old) if old.rev > snapshot.rev => return Err(missing_tail()),
+            _ => self.store.repair(&snapshot)?,
+        }
+        Ok(Entry::Common(Box::new(Common {
+            game,
+            events,
+            subscribers: Vec::new(),
+        })))
+    }
+
+    fn load_co_up(&mut self, id: &Id, setup: CoUpSetup, saved: &Saved) -> Result<Entry> {
+        let records: Vec<co_up::Record> = parse_events(saved)?;
+        let game = co_up::Game::replay(id.clone(), setup, saved.edition, &records)
+            .map_err(HostError::Corrupt)?;
+        let image = game.snapshot(Viewer::Public).map_err(HostError::Corrupt)?;
+        match CoUpSnapshot::decode(saved.snapshot.as_bytes()) {
+            Ok(old) if old == image => {}
+            Ok(old) if old.rev > image.rev => return Err(missing_tail()),
+            _ => self.store.repair(&image)?,
+        }
+        let table = co_up::Table::new(game, records);
+        Ok(Entry::CoUp(Box::new(table)))
     }
 
     fn pause_unfinished(&mut self) -> Result<()> {
@@ -493,7 +677,7 @@ impl Worker {
         let active: Vec<Id> = self
             .matches
             .iter()
-            .filter(|(_, entry)| entry.game.status() == Status::Active)
+            .filter(|(_, entry)| entry.status() == Status::Active)
             .map(|(id, _)| id.clone())
             .collect();
         for id in active {
@@ -520,6 +704,41 @@ impl Worker {
             })
             .collect())
     }
+
+    fn list_co_up(&self) -> Result<Vec<CoUpSummary>> {
+        let rows = self.store.list()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                let image = CoUpSnapshot::decode(row.snapshot.as_bytes()).ok()?;
+                Some(CoUpSummary {
+                    match_id: row.match_id.try_into().ok()?,
+                    setup: serde_json::from_str(&row.setup).ok()?,
+                    status: image.status,
+                    ply: image.ply,
+                    winner: image.winner,
+                    created_ms: row.created_ms,
+                    updated_ms: row.updated_ms,
+                })
+            })
+            .collect())
+    }
+}
+
+fn corrupt(e: serde_json::Error) -> HostError {
+    HostError::Corrupt(e.to_string())
+}
+
+fn missing_tail() -> HostError {
+    HostError::Corrupt("nhật ký thiếu phần cuối".into())
+}
+
+fn parse_events<T: serde::de::DeserializeOwned>(saved: &Saved) -> Result<Vec<T>> {
+    saved
+        .events
+        .iter()
+        .map(|event| serde_json::from_str(event).map_err(corrupt))
+        .collect()
 }
 
 fn to_json(value: &impl Serialize) -> Result<String> {
@@ -534,7 +753,7 @@ fn wall_ms() -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use dt_protocol::{Action, Ruleset, V1};
+    use dt_protocol::{co_up::CoUpRuleset, Action, Ruleset, V1};
 
     use super::*;
     use crate::clock::TimeControl;
@@ -546,6 +765,7 @@ mod tests {
         let id = |s: &str| Id::try_from(s.to_owned()).unwrap();
         let mut worker = Worker {
             store: Store::open(":memory:").unwrap(),
+            dice: system_dice(),
             matches: HashMap::new(),
             retry_at: None,
         };
@@ -578,17 +798,63 @@ mod tests {
         });
         let sent = worker.submit(&id("r"), late.clone(), end);
         assert!(matches!(sent, Err(HostError::Storage(_))));
-        let state = worker.open_match(&name).unwrap().state(end).snapshot;
+        let state = worker.open_common(&name).unwrap().state(end).snapshot;
         assert_eq!((state.rev, state.status), (0, Status::Active));
 
         worker.store.set_read_only(false).unwrap();
         worker.expire(end + RETRY / 2);
-        assert!(worker.open_match(&name).unwrap().events.is_empty());
+        assert!(worker.open_common(&name).unwrap().events.is_empty());
         worker.expire(end + RETRY);
-        let state = worker.open_match(&name).unwrap().state(end).snapshot;
+        let state = worker.open_common(&name).unwrap().state(end).snapshot;
         assert_eq!((state.rev, state.winner), (1, Some(Winner::Black)));
         assert_eq!(worker.next_deadline(), None);
         let sent = worker.submit(&id("r"), late, end + RETRY).unwrap();
         assert_eq!(sent.error, Some(ErrorCode::StaleRev));
+    }
+
+    /// Ghi đĩa lỗi giữa nước lật: không ai thấy gì, gửi lại đúng lệnh cũ thì đi được.
+    #[test]
+    fn a_failed_co_up_write_shows_nothing() {
+        let id = |s: &str| Id::try_from(s.to_owned()).unwrap();
+        let mut worker = Worker {
+            store: Store::open(":memory:").unwrap(),
+            dice: system_dice(),
+            matches: HashMap::new(),
+            retry_at: None,
+        };
+        let (name, now) = (id("CU01"), Instant::now());
+        let setup = CoUpSetup {
+            red: id("r"),
+            black: id("b"),
+            ruleset: CoUpRuleset::CoUpV1,
+            control: None,
+            allow_undo: false,
+        };
+        let before = worker.create_co_up(name.clone(), setup, now).unwrap();
+        let table = worker.open_co_up(&name).unwrap();
+        let updates = table.subscribe(Viewer::Public, 0, now).unwrap();
+        let command = WireCommand::Game(Command {
+            v: V1,
+            match_id: name.clone(),
+            expected_rev: 0,
+            request_id: id("m"),
+            action: Action::Move {
+                mv: "b2e2".parse().unwrap(),
+            },
+        });
+        worker.store.set_read_only(true).unwrap();
+        let sent = worker.submit(&id("r"), command.clone(), now);
+        assert!(matches!(sent, Err(HostError::Storage(_))));
+        let table = worker.open_co_up(&name).unwrap();
+        assert_eq!(table.state(Viewer::Public, now).unwrap(), before);
+        assert!(updates.try_recv().is_err());
+
+        worker.store.set_read_only(false).unwrap();
+        let receipt = worker.submit(&id("r"), command.clone(), now).unwrap();
+        assert_eq!(receipt.applied_rev, Some(1));
+        let update = updates.try_recv().unwrap();
+        assert_eq!(update.snapshot.rev, 1);
+        assert_eq!(worker.submit(&id("r"), command, now).unwrap(), receipt);
+        assert!(updates.try_recv().is_err());
     }
 }

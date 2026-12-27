@@ -83,95 +83,123 @@ pub(crate) fn general_attacked(board: &Board, general: usize, color: Color) -> b
             .any(|s| board[s] == soldier && !on_own_side(s, enemy))
 }
 
+/// Như [`general_attacked`] trong cờ úp: quân đã lật còn có Sĩ và Tượng đi khắp bàn.
+/// Quân úp (±8) không có trong các mã này nên chỉ là quân cản hoặc ngòi.
+pub(crate) fn general_attacked_roaming(board: &Board, general: usize, color: Color) -> bool {
+    let enemy = color.opposite().sign();
+    general_attacked(board, general, color)
+        || DIAGONAL.into_iter().any(|(dr, dc)| {
+            let Some(near) = offset(general, dr, dc) else {
+                return false;
+            };
+            // Mắt Tượng nằm giữa, nên nhìn từ hai đầu đều như nhau.
+            board[near] == Piece::Advisor as i8 * enemy
+                || board[near] == 0
+                    && offset(general, 2 * dr, 2 * dc)
+                        .is_some_and(|far| board[far] == Piece::Elephant as i8 * enemy)
+        })
+}
+
 /// Nước đúng cách đi của quân, chưa loại nước để Tướng bị chiếu.
 pub(crate) fn pseudo_moves(board: &Board, color: Color, mut emit: impl FnMut(Move)) {
     for from in 0..90 {
-        let Some((piece, owner)) = Piece::from_cell(board[from]) else {
-            continue;
-        };
-        if owner != color {
-            continue;
+        if let Some((piece, owner)) = Piece::from_cell(board[from])
+            && owner == color
+        {
+            piece_moves(board, from, piece, color, false, &mut emit);
         }
-        let mut go = |to: usize| {
-            if board[to] * color.sign() <= 0 {
-                emit(Move::from_index(from, to));
-            }
-        };
-        match piece {
-            Piece::General => ORTHOGONAL
-                .iter()
-                .filter_map(|&(dr, dc)| offset(from, dr, dc))
-                .filter(|&to| in_palace(to, color))
-                .for_each(go),
-            Piece::Advisor => DIAGONAL
-                .iter()
-                .filter_map(|&(dr, dc)| offset(from, dr, dc))
-                .filter(|&to| in_palace(to, color))
-                .for_each(go),
-            Piece::Elephant => {
-                for (dr, dc) in DIAGONAL {
-                    if let Some(to) = offset(from, 2 * dr, 2 * dc)
-                        && on_own_side(to, color)
-                        && offset(from, dr, dc).is_some_and(|eye| board[eye] == 0)
-                    {
-                        go(to);
-                    }
-                }
-            }
-            Piece::Horse => {
-                for (dr, dc) in ORTHOGONAL {
-                    if offset(from, dr, dc).is_none_or(|leg| board[leg] != 0) {
-                        continue;
-                    }
-                    for side in [-1, 1] {
-                        let (r, c) = if dr != 0 {
-                            (2 * dr, side)
-                        } else {
-                            (side, 2 * dc)
-                        };
-                        if let Some(to) = offset(from, r, c) {
-                            go(to);
-                        }
-                    }
-                }
-            }
-            Piece::Chariot => {
-                for dir in ORTHOGONAL {
-                    for to in ray(from, dir) {
-                        go(to);
-                        if board[to] != 0 {
-                            break;
-                        }
-                    }
-                }
-            }
-            Piece::Cannon => {
-                for dir in ORTHOGONAL {
-                    let mut squares = ray(from, dir);
-                    // Hết đoạn trống thì `find` đã nuốt ngòi, ô có quân kế tiếp là đích ăn.
-                    let screen = squares.by_ref().find(|&to| {
-                        if board[to] == 0 {
-                            go(to);
-                        }
-                        board[to] != 0
-                    });
-                    if screen.is_some()
-                        && let Some(target) = squares.find(|&to| board[to] != 0)
-                    {
-                        go(target);
-                    }
-                }
-            }
-            Piece::Soldier => {
-                if let Some(to) = offset(from, forward(color), 0) {
+    }
+}
+
+/// Nước của một quân `piece` đứng ở `from`. `roam` cho Sĩ ra khỏi cung và Tượng qua
+/// sông, như quân đã lật trong cờ úp.
+pub(crate) fn piece_moves(
+    board: &Board,
+    from: usize,
+    piece: Piece,
+    color: Color,
+    roam: bool,
+    emit: &mut impl FnMut(Move),
+) {
+    let mut go = |to: usize| {
+        if board[to] * color.sign() <= 0 {
+            emit(Move::from_index(from, to));
+        }
+    };
+    match piece {
+        Piece::General => ORTHOGONAL
+            .iter()
+            .filter_map(|&(dr, dc)| offset(from, dr, dc))
+            .filter(|&to| in_palace(to, color))
+            .for_each(go),
+        Piece::Advisor => DIAGONAL
+            .iter()
+            .filter_map(|&(dr, dc)| offset(from, dr, dc))
+            .filter(|&to| roam || in_palace(to, color))
+            .for_each(go),
+        Piece::Elephant => {
+            for (dr, dc) in DIAGONAL {
+                if let Some(to) = offset(from, 2 * dr, 2 * dc)
+                    && (roam || on_own_side(to, color))
+                    && offset(from, dr, dc).is_some_and(|eye| board[eye] == 0)
+                {
                     go(to);
                 }
-                if !on_own_side(from, color) {
-                    [-1, 1]
-                        .iter()
-                        .filter_map(|&dc| offset(from, 0, dc))
-                        .for_each(go);
+            }
+        }
+        Piece::Horse => {
+            for (dr, dc) in ORTHOGONAL {
+                if offset(from, dr, dc).is_none_or(|leg| board[leg] != 0) {
+                    continue;
                 }
+                for side in [-1, 1] {
+                    let (r, c) = if dr != 0 {
+                        (2 * dr, side)
+                    } else {
+                        (side, 2 * dc)
+                    };
+                    if let Some(to) = offset(from, r, c) {
+                        go(to);
+                    }
+                }
+            }
+        }
+        Piece::Chariot => {
+            for dir in ORTHOGONAL {
+                for to in ray(from, dir) {
+                    go(to);
+                    if board[to] != 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        Piece::Cannon => {
+            for dir in ORTHOGONAL {
+                let mut squares = ray(from, dir);
+                // Hết đoạn trống thì `find` đã nuốt ngòi, ô có quân kế tiếp là đích ăn.
+                let screen = squares.by_ref().find(|&to| {
+                    if board[to] == 0 {
+                        go(to);
+                    }
+                    board[to] != 0
+                });
+                if screen.is_some()
+                    && let Some(target) = squares.find(|&to| board[to] != 0)
+                {
+                    go(target);
+                }
+            }
+        }
+        Piece::Soldier => {
+            if let Some(to) = offset(from, forward(color), 0) {
+                go(to);
+            }
+            if !on_own_side(from, color) {
+                [-1, 1]
+                    .iter()
+                    .filter_map(|&dc| offset(from, 0, dc))
+                    .for_each(go);
             }
         }
     }

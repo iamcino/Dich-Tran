@@ -58,6 +58,36 @@ Qua `cino-host`, thêm `start` vào lệnh `create`:
 - Cờ thế kết thúc theo bộ luật của ván. Host chưa lưu mục tiêu như "Đỏ thắng" hay "Đỏ hòa".
 - Thế sai luật hoặc đã hết ván thì không tạo được.
 
+## Cờ úp
+
+Theo giao ước ở [co-up-v2.md](../../contracts/co-up-v2.md). Ván cờ úp dùng API đọc riêng, vì mỗi người chỉ được nhận phần mình được biết:
+
+```rust
+let setup = CoUpSetup { red, black, ruleset: CoUpRuleset::CoUpV1, control: None, allow_undo: false };
+host.create_co_up(&match_id, setup)?;
+let receipt = host.submit(&who, command)?;              // lệnh v1 như ván thường
+let state = host.view(&who, &match_id, None)?;          // CoUpState: snapshot v2, cách bày ván, đồng hồ
+let plies = host.view_history(&who, &match_id, None)?;
+let updates = host.view_subscribe(&who, &match_id, state.snapshot.rev, None)?;
+let saved = host.list_co_up()?;                         // list() chỉ có ván thường
+```
+
+- Góc nhìn do ghế quyết định. Tham số cuối chỉ là yêu cầu: xin góc nhìn của ghế mình không giữ thì nhận bản `public`. Người giữ cả hai ghế mặc định nhận `public`. Xem `snapshot.viewer` để biết đang có bản nào.
+- `view_subscribe` gửi `CoUpState` sau mỗi thay đổi. Nếu ván đã qua `after_rev` thì gửi ngay ảnh hiện tại, không gửi bù từng rev, vì ảnh nào cũng có đủ `plies`.
+- `state`, `history` và `subscribe` trả `WrongView` với ván cờ úp. `view*` cũng vậy với ván thường.
+- Quân được bốc lúc lật hoặc lúc bị ăn, bằng số ngẫu nhiên của hệ điều hành, đều trên các quân chưa lộ của bên đó. Kết quả ghi cùng nước đi trong một giao dịch. Mở lại ván dùng đúng quân đã ghi.
+- Danh tính quân úp bị ăn chỉ nằm trong bảng `events`. Người đọc được tệp ván thì đọc được các quân này. Quân chưa lật không có danh tính ở đâu cả.
+- Hoãn nước trả `forbidden` nếu đoạn hoãn có lật quân hoặc ăn quân úp.
+- Đề nghị hòa trả `forbidden`, vì giao ước chưa mở. Chưa có cờ chấp, cờ thế.
+
+Qua `cino-host`: `create_co_up`, `list_co_up`, `view`, `view_history` và `view_subscribe`.
+
+```sh
+{"op":"create_co_up","match_id":"CU01","setup":{"red":"me","black":"me","ruleset":"co-up-v1"}}
+{"v":1,"op":"move","match_id":"CU01","expected_rev":0,"request_id":"1","move":"b2e2"}
+{"op":"view","match_id":"CU01","viewer":"red"}
+```
+
 ## Lưu và mở lại
 
 - Sự kiện, ảnh trạng thái và biên nhận ghi trong một giao dịch, xuống đĩa rồi mới trả lời. Đồng hồ nằm trong sự kiện.
