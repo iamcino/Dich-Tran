@@ -241,8 +241,16 @@ impl Position {
     }
 
     pub fn is_legal(&self, mv: Move) -> bool {
+        let from = usize::from(mv.from());
+        let Some((piece, color)) = Piece::from_cell(self.board[from]) else {
+            return false;
+        };
         let mut found = false;
-        pseudo_moves(&self.board, self.turn, |candidate| found |= candidate == mv);
+        if color == self.turn {
+            piece_moves(&self.board, from, piece, color, false, &mut |candidate| {
+                found |= candidate == mv;
+            });
+        }
         found && self.keeps_general_safe(&mut self.board.clone(), mv)
     }
 

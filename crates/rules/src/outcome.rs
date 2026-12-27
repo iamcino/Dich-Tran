@@ -171,7 +171,7 @@ impl Position {
 
     /// Như [`Position::outcome`], theo loại thời gian của ván.
     pub fn outcome_at(&self, ruleset: Ruleset, pace: Pace) -> Option<Outcome> {
-        if self.legal_moves().is_empty() {
+        if !self.has_legal_move() {
             let reason = if self.in_check() {
                 Reason::Checkmate
             } else {
