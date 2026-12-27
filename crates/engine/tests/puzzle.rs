@@ -483,6 +483,41 @@ fn ends_outside_the_board_do_not_solve_a_puzzle() {
     assert_eq!(status(win, "draw", "agreement"), GoalStatus::NotSolved);
 }
 
+/// Thế hòa mà Đen đi sai rồi thua: Đỏ đạt mục tiêu, nhưng không phải là hơn lời giải.
+#[test]
+fn a_win_also_meets_a_draw_goal() {
+    use dt_protocol::puzzle::PuzzleGoal;
+    let mut even = entry("thu-binh-bai-chien");
+    even.puzzle_id = id("the-tu-dat");
+    even.fen = "4k4/4a4/3P5/9/9/9/9/9/9/3K5 w".into();
+    let start = even.position().unwrap();
+    let graph = Graph::build(&start, 20_000, &mut work()).unwrap();
+    assert_eq!(graph.worth(&start), Some(Worth::Drawn));
+    let solution = PuzzleSolution {
+        puzzle_id: even.puzzle_id.clone(),
+        solution_version: id("solution-1"),
+        proof: Proof::Draw {
+            red: graph.hold(Color::Red).unwrap(),
+            black: graph.hold(Color::Black).unwrap(),
+        },
+        book_line: vec![],
+    };
+    verify(&even, &solution).unwrap();
+    assert_eq!(even.goal, PuzzleGoal::Draw);
+
+    let history = ["d7d8", "e9f9", "d8e8"].map(String::from);
+    let attempt = attempt_at(&even, &history, None);
+    assert_eq!(attempt.state.winner, Some(Winner::Red));
+    let job = job(attempt);
+    let findings = assess(&job, &CancelToken::default()).unwrap().unwrap();
+    let report = grade(&job, Some(&findings), even.difficulty, &solution).unwrap();
+    let result = report.attempt_assessment.unwrap();
+    assert_eq!(result.status, GoalStatus::SolvedVerified);
+    assert_eq!(result.evidence, GoalEvidence::Proven);
+    assert_ne!(result.comparison, Comparison::Better);
+    assert!(result.independent_eligible);
+}
+
 /// Thế gốc nào cũng thắng chắc, nên nộp mà chưa đi hết thì không phải là đã giải.
 #[test]
 fn submitting_early_is_not_solving() {

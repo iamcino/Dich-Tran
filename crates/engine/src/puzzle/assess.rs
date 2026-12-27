@@ -403,6 +403,7 @@ fn describe(verdict: Verdict) -> (MoveClass, Vec<MoveTag>) {
 /// Ván nộp khi chưa xong là `provisional` dù thế cuối có thắng chắc: thế gốc nào cũng thắng
 /// chắc, nên nếu nhận thì nộp ngay không đi nước nào cũng thành đã giải. Thắng hay hòa nhờ
 /// hết giờ, xin thua, thỏa thuận hoặc đối phương phạm luật lặp cũng chưa phải là đã giải.
+/// Đỏ thắng ở thế hòa là đạt mục tiêu, nhưng không vì thế mà hơn lời giải: Đen đã đi sai.
 fn goal_status(attempt: &AttemptView) -> GoalStatus {
     use dt_protocol::Winner;
     let state = &attempt.state;
@@ -412,9 +413,7 @@ fn goal_status(attempt: &AttemptView) -> GoalStatus {
     let reason = state.reason.as_deref().and_then(EndReason::parse);
     match (attempt.goal, winner) {
         (_, Winner::Black) | (PuzzleGoal::RedWin, Winner::Draw) => GoalStatus::NotSolved,
-        (PuzzleGoal::RedWin, Winner::Red)
-            if matches!(reason, Some(EndReason::Checkmate | EndReason::NoMoves)) =>
-        {
+        (_, Winner::Red) if matches!(reason, Some(EndReason::Checkmate | EndReason::NoMoves)) => {
             GoalStatus::SolvedVerified
         }
         (PuzzleGoal::Draw, Winner::Draw)
@@ -425,7 +424,6 @@ fn goal_status(attempt: &AttemptView) -> GoalStatus {
         {
             GoalStatus::SolvedVerified
         }
-        // Gồm cả việc Đỏ thắng một thế hòa: giao ước hiện chưa có cách ghi là đã giải.
         _ => GoalStatus::Provisional,
     }
 }
