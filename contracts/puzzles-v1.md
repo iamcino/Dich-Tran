@@ -72,7 +72,7 @@ vẫn do Host. Match rev tăng khi đi/ván đổi, attempt_rev tăng khi metada
 | action | Điều kiện/đầu ra B |
 |---|---|
 | hint {level:idea/move} | Chỉ self_solve được phép và người đến lượt; engine tìm độc lập đúng bối cảnh, giới hạn; cấp gợi ý đã dùng ghi bền, không đọc lời giải chuẩn. |
-| submit {} | Chốt lịch sử/attempt rev và **pause/freeze hoặc finished** match trước khi phát job đánh giá. Chưa chứng minh thì provisional; không sửa winner. |
+| submit {} | Chốt lịch sử/attempt rev và **pause/freeze hoặc finished** match trước khi phát job đánh giá. Chưa kết thúc theo luật thì provisional, kể cả có proof thế còn lại; không sửa winner. |
 | reveal_solution {} | Chỉ khi người dùng kích hoạt Học lời giải; pause/freeze hoặc finished match, ghi mode study + solution_seen bền **trước** trả StudyView. |
 | retry {} | Tạo attempt_id mới (old ID giữ lịch sử), reset thế đúng version; không xóa cờ đã xem đáp án của profile/puzzle/version. |
 | cancel {} | Hủy search/analysis và attempt, không tự cấp điểm; không hạ rev. |
@@ -115,14 +115,23 @@ provisional, cancelled; `evidence`: proven, observed_terminal, estimated,
 unknown; `comparison`: matched, equivalent, better, different, unproven.
 Provisional/không đạt/hủy không được có điểm hoàn thành hay independent_eligible.
 Observed_terminal chỉ khi Host kết thúc đúng mục tiêu/lý do hợp lệ; thắng do
-timeout/resign/agreement không phải lời giải; hòa WXF/CXA/casual chỉ chấp nhận
-reason bắt buộc phù hợp. Chưa kết thúc có thể verified nếu proof thật. Wire
-chặn mâu thuẫn rõ ràng, B chịu trách nhiệm xác nhận goal/rules/nguồn, không
-dùng một PV làm proof. Không sửa winner/reason chính thức.
+timeout/resign/agreement hoặc đối phương phạm luật lặp không phải lời giải.
+Đỏ thắng chỉ nhận checkmate/no_moves; mục tiêu draw nhận cả Đỏ thắng theo
+hai reason này hoặc hòa bắt buộc (repetition/no_capture/no_winning_chance).
+Điểm hoàn thành và independent_eligible chỉ khi ván đã finished theo luật và
+có ít nhất một nước người giải đã đi. Nộp khi chưa kết thúc luôn provisional
+(kể cả proof thắng thế gốc/còn lại); không đánh đồng chứng minh thế với người
+chơi hoàn thành. Wire chặn mâu thuẫn rõ ràng, B kiểm chứng goal/rules/nguồn
+và không dùng một PV làm proof. Không sửa winner/reason chính thức.
 
+Matched nghĩa là các nước thực tế của người giải nằm trong tập phương án
+tham chiếu đã kiểm chứng tương ứng với các phòng thủ thực tế (không bắt buộc
+một biến in trong sách). Khớp đường tham chiếu không tự chứng minh đã giải.
 Equivalent/Better bắt buộc status verified + evidence proven: kiểm chứng
 đường khác đạt mục tiêu với phòng thủ cần xét, nếu metric “tốt hơn” dùng cùng
-quy ước với reference và B ghi bằng chứng. Không tuyên bố tối ưu từ search
+quy ước với reference và B ghi bằng chứng. Đỏ thắng ở thế hòa là đạt mục tiêu,
+nhưng chỉ gọi phương án tốt hơn khi B chứng minh theo đối kháng đúng luật;
+thắng quan sát do máy đi yếu không tự thành proof. Không tuyên bố tối ưu từ search
 hữu hạn. Trả solution_version để audit, không trả cây lời giải nếu chưa học.
 optimal_solver_moves nullable: chỉ khi thước đo độ dài tối ưu có ý nghĩa đã
 xác minh. points nullable, max_points dương và score không vượt trần; scoring

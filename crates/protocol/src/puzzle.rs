@@ -489,12 +489,13 @@ impl AttemptAssessment {
             ) {
                 return Err("verified goal requires evidence");
             }
-            if attempt.state.status == Status::Finished {
-                if !eligible_terminal(attempt) {
-                    return Err("ineligible terminal result");
-                }
-            } else if self.evidence != GoalEvidence::Proven {
-                return Err("unfinished attempt requires proof");
+            // A proof about the remaining position is not a proof that the
+            // player solved it. Even the untouched starting board may be won.
+            if count == 0 || attempt.state.status != Status::Finished {
+                return Err("verified completion requires a played, finished attempt");
+            }
+            if !eligible_terminal(attempt) {
+                return Err("ineligible terminal result");
             }
         } else if self.points.is_some() || self.independent_eligible {
             return Err("unverified goal cannot award points or independence");
@@ -526,29 +527,19 @@ fn eligible_terminal(attempt: &AttemptView) -> bool {
     let Some(reason) = attempt.state.reason.as_deref().and_then(EndReason::parse) else {
         return false;
     };
-    if matches!(
-        reason,
-        EndReason::Timeout | EndReason::Resign | EndReason::Agreement
-    ) {
-        return false;
-    }
+    // Opponent timeouts, resignation, agreement or rule violations alone
+    // do not demonstrate that the player solved a published position.
+    let red_win = attempt.state.winner == Some(Winner::Red)
+        && matches!(reason, EndReason::Checkmate | EndReason::NoMoves);
+    let rule_draw = attempt.state.winner == Some(Winner::Draw)
+        && matches!(
+            reason,
+            EndReason::Repetition | EndReason::NoCapture | EndReason::NoWinningChance
+        );
     match attempt.goal {
-        PuzzleGoal::RedWin => {
-            attempt.state.winner == Some(Winner::Red)
-                && matches!(
-                    reason,
-                    EndReason::Checkmate
-                        | EndReason::NoMoves
-                        | EndReason::PerpetualCheck
-                        | EndReason::PerpetualChase
-                )
-        }
-        PuzzleGoal::Draw => {
-            attempt.state.winner == Some(Winner::Draw)
-                && matches!(
-                    reason,
-                    EndReason::Repetition | EndReason::NoCapture | EndReason::NoWinningChance
-                )
-        }
+        PuzzleGoal::RedWin => red_win,
+        // A real win also satisfies a drawing objective. "Better" still
+        // requires independent proof, not merely a weaker opponent's play.
+        PuzzleGoal::Draw => rule_draw || red_win,
     }
 }

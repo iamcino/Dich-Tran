@@ -9,7 +9,10 @@ Giữ E4-N NNUE tùy chọn, không yêu cầu NNUE để có solver/phân tích
 ## 1. Phân tích source và binding
 
 `AnalysisJob`: v=1, analysis_id, source, source_sha256, model (ID), eval_version,
-scoring_version, limits (time_ms,nodes,threads dương). source tagged kind:
+scoring_version, limits (time_ms,nodes,threads dương). Với job puzzle,
+eval_version phải nhận diện cả phiên bản thuật toán solver/evaluator thực sự
+chạy (ví dụ puzzle-solver-1); không tái sử dụng khi solver đổi. Chưa tách trường
+solver_version riêng để không phá job đã ghép thử. source tagged kind:
 - game {state: Snapshot v1 finished, subject: red/black, profile_id nullable,
   terms: RuleTerms nguồn thật}; **không phân tích ván active** hoặc tự gán
   hồ sơ cho hai ghế cùng danh tính. profile_id null thì xem báo cáo, không

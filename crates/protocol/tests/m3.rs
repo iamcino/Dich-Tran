@@ -230,7 +230,14 @@ fn verified_red_win_alternative_and_rule_draw_replay() {
 
 #[test]
 fn goal_grade_is_not_official_winner_and_provisional_never_earns_credit() {
-    for reason in ["timeout", "resign", "agreement", "unknown"] {
+    for reason in [
+        "timeout",
+        "resign",
+        "agreement",
+        "perpetual_check",
+        "perpetual_chase",
+        "unknown",
+    ] {
         let mut a = attempt(0);
         a.state.reason = Some(reason.into());
         assert!(grade(0).validate_for(&a).is_err(), "{reason}");
@@ -419,4 +426,47 @@ fn profile_version_and_counts_are_explicit_not_elo() {
     let mut json = f;
     json["elo"] = json!(1900);
     assert!(from_value::<ProfileSummary>(json).is_err());
+}
+
+#[test]
+fn completion_requires_played_terminal_and_draw_accepts_a_real_win() {
+    let mut a = attempt(0);
+    let mut g = grade(0);
+    // A proved position, even after a good move, is not completion.
+    a.phase = AttemptPhase::Submitted;
+    a.state.status = Status::Paused;
+    a.state.winner = None;
+    a.state.reason = None;
+    assert!(a.ready_for_assessment());
+    assert!(g.validate_for(&a).is_err());
+    a.state.board = a.state.initial_board.clone().unwrap();
+    a.state.turn = a.state.initial_turn.unwrap();
+    a.state.history.clear();
+    a.state.ply = 0;
+    g.actual_solver_moves = 0;
+    assert!(g.validate_for(&a).is_err());
+    g.status = GoalStatus::Provisional;
+    g.evidence = GoalEvidence::Unknown;
+    g.comparison = Comparison::Unproven;
+    g.points = None;
+    g.independent_eligible = false;
+    assert!(g.validate_for(&a).is_ok());
+
+    // Reuse the real Rules-tested no-moves win, but with a draw objective.
+    let mut a = attempt(0);
+    a.goal = PuzzleGoal::Draw;
+    let mut g = grade(0);
+    g.comparison = Comparison::Better;
+    assert!(g.validate_for(&a).is_ok());
+    g.evidence = GoalEvidence::ObservedTerminal;
+    assert!(g.validate_for(&a).is_err());
+    g.comparison = Comparison::Unproven;
+    assert!(g.validate_for(&a).is_ok());
+    a.state.reason = Some("timeout".into());
+    assert!(g.validate_for(&a).is_err());
+    a.state.reason = Some("no_moves".into());
+    a.state.history.clear();
+    a.state.ply = 0;
+    g.actual_solver_moves = 0;
+    assert!(g.validate_for(&a).is_err());
 }
