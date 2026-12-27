@@ -58,6 +58,9 @@ không gửi lệnh. Mở lại ván/dừng/tiếp tục/xin thua theo chính Ho
 
 Đã có test tích hợp Host/SQLite thật cho hai nước lật và ăn úp, công khai
 không lộ quân được ăn dù cùng danh tính có thể xin góc nhìn riêng, xem lại,
-reopen giữ quân đã ghi, va chạm ID ván thường, từ chối rev cũ. Chưa bật
-menu/chế độ cờ úp trong cửa sổ M1 ở mốc adapter; tiếp theo nối App, renderer,
-AccessKit, kỳ phổ/đồng hồ, hiệu ứng sau receipt thực và nghiệm thu Windows.
+reopen giữ quân đã ghi, va chạm ID ván thường, từ chối rev cũ. Adapter không tự tạo chế độ giả. App đã nối bộ luật Cờ úp vào màn hình hai
+người cùng máy, dùng cùng Host, bố cục bàn trung tâm và kỳ phổ công khai.
+Nước đi đã commit hoạt hóa transit rồi lật mặt; giảm chuyển động hiện ngay
+mặt đã công khai; thông báo trợ năng và âm thanh chỉ theo đúng cue
+match/viewer/rev/ply. Chuyển sang kỳ phổ/mở lại/đổi ván không phát lại.
+Fixture App render trực tiếp từ Host/SQLite thật; chưa nghiệm thu native Windows.

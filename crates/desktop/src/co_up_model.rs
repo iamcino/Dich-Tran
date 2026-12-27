@@ -95,6 +95,9 @@ impl CoUpSession {
     pub fn selected(&self) -> Option<Square> {
         self.selected
     }
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+    }
     pub fn review(&self) -> Option<usize> {
         self.review
     }

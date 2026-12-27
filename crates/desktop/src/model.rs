@@ -1,5 +1,9 @@
 //! UI intent only. Host owns live revision, move legality and durable state.
-use dt_host::{Host, MatchState, Setup, Start, TimeControl};
+use dt_desktop::{
+    co_up_accessibility::RevealCue,
+    co_up_model::{CoUpSession, Update as CoUpUpdate},
+};
+use dt_host::{CoUpState, Host, MatchState, Setup, Start, TimeControl};
 use dt_protocol::{
     Action, Board, Command, DrawAction, DrawCommand, Id, Move, Ruleset, Side, Snapshot, Square,
     Status, WireCommand, V1,
@@ -13,6 +17,9 @@ pub struct GameModel {
     host: Host,
     who: Id,
     pub live: Option<MatchState>,
+    pub co_up: Option<CoUpSession>,
+    pub co_up_choice: bool,
+    co_up_reveal: Option<RevealCue>,
     pub selected: Option<Square>,
     pub review: Option<usize>,
     pub message: String,
@@ -25,21 +32,45 @@ pub struct GameModel {
 impl GameModel {
     pub fn open(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let host = Host::open(path)?;
-        let live = host
-            .list()?
-            .first()
-            .map(|s| host.state(&s.match_id))
-            .transpose()?;
-        let home = live.is_none();
+        let who: Id = "local-player".to_owned().try_into()?;
+        let ordinary = host.list()?;
+        let covered = host.list_co_up()?;
+        let latest_co_up = covered
+            .iter()
+            .find(|s| s.setup.red == who && s.setup.black == who);
+        let co_up = if let Some(s) =
+            latest_co_up.filter(|s| ordinary.first().is_none_or(|v| s.updated_ms > v.updated_ms))
+        {
+            Some(CoUpSession::reopen(&host, who.clone(), &s.match_id)?)
+        } else {
+            None
+        };
+        let live = if co_up.is_none() {
+            ordinary
+                .first()
+                .map(|s| host.state(&s.match_id))
+                .transpose()?
+        } else {
+            None
+        };
+        let home = live.is_none() && co_up.is_none();
+        let co_up_choice = co_up.is_some();
+        let time = co_up
+            .as_ref()
+            .and_then(|s| s.state().setup.control)
+            .unwrap_or(TimeControl::RAPID);
         Ok(Self {
             host,
-            who: "local-player".to_owned().try_into()?,
+            who,
             live,
+            co_up,
+            co_up_choice,
+            co_up_reveal: None,
             selected: None,
             review: None,
             message: String::new(),
             home,
-            time: TimeControl::RAPID,
+            time,
             ruleset: Ruleset::CasualV1,
             request_prefix: format!(
                 "ui-{}-{}",
@@ -91,12 +122,23 @@ impl GameModel {
     }
 
     pub fn start_from(&mut self, start: Option<&Start>) -> Result<(), Box<dyn std::error::Error>> {
+        if self.co_up_choice {
+            if start.is_some() {
+                return Err("Cờ úp chưa hỗ trợ cờ chấp hoặc cờ thế.".into());
+            }
+            return self.create_co_up(Some(self.time));
+        }
         let setup = self.prepare_start(start)?;
         self.create_match(setup)
     }
 
     /// A rematch is the exact original board/turn, not the last editor draft.
     pub fn rematch(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(covered) = self.co_up.as_ref() {
+            let control = covered.state().setup.control;
+            self.co_up_choice = true;
+            return self.create_co_up(control);
+        }
         let Some(live) = self.live.as_ref() else {
             return Ok(());
         };
@@ -109,31 +151,106 @@ impl GameModel {
         self.create_match(setup)
     }
 
-    fn create_match(&mut self, setup: Setup) -> Result<(), Box<dyn std::error::Error>> {
+    fn pause_co_up(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(session) = self.co_up.as_mut() {
+            session.return_live();
+            self.review = None;
+            self.selected = None;
+            self.co_up_reveal = None;
+            if session.state().snapshot.status == Status::Active {
+                session.intent(&self.host, Action::Pause {})?;
+            }
+        }
+        Ok(())
+    }
+    fn create_co_up(
+        &mut self,
+        control: Option<TimeControl>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.pause_co_up()?;
         if self
             .live
             .as_ref()
             .is_some_and(|s| s.snapshot.status == Status::Active)
         {
+            self.return_live();
             self.intent(Action::Pause {})?;
         }
-        let list = self.host.list()?;
-        let mut n = 1u32;
-        let id = loop {
-            let name = format!("DT{n:02}");
-            if !list.iter().any(|s| s.match_id.as_str() == name) {
-                break Id::try_from(name)?;
-            }
-            n = n.checked_add(1).ok_or("match ID exhausted")?;
-        };
-        self.live = Some(self.host.create(&id, setup)?);
+        let session = CoUpSession::start(&self.host, self.who.clone(), control)?;
+        self.co_up = Some(session);
+        self.live = None;
+        self.co_up_reveal = None;
+        self.co_up_choice = true;
         self.home = false;
         self.review = None;
         self.selected = None;
         self.message.clear();
         Ok(())
     }
+    fn create_match(&mut self, setup: Setup) -> Result<(), Box<dyn std::error::Error>> {
+        self.pause_co_up()?;
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|s| s.snapshot.status == Status::Active)
+        {
+            self.return_live();
+            self.intent(Action::Pause {})?;
+        }
+        let list = self.host.list()?;
+        let covered = self.host.list_co_up()?;
+        let mut n = 1u32;
+        let id = loop {
+            let name = format!("DT{n:02}");
+            if !list.iter().any(|s| s.match_id.as_str() == name)
+                && !covered.iter().any(|s| s.match_id.as_str() == name)
+            {
+                break Id::try_from(name)?;
+            }
+            n = n.checked_add(1).ok_or("match ID exhausted")?;
+        };
+        self.live = Some(self.host.create(&id, setup)?);
+        self.co_up = None;
+        self.co_up_reveal = None;
+        self.co_up_choice = false;
+        self.home = false;
+        self.review = None;
+        self.selected = None;
+        self.message.clear();
+        Ok(())
+    }
+    fn co_up_update(
+        &mut self,
+        f: impl FnOnce(&mut CoUpSession, &Host) -> Result<CoUpUpdate, Box<dyn std::error::Error>>,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        let session = self.co_up.as_mut().ok_or("Chưa có ván cờ úp.")?;
+        let result = f(session, &self.host);
+        self.selected = session.selected();
+        self.review = session.review();
+        if self
+            .co_up_reveal
+            .as_ref()
+            .is_some_and(|cue| !cue.matches_snapshot(&session.state().snapshot))
+        {
+            self.co_up_reveal = None;
+        }
+        match result {
+            Ok(update) => {
+                if update.reveal.is_some() {
+                    self.co_up_reveal = update.reveal;
+                }
+                Ok(update.changed)
+            }
+            Err(e) => {
+                self.co_up_reveal = None;
+                Err(e)
+            }
+        }
+    }
     pub fn refresh(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        if self.co_up.is_some() {
+            return self.co_up_update(|session, host| session.refresh(host));
+        }
         let Some(old) = self.live.as_ref() else {
             return Ok(false);
         };
@@ -270,6 +387,11 @@ impl GameModel {
     }
 
     pub fn intent(&mut self, action: Action) -> Result<(), Box<dyn std::error::Error>> {
+        if self.co_up.is_some() {
+            self.co_up_update(|session, host| session.intent(host, action))?;
+            self.message.clear();
+            return Ok(());
+        }
         if self.review.is_some() {
             self.message = "Đang xem kỳ phổ; hãy về trực tiếp.".into();
             return Ok(());
@@ -317,6 +439,11 @@ impl GameModel {
         }
     }
     pub fn choose(&mut self, square: Square) -> Result<(), Box<dyn std::error::Error>> {
+        if self.co_up.is_some() {
+            self.co_up_update(|session, host| session.choose(host, square))?;
+            self.message.clear();
+            return Ok(());
+        }
         if self.review.is_some() {
             return Ok(());
         }
@@ -345,6 +472,11 @@ impl GameModel {
         Ok(())
     }
     pub fn drag_to(&mut self, from: Square, to: Square) -> Result<(), Box<dyn std::error::Error>> {
+        if self.co_up.is_some() {
+            self.co_up_update(|session, host| session.drag_to(host, from, to))?;
+            self.message.clear();
+            return Ok(());
+        }
         if self.review.is_some() {
             return Ok(());
         }
@@ -365,6 +497,18 @@ impl GameModel {
     /// Total elapsed thinking time from the authoritative clock and committed
     /// move events, including increments even when a later undo removes a ply.
     pub fn elapsed_ms(&self) -> Option<u64> {
+        if let Some(covered) = self.co_up_state() {
+            let clock = covered.clock?;
+            return Some(
+                u64::from(clock.control.base_s.get())
+                    .saturating_mul(2000)
+                    .saturating_add(
+                        u64::from(covered.snapshot.ply)
+                            .saturating_mul(u64::from(clock.control.increment_s) * 1000),
+                    )
+                    .saturating_sub(clock.red_ms.saturating_add(clock.black_ms)),
+            );
+        }
         let live = self.live.as_ref()?;
         let clock = live.clock?;
         let count = self
@@ -401,19 +545,68 @@ impl GameModel {
         Board::try_from(board).ok()
     }
     pub fn review_back(&mut self) {
+        if let Some(session) = self.co_up.as_mut() {
+            session.review_at(
+                self.review
+                    .unwrap_or(session.state().snapshot.plies.len())
+                    .saturating_sub(1),
+            );
+            self.review = session.review();
+            self.clear_selection();
+            self.co_up_reveal = None;
+            return;
+        }
         if let Some(s) = self.snapshot() {
             self.review = Some(self.review.unwrap_or(s.history.len()).saturating_sub(1));
             self.selected = None;
         }
     }
     pub fn review_forward(&mut self) {
+        if let Some(session) = self.co_up.as_mut() {
+            if let Some(ply) = self.review {
+                session.review_at(ply.saturating_add(1));
+                self.review = session.review();
+            }
+            return;
+        }
         if let (Some(s), Some(p)) = (self.snapshot(), self.review) {
             self.review = Some((p + 1).min(s.history.len()));
         }
     }
     pub fn return_live(&mut self) {
+        if let Some(session) = self.co_up.as_mut() {
+            session.return_live();
+        }
+        self.co_up_reveal = None;
         self.review = None;
         self.selected = None;
+    }
+    pub fn co_up_state(&self) -> Option<&CoUpState> {
+        self.co_up.as_ref().map(CoUpSession::state)
+    }
+    pub fn co_up_board(&self) -> Option<dt_protocol::co_up::CoUpBoard> {
+        self.co_up.as_ref()?.board().ok()
+    }
+    pub fn legal_moves(&self) -> &[Move] {
+        if let Some(state) = self.co_up_state() {
+            &state.snapshot.legal
+        } else {
+            self.snapshot().map_or(&[], |s| &s.legal)
+        }
+    }
+    pub fn match_status(&self) -> Option<Status> {
+        self.co_up_state()
+            .map(|s| s.snapshot.status)
+            .or_else(|| self.snapshot().map(|s| s.status))
+    }
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+        if let Some(session) = self.co_up.as_mut() {
+            session.clear_selection();
+        }
+    }
+    pub fn take_co_up_reveal(&mut self) -> Option<RevealCue> {
+        self.co_up_reveal.take()
     }
 }
 pub fn clock_seconds(s: &MatchState) -> Option<(u64, u64)> {

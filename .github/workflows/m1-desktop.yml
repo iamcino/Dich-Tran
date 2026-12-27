@@ -13,7 +13,15 @@ on:
       - 'Cargo.lock'
       - '.github/workflows/m1-desktop.yml'
   push:
-    branches: ['dt/a-desktop']
+    branches: [main, 'dt/a-desktop']
+    paths:
+      - 'crates/**'
+      - 'assets/brand/**'
+      - 'contracts/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/m1-desktop.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
