@@ -7,6 +7,14 @@ pub type Board = [i8; 90];
 /// Chỉ số ô 0..90. a9 = 0, a0 = 81, i0 = 89.
 pub type Square = u8;
 
+/// Đọc một ô dạng `a0`. `None` khi sai dạng hoặc nằm ngoài bàn.
+pub fn parse_square(s: &str) -> Option<Square> {
+    match s.as_bytes() {
+        &[file @ b'a'..=b'i', rank @ b'0'..=b'9'] => Some((b'9' - rank) * 9 + file - b'a'),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Color {
     Red,
@@ -127,16 +135,10 @@ impl FromStr for Move {
     type Err = ParseMoveError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let &[f1, r1, f2, r2] = s.as_bytes() else {
-            return Err(ParseMoveError);
-        };
-        let square = |file: u8, rank: u8| match (file, rank) {
-            (b'a'..=b'i', b'0'..=b'9') => Ok((b'9' - rank) * 9 + file - b'a'),
-            _ => Err(ParseMoveError),
-        };
+        let (from, to) = s.split_at_checked(2).ok_or(ParseMoveError)?;
         Ok(Self {
-            from: square(f1, r1)?,
-            to: square(f2, r2)?,
+            from: parse_square(from).ok_or(ParseMoveError)?,
+            to: parse_square(to).ok_or(ParseMoveError)?,
         })
     }
 }
