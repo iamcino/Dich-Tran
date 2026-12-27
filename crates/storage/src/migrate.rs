@@ -6,7 +6,10 @@ use crate::{Error, Result};
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DTrn");
 
 /// Phần tử thứ n đưa tệp từ phiên bản n lên n + 1. Chỉ thêm vào cuối, không sửa tệp đã phát hành.
-pub(crate) const MIGRATIONS: &[&str] = &[include_str!("../../../migrations/0001_init.sql")];
+pub(crate) const MIGRATIONS: &[&str] = &[
+    include_str!("../../../migrations/0001_init.sql"),
+    include_str!("../../../migrations/0002_edition.sql"),
+];
 
 /// Từ chối tệp SQLite của chương trình khác trước khi ghi bất cứ gì.
 pub(crate) fn check_owner(conn: &Connection) -> Result<()> {
@@ -48,25 +51,30 @@ mod tests {
     #[test]
     fn upgrades_an_old_file_and_keeps_its_rows() {
         let mut conn = Connection::open_in_memory().unwrap();
-        run(&mut conn, MIGRATIONS).unwrap();
+        run(&mut conn, &MIGRATIONS[..1]).unwrap();
         conn.execute(
             "INSERT INTO matches VALUES ('DT01', '{}', 0, 'active', '{}', 1, 1)",
             [],
         )
         .unwrap();
+        run(&mut conn, MIGRATIONS).unwrap();
+        let edition: i64 = conn
+            .query_row("SELECT edition FROM matches", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(edition, 1);
 
         let mut next = MIGRATIONS.to_vec();
         let broken = "ALTER TABLE matches ADD COLUMN note TEXT; SELECT * FROM missing;";
         next.push(broken);
         assert!(run(&mut conn, &next).is_err());
-        assert_eq!(version(&conn), 1);
+        assert_eq!(version(&conn), 2);
         assert!(conn.prepare("SELECT note FROM matches").is_err());
 
         next.pop();
         next.push("ALTER TABLE matches ADD COLUMN note TEXT NOT NULL DEFAULT 'x';");
         run(&mut conn, &next).unwrap();
         run(&mut conn, &next).unwrap();
-        assert_eq!(version(&conn), 2);
+        assert_eq!(version(&conn), 3);
         let row: (String, String) = conn
             .query_row("SELECT match_id, note FROM matches", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
@@ -77,8 +85,8 @@ mod tests {
         assert!(matches!(
             run(&mut conn, MIGRATIONS),
             Err(Error::TooNew {
-                found: 2,
-                supported: 1
+                found: 3,
+                supported: 2
             })
         ));
     }

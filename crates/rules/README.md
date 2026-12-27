@@ -47,6 +47,8 @@ Hai bộ luật thi đấu, viết theo nguyên văn World Xiangqi Rules 2018 (W
 | Đuổi dai một phía | thua ở lần thứ 4 | thua ở lần thứ 4 |
 | Dọa chiếu hết dai | được phép | cấm như đuổi dai |
 | Hai bên phạm ngang nhau, hoặc không ai phạm | hòa ở lần thứ 4 | hòa ở lần thứ 4 |
+| Lặp mà không ai phạm trong 25 hiệp đầu | hòa ở lần thứ 4 | Đỏ thua ở lần thứ 4 |
+| Hai bên hết quân tấn công | hòa | hòa |
 | Tấn công vòng quanh từ ba ô trở lên, thế chưa lặp đủ | thua sau 9 hiệp, cộng 2 hiệp để đổi nước | như WXF |
 | Không bắt quân | hòa sau 50 hiệp | hòa sau 60 hiệp, cờ nhanh 50 |
 
@@ -55,13 +57,15 @@ Hai bộ luật thi đấu, viết theo nguyên văn World Xiangqi Rules 2018 (W
 - Tấn công vòng quanh (CXA 23.4, WXF 17.3.G.IV): trong chín hiệp đầu, ô đích nào của bên phạm cũng phải quay lại ít nhất một lần, và cả 11 hiệp không có nước nhàn. Đợt tấn công đang tiến triển không bị tính. Sách không định nghĩa rõ "lặp lại", đây là cách hiểu chặt. Hai hiệp để đổi nước lấy từ CXA 23.5.2.3, sách WXF không ghi số hiệp. Khi không ai phạm hoặc hai bên phạm ngang nhau thì chơi tiếp, vì sách chỉ xét khi có người yêu cầu.
 - Cờ nhanh là ván mỗi bên không quá 15 phút (CXA 27.2). Gọi `outcome_at(ruleset, Pace::Rapid)`. Sách WXF 2018 không có điều riêng cho cờ nhanh ngoài thời gian.
 - Đếm hiệp không bắt quân: nước chiếu của bên xin hòa chỉ tính tối đa 10, cờ nhanh CXA là 8. Máy xử hòa ngay khi có một bên đủ điều kiện, không đợi xin.
+- Lặp sớm (CXA 4.3): trong 25 hiệp đầu mà lặp không ai phạm, hoặc hai bên phạm ngang nhau, thì Đỏ phải đổi nước. Không đổi thì Đỏ thua, `early_repetition`. Máy coi lần lặp thứ ba là lời nhắc như trên. Điều này áp dụng cho khai cuộc chuẩn và cờ chấp, không áp dụng cho cờ thế vì thế bắt đầu là giữa ván (`Position::from_opening`).
+- Hết khả năng thắng (CXA 4.2.2, WXF 3.2.A): hai bên chỉ còn Tướng, Sĩ, Tượng thì hòa, `no_winning_chance`. Test vét mọi cách đứng cho thấy khi đó không ai có thể thua. `casual-v1` không có điều này.
 - `reason` là `perpetual_check` hoặc `perpetual_chase` khi có bên phạm luật. Bên thua là bên phạm.
 
 Giới hạn đã biết:
 
 - Kết luận khớp mọi hình có vòng lặp trong hai cuốn luật: WXF 110/110, CXA 79/79. Tính chất từng nước của CXA khớp 317/336; 19 nước lệch không làm đổi kết luận.
 - Luật CXA không có thuật toán, một số tiêu chí được rút từ chính các hình này. Chưa có bộ thế độc lập để kiểm chứng, nên thế lạ vẫn có thể bị xử khác trọng tài.
-- Chưa làm vì cần thêm `reason` hoặc lệnh trong giao ước: CXA 4.3 (trong 25 hiệp đầu, lặp mà không ai phạm thì Đỏ phải đổi nước, không đổi thì thua, hiện vẫn xử hòa), hòa khi cả hai bên không còn khả năng thắng (CXA 4.2.2, WXF 3.2.A), đề nghị hòa.
+- Hết khả năng thắng chỉ được máy nhận ra khi hai bên chỉ còn Tướng, Sĩ, Tượng. Các thế hòa cần nhận định, như một Pháo không ngòi, thì người chơi đề nghị hòa.
 - Phân xử CXA trung bình khoảng 1,5 ms một nước, có thế tới 0,13 giây. Chỉ chạy khi thế đã lặp đủ số lần hoặc khi có bên đi vòng quanh như trên. Engine không nên gọi `outcome` với `cxa-2020` ở mọi nút lặp.
 
 ## Cờ chấp và FEN

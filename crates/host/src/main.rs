@@ -95,6 +95,10 @@ fn answer(host: &Host, who: &Id, line: &str) -> Result<Value, Error> {
                 json!({ "subscribed": match_id })
             }
         },
+        Some("offer_draw" | "answer_draw") => {
+            let command = dt_protocol::WireCommand::Draw(serde_json::from_value(request)?);
+            json!(host.submit_wire(who, command)?)
+        }
         _ => json!(host.submit(who, serde_json::from_value::<Command>(request)?)?),
     };
     Ok(reply)
