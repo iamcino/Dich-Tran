@@ -1,6 +1,6 @@
 # Kho thế
 
-Nội dung của chế độ Giải thế, do đội B giữ. Kiểu dữ liệu đưa ra ngoài theo giao ước [puzzle-v1](../../../contracts/puzzles-v1.md) và [analysis-v1](../../../contracts/analysis-v1.md). Chưa có Host nào phục vụ kho này, nên chưa được bật `puzzles_v1`.
+Nội dung của chế độ Giải thế, do đội B giữ. Kiểu dữ liệu đưa ra ngoài theo giao ước [puzzle-v1](../../../contracts/puzzles-v1.md) và [analysis-v1](../../../contracts/analysis-v1.md). Ứng dụng đọc kho qua `Library::bundled()` rồi gắn vào Host, xem mục "Giải thế" của [dt-host](../../host/README.md).
 
 | Tệp | Nội dung | Ai được đọc |
 |---|---|---|

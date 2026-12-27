@@ -10,6 +10,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0001_init.sql"),
     include_str!("../../../migrations/0002_edition.sql"),
     include_str!("../../../migrations/0003_engine.sql"),
+    include_str!("../../../migrations/0004_puzzle_attempts.sql"),
 ];
 
 /// Từ chối tệp SQLite của chương trình khác trước khi ghi bất cứ gì.
@@ -68,14 +69,14 @@ mod tests {
         let broken = "ALTER TABLE matches ADD COLUMN note TEXT; SELECT * FROM missing;";
         next.push(broken);
         assert!(run(&mut conn, &next).is_err());
-        assert_eq!(version(&conn), 3);
+        assert_eq!(version(&conn), 4);
         assert!(conn.prepare("SELECT note FROM matches").is_err());
 
         next.pop();
         next.push("ALTER TABLE matches ADD COLUMN note TEXT NOT NULL DEFAULT 'x';");
         run(&mut conn, &next).unwrap();
         run(&mut conn, &next).unwrap();
-        assert_eq!(version(&conn), 4);
+        assert_eq!(version(&conn), 5);
         let row: (String, String) = conn
             .query_row("SELECT match_id, note FROM matches", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
@@ -86,8 +87,8 @@ mod tests {
         assert!(matches!(
             run(&mut conn, MIGRATIONS),
             Err(Error::TooNew {
-                found: 4,
-                supported: 3
+                found: 5,
+                supported: 4
             })
         ));
     }

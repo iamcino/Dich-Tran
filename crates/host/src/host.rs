@@ -10,13 +10,13 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use dt_engine::{EngineJob, Level};
+use dt_engine::{puzzle::Library, EngineJob, Level};
 use dt_protocol::{
     co_up::{CoUpHistory, CoUpSnapshot, Viewer},
     Action, Command, DrawOffer, EngineEvent, ErrorCode, Id, Receipt, Side, Snapshot, Status,
     Winner, WireCommand, V1,
 };
-use dt_storage::{Answered, Commit, Saved, Store};
+use dt_storage::{Answered, Attempt, Commit, NewMatch, Saved, Store};
 use serde::Serialize;
 
 use crate::{
@@ -24,6 +24,7 @@ use crate::{
     co_up::{self, system_dice, CoUpSetup, CoUpState, CoUpSummary, Dice},
     engine::{self, EngineSeat, RuleContext, Searches},
     game::{Change, Event, Game, Setup, EDITION},
+    puzzle::{self, Assessments},
 };
 
 /// Số sự kiện mới mà một người theo dõi được chậm lại, trước khi bị ngắt.
@@ -35,12 +36,15 @@ const RETRY: Duration = Duration::from_secs(1);
 #[derive(Debug)]
 pub enum HostError {
     UnknownMatch,
+    /// Chưa gắn kho thế, hoặc kho đang gắn không có thế này ở đúng phiên bản.
+    UnknownPuzzle,
+    UnknownAttempt,
     BadSetup(String),
     /// Nhật ký của ván không dựng lại được.
     Corrupt(String),
     /// Cờ úp chỉ đọc qua `view*`, ván thường chỉ đọc qua `state`, `history`, `subscribe`.
     WrongView,
-    /// Ván không cho tìm nước lúc này, vì lý do ghi kèm.
+    /// Không được làm việc này lúc này, vì lý do ghi kèm.
     Refused(ErrorCode),
     /// Hệ điều hành không cho số ngẫu nhiên. Chưa có gì được ghi.
     Random(String),
@@ -54,10 +58,12 @@ impl fmt::Display for HostError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             HostError::UnknownMatch => f.write_str("không có ván này"),
+            HostError::UnknownPuzzle => f.write_str("không có thế này trong kho"),
+            HostError::UnknownAttempt => f.write_str("không có lượt giải này"),
             HostError::BadSetup(e) => write!(f, "không tạo được ván: {e}"),
             HostError::Corrupt(e) => write!(f, "nhật ký ván bị hỏng: {e}"),
             HostError::WrongView => f.write_str("loại ván này phải đọc bằng lệnh khác"),
-            HostError::Refused(e) => write!(f, "không thể tìm nước lúc này: {e:?}"),
+            HostError::Refused(e) => write!(f, "không thể làm việc này lúc này: {e:?}"),
             HostError::Random(e) => write!(f, "không lấy được số ngẫu nhiên: {e}"),
             HostError::Storage(e) => write!(f, "không lưu được: {e}"),
             HostError::Stopped => f.write_str("Host đã dừng"),
@@ -80,7 +86,7 @@ impl From<dt_storage::Error> for HostError {
     }
 }
 
-type Result<T, E = HostError> = std::result::Result<T, E>;
+pub(crate) type Result<T, E = HostError> = std::result::Result<T, E>;
 
 /// Ván tại lúc hỏi. Đồng hồ chạy khi và chỉ khi `snapshot.status` là `active`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -140,12 +146,7 @@ impl Host {
     /// `dice` thay được để test chọn trước quân bốc ra.
     pub(crate) fn start_with(store: Store, dice: Dice) -> Result<Self> {
         let gate = Arc::new(Mutex::new(()));
-        let mut worker = Worker {
-            store,
-            dice,
-            matches: HashMap::new(),
-            retry_at: None,
-        };
+        let mut worker = Worker::new(store, dice);
         worker.pause_unfinished()?;
         let (jobs, queue) = mpsc::channel();
         let worker_gate = gate.clone();
@@ -192,7 +193,8 @@ impl Host {
 
     /// Việc tìm gợi ý cho `who` ở lượt của chính người đó. Kết quả không ghi vào ván được.
     ///
-    /// Không có gợi ý khi đối phương là một người khác.
+    /// Không có gợi ý khi đối phương là một người khác. Ván của lượt giải thế phải xin qua
+    /// [`Host::command_attempt`], để mức trợ giúp được ghi lại.
     pub fn hint(&self, who: &Id, match_id: &Id, level: Level) -> Result<EngineJob> {
         let (who, id) = (who.clone(), match_id.clone());
         self.call(move |w, now| w.hint(&who, &id, level, now))
@@ -306,12 +308,13 @@ impl Host {
         self.call(|w, _| w.list_co_up())
     }
 
-    /// Mọi ván thường đã lưu, ván vừa đổi đứng trước. Bỏ qua hàng không đọc được.
+    /// Mọi ván thường đã lưu, ván vừa đổi đứng trước. Bỏ qua hàng không đọc được, và không gồm
+    /// ván của lượt giải thế, xem [`Host::attempts`].
     pub fn list(&self) -> Result<Vec<Summary>> {
         self.call(|w, _| w.list())
     }
 
-    fn call<T: Send + 'static>(
+    pub(crate) fn call<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Worker, Instant) -> Result<T> + Send + 'static,
     ) -> Result<T> {
@@ -344,15 +347,56 @@ fn lock(gate: &Mutex<()>) -> MutexGuard<'_, ()> {
     gate.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-struct Common {
-    game: Game,
-    engine: Option<EngineSeat>,
-    searches: Searches,
+pub(crate) struct Common {
+    pub game: Game,
+    pub engine: Option<EngineSeat>,
+    pub searches: Searches,
     events: Vec<Event>,
     subscribers: Vec<SyncSender<Event>>,
+    /// Ván này thuộc một lượt giải thế.
+    pub puzzle: bool,
 }
 
 impl Common {
+    /// Ván vừa tạo. Đồng hồ do nơi gọi cho chạy.
+    pub fn new(game: Game, engine: Option<EngineSeat>, puzzle: bool) -> Self {
+        Self {
+            game,
+            engine,
+            searches: Searches::default(),
+            events: Vec::new(),
+            subscribers: Vec::new(),
+            puzzle,
+        }
+    }
+
+    /// Ván sau `change` và sự kiện để ghi. Ván đang giữ chưa đổi, xem [`Common::accept`].
+    pub fn next(
+        &self,
+        change: Change,
+        by: Option<Id>,
+        now: Instant,
+        at_ms: i64,
+    ) -> Result<(Game, Event)> {
+        let mut game = self.game.clone();
+        game.apply(change, now).map_err(HostError::Corrupt)?;
+        let event = Event {
+            rev: game.snapshot().rev,
+            by,
+            change,
+            clock: game.saved_clock(now),
+            at_ms,
+        };
+        Ok((game, event))
+    }
+
+    /// Nhận kết quả của [`Common::next`] sau khi đã ghi xong, và báo cho người theo dõi.
+    pub fn accept(&mut self, game: Game, event: Event) {
+        self.game = game;
+        self.searches = Searches::default();
+        self.publish(event);
+    }
+
     fn state(&self, now: Instant) -> MatchState {
         MatchState {
             snapshot: self.game.snapshot(),
@@ -383,13 +427,13 @@ impl Common {
     }
 }
 
-enum Entry {
+pub(crate) enum Entry {
     Common(Box<Common>),
     CoUp(Box<co_up::Table>),
 }
 
 impl Entry {
-    fn rev(&self) -> u64 {
+    pub fn rev(&self) -> u64 {
         match self {
             Entry::Common(entry) => entry.events.len() as u64,
             Entry::CoUp(table) => table.rev(),
@@ -437,15 +481,29 @@ impl Entry {
     }
 }
 
-struct Worker {
-    store: Store,
+pub(crate) struct Worker {
+    pub store: Store,
     dice: Dice,
-    matches: HashMap<Id, Entry>,
+    pub matches: HashMap<Id, Entry>,
     /// Chưa thử ghi lại kết quả hết giờ trước lúc này.
     retry_at: Option<Instant>,
+    /// Kho thế, khi ứng dụng đã gắn.
+    pub library: Option<Library>,
+    pub assessments: Assessments,
 }
 
 impl Worker {
+    pub fn new(store: Store, dice: Dice) -> Self {
+        Self {
+            store,
+            dice,
+            matches: HashMap::new(),
+            retry_at: None,
+            library: None,
+            assessments: Assessments::default(),
+        }
+    }
+
     fn run(mut self, queue: Receiver<(Instant, Job)>, gate: &Mutex<()>) {
         loop {
             let next = match self.next_deadline() {
@@ -522,21 +580,15 @@ impl Worker {
         let mut game = Game::new(id.clone(), setup).map_err(HostError::BadSetup)?;
         let setup = to_json(game.setup())?;
         let seat = engine.as_ref().map(to_json).transpose()?;
-        self.store.create(
-            &setup,
-            seat.as_deref(),
-            EDITION,
-            &game.snapshot(),
-            wall_ms(),
-        )?;
-        game.start_clock(now);
-        let entry = Common {
-            game,
-            engine,
-            searches: Searches::default(),
-            events: Vec::new(),
-            subscribers: Vec::new(),
+        let new = NewMatch {
+            setup: &setup,
+            engine: seat.as_deref(),
+            edition: EDITION,
+            snapshot: &game.snapshot(),
         };
+        self.store.create(&new, wall_ms())?;
+        game.start_clock(now);
+        let entry = Common::new(game, engine, false);
         let state = entry.state(now);
         self.matches.insert(id, Entry::Common(Box::new(entry)));
         Ok(state)
@@ -546,8 +598,13 @@ impl Worker {
         let saved = to_json(&setup)?;
         let mut game = co_up::Game::new(id.clone(), setup);
         let image = game.snapshot(Viewer::Public).map_err(HostError::Corrupt)?;
-        self.store
-            .create(&saved, None, co_up::EDITION, &image, wall_ms())?;
+        let new = NewMatch {
+            setup: &saved,
+            engine: None,
+            edition: co_up::EDITION,
+            snapshot: &image,
+        };
+        self.store.create(&new, wall_ms())?;
         game.start_clock(now);
         let table = co_up::Table::new(game, Vec::new());
         let state = table
@@ -578,11 +635,19 @@ impl Worker {
         self.expire_match(id, now)?;
         let entry = self.open_match(id)?;
         let rev = entry.rev();
-        let decision = if expected_rev != rev {
+        let mut decision = if expected_rev != rev {
             Err(ErrorCode::StaleRev)
         } else {
             entry.decide(who, &command)
         };
+        // Lượt giải đã nộp, đã hủy hoặc đang học thì ván của nó đứng yên.
+        if decision.is_ok()
+            && self
+                .attempt_of(id)?
+                .is_some_and(|attempt| !puzzle::open(&attempt))
+        {
+            decision = Err(ErrorCode::Forbidden);
+        }
         let receipt = match decision {
             Ok(_) => Receipt {
                 ok: true,
@@ -620,6 +685,9 @@ impl Worker {
     fn hint(&mut self, who: &Id, id: &Id, level: Level, now: Instant) -> Result<EngineJob> {
         self.expire_match(id, now)?;
         let entry = self.open_common(id)?;
+        if entry.puzzle {
+            return Err(HostError::Refused(ErrorCode::Forbidden));
+        }
         let game = &entry.game;
         let own = engine::own_side(game, who, entry.engine)
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
@@ -675,30 +743,27 @@ impl Worker {
         answered: Option<Answered>,
         now: Instant,
     ) -> Result<()> {
+        let attempt = self.attempt_of(id)?;
         let entry = self.matches.get_mut(id).ok_or(HostError::UnknownMatch)?;
         let by = answered.map(|a| a.identity.clone());
         let at_ms = wall_ms();
         match entry {
             Entry::Common(entry) => {
-                let mut game = entry.game.clone();
-                game.apply(change, now).map_err(HostError::Corrupt)?;
-                let snapshot = game.snapshot();
-                let event = Event {
-                    rev: snapshot.rev,
-                    by,
-                    change,
-                    clock: game.saved_clock(now),
-                    at_ms,
-                };
-                self.store.commit(&Commit {
-                    snapshot: &snapshot,
-                    event: &to_json(&event)?,
-                    answered,
-                    at_ms,
-                })?;
-                entry.game = game;
-                entry.searches = Searches::default();
-                entry.publish(event);
+                let (game, event) = entry.next(change, by, now, at_ms)?;
+                // Ván của lượt giải hết thì lượt giải cũng xong, trong cùng lần ghi.
+                let ended = attempt
+                    .filter(|a| puzzle::open(a) && game.status() == Status::Finished)
+                    .map(puzzle::finished);
+                self.store.commit(
+                    &Commit {
+                        snapshot: &game.snapshot(),
+                        event: &to_json(&event)?,
+                        answered,
+                        at_ms,
+                    },
+                    ended.as_ref(),
+                )?;
+                entry.accept(game, event);
             }
             Entry::CoUp(table) => {
                 let drawn = table
@@ -710,27 +775,38 @@ impl Worker {
                     .map_err(HostError::Corrupt)?;
                 // Ảnh trong hàng của ván là bản công khai, danh tính chỉ nằm trong nhật ký.
                 let image = game.snapshot(Viewer::Public).map_err(HostError::Corrupt)?;
-                self.store.commit(&Commit {
-                    snapshot: &image,
-                    event: &to_json(&record)?,
-                    answered,
-                    at_ms,
-                })?;
+                self.store.commit(
+                    &Commit {
+                        snapshot: &image,
+                        event: &to_json(&record)?,
+                        answered,
+                        at_ms,
+                    },
+                    None,
+                )?;
                 table.accept(game, record, now);
             }
         }
         Ok(())
     }
 
+    /// Lượt giải mà ván này thuộc về. Ván thường không phải hỏi tệp.
+    fn attempt_of(&self, id: &Id) -> Result<Option<Attempt>> {
+        match self.matches.get(id) {
+            Some(Entry::Common(entry)) if entry.puzzle => Ok(self.store.attempt_of_match(id)?),
+            _ => Ok(None),
+        }
+    }
+
     /// Ván trong bộ nhớ, đọc từ tệp nếu chưa có.
-    fn open_match(&mut self, id: &Id) -> Result<&mut Entry> {
+    pub fn open_match(&mut self, id: &Id) -> Result<&mut Entry> {
         if !self.matches.contains_key(id) {
             self.load(id)?;
         }
         self.matches.get_mut(id).ok_or(HostError::UnknownMatch)
     }
 
-    fn open_common(&mut self, id: &Id) -> Result<&mut Common> {
+    pub fn open_common(&mut self, id: &Id) -> Result<&mut Common> {
         match self.open_match(id)? {
             Entry::Common(entry) => Ok(entry),
             Entry::CoUp(_) => Err(HostError::WrongView),
@@ -779,12 +855,10 @@ impl Worker {
             Ok(old) if old.rev > snapshot.rev => return Err(missing_tail()),
             _ => self.store.repair(&snapshot)?,
         }
+        let puzzle = self.store.attempt_of_match(id)?.is_some();
         Ok(Entry::Common(Box::new(Common {
-            game,
-            engine,
-            searches: Searches::default(),
             events,
-            subscribers: Vec::new(),
+            ..Common::new(game, engine, puzzle)
         })))
     }
 
@@ -886,7 +960,7 @@ fn refusal(command: &WireCommand, error: ErrorCode) -> Receipt {
     }
 }
 
-fn corrupt(e: serde_json::Error) -> HostError {
+pub(crate) fn corrupt(e: serde_json::Error) -> HostError {
     HostError::Corrupt(e.to_string())
 }
 
@@ -902,11 +976,11 @@ fn parse_events<T: serde::de::DeserializeOwned>(saved: &Saved) -> Result<Vec<T>>
         .collect()
 }
 
-fn to_json(value: &impl Serialize) -> Result<String> {
+pub(crate) fn to_json(value: &impl Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|e| HostError::Storage(e.into()))
 }
 
-fn wall_ms() -> i64 {
+pub(crate) fn wall_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |t| i64::try_from(t.as_millis()).unwrap_or(i64::MAX))
@@ -924,12 +998,7 @@ mod tests {
     #[test]
     fn a_timeout_that_cannot_be_saved_is_retried() {
         let id = |s: &str| Id::try_from(s.to_owned()).unwrap();
-        let mut worker = Worker {
-            store: Store::open(":memory:").unwrap(),
-            dice: system_dice(),
-            matches: HashMap::new(),
-            retry_at: None,
-        };
+        let mut worker = Worker::new(Store::open(":memory:").unwrap(), system_dice());
         let setup = Setup {
             red: id("r"),
             black: id("b"),
@@ -977,12 +1046,7 @@ mod tests {
     #[test]
     fn a_failed_co_up_write_shows_nothing() {
         let id = |s: &str| Id::try_from(s.to_owned()).unwrap();
-        let mut worker = Worker {
-            store: Store::open(":memory:").unwrap(),
-            dice: system_dice(),
-            matches: HashMap::new(),
-            retry_at: None,
-        };
+        let mut worker = Worker::new(Store::open(":memory:").unwrap(), system_dice());
         let (name, now) = (id("CU01"), Instant::now());
         let setup = CoUpSetup {
             red: id("r"),

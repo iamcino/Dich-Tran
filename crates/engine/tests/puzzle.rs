@@ -567,3 +567,65 @@ fn a_slower_proven_win_is_still_solved() {
     assert_eq!(result.comparison, Comparison::Different);
     assert_eq!(result.actual_solver_moves, 2);
 }
+
+/// Kho trong chương trình là kho đã kiểm, và mọi biến để học đều đi được tới hết ván.
+#[test]
+fn the_bundled_library_matches_the_files() {
+    let library = Library::bundled().unwrap();
+    let catalog = catalog();
+    assert_eq!(library.version(), &catalog.catalog_version);
+    assert_eq!(library.puzzles().len(), catalog.puzzles.len());
+    for (puzzle, entry) in library.puzzles().iter().zip(&catalog.puzzles) {
+        assert_eq!(*puzzle, catalog.public(entry).unwrap());
+        assert!(puzzle.can_start_mvp());
+        let study = library.study(&puzzle.key, &id("luot"), 3).unwrap();
+        let solution = solution_of(entry.puzzle_id.as_str());
+        assert_eq!(study.solution_sha256, digest(&solution));
+        assert_eq!(library.solution(&puzzle.key), Some(&solution));
+        assert!(!study.lines.is_empty());
+        let goal = match entry.goal {
+            dt_protocol::puzzle::PuzzleGoal::RedWin => Winner::Red,
+            dt_protocol::puzzle::PuzzleGoal::Draw => Winner::Draw,
+        };
+        for line in &study.lines {
+            assert_eq!(line.winner, goal);
+        }
+        let mut other = puzzle.key.clone();
+        other.catalog_version = id("ban-khac");
+        assert!(library.puzzle(&other).is_none());
+        assert!(library.solution(&other).is_none());
+        assert!(library.study(&other, &id("luot"), 3).is_none());
+    }
+}
+
+#[test]
+fn a_library_needs_exactly_one_true_solution_per_puzzle() {
+    let solutions = || read::<Solutions>("solutions.json");
+    let refused = |solutions| Library::new(catalog(), solutions).is_err();
+    assert!(!refused(solutions()));
+
+    let mut missing = solutions();
+    missing.solutions.pop();
+    assert!(refused(missing));
+
+    let mut twice = solutions();
+    twice.solutions.push(twice.solutions[0].clone());
+    assert!(refused(twice));
+
+    let mut extra = solutions();
+    let mut stray = extra.solutions[0].clone();
+    stray.puzzle_id = id("the-la");
+    extra.solutions.push(stray);
+    assert!(refused(extra));
+
+    let mut old = solutions();
+    old.catalog_version = id("ban-khac");
+    assert!(refused(old));
+
+    let mut wrong = solutions();
+    let Proof::Win { shortest, .. } = &mut wrong.solutions[0].proof else {
+        panic!("thế đầu là thế thắng");
+    };
+    *shortest += 1;
+    assert!(refused(wrong));
+}

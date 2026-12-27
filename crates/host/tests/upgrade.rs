@@ -1,18 +1,18 @@
 //! Tệp ván do bản cũ ghi phải mở được bằng bản này, đủ ván và đúng kết quả cũ.
 //!
-//! `fixtures/games-v1.sql` và `games-v2.sql` là bản chép từ tệp thật do `cino-host` ở
-//! commit dbd589b và 176bbc3 tạo ra, bị tắt đột ngột khi ván `running` còn đang chạy.
+//! `fixtures/games-v1.sql`, `games-v2.sql` và `games-v3.sql` là bản chép từ tệp thật do
+//! `cino-host` ở commit dbd589b, 176bbc3 và 1e429fd tạo ra, bị tắt đột ngột khi ván `running` còn đang chạy.
 //! Tệp `.json` cùng tên là ảnh trạng thái mà chính bản cũ trả về ngay trước khi tắt.
 
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
-use dt_engine::Level;
+use dt_engine::{puzzle::Library, Level};
 use dt_host::{EngineSeat, Host, HostError, Setup};
 use dt_protocol::{Command, ErrorCode, Id, Side, Status, Winner};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-const VERSIONS: [(u32, &str, &str); 2] = [
+const VERSIONS: [(u32, &str, &str); 3] = [
     (
         1,
         include_str!("fixtures/games-v1.sql"),
@@ -22,6 +22,11 @@ const VERSIONS: [(u32, &str, &str); 2] = [
         2,
         include_str!("fixtures/games-v2.sql"),
         include_str!("fixtures/games-v2.json"),
+    ),
+    (
+        3,
+        include_str!("fixtures/games-v3.sql"),
+        include_str!("fixtures/games-v3.json"),
     ),
 ];
 
@@ -97,8 +102,12 @@ fn check_games(host: &Host, expected: &BTreeMap<String, Value>, version: u32) {
         } else {
             let state = host.state(&id(name)).unwrap();
             // Bản 1 chưa lưu số bản cài luật, nên mọi ván của nó thuộc bản 1.
-            assert_eq!(state.rules.rule_edition, version);
-            assert_eq!(state.engine, None);
+            assert_eq!(state.rules.rule_edition, version.min(2));
+            let seat = (name == "machine").then_some(EngineSeat {
+                side: Side::Black,
+                level: Level::Easy,
+            });
+            assert_eq!(state.engine, seat);
             json!(state.snapshot)
         };
         assert_eq!(now, after_reopening(old.clone()), "v{version} {name}");
@@ -119,7 +128,7 @@ fn old_files_open_with_every_game_intact() {
             let host = Host::open(file.path()).unwrap();
             check_games(&host, &expected, version);
             drop(host);
-            assert_eq!(file.version(), 3);
+            assert_eq!(file.version(), 4);
         }
         assert_eq!(file.read::<String>("PRAGMA integrity_check"), "ok");
         assert_eq!(
@@ -129,10 +138,14 @@ fn old_files_open_with_every_game_intact() {
     }
 }
 
-/// Cùng một chuỗi nước trong luật CXA: bản 1 xử hòa, bản 2 xử Đỏ thua.
+/// Cùng một chuỗi nước trong luật CXA: bản 1 xử hòa, từ bản 2 xử Đỏ thua.
 #[test]
 fn an_old_result_does_not_change_after_the_upgrade() {
-    for ((version, sql, _), winner) in VERSIONS.into_iter().zip([Winner::Draw, Winner::Black]) {
+    for ((version, sql, _), winner) in
+        VERSIONS
+            .into_iter()
+            .zip([Winner::Draw, Winner::Black, Winner::Black])
+    {
         let file = File::new(&format!("early-{version}"), sql);
         let host = Host::open(file.path()).unwrap();
         let state = host.state(&id("early")).unwrap().snapshot;
@@ -173,6 +186,17 @@ fn an_upgraded_file_plays_on_and_takes_engine_games() {
             host.engine_turn(&me, &id("running")),
             Err(HostError::Refused(ErrorCode::Forbidden))
         ));
+        // Ván cũ không thuộc lượt giải nào, và tệp nâng cấp nhận được lượt giải mới.
+        assert_eq!(host.attempts(&me).unwrap(), []);
+        host.attach_puzzles(Library::bundled().unwrap()).unwrap();
+        let games = host.list().unwrap().len();
+        let start = json!({
+            "v": 1, "puzzle": host.puzzles().unwrap()[0].key, "profile_id": "me", "request_id": "s",
+        });
+        host.start_attempt(&me, serde_json::from_value(start).unwrap())
+            .unwrap();
+        assert_eq!(host.attempts(&me).unwrap().len(), 1);
+        assert_eq!(host.list().unwrap().len(), games);
         drop(host);
         let host = Host::open(file.path()).unwrap();
         assert_eq!(host.state(&id("new")).unwrap().engine, Some(seat));
@@ -201,6 +225,25 @@ fn a_failed_step_leaves_a_file_that_can_be_retried() {
     file.sql("ALTER TABLE matches DROP COLUMN engine");
     let host = Host::open(file.path()).unwrap();
     check_games(&host, &serde_json::from_str(states).unwrap(), 1);
+}
+
+/// Bước 0004 hỏng giữa chừng thì tệp bản 3 còn nguyên, kể cả các bảng đã kịp tạo.
+#[test]
+fn a_failed_puzzle_step_leaves_version_three() {
+    let (_, sql, states) = VERSIONS[2];
+    let file = File::new("retry-4", sql);
+    // Bảng cuối của bước này đã có sẵn.
+    file.sql("CREATE TABLE attempt_reports (x)");
+    assert!(matches!(
+        Host::open(file.path()),
+        Err(HostError::Storage(_))
+    ));
+    assert_eq!(file.version(), 3);
+    let made = "SELECT count(*) FROM sqlite_master WHERE name = 'attempts'";
+    assert_eq!(file.read::<u32>(made), 0);
+    file.sql("DROP TABLE attempt_reports");
+    let host = Host::open(file.path()).unwrap();
+    check_games(&host, &serde_json::from_str(states).unwrap(), 3);
 }
 
 /// Ghế máy ghi hỏng chỉ làm hỏng ván đó.
