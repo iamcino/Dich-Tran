@@ -14,7 +14,7 @@ use dt_rules::{Color, Piece, Position, Terms};
 use crate::{
     CancelToken, Limits, Options, Report, Searcher, mate_distance,
     puzzle::{replay, rules_terms},
-    scoring::{SCORING_VERSION, loss, move_class, move_quality},
+    scoring::{SCORING_VERSION, contested, loss, mean_quality, move_class, move_quality},
     service::{wire_line, wire_move},
 };
 
@@ -48,23 +48,22 @@ pub struct Stages {
     pub endgame: Tally,
 }
 
-/// Số nước và tổng chất lượng của chúng.
+/// Số nước và tổng số điểm chúng làm mất.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
     pub moves: u32,
-    pub quality: u32,
+    pub loss: u32,
 }
 
 impl Tally {
     pub fn add(&mut self, other: Tally) {
         self.moves += other.moves;
-        self.quality += other.quality;
+        self.loss += other.loss;
     }
 
-    /// Trung bình làm tròn, `None` khi chưa có nước nào.
-    pub fn mean(self) -> Option<u8> {
-        let rounded = (self.quality + self.moves / 2).checked_div(self.moves)?;
-        Some(rounded as u8)
+    /// Chất lượng chung của các nước, `None` khi chưa có nước nào.
+    pub fn quality(self) -> Option<u8> {
+        mean_quality(self.moves, self.loss)
     }
 }
 
@@ -138,11 +137,8 @@ pub fn review(
         if cancel.is_cancelled() {
             break;
         }
-        if let Some(quality) = finding.quality {
-            stages.of(&positions[i], i).add(Tally {
-                moves: 1,
-                quality: quality.into(),
-            });
+        if let Some(loss) = finding.loss {
+            stages.of(&positions[i], i).add(Tally { moves: 1, loss });
         }
         moves.push(MoveAssessment {
             ply: i as u32 + 1,
@@ -153,7 +149,7 @@ pub fn review(
             class: finding.class,
             confidence: finding.confidence,
             tags: finding.tags,
-            quality: finding.quality,
+            quality: finding.loss.map(|loss| move_quality(loss as i32)),
         });
     }
     let mut report = AnalysisReport {
@@ -182,7 +178,7 @@ pub fn review(
     };
     report.assessed_moves = total.moves;
     report.eligible_moves = (moves.len() - count(MoveClass::Forced)) as u32;
-    report.game_quality = total.mean();
+    report.game_quality = total.quality();
     report.moves = moves;
     report.validate().map_err(bad)?;
     Ok(Review { report, stages })
@@ -219,7 +215,8 @@ struct Finding {
     class: MoveClass,
     confidence: Confidence,
     tags: Vec<MoveTag>,
-    quality: Option<u8>,
+    /// Số điểm mất, chỉ có khi nước này được cho điểm.
+    loss: Option<u32>,
 }
 
 struct Look<'a> {
@@ -238,7 +235,7 @@ impl Look<'_> {
             class,
             confidence,
             tags: Vec::new(),
-            quality: None,
+            loss: None,
         };
         if self.pos.legal_moves().len() == 1 {
             return without(MoveClass::Forced, Confidence::High);
@@ -305,7 +302,8 @@ impl Look<'_> {
 }
 
 /// `best` và `played` nhìn từ người chơi, cùng độ sâu. Điểm thắng chắc không bao giờ bị trừ với
-/// điểm thường: khi có một bên là thắng chắc thì chỉ xếp loại, không cho điểm.
+/// điểm thường: khi có một bên là thắng chắc thì chỉ xếp loại, không cho điểm. Thế đã ngã ngũ
+/// cũng vậy.
 fn judge(best: i32, played: i32, depth: u32) -> Finding {
     let end = |value: i32| mate_distance(value).map(|_| value > 0);
     let finding = |class, confidence, tags: &[MoveTag]| Finding {
@@ -314,7 +312,7 @@ fn judge(best: i32, played: i32, depth: u32) -> Finding {
         class,
         confidence,
         tags: tags.to_vec(),
-        quality: None,
+        loss: None,
     };
     match (end(best), end(played)) {
         (None, None) if depth < MIN_DEPTH => finding(MoveClass::Unclear, Confidence::Low, &[]),
@@ -327,7 +325,7 @@ fn judge(best: i32, played: i32, depth: u32) -> Finding {
                 &[]
             };
             Finding {
-                quality: Some(move_quality(loss)),
+                loss: contested(best).then_some(loss as u32),
                 ..finding(move_class(loss), Confidence::Medium, tags)
             }
         }
@@ -382,7 +380,7 @@ mod tests {
         let class = |best, played| {
             let found = judge(best, played, 8);
             let mate = mate_distance(best).or(mate_distance(played)).is_some();
-            assert_eq!(found.quality.is_none(), mate);
+            assert_eq!(found.loss.is_none(), mate || !contested(best));
             (found.class, found.tags)
         };
         let (win, slow, lost, sooner) = (MATE - 3, MATE - 7, 4 - MATE, 2 - MATE);
@@ -398,12 +396,13 @@ mod tests {
         assert_eq!(class(lost, sooner), (Inaccuracy, vec![]));
         assert_eq!(class(20, -400), (Blunder, vec![turning]));
         assert_eq!(class(20, 15), (Best, vec![]));
+        assert_eq!(class(-900, -1_000).0, Inaccuracy);
     }
 
     #[test]
     fn a_shallow_search_is_not_a_grade() {
         let found = judge(50, 0, MIN_DEPTH - 1);
         assert_eq!(found.class, MoveClass::Unclear);
-        assert_eq!(found.quality, None);
+        assert_eq!(found.loss, None);
     }
 }

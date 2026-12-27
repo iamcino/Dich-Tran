@@ -45,7 +45,10 @@ pub struct ScoredAttempt {
     pub at_ms: i64,
 }
 
-/// Số nước được chấm và tổng chất lượng của chúng, theo khai cuộc, trung cuộc, tàn cuộc.
+/// Số nước được chấm và tổng số điểm chúng làm mất, theo khai cuộc, trung cuộc, tàn cuộc.
+///
+/// Các cột `*_quality` giữ tổng này. Dòng `scoring-v1` trong đó là tổng chất lượng, nhưng mọi lần
+/// đọc đều lọc theo phiên bản nên hai nghĩa không gặp nhau.
 pub type StageSums = [(u32, u32); 3];
 
 /// Một ván đã phân tích của một người.
