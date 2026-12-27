@@ -14,7 +14,7 @@ kết thúc, mất kết nối hoặc đổi rev đều xóa request hoạt đ�
 Best chỉ được tiêu thụ một lần; Host kiểm lại quyền ghế, rev và Rules.
 Không tự gửi lại khi stale. Hint chạy riêng, không được commit nước.
 
-## Bối cảnh luật cần chốt với B trước đấu máy
+## Bối cảnh luật (chốt trong PR #24)
 
 Snapshot v1 mang ruleset, bàn, lượt, lịch sử và thế gốc, nhưng chưa mang
 pace hoặc edition luật. PR 11 dùng CXA nhanh khi <=15 phút; PR 14 thêm
@@ -39,4 +39,28 @@ tự đổi edition sau khi chạy.
 - Đo riêng hủy thật, latency mở, giới hạn CPU/RAM, 100/500/2000ms và
   PV replay bằng Rules. Không quảng bá Elo từ fixture hoặc UI render.
 
-Đây là phần chuẩn bị M2; không tuyên bố engine E0–E3 hoặc đá máy đã có.
+Phần trên là giao ước chuẩn bị M2; triển khai desktop thực tế bên dưới.
+
+## Desktop M2 (nối Host #24)
+
+Desktop sử dụng `dt_engine::Engine` nền, một luồng, tạo lười khi cần, giới
+hạn bảng 64 MiB; không có tìm kiếm giả. Người chọn Đỏ hoặc Đen và Dễ/Vừa/Khó;
+ghế máy được Host cấp qua `create_vs_engine`, người ở dưới cả khi mở lại và
+tái đấu. Đỏ đi trước trong khai cuộc thường; thế tùy chọn theo lượt đã chọn.
+Chỉ Host nhận `submit_best` cho search đang hoạt động khớp tuyệt đối snapshot,
+rev, model và search_id; gợi ý từ `hint` hiện nước, độ sâu và PV ngắn, không ghi ván.
+Tạm dừng, đổi rev, đổi ván, rời bàn, xem kỳ phổ hủy search; không tự gửi lại
+nước cũ. Khi trở về trực tiếp, máy chỉ tìm nếu đến lượt. Khi đồng hồ đang chạy
+cho máy, khóa xem lại và về trang chủ để không thể hủy lượt máy trong khi
+đồng hồ của máy vẫn trôi. Xem lại và về trang chủ vẫn dùng được trong lượt
+người (đồng hồ người vẫn chạy), ván không tính giờ, ván đã dừng hoặc kết thúc.
+Ván thi đấu tính giờ không tự tạm dừng. Nút Đi lại chỉ áp dụng luật phổ thông và khi đã có nước
+của mình; người không điều khiển được quân máy qua chuột, kéo, phím hay UIA.
+Tín hiệu đi/ăn/chiếu của máy theo cùng đường vật liệu/âm thanh như người.
+
+PR #24 mang luật và edition thật vào EngineJob; test A kiểm tra CXA cùng bàn/lượt
+khác lịch sử, edition 1 hòa, edition 2 Đen thắng, không lịch sử không xử lặp;
+đối chiếu search cold/warm. Kèm test Host/SQLite thật: máy Đỏ đi đầu, gợi ý
+không sửa rev, hủy khi pause/review, đi lại, mở lại và tái đấu. Cờ úp vẫn chỉ
+hai người, không tích hợp engine cờ úp. Đo Elo, native Windows và nghiệm thu
+mỹ thuật còn riêng; ảnh render không phải ảnh chụp Windows.

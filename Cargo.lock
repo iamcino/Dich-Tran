@@ -477,6 +477,7 @@ dependencies = [
  "accesskit_winit",
  "arboard",
  "cino-ui",
+ "dt-engine",
  "dt-host",
  "dt-protocol",
  "dt-render",
