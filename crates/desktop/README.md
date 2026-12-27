@@ -1,0 +1,69 @@
+# Dịch Trận M1 · desktop
+Ứng dụng Windows x64, Rust/winit/wgpu. Không có tài khoản, listener mạng,
+Python hay Agent runtime. SQLite được đóng cùng EXE. Ứng dụng dùng Cino
+UI core cho quân sứ, thẻ sơn mài, hốc đồng hồ và nút; glyph truyền thống
+được đóng cùng ứng dụng và có bản quyền OFL trong gói.
+
+Mở EXE, chọn thời gian và luật, bắt đầu. Ván đang lưu tự mở lại khi chạy
+lần sau, Host tạm dừng ván trước khi nhận nước. CXA 2020 có các lựa
+chọn tiêu chuẩn, nhanh và chớp; tối đa 15 phút cơ bản mỗi bên được Host
+xử theo luật cờ nhanh. WXF/CXA không cho đi lại. Đổi men quân và đảo
+hướng xem không thay luật hay mã tọa độ.
+
+Chọn/quân và đích hoặc kéo thả, dùng Tab tới các nút, phím mũi tên chọn
+giao điểm, Enter đi, F đảo bàn, P dừng/tiếp tục, U đi lại, PgUp/PgDn xem
+kỳ phổ và Home về trực tiếp. Khi xem lại không gửi ý định đi quân. Xin
+thua có xác nhận. Host là nguồn duy nhất của rev, luật và đồng hồ.
+
+Cơ sở dữ liệu mặc định ở LocalAppData/Dich-Tran/games.sqlite3. Để test
+trong thư mục riêng: `Dich-Tran.exe --db <file>`. Không sửa/cài app khác.
+Thoát bình thường làm Host pause các ván active; thu nhỏ cửa sổ không
+tắt Host. Ngắt đột ngột được xử lý khi mở lại.
+
+Các bài test model thực chạy Host/SQLite và kỳ phổ DT01, nhưng không thay
+nghiệm thu UI trên desktop Windows thật. Kiểm tra DPI và GPU theo phiếu
+M1, ghi rõ backend/OS/GPU/commit với video và timing.
+
+Font UI Inter Regular/Medium/Semibold của Cino UI pinned ca89749 được
+đóng theo OFL, không dùng font hệ thống hoặc tải từ mạng. Các font Hán
+giữ OFL riêng. Nếu cần đo chi phí CPU đến present trong lần test, đặt
+DT_FRAME_LOG là đường dẫn tệp CSV của phiên test, chỉ ghi thời gian,
+trạng thái kéo/present và kích thước cửa sổ; không ghi nước đi.
+`cpu_submit_us` đo chi phí CPU tới lời gọi submit/present, không đo GPU
+hoàn tất hoặc thời điểm khung hình thực sự xuất hiện trên màn hình.
+Đo idle khi ván tạm dừng/không tính giờ riêng với ván đang tính giờ;
+đồng hồ thay đổi mỗi giây có thể làm redraw khi không có thao tác.
+
+
+## Cờ chấp và cờ thế
+
+Bấm kiểu ván trên trang bắt đầu. Chọn khai cuộc chuẩn, chấp quân, chấp
+nước hoặc nhập FEN. Chấp quân chọn bên chấp, lượt đi đầu; bấm quân trên
+bàn để bỏ và bấm dấu + để khôi phục, không bỏ được Tướng hoặc quân đối
+phương. Chấp nước chọn 2 hoặc 3, chọn quân rồi bấm đích hoặc kéo thả;
+đích hợp lệ hiện ngay, có thể lùi từng nước. Ô tọa độ là cách nhập phụ.
+Sau khi đủ nước chấp, Đen đi ở ply 0; chưa đủ thì không áp dụng.
+FEN nhận bản văn vị trí và lượt; không nhập lịch sử, đồng hồ, bộ đếm.
+Trên Windows, bấm ô nhập rồi Ctrl+V để dán văn bản; Ctrl+A chọn tất cả,
+Backspace xóa. Áp dụng kiểm tra thế, không tạo ván cho tới khi bấm Bắt đầu.
+Host là nguồn xác nhận cuối cùng; giao diện không sửa luật hay journal.
+Đấu lại lấy đúng thế gốc và lượt đầu đã lưu của ván, kể cả sau mở lại.
+
+Mục tiêu giải thế (“Đỏ thắng”, “Đỏ hòa”) là metadata riêng chưa được Host
+lưu. Không hiển thị trạng thái đã giải giả; cần giao ước lưu bền rồi mới
+mở tính năng chấm giải. Kết thúc ván vẫn tuân bộ luật được chọn.
+
+
+## Đề nghị hòa
+
+Bấm Đề nghị hòa cạnh đồng hồ; bên đến lượt đề nghị riêng, bên còn lại
+chọn đồng ý hoặc từ chối trong hộp xác nhận. Lời chờ hiển thị theo
+`MatchState.draw_offer`, cả khi mở lại ván đang dừng. Chỉ tiếp tục ván
+mới trả lời được (không tự resume). UI xác nhận đúng lời chờ và rev đang
+hiển thị, không tự retry khi Host trả stale_rev. Xem kỳ phổ không gửi lệnh.
+WXF không cho một bên đề nghị hai lần liền; CXA giới hạn 25 hiệp đầu
+khai cuộc và số lần đề nghị. Host xác nhận cuối cùng.
+
+Bản tích hợp PR 14 nâng schema DB; không dùng lại tệp đã nâng cấp với
+bản PR 9. Khi kiểm thử dùng `--db` đường dẫn riêng. Ván cũ replay theo
+edition đã lưu. Windows CI và kiểm thử desktop thật là hai cổng riêng.

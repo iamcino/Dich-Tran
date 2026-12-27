@@ -43,7 +43,7 @@ assert.equal(draw.accept.expected_rev,draw.pending.offer_rev)
 assert.equal(draw.decline.expected_rev,draw.pending.offer_rev)
 assert.deepEqual(draw.accepted_result,{status:'finished',winner:'draw',reason:'agreement',rev:6,ply:4})
 assert.deepEqual(draw.rejected_result,{status:'active',rev:6,ply:4})
-console.log('OK v1 draw negotiation wire fixture (Host implementation pending)')
+console.log('OK v1 draw negotiation wire fixture')
 
 const coup = JSON.parse(fs.readFileSync(new URL('co-up-views.json', import.meta.url)));
 assert.equal(coup.v,2);
