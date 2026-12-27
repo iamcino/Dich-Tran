@@ -20,7 +20,7 @@ use std::{
 };
 
 use dt_engine::{
-    CancelToken, EVAL_VERSION, Engine, EngineJob, Finish, Level, Limits, MODEL, Options,
+    CancelToken, EVAL_VERSION, Engine, EngineJob, Finish, Level, Limits, MODEL, Model, Options,
     REVIEW_VERSION, Searcher, evaluate, review,
     scoring::{SCORING_VERSION, loss},
 };
@@ -199,6 +199,7 @@ fn cancel(count: u64) -> Result<Value> {
         let (_, pos) = &positions[i as usize % positions.len()];
         let search_id = Id::try_from(format!("c{i}"))?;
         let job = EngineJob {
+            model: Model::default(),
             request: request(pos, search_id.clone())?,
             terms: terms(),
             cancel: CancelToken::default(),

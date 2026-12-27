@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use dt_engine::{puzzle::Library, EngineJob, Level};
+use dt_engine::{puzzle::Library, EngineJob, Level, Model};
 use dt_protocol::{
     co_up::{CoUpHistory, CoUpSnapshot, Viewer},
     Action, Command, DrawOffer, EngineEvent, ErrorCode, Id, Receipt, Side, Snapshot, Status,
@@ -50,6 +50,8 @@ pub enum HostError {
     Random(String),
     /// Chưa có gì được ghi. Gửi lại đúng lệnh cũ là an toàn.
     Storage(dt_storage::Error),
+    /// Không mở được nơi engine tự học. Ván cờ không bị ảnh hưởng.
+    Learning(String),
     /// Host đã dừng.
     Stopped,
 }
@@ -66,6 +68,7 @@ impl fmt::Display for HostError {
             HostError::Refused(e) => write!(f, "không thể làm việc này lúc này: {e:?}"),
             HostError::Random(e) => write!(f, "không lấy được số ngẫu nhiên: {e}"),
             HostError::Storage(e) => write!(f, "không lưu được: {e}"),
+            HostError::Learning(e) => write!(f, "engine không tự học được: {e}"),
             HostError::Stopped => f.write_str("Host đã dừng"),
         }
     }
@@ -189,6 +192,15 @@ impl Host {
     pub fn engine_turn(&self, who: &Id, match_id: &Id) -> Result<EngineJob> {
         let (who, id) = (who.clone(), match_id.clone());
         self.call(move |w, now| w.engine_turn(&who, &id, now))
+    }
+
+    /// Bộ đánh giá cho các ván tạo hoặc mở lại từ nay. Ván đang mở giữ bản của nó tới khi đóng
+    /// ứng dụng, nên máy không đổi cách chơi giữa ván.
+    pub fn use_model(&self, model: Model) -> Result<()> {
+        self.call(move |w, _| {
+            w.model = model;
+            Ok(())
+        })
     }
 
     /// Việc tìm gợi ý cho `who` ở lượt của chính người đó. Kết quả không ghi vào ván được.
@@ -350,6 +362,8 @@ fn lock(gate: &Mutex<()>) -> MutexGuard<'_, ()> {
 pub(crate) struct Common {
     pub game: Game,
     pub engine: Option<EngineSeat>,
+    /// Bộ đánh giá của ván này, không đổi khi Host nhận bản mới.
+    pub model: Model,
     pub searches: Searches,
     events: Vec<Event>,
     subscribers: Vec<SyncSender<Event>>,
@@ -363,10 +377,22 @@ impl Common {
         Self {
             game,
             engine,
+            model: Model::default(),
             searches: Searches::default(),
             events: Vec::new(),
             subscribers: Vec::new(),
             puzzle,
+        }
+    }
+
+    /// Lượt giải thế luôn dùng engine gốc, để các lượt của cùng một thế gặp cùng đối thủ.
+    fn with_model(self, model: &Model) -> Self {
+        match self.puzzle {
+            true => self,
+            false => Self {
+                model: model.clone(),
+                ..self
+            },
         }
     }
 
@@ -484,6 +510,8 @@ impl Entry {
 pub(crate) struct Worker {
     pub store: Store,
     dice: Dice,
+    /// Cho các ván mở từ nay.
+    model: Model,
     pub matches: HashMap<Id, Entry>,
     /// Chưa thử ghi lại kết quả hết giờ trước lúc này.
     retry_at: Option<Instant>,
@@ -497,6 +525,7 @@ impl Worker {
         Self {
             store,
             dice,
+            model: Model::default(),
             matches: HashMap::new(),
             retry_at: None,
             library: None,
@@ -588,7 +617,7 @@ impl Worker {
         };
         self.store.create(&new, wall_ms())?;
         game.start_clock(now);
-        let entry = Common::new(game, engine, false);
+        let entry = Common::new(game, engine, false).with_model(&self.model);
         let state = entry.state(now);
         self.matches.insert(id, Entry::Common(Box::new(entry)));
         Ok(state)
@@ -677,7 +706,7 @@ impl Worker {
             .filter(|_| entry.game.seated(who) && who.as_str() != engine::ENGINE_ID)
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
         engine::ready(&entry.game, seat.side)?;
-        let job = engine::job(&entry.game, seat.level, now)?;
+        let job = engine::job(&entry.game, seat.level, &entry.model, now)?;
         entry.searches.play(&job);
         Ok(job)
     }
@@ -692,7 +721,7 @@ impl Worker {
         let own = engine::own_side(game, who, entry.engine)
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
         engine::ready(game, own)?;
-        let job = engine::job(game, level, now)?;
+        let job = engine::job(game, level, &entry.model, now)?;
         entry.searches.hint(&job);
         Ok(job)
     }
@@ -858,7 +887,7 @@ impl Worker {
         let puzzle = self.store.attempt_of_match(id)?.is_some();
         Ok(Entry::Common(Box::new(Common {
             events,
-            ..Common::new(game, engine, puzzle)
+            ..Common::new(game, engine, puzzle).with_model(&self.model)
         })))
     }
 

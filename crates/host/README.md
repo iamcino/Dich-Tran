@@ -72,6 +72,7 @@ let receipt = host.submit_best(event)?;                 // ghi nước, hoặc N
 let job = host.hint(&who, &match_id, Level::Medium)?;   // gợi ý, không bao giờ ghi vào ván
 ```
 
+- `AutoUpgrade::start(&host, &dir, on_event)` cho máy dùng bản engine đã học và học tiếp ở nền từ mọi ván đã xong. `host` là `Arc<Host>`, và mỗi `dir` chỉ một tiến trình dùng. Xem mục "Tự nâng cấp" trong [README của engine](../engine/README.md). Không gọi thì là engine gốc.
 - Ghế máy lưu cùng ván ở `MatchState.engine` và `Summary.engine`, không đổi `Setup` hay giao ước v1. Danh tính của máy là `ENGINE_ID`. Lệnh gửi bằng danh tính này qua `submit` nhận `forbidden`.
 - `EngineJob` mang snapshot, giới hạn và `terms`: luật, nhịp, bản cài luật thật của ván. Hai giá trị sau cũng có ở `MatchState.rules` (`pace`, `rule_edition`).
 - Mỗi ván có một lần tìm cho lượt máy và một lần tìm gợi ý. `rev` đổi vì bất cứ lý do gì thì Host hủy cả hai. Ván vẫn đang ở lượt máy thì gọi `engine_turn` lại. Các việc làm đổi `rev`: đi, tạm dừng, chạy tiếp, hoãn, đề nghị hòa, hết giờ.

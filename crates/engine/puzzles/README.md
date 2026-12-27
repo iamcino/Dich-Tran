@@ -25,6 +25,12 @@ Cả ba thế ở *Thích Tình Nhã Thú* (適情雅趣), in năm 1570, đã h�
 
 Vị trí quân lấy ở chỗ hai bản chép trên mạng giống hệt nhau. Hai bản này khác nhau ở 37 trong 551 thế, nên thế nào lệch thì không nhận. **Chưa so với ảnh chụp sách gốc**, vì vậy `original_scan_checked` là `false`.
 
+## Thế để engine tự học
+
+`book.txt` có 514 thế của Thích Tình Nhã Thú, là các thế mà hai bản chép giống hệt nhau. Chỉ có vị trí quân, không có tên, lời giải hay lời bình. Đây là chỗ bắt đầu cho ván tự đấu, chưa phải thế đã chứng minh, nên không đưa vào kho cho người chơi.
+
+`tactics.txt` là 22 thế trong đó mà engine gốc tìm ra chiếu hết trong 5.000 nút, dùng để loại bản mới bỏ sót đòn.
+
 ## Bằng chứng
 
 - **Thắng**: cây có đủ mọi nước đáp hợp lệ của Đen, nhánh nào cũng dẫn tới Đen hết nước. `verify` đi lại cây bằng `dt-rules`, không gọi bộ giải.

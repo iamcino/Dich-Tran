@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dt_engine::{CancelToken, EngineJob, Level, MODEL};
+use dt_engine::{CancelToken, EngineJob, Level, Model};
 use dt_protocol::{EngineRequest, ErrorCode, Id, Limits, Side, Status};
 use dt_rules::{Pace, Terms};
 use serde::{Deserialize, Serialize};
@@ -103,7 +103,12 @@ pub(crate) fn ready(game: &Game, side: Side) -> Result<(), HostError> {
 }
 
 /// Yêu cầu tìm cho bên đang đến lượt, theo mức chơi và số giờ còn lại.
-pub(crate) fn job(game: &Game, level: Level, now: Instant) -> Result<EngineJob, HostError> {
+pub(crate) fn job(
+    game: &Game,
+    level: Level,
+    model: &Model,
+    now: Instant,
+) -> Result<EngineJob, HostError> {
     let state = game.snapshot();
     let limits = level.limits();
     let most = limits.time.unwrap_or(Duration::from_secs(5));
@@ -124,9 +129,10 @@ pub(crate) fn job(game: &Game, level: Level, now: Instant) -> Result<EngineJob, 
                 nodes: NonZeroU64::new(limits.nodes).unwrap_or(one),
                 threads: NonZeroU16::MIN,
             },
-            model: Id::try_from(MODEL.to_owned()).expect("mã model hợp lệ"),
+            model: Id::try_from(model.id().to_owned()).expect("mã model hợp lệ"),
         },
         terms: game.terms(),
+        model: model.clone(),
         cancel: CancelToken::default(),
     })
 }

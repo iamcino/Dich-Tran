@@ -306,6 +306,19 @@ impl Store {
         Ok(rows)
     }
 
+    /// Snapshot của `most` ván xong gần nhất, gồm cả ván của lượt giải thế.
+    pub fn finished(&self, most: u32) -> Result<Vec<String>> {
+        let snapshots = self
+            .conn
+            .prepare(
+                "SELECT snapshot FROM matches WHERE status = 'finished'
+                 ORDER BY updated_ms DESC, match_id LIMIT ?1",
+            )?
+            .query_map([most], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(snapshots)
+    }
+
     /// Mã các ván còn ghi là đang chạy.
     pub fn active(&self) -> Result<Vec<String>> {
         let ids = self

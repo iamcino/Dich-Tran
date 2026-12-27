@@ -20,3 +20,7 @@ path = "src/bin/bench.rs"
 [[bin]]
 name = "cino-puzzle"
 path = "src/bin/puzzle.rs"
+
+[[bin]]
+name = "cino-trainer"
+path = "src/bin/trainer.rs"

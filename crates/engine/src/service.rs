@@ -4,7 +4,7 @@ use std::{
     fmt,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError,
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
@@ -14,10 +14,57 @@ use std::{
 use dt_protocol::{EngineEvent, EngineRequest, Id, Move, Side, Snapshot, Square};
 use dt_rules::{Color, Position, Terms};
 
-use crate::search::{CancelToken, Finish, Limits, Options, Report, Searcher};
+use crate::{
+    Net,
+    search::{CancelToken, Finish, Limits, Options, Report, Searcher},
+};
 
-/// Mã `model` duy nhất hiện có: đánh giá viết tay, không cần tệp trọng số.
+/// Mã `model` của engine gốc: đánh giá viết tay, không cần tệp trọng số.
 pub const MODEL: &str = "baseline";
+
+/// Bộ đánh giá để chơi: engine gốc (mặc định), hoặc engine gốc cộng một mạng đã học.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Model {
+    id: String,
+    net: Option<Arc<Net>>,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            id: MODEL.to_owned(),
+            net: None,
+        }
+    }
+}
+
+impl Model {
+    pub fn new(net: Arc<Net>) -> Self {
+        Self {
+            id: net.id(),
+            net: Some(net),
+        }
+    }
+
+    /// Bản kèm ứng dụng, đã qua kiểm định trước engine gốc. Lý lịch ở `models/bundled.json`.
+    pub fn bundled() -> Self {
+        Net::from_bytes(include_bytes!("../models/bundled.net"))
+            .map_or_else(|_| Self::default(), |net| Self::new(Arc::new(net)))
+    }
+
+    /// Ghi vào `model` của yêu cầu tìm và mọi kết quả.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn net(&self) -> Option<&Arc<Net>> {
+        self.net.as_ref()
+    }
+
+    pub fn searcher(&self, table_bytes: usize) -> Searcher {
+        Searcher::maybe_with_net(table_bytes, self.net.as_ref())
+    }
+}
 
 /// Luồng tìm đệ quy sâu tới [`crate::MAX_PLY`], rộng hơn ngăn xếp mặc định cho chắc.
 const STACK: usize = 8 << 20;
@@ -28,6 +75,8 @@ pub struct EngineJob {
     /// Luôn là `EngineRequest::Search`.
     pub request: EngineRequest,
     pub terms: Terms,
+    /// Phải mang đúng mã `model` trong yêu cầu.
+    pub model: Model,
     /// Host giữ một bản để dừng tìm ngay khi ván đổi.
     pub cancel: CancelToken,
 }
@@ -64,6 +113,7 @@ struct Task {
     match_id: Id,
     rev: u64,
     model: Id,
+    player: Model,
     pos: Position,
     terms: Terms,
     limits: Limits,
@@ -85,7 +135,7 @@ impl Task {
         else {
             return Err(bad("không phải lệnh search"));
         };
-        if model.as_str() != MODEL {
+        if model.as_str() != job.model.id() {
             return Err(JobError::UnknownModel(model.as_str().to_owned()));
         }
         if !job.terms.is_supported() {
@@ -99,6 +149,7 @@ impl Task {
             match_id,
             rev,
             model,
+            player: job.model,
             pos: position(&state).map_err(|e| bad(&e))?,
             terms: job.terms,
             limits: Limits {
@@ -248,8 +299,14 @@ impl Drop for Engine {
 }
 
 fn serve(queue: &Receiver<(Task, Sink)>, table_bytes: usize) {
-    let mut searcher = Searcher::new(table_bytes);
+    let mut player = Model::default();
+    let mut searcher = player.searcher(table_bytes);
     for (task, mut sink) in queue {
+        // Điểm trong bảng thuộc về bộ đánh giá cũ, nên đổi bản là làm bảng mới.
+        if task.player != player {
+            player = task.player.clone();
+            searcher = player.searcher(table_bytes);
+        }
         let search_id = task.search_id.clone();
         let mut ended = false;
         let run = catch_unwind(AssertUnwindSafe(|| {
@@ -260,7 +317,7 @@ fn serve(queue: &Receiver<(Task, Sink)>, table_bytes: usize) {
         }));
         // Lỗi trong một lần tìm không được làm mất engine hay để nơi gọi chờ mãi.
         if run.is_err() {
-            searcher = Searcher::new(table_bytes);
+            searcher = player.searcher(table_bytes);
             if !ended {
                 let _ = catch_unwind(AssertUnwindSafe(|| {
                     sink(EngineEvent::Cancelled { search_id });

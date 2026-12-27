@@ -20,6 +20,7 @@ pub use assess::*;
 pub(crate) use catalog::rules_move;
 pub use catalog::*;
 pub use digest::digest;
+pub(crate) use digest::sha256_hex;
 pub use force::{Force, Forcer};
 pub use hold::{Graph, Worth};
 pub use library::{Library, Study};
