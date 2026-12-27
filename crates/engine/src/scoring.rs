@@ -1,7 +1,7 @@
 //! `scoring-v1`: đổi kết quả phân tích thành điểm nước đi, điểm Giải thế và mức luyện tập.
 //!
 //! Chỉ có công thức, không tìm kiếm. Đổi bất cứ số nào ở đây thì phải đổi [`SCORING_VERSION`],
-//! vì điểm của hai phiên bản không cộng chung được. Cách chọn các số ở `bench/README.md`.
+//! vì điểm của hai phiên bản không cộng chung được. Cách chọn các số ở `README.md`, mục "Chấm điểm".
 
 use dt_protocol::{
     analysis::MoveClass,
@@ -27,13 +27,13 @@ pub fn move_quality(loss: i32) -> u8 {
     (100.0 * (-f64::from(loss) / TAU).exp()).round() as u8
 }
 
-/// Xếp loại theo số điểm mất. Một Tốt chưa qua sông là 90, một Mã là 430.
+/// Xếp loại theo số điểm mất, không âm. Một Tốt chưa qua sông là 90, một Mã là 430.
 pub fn move_class(loss: i32) -> MoveClass {
     match loss {
         ..=10 => MoveClass::Best,
-        ..=50 => MoveClass::Good,
-        ..=120 => MoveClass::Inaccuracy,
-        ..=300 => MoveClass::Mistake,
+        11..=50 => MoveClass::Good,
+        51..=120 => MoveClass::Inaccuracy,
+        121..=300 => MoveClass::Mistake,
         _ => MoveClass::Blunder,
     }
 }

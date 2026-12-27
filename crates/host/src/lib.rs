@@ -6,7 +6,9 @@ mod co_up;
 mod engine;
 mod game;
 mod host;
+mod profile;
 mod puzzle;
+mod review;
 mod start;
 
 pub use clock::{Clock, ClockError, SavedClock, TimeControl, REASON_TIMEOUT};

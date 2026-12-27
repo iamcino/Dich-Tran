@@ -6,8 +6,10 @@
 
 mod attempts;
 mod migrate;
+mod reports;
 
 pub use attempts::{Attempt, AttemptReceipt, AttemptRow, AttemptWrite};
+pub use reports::{AttemptScore, NewReport, ScoredAttempt, ScoredGame, StageSums, Versions};
 
 use std::{fmt, path::Path, time::Duration};
 

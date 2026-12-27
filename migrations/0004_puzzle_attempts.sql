@@ -18,7 +18,8 @@ CREATE TABLE attempts (
 
 CREATE INDEX attempts_by_profile ON attempts (profile_id, puzzle_id, catalog_version);
 
--- Ai đã xem lời giải của thế nào. Không bao giờ xóa, kể cả khi giải lại từ đầu.
+-- Ai đã xem lời giải của thế nào. Không bao giờ xóa, kể cả khi giải lại từ đầu. Đã xem ở một phiên
+-- bản kho thì tính là đã xem ở mọi phiên bản.
 CREATE TABLE solutions_seen (
     profile_id      TEXT NOT NULL,
     puzzle_id       TEXT NOT NULL,
@@ -39,9 +40,44 @@ CREATE TABLE attempt_receipts (
     PRIMARY KEY (scope, identity, request_id)
 ) STRICT, WITHOUT ROWID;
 
--- Báo cáo đánh giá mới nhất của mỗi lượt giải, gồm nguyên việc đã giao và mã nguồn của nó.
+-- Báo cáo đánh giá, mỗi nguồn một báo cáo cho mỗi bộ phiên bản. Chấm lại bằng cùng phiên bản thì
+-- thay chỗ và giữ at_ms đầu tiên, nên không cộng thêm được gì. Phiên bản khác thì thêm hàng mới.
 CREATE TABLE attempt_reports (
-    attempt_id TEXT PRIMARY KEY REFERENCES attempts (attempt_id),
-    report     TEXT NOT NULL,
-    at_ms      INTEGER NOT NULL
-) STRICT;
+    attempt_id      TEXT NOT NULL REFERENCES attempts (attempt_id),
+    model           TEXT NOT NULL,
+    eval_version    TEXT NOT NULL,
+    scoring_version TEXT NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN ('complete', 'provisional')),
+    goal_status     TEXT NOT NULL,
+    points          INTEGER NOT NULL CHECK (points BETWEEN 0 AND max_points),
+    max_points      INTEGER NOT NULL CHECK (max_points > 0),
+    independent     INTEGER NOT NULL CHECK (independent IN (0, 1)),
+    report          TEXT NOT NULL,
+    at_ms           INTEGER NOT NULL,
+    saved_ms        INTEGER NOT NULL,
+    PRIMARY KEY (attempt_id, model, eval_version, scoring_version)
+) STRICT, WITHOUT ROWID;
+
+-- Ván thường đã phân tích, nhìn từ một bên. profile_id trống khi không biết chắc ai đã đi bên đó.
+-- Các cột moves và quality là số nước được chấm và tổng chất lượng của chúng theo giai đoạn ván.
+CREATE TABLE game_reports (
+    match_id           TEXT NOT NULL REFERENCES matches (match_id),
+    side               TEXT NOT NULL CHECK (side IN ('red', 'black')),
+    model              TEXT NOT NULL,
+    eval_version       TEXT NOT NULL,
+    scoring_version    TEXT NOT NULL,
+    status             TEXT NOT NULL CHECK (status IN ('complete', 'provisional')),
+    profile_id         TEXT,
+    opening_moves      INTEGER NOT NULL,
+    opening_quality    INTEGER NOT NULL,
+    middlegame_moves   INTEGER NOT NULL,
+    middlegame_quality INTEGER NOT NULL,
+    endgame_moves      INTEGER NOT NULL,
+    endgame_quality    INTEGER NOT NULL,
+    report             TEXT NOT NULL,
+    at_ms              INTEGER NOT NULL,
+    saved_ms           INTEGER NOT NULL,
+    PRIMARY KEY (match_id, side, model, eval_version, scoring_version)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX game_reports_by_profile ON game_reports (profile_id) WHERE profile_id IS NOT NULL;

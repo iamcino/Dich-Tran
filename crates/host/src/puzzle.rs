@@ -10,11 +10,11 @@
 use std::{collections::HashMap, time::Instant};
 
 use dt_engine::{
-    puzzle::{digest, grade, rules_terms, Findings, Library, Study, SOLVER_VERSION},
-    CancelToken, EngineJob, Level, MODEL,
+    puzzle::{digest, grade, rules_terms, Findings, Library, Study},
+    CancelToken, EngineJob, Level,
 };
 use dt_protocol::{
-    analysis::{AnalysisJob, AnalysisReport, AnalysisSource},
+    analysis::{AnalysisJob, AnalysisReport, AnalysisSource, ReportState},
     puzzle::{
         AttemptAction, AttemptCommand, AttemptMode, AttemptPhase, AttemptView, Capabilities,
         HintLevel, HintRequestLevel, Pace, PuzzleGoal, PuzzleKey, PuzzlePublic, RuleTerms,
@@ -22,13 +22,17 @@ use dt_protocol::{
     },
     ErrorCode, Id, Limits, Receipt, Ruleset, Side, Status, V1,
 };
-use dt_storage::{Attempt, AttemptReceipt, AttemptWrite, Commit, NewMatch};
+use dt_storage::{
+    Attempt, AttemptReceipt, AttemptScore, AttemptWrite, Commit, NewMatch, NewReport,
+};
 use serde::Serialize;
+use serde_json::json;
 
 use crate::{
     engine::{self, fresh_id, EngineSeat, ENGINE_ID},
     game::{Change, Event, Game, Setup, EDITION},
     host::{corrupt, to_json, wall_ms, Common, Entry, Host, HostError, Result, Worker},
+    profile::VERSIONS,
 };
 
 /// Máy cầm quân Đen, chơi hết sức trong ngân sách của mức này. Gợi ý cũng tìm ở mức này.
@@ -37,9 +41,6 @@ const LEVEL: Level = Level::Hard;
 /// Ngân sách đánh giá một lượt giải. Số nút dừng trước ở máy thường, giờ chỉ để phòng.
 const NODES: u64 = 2_000_000;
 const TIME_MS: u64 = 120_000;
-
-/// Chưa có cách tính điểm nào được hiệu chỉnh, nên báo cáo chưa có điểm.
-const SCORING_VERSION: &str = "none";
 
 /// Câu trả lời cho một lệnh về lượt giải.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -65,33 +66,83 @@ pub struct AttemptSummary {
     pub updated_ms: i64,
 }
 
-/// Việc đánh giá đang chờ, để đưa cho [`dt_engine::puzzle::assess`] trên một luồng khác.
+/// Việc đánh giá đang chờ, để đưa cho [`dt_engine::puzzle::assess`] hoặc [`dt_engine::review`]
+/// trên một luồng khác.
 #[derive(Clone, Debug)]
 pub struct Assessment {
     pub job: AnalysisJob,
     pub cancel: CancelToken,
 }
 
-/// Việc đánh giá đang chờ của mỗi lượt giải.
+impl Assessment {
+    pub(crate) fn new(source: AnalysisSource, nodes: u64, time_ms: u64) -> Result<Self> {
+        let one = std::num::NonZeroU64::MIN;
+        Ok(Self {
+            job: AnalysisJob {
+                v: V1,
+                analysis_id: fresh_id("analysis")?,
+                source_sha256: digest(&source),
+                source,
+                model: name(VERSIONS.model),
+                eval_version: name(VERSIONS.eval),
+                scoring_version: name(VERSIONS.scoring),
+                limits: Limits {
+                    time_ms: time_ms.try_into().unwrap_or(one),
+                    nodes: nodes.try_into().unwrap_or(one),
+                    threads: std::num::NonZeroU16::MIN,
+                },
+            },
+            cancel: CancelToken::default(),
+        })
+    }
+}
+
+/// `text` phải là tên cố định đúng dạng mã.
+pub(crate) fn name(text: &str) -> Id {
+    Id::try_from(text.to_owned()).expect("tên cố định hợp lệ")
+}
+
+/// Cái đang được đánh giá. Mỗi cái chỉ có một việc đang chờ.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Subject {
+    Attempt(Id),
+    /// Một bên của ván thường.
+    Game {
+        match_id: Id,
+        red: bool,
+    },
+}
+
+impl Subject {
+    pub fn game(match_id: &Id, side: Side) -> Self {
+        Self::Game {
+            match_id: match_id.clone(),
+            red: side == Side::Red,
+        }
+    }
+}
+
+/// Các việc đánh giá đang chờ.
 #[derive(Default)]
-pub(crate) struct Assessments(HashMap<Id, Assessment>);
+pub(crate) struct Assessments(HashMap<Subject, Assessment>);
 
 impl Assessments {
-    fn put(&mut self, attempt_id: Id, new: Assessment) {
-        self.cancel(&attempt_id);
-        self.0.insert(attempt_id, new);
+    pub fn put(&mut self, subject: Subject, new: Assessment) {
+        self.cancel(&subject);
+        self.0.insert(subject, new);
     }
 
-    fn cancel(&mut self, attempt_id: &Id) {
-        if let Some(old) = self.0.remove(attempt_id) {
+    pub fn cancel(&mut self, subject: &Subject) {
+        if let Some(old) = self.0.remove(subject) {
             old.cancel.cancel();
         }
     }
 
-    fn find(&self, analysis_id: &Id) -> Option<(Id, Assessment)> {
-        let found = |(_, waiting): &(&Id, &Assessment)| waiting.job.analysis_id == *analysis_id;
-        let (attempt_id, waiting) = self.0.iter().find(found)?;
-        Some((attempt_id.clone(), waiting.clone()))
+    pub fn find(&self, analysis_id: &Id) -> Option<(Subject, Assessment)> {
+        let found =
+            |(_, waiting): &(&Subject, &Assessment)| waiting.job.analysis_id == *analysis_id;
+        let (subject, waiting) = self.0.iter().find(found)?;
+        Some((subject.clone(), waiting.clone()))
     }
 }
 
@@ -127,14 +178,14 @@ impl Host {
         })
     }
 
-    /// Phần M3 đang chạy thật. Phân tích ván thường và hồ sơ người chơi chưa có.
+    /// Phần M3 đang chạy thật.
     pub fn capabilities(&self) -> Result<Capabilities> {
         self.call(|w, _| {
             Ok(Capabilities {
                 v: V1,
                 puzzles_v1: w.library.as_ref().map(|library| library.version().clone()),
-                analysis_v1: false,
-                profiles_v1: false,
+                analysis_v1: true,
+                profiles_v1: true,
             })
         })
     }
@@ -238,7 +289,7 @@ impl Host {
         let (who, id) = (who.clone(), attempt_id.clone());
         self.call(move |w, _| {
             w.own_attempt(&who, &id)?;
-            let report = w.store.report(&id)?;
+            let report = w.store.attempt_report(&id)?;
             report
                 .map(|json| AnalysisReport::decode(json.as_bytes()).map_err(corrupt))
                 .transpose()
@@ -560,7 +611,8 @@ impl Worker {
             self.open_common(&old.match_id)?.accept(game, event);
         }
         if plan.attempt != old {
-            self.assessments.cancel(&old.attempt_id);
+            self.assessments
+                .cancel(&Subject::Attempt(old.attempt_id.clone()));
         }
         self.reply(who, answered.receipt, &answered.attempt_id)
     }
@@ -615,26 +667,9 @@ impl Worker {
         let source = AnalysisSource::Puzzle {
             attempt: Box::new(view),
         };
-        let name = |text: &str| Id::try_from(text.to_owned()).expect("tên cố định hợp lệ");
-        let one = std::num::NonZeroU64::MIN;
-        let waiting = Assessment {
-            job: AnalysisJob {
-                v: V1,
-                analysis_id: fresh_id("analysis")?,
-                source_sha256: digest(&source),
-                source,
-                model: name(MODEL),
-                eval_version: name(SOLVER_VERSION),
-                scoring_version: name(SCORING_VERSION),
-                limits: Limits {
-                    time_ms: TIME_MS.try_into().unwrap_or(one),
-                    nodes: NODES.try_into().unwrap_or(one),
-                    threads: std::num::NonZeroU16::MIN,
-                },
-            },
-            cancel: CancelToken::default(),
-        };
-        self.assessments.put(id.clone(), waiting.clone());
+        let waiting = Assessment::new(source, NODES, TIME_MS)?;
+        let subject = Subject::Attempt(id.clone());
+        self.assessments.put(subject, waiting.clone());
         Ok(waiting)
     }
 
@@ -644,7 +679,7 @@ impl Worker {
         findings: Option<&Findings>,
     ) -> Result<Option<AnalysisReport>> {
         // Lượt giải đổi thì việc đã bị bỏ khỏi đây, nên tìm thấy nghĩa là nguồn còn nguyên.
-        let Some((attempt_id, waiting)) = self.assessments.find(analysis_id) else {
+        let Some((subject, waiting)) = self.assessments.find(analysis_id) else {
             return Ok(None);
         };
         let AnalysisSource::Puzzle { attempt } = &waiting.job.source else {
@@ -660,17 +695,34 @@ impl Worker {
         };
         let report = grade(&waiting.job, findings, puzzle.difficulty, solution)
             .map_err(|e| HostError::Corrupt(e.to_string()))?;
-        if findings.is_some() {
-            self.store
-                .save_report(&attempt_id, &to_json(&report)?, wall_ms())?;
+        if let Some(result) = &report.attempt_assessment {
+            let serde_json::Value::String(goal_status) = json!(result.status) else {
+                unreachable!("trạng thái luôn là chữ");
+            };
+            let score = AttemptScore {
+                goal_status,
+                points: result.points.unwrap_or(0),
+                max_points: result.max_points.get(),
+                independent: result.independent_eligible,
+            };
+            self.store.save_attempt_report(
+                &attempt.attempt_id,
+                &score,
+                &NewReport {
+                    versions: VERSIONS,
+                    complete: report.status == ReportState::Complete,
+                    json: &to_json(&report)?,
+                    at_ms: wall_ms(),
+                },
+            )?;
         }
-        self.assessments.cancel(&attempt_id);
+        self.assessments.cancel(&subject);
         Ok(Some(report))
     }
 }
 
 /// Luật thật của ván, lấy từ bản cài luật đã lưu.
-fn wire_terms(game: &Game) -> RuleTerms {
+pub(crate) fn wire_terms(game: &Game) -> RuleTerms {
     let terms = game.terms();
     RuleTerms {
         ruleset: match terms.ruleset {
