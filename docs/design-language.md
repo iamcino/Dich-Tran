@@ -183,7 +183,7 @@ khi đang kéo; không có con trỏ tay trên ô cấm/Study/đang lượt máy
 theo cao độ; đích hợp lệ được chú giải tiếp xúc trên mặt bàn, không commit
 trước receipt. Không dùng trò chơi để "sinh/khắc" ngũ hành thay luật.
 
-Menu Chất liệu cho chọn 3 bàn × 4 quân độc lập, preview trực tiếp cùng
+Menu Chất liệu cho chọn 4 bàn × 4 quân độc lập, preview trực tiếp cùng
 geometry. Mỗi nhóm chỉ một chọn, nút chính Xong. Chuyển chỉ trạng thái
 trình bày, không tạo ván mới hoặc đổi luật. Cặp gỗ–sứ mặc định, không ép
 cặp. Ưu tiên người dùng có thể đọc chữ trên mọi cặp; cặp không đạt
@@ -221,3 +221,29 @@ vẫn phải không lộ mặt trước thời điểm lật và pose cuối kh�
 - Chưa tuyên bố đạt phổ dụng: cần kiểm toàn bộ modal, trình đọc màn hình,
   DPI, tương phản, chạm native và người dùng thật. Ảnh App renderer và test
   hit/touch chỉ là chứng cứ kỹ thuật trước nghiệm thu.
+
+## Lý thuyết kỳ đài — sửa hướng sau góp ý 21:19
+
+Đọc trực tiếp Cino UI 0.20.4 tại commit `cc66ceff6c6e8f2863aab73064adcd9a29209979`: [design-system.md](https://github.com/iamcino/Cino-UI/blob/cc66ceff6c6e8f2863aab73064adcd9a29209979/docs/design-system.md), [cino-ui-design](https://github.com/iamcino/Cino-UI/blob/cc66ceff6c6e8f2863aab73064adcd9a29209979/tools/skills/cino-ui-design/SKILL.md), [cino-ui-layout](https://github.com/iamcino/Cino-UI/blob/cc66ceff6c6e8f2863aab73064adcd9a29209979/tools/skills/cino-ui-layout/SKILL.md), theory Sứ / Tết / Giấy. Không chỉ dùng hàm vẽ vật liệu. Hệ thống Hành → vật liệu → theme, ưu tiên sự dễ dùng và vật lý trước liên tưởng Ngũ hành; không dùng Ngũ hành như khoa học hoặc quy luật cờ.
+
+**Câu chuyện:** đến kỳ đài, sẵn một bàn và quân thật, mời người chơi chọn cuộc cờ, thư án giữ kỳ phổ. Sứ/ngọc/đồng/gỗ của quân thực sự gặp mặt bàn; tấm giấy ghi kết quả, thẻ nhỏ sơn mài ra lệnh, không đẩy một cụm card giống dashboard vào giữa. Một đèn trên trái, nhiều khoảng lặng quanh bàn cờ, không dùng trang trí Á Đông làm nền nếu không có công dụng. Thiết lập riêng chỉ là bước chuẩn bị, không phải trang chủ.
+
+**Ba chất trong luồng**: giúp (thiết lập máy nhớ được; hồ sơ có thật), kết quả (bàn cờ/động tác), phanh (tùy chỉnh hoặc dừng/thoát rõ ràng mà giữ ván). Không giả tiến trình, không tự di chuyển quân khi xem lời giải.
+
+| Vai | Sảnh cờ | Đang chơi | Giải thế / phân tích |
+|---|---|---|---|
+| Vượng | Một nút đặc Chơi nhanh, hoặc Tiếp tục ván đang dở | Chính bàn cờ, giờ bên tới lượt; Tiếp tục khi tạm dừng / Chơi lại khi hết ván | Tự giải khi đã chọn thế; nước sau trong Study |
+| Tướng | Các thẻ lệnh yên, Tùy chỉnh, Hai người, Đấu máy | Gợi ý và hành động phụ, không tranh ánh sáng với quân đang chọn | Chọn thế có dấu tích/đường viền, không tô đặc cùng CTA |
+| Hưu | Ván cũ / thiết lập đã lưu | Nước trước ghi lại, kết quả đã xong | Bản đánh giá đầy đủ đã lưu, chú thích tạm tính |
+| Tù | Không mở mode nếu Host thiếu capability | Luật không cho đi lại, máy đang tính giờ | Đáp án chưa mở, xác nhận trước khi xem hoặc nộp sớm |
+| Tử | Lệnh không dùng ở trạng thái hiện tại | Đối phương chờ lượt; không nhấp được quân sai bên | Nước không đủ căn cứ không có điểm |
+
+**Never:** không dùng loạt thẻ giống nhau làm vật chủ, không nhiều nút đặc cùng màn, không màn nào cũng một layout dashboard. Không vẽ viền/trang trí lấn chữ Việt, không phát sáng tự thân trên sứ, không mô phỏng xiêu/lắc của vật cứng. Giữ hit 48px của luồng chính vì người dùng mọi lứa tuổi; dùng trạng thái chữ/dấu, không chỉ màu. Đây là hướng thiết kế đang thực hiện, owner chưa duyệt; vẫn cần bản sáng và đêm cùng vật, đối chiếu tương phản pixel, xem native và trải nghiệm thật trước khi đạt.
+
+
+### Kỳ án khảm trai và khay thu quân (27/12)
+
+Nghiên cứu vật thể trước khi vẽ: [bàn cờ Tứ quý thời Thanh, National Palace Museum](https://digitalarchive.npm.gov.tw/Collection/Detail/47704?dep=U), [quân cờ ngọc của NPM](https://digitalarchive.npm.gov.tw/Collection/Detail/2465?dep=U), [bộ cờ Việt Nam có quân gỗ khảm xà cừ, Horniman Museum](https://www.horniman.ac.uk/object/2002.153/) và [kỹ thuật sơn mài Việt Nam, National Gallery Singapore](https://www.nationalgallery.sg/sg/en/learn-about-art/magazine/vietnamese-lacquer-painting-between-materiality-and-history.html).
+Đây là thiết kế mới lấy cảm hứng từ chất liệu, không sao chép cổ vật. Bàn sơn mài tối có sông là một dải khảm cứng, chữ 楚河 / 漢界 đậm, đường cờ trắng ngà, góc khảm hoa và chân án thấp. Núi nước khắc chìm chỉ ở khoảng trống giữa chữ, không thay đổi giao điểm. Ánh xà cừ tán xạ nhẹ, không phát sáng, không chảy như nước. Va chạm có phản chiếu lạnh trên mặt khảm và âm của nền gỗ sơn mài, pha theo vật liệu quân. Bốn bàn × bốn chất quân, 16 cặp; ưu tiên nhận dạng chữ, quân hai bên và giao điểm. Bàn gỗ/sứ vẫn mặc định.
+
+Hai khay thu quân nằm cạnh kỳ án, dưới thông tin bên bắt quân. Khay dùng cùng sprite chất liệu với quân trên bàn, có bóng tiếp xúc, số quân và tên có thể đọc bằng công nghệ hỗ trợ. Không đè lên bàn; ở chế độ giải thế, đặt khay phía dưới; không dựng quân bắt giả trong Study. Với ván thường, dựng từ vị trí đầu và lịch sử nước đã được Host xác nhận; khi xem lại chỉ hiển thị phần lịch sử đang xem. Cờ úp chỉ sử dụng thông tin công khai; quân bị bắt khi còn úp hiển thị mặt úp, không suy diễn danh tính. Không thay đổi luật, trạng thái ván hay ghi dữ liệu riêng. Phiên bản này có vị trí chứa quân thật và số lượng; chưa có chuyển động chuyển quân bị bắt sang khay. Cần nghiệm thu native và người dùng trước khi gọi đạt mỹ thuật/phổ dụng.

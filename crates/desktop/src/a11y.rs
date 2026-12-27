@@ -10,6 +10,8 @@ const ROOT: NodeId = NodeId(1);
 const STATUS: NodeId = NodeId(2);
 const BOARD: NodeId = NodeId(3);
 const REVEAL: NodeId = NodeId(4);
+const CAPTURE_RED: NodeId = NodeId(5);
+const CAPTURE_BLACK: NodeId = NodeId(6);
 const SQUARE_BASE: u64 = 100;
 const BUTTON_BASE: u64 = 1000;
 fn rect(r: Rect) -> accesskit::Rect {
@@ -202,6 +204,45 @@ impl App {
             }
             nodes.push((STATUS, status));
             children.push(STATUS);
+        }
+        if !self.materials_open
+            && self.training_modal.is_none()
+            && !self.model.home
+            && !self.draw_dialog
+            && !self.drawer_open
+            && self.model.study_board().is_none()
+        {
+            let trays = self.model.capture_trays();
+            for (id, name, cells) in [
+                (CAPTURE_RED, "Đỏ bắt", trays.red),
+                (CAPTURE_BLACK, "Đen bắt", trays.black),
+            ] {
+                let mut node = Node::new(Role::Label);
+                let labels = cells
+                    .iter()
+                    .map(|&cell| {
+                        let piece = match cell.unsigned_abs() {
+                            1 => "Tướng",
+                            2 => "Sĩ",
+                            3 => "Tượng",
+                            4 => "Mã",
+                            5 => "Xe",
+                            6 => "Pháo",
+                            7 => "Tốt",
+                            _ => "Quân úp",
+                        };
+                        format!("{piece} {}", if cell > 0 { "Đỏ" } else { "Đen" })
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                node.set_label(if cells.is_empty() {
+                    format!("{name}: khay trống")
+                } else {
+                    format!("{name} {} quân: {labels}", cells.len())
+                });
+                nodes.push((id, node));
+                children.push(id);
+            }
         }
         if !(self.materials_open
             || self.training_modal.is_some()

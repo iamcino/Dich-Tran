@@ -46,6 +46,7 @@ enum Click {
     Continue,
     Home,
     HomeOptions,
+    HomeSetupBack,
     Untimed,
     Standard,
     Rapid,
@@ -57,6 +58,7 @@ enum Click {
     Local,
     VsEngine,
     QuickPlay,
+    MachineOptions,
     AutoLevel,
     HumanRed,
     HumanBlack,
@@ -142,6 +144,8 @@ impl Click {
             Self::New => 0,
             Self::Continue => 1,
             Self::HomeOptions => 150,
+            Self::HomeSetupBack => 156,
+            Self::MachineOptions => 157,
             Self::Untimed => 153,
             Self::QuickPlay => 154,
             Self::AutoLevel => 155,
@@ -499,6 +503,7 @@ struct App {
     material_preview: BoardPainter,
     materials_open: bool,
     home_options: bool,
+    home_setup: bool,
     training_modal: Option<TrainingModal>,
     review_page: usize,
     review_detail: Option<usize>,
@@ -709,7 +714,13 @@ impl App {
                     self.model.home = true;
                     self.model.cancel_search();
                 }
+                Click::HomeSetupBack => {
+                    self.home_setup = false;
+                    self.home_options = false;
+                    self.focus_button = None;
+                }
                 Click::HomeOptions => {
+                    self.home_setup = true;
                     self.home_options = !self.home_options;
                     self.focus_button = None;
                 }
@@ -735,17 +746,22 @@ impl App {
                     self.model.ruleset = Ruleset::Cxa2020;
                 }
                 Click::CoUp => {
+                    self.home_setup = true;
                     self.model.remember_machine_settings();
                     self.model.engine_choice = None;
                     self.model.co_up_choice = true;
                     self.start_edit = None;
                 }
                 Click::Local => {
+                    self.home_setup = true;
                     self.model.remember_machine_settings();
                     self.model.engine_choice = None;
                     self.model.co_up_choice = false;
                 }
-                Click::VsEngine => self.model.choose_machine(),
+                Click::VsEngine | Click::MachineOptions => {
+                    self.home_setup = true;
+                    self.model.choose_machine();
+                }
                 Click::QuickPlay => self.model.quick_play()?,
                 Click::AutoLevel => self.model.choose_adaptive(true),
                 Click::HumanRed | Click::HumanBlack => {
@@ -1197,6 +1213,7 @@ impl App {
         ) {
             self.model.message.clear();
             self.home_options = false;
+            self.home_setup = false;
             if !self.model.home {
                 self.orientation = if self.model.human_side() == Some(Side::Black) {
                     Orientation::BlackBelow
@@ -1864,6 +1881,14 @@ impl App {
                 && !self.puzzle_catalog_open
             {
                 self.action(Click::HomeOptions);
+                return;
+            }
+            if self.home_setup
+                && self.model.home
+                && self.start_edit.is_none()
+                && !self.puzzle_catalog_open
+            {
+                self.action(Click::HomeSetupBack);
                 return;
             }
             if self.start_edit.is_some() && self.setup_selected.is_some() {
@@ -2966,7 +2991,7 @@ impl App {
         let mut y = r.y + 60. * s;
         c.text(&self.heading, "Bàn cờ", [x, y], 17. * s, IVORY, false);
         y += 22. * s;
-        let bwidth = (bw - 8. * s) / 3.;
+        let bwidth = (bw - 12. * s) / BoardMaterial::ALL.len() as f32;
         for (i, m) in BoardMaterial::ALL.into_iter().enumerate() {
             self.choice(
                 c,
@@ -3434,6 +3459,34 @@ impl App {
             false,
             s,
         );
+        if !study {
+            let captured = self.model.capture_trays();
+            let tray_width = (w - 352. * s - 8. * s) / 2.;
+            self.draw_capture_tray(
+                c,
+                Rect {
+                    x: 176. * s,
+                    y: h - 64. * s,
+                    width: tray_width,
+                    height: 50. * s,
+                },
+                Side::Red,
+                &captured.red,
+                s,
+            );
+            self.draw_capture_tray(
+                c,
+                Rect {
+                    x: 184. * s + tray_width,
+                    y: h - 64. * s,
+                    width: tray_width,
+                    height: 50. * s,
+                },
+                Side::Black,
+                &captured.black,
+                s,
+            );
+        }
         let mut by = 82. * s;
         let row = |app: &mut Self,
                    c: &mut Canvas,
@@ -3575,14 +3628,12 @@ impl App {
     ) {
         let (title, subtitle) = labels;
         let pose = self.material_press_pose(r, action);
+        // Tướng: a chosen direction is ready, not the one solid Vượng
+        // action. In-place lacquer press still uses actual material.
         self.faces
-            .draw(c, r, MaterialPart::Key, 9. * s, chosen, pose);
-        let text = if chosen { INK } else { IVORY };
-        let detail = if chosen {
-            [75, 40, 13, 255]
-        } else {
-            [228, 210, 177, 255]
-        };
+            .draw(c, r, MaterialPart::Key, 4. * s, false, pose);
+        let text = IVORY;
+        let detail = [228, 210, 177, 255];
         let short = r.height < 60. * s;
         c.text(
             &self.heading,
@@ -3604,13 +3655,19 @@ impl App {
             false,
         );
         if chosen && action != Click::QuickPlay {
+            c.line(
+                [r.x + 3. * s, r.y + 3. * s],
+                [r.x + 3. * s, r.y + r.height - 3. * s],
+                2. * s,
+                GOLD,
+            );
             let mark = [r.x + r.width - 32. * s, r.y + 22. * s];
-            c.line(mark, [mark[0] + 5. * s, mark[1] + 5. * s], 2.5 * s, INK);
+            c.line(mark, [mark[0] + 5. * s, mark[1] + 5. * s], 2.5 * s, GOLD);
             c.line(
                 [mark[0] + 5. * s, mark[1] + 5. * s],
                 [mark[0] + 14. * s, mark[1] - 5. * s],
                 2.5 * s,
-                INK,
+                GOLD,
             );
         }
         if self.focus_button == Some(self.hits.len()) {
@@ -3635,7 +3692,193 @@ impl App {
             ),
         });
     }
+    fn hall_slip(&mut self, c: &mut Canvas, r: Rect, title: &str, action: Click, s: f32) {
+        let pose = self.material_press_pose(r, action);
+        let focus = self.focus_button == Some(self.hits.len());
+        if pose.is_some()
+            || self.pointer.into_iter().all(f32::is_finite) && r.contains(self.pointer)
+        {
+            self.faces
+                .draw(c, r, MaterialPart::Key, 3. * s, false, pose);
+        }
+        c.text(
+            &self.heading,
+            title,
+            [r.x + 7. * s, r.center()[1]],
+            18. * s,
+            IVORY,
+            false,
+        );
+        c.line(
+            [r.x + 6. * s, r.y + r.height - 3. * s],
+            [r.x + r.width - 6. * s, r.y + r.height - 3. * s],
+            1. * s,
+            [112, 77, 41, 255],
+        );
+        if focus {
+            c.line([r.x, r.y], [r.x + r.width, r.y], 2. * s, IVORY);
+            c.line(
+                [r.x, r.y + r.height],
+                [r.x + r.width, r.y + r.height],
+                2. * s,
+                IVORY,
+            );
+        }
+        self.hits.push(Hit {
+            rect: r,
+            action,
+            label: title.to_owned(),
+        });
+    }
     fn draw_home(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        if self.home_setup || self.home_options {
+            self.draw_home_setup(c, l, size);
+            return;
+        }
+        let s = l.scale;
+        let w = size.width as f32;
+        let h = size.height as f32;
+        let left = 20. * s;
+        let right = w - 170. * s;
+        let rail = 150. * s;
+        // The kỳ án IS the screen's object, not another dashboard card.
+        // A real material board stands in the middle of the same room as play.
+        // It is deliberately a read-only preview: no pending move, no legal dots.
+        let board = Board::try_from(dt_rules::Position::initial().board().to_vec())
+            .expect("standard board");
+        self.material_preview.set_materials(self.board.materials());
+        self.material_preview.paint(
+            c,
+            l.geo,
+            &self.font,
+            &BoardView {
+                board: &board,
+                legal: &[],
+                selected: None,
+                focus: None,
+                last_move: None,
+                drag: None,
+                animation: None,
+                drag_lift: 0.,
+                checked: None,
+                selected_response: MaterialResponse::default(),
+                pressed_response: None,
+            },
+        );
+        c.text(
+            &self.font,
+            "Bàn cờ đang chờ",
+            [w / 2., h - 35. * s],
+            15. * s,
+            [218, 201, 171, 255],
+            true,
+        );
+        c.text(
+            &self.heading,
+            "Kỳ đài",
+            [left, 92. * s],
+            24. * s,
+            IVORY,
+            false,
+        );
+        c.text(
+            &self.font,
+            "Chọn lối chơi",
+            [left, 122. * s],
+            15. * s,
+            [218, 201, 171, 255],
+            false,
+        );
+        for (i, (label, action)) in [
+            ("Đấu máy", Click::VsEngine),
+            ("Hai người", Click::Local),
+            ("Cờ úp", Click::CoUp),
+            ("Giải thế", Click::PuzzleCatalog),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if action == Click::PuzzleCatalog && self.model.puzzles.is_empty() {
+                continue;
+            }
+            self.hall_slip(
+                c,
+                Rect {
+                    x: left,
+                    y: (145. + 57. * i as f32) * s,
+                    width: rail,
+                    height: 48. * s,
+                },
+                label,
+                action,
+                s,
+            );
+        }
+        let mut y = 91. * s;
+        self.rail_text(c, "Một ván với máy", [right, rail], &mut y, s, GOLD);
+        y += 7. * s;
+        self.rail_text(
+            c,
+            &self.model.quick_description(),
+            [right, rail],
+            &mut y,
+            s,
+            IVORY,
+        );
+        if self.model.auto_reviewing() {
+            y += 8. * s;
+            self.rail_text(c, "Đang chấm ván trước.", [right, rail], &mut y, s, GOLD);
+        }
+        self.hall_slip(
+            c,
+            Rect {
+                x: right,
+                y: 220. * s,
+                width: rail,
+                height: 48. * s,
+            },
+            "Tùy chỉnh",
+            Click::MachineOptions,
+            s,
+        );
+        let resumable = self
+            .model
+            .match_status()
+            .is_some_and(|v| v == Status::Active || v == Status::Paused);
+        let saved = self.model.co_up_state().is_some() || self.model.snapshot().is_some();
+        if saved {
+            let rect = Rect {
+                x: right,
+                y: h - 124. * s,
+                width: rail,
+                height: 48. * s,
+            };
+            if resumable {
+                self.button(c, rect, "Tiếp tục ván", Click::Continue, true, s);
+            } else {
+                self.hall_slip(c, rect, "Xem ván cũ", Click::Continue, s);
+            }
+        }
+        // Vượng: exactly one solid action. A paused/living game takes
+        // precedence; Quick Play remains a quiet accessible alternative.
+        self.button(
+            c,
+            Rect {
+                x: right,
+                y: h - 67. * s,
+                width: rail,
+                height: 50. * s,
+            },
+            "Chơi nhanh",
+            Click::QuickPlay,
+            !resumable,
+            s,
+        );
+        if let Some(hit) = self.hits.last_mut() {
+            hit.label = format!("Chơi nhanh. {}", self.model.quick_description());
+        }
+    }
+    fn draw_home_setup(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
         let s = l.scale;
         let w = size.width as f32;
         let r = Rect {
@@ -3815,12 +4058,11 @@ impl App {
                 s,
             );
         }
-        self.home_mode_tile(
+        self.hall_slip(
             c,
             key(x, bottom - 120. * s, lw, 48.),
-            ("Chơi nhanh", &self.model.quick_description()),
-            Click::QuickPlay,
-            true,
+            "Về kỳ đài",
+            Click::HomeSetupBack,
             s,
         );
         if self.model.puzzles.is_empty() {
@@ -3833,12 +4075,11 @@ impl App {
                 false,
             );
         } else {
-            self.button(
+            self.hall_slip(
                 c,
                 key(x, bottom - 66. * s, lw, 52.),
                 "Giải thế cờ",
                 Click::PuzzleCatalog,
-                false,
                 s,
             );
         }
@@ -4767,6 +5008,44 @@ impl App {
             s,
         );
     }
+    fn draw_capture_tray(&mut self, c: &mut Canvas, r: Rect, side: Side, cells: &[i8], s: f32) {
+        self.faces
+            .draw(c, r, MaterialPart::Well, 5. * s, false, None);
+        let name = if side == Side::Red {
+            "Đỏ bắt"
+        } else {
+            "Đen bắt"
+        };
+        c.text(
+            &self.heading,
+            &format!("{name} · {}", cells.len()),
+            [r.x + 10. * s, r.y + 14. * s],
+            14. * s,
+            IVORY,
+            false,
+        );
+        if cells.is_empty() {
+            c.text(
+                &self.font,
+                "Khay trống",
+                [r.center()[0], r.y + r.height * 0.66],
+                13. * s,
+                [192, 171, 139, 255],
+                true,
+            );
+        } else {
+            self.board.paint_capture_discs(
+                c,
+                Rect {
+                    x: r.x + 4. * s,
+                    y: r.y + 24. * s,
+                    width: r.width - 8. * s,
+                    height: r.height - 27. * s,
+                },
+                cells,
+            );
+        }
+    }
     fn draw_game(&mut self, c: &mut Canvas, l: &Layout, now: Instant) {
         struct Presentation {
             match_id: dt_protocol::Id,
@@ -5041,7 +5320,31 @@ impl App {
                 );
             }
         }
-        let mut info_y = 200. * s;
+        let captured = self.model.capture_trays();
+        let bottom_side = if top == Side::Red {
+            Side::Black
+        } else {
+            Side::Red
+        };
+        for (side, y) in [(top, 182. * s), (bottom_side, h - 246. * s)] {
+            let cells = if side == Side::Red {
+                &captured.red
+            } else {
+                &captured.black
+            };
+            self.draw_capture_tray(
+                c,
+                Rect {
+                    x: left,
+                    y,
+                    width: rail,
+                    height: 72. * s,
+                },
+                side,
+                cells,
+                s,
+            );
+        }
         let info = if snapshot.status == Status::Finished {
             match snapshot.winner {
                 Some(Winner::Red) => "Đỏ thắng",
@@ -5061,51 +5364,33 @@ impl App {
         } else {
             "Chọn quân"
         };
-        self.rail_text(c, info, [left, rail], &mut info_y, s, GOLD);
+        c.text(
+            &self.heading,
+            info,
+            [w / 2., h - 43. * s],
+            18. * s,
+            GOLD,
+            true,
+        );
         if self.model.auto_reviewing() {
-            self.rail_text(
-                c,
+            c.text(
+                &self.font,
                 "Máy đang đánh giá ván.",
-                [left, rail],
-                &mut info_y,
-                s,
-                GOLD,
+                [w / 2., h - 20. * s],
+                15. * s,
+                IVORY,
+                true,
             );
-        }
-        if snapshot.status == Status::Active
+        } else if snapshot.status == Status::Active
             && !self.model.machine_turn()
             && self.model.review.is_none()
         {
             let msg = if self.model.selected.is_some() {
                 "Các chấm là nước hợp lệ."
             } else {
-                "Nhấp quân rồi nhấp ô muốn tới."
+                "Chạm quân, rồi chạm ô muốn tới."
             };
-            self.rail_text(c, msg, [left, rail], &mut info_y, s, IVORY);
-        }
-        if snapshot.ruleset.is_none() {
-            if let Some(live) = self
-                .model
-                .co_up_state()
-                .filter(|_| self.model.review.is_none())
-            {
-                let red: u16 = live.snapshot.unseen.red.iter().map(|&n| u16::from(n)).sum();
-                let black: u16 = live
-                    .snapshot
-                    .unseen
-                    .black
-                    .iter()
-                    .map(|&n| u16::from(n))
-                    .sum();
-                self.rail_text(
-                    c,
-                    &format!("Quân chưa rõ: Đỏ {red}, Đen {black}"),
-                    [left, rail],
-                    &mut info_y,
-                    s,
-                    MUTED,
-                );
-            }
+            c.text(&self.font, msg, [w / 2., h - 20. * s], 15. * s, IVORY, true);
         }
         let mut yy = 82. * s;
         let mut button_row =
@@ -6012,6 +6297,7 @@ impl App {
             material_preview: BoardPainter::default(),
             materials_open: false,
             home_options: false,
+            home_setup: false,
             training_modal: None,
             review_page: 0,
             review_detail: None,
@@ -6103,6 +6389,50 @@ fn main() {
 mod view_tests {
     use super::*;
     #[test]
+    fn captured_discs_have_a_public_material_vessel_and_follow_history() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-capture-view-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp).unwrap();
+        let mut app = App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
+        app.sound = false;
+        app.model
+            .start_from(Some(&dt_host::Start::Fen {
+                fen: "4k4/9/9/9/4p4/9/9/9/4R4/3K5 w".into(),
+            }))
+            .unwrap();
+        app.choose_materials(MaterialPair {
+            board: BoardMaterial::Inlaid,
+            piece: PieceMaterial::Jade,
+        });
+        let size = PhysicalSize::new(760, 520);
+        let mv: Move = "e1e5".parse().unwrap();
+        app.model.drag_to(mv.from(), mv.to()).unwrap();
+        let original = app.model.snapshot().unwrap().clone();
+        let pic = app.render_canvas(size, 1.).unwrap();
+        let tree = app.accessibility_tree(&Layout::new(size, 1., app.orientation).unwrap());
+        assert!(tree.nodes.iter().any(|(_, node)| node
+            .label()
+            .is_some_and(|label| label.contains("Đỏ bắt 1 quân: Tốt Đen"))));
+        assert_eq!(app.model.snapshot().unwrap(), &original);
+        if let Some(dir) = std::env::var_os("DT_CAPTURE_EVIDENCE_DIR") {
+            std::fs::create_dir_all(&dir).unwrap();
+            pic.save_png(PathBuf::from(dir).join("captured-inlaid.png"))
+                .unwrap();
+        }
+        app.model.review_back();
+        assert!(app.model.capture_trays().red.is_empty());
+        assert_eq!(app.model.snapshot().unwrap(), &original);
+        drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
     fn quick_play_is_one_touch_with_effective_last_machine_settings() {
         let temp = std::env::temp_dir().join(format!(
             "dt-quick-app-{}-{}",
@@ -6128,13 +6458,7 @@ mod view_tests {
             pic.save_png(PathBuf::from(dir).join("quick-auto.png"))
                 .unwrap();
         }
-        for action in [
-            Click::Easy,
-            Click::Medium,
-            Click::Hard,
-            Click::AutoLevel,
-            Click::QuickPlay,
-        ] {
+        for action in [Click::Easy, Click::Medium, Click::Hard, Click::AutoLevel] {
             let hit = app.hits.iter().find(|h| h.action == action).unwrap();
             assert!(
                 hit.rect.height >= 44. && hit.rect.width >= 44.,
@@ -6142,7 +6466,12 @@ mod view_tests {
             );
         }
         app.action(Click::Local);
-        app.render_canvas(size, 1.).unwrap();
+        app.action(Click::HomeSetupBack);
+        let hall = app.render_canvas(size, 1.).unwrap();
+        if let Some(dir) = std::env::var_os("DT_QUICK_EVIDENCE_DIR") {
+            hall.save_png(PathBuf::from(dir).join("hall-auto.png"))
+                .unwrap();
+        }
         let hit = app
             .hits
             .iter()
@@ -6568,7 +6897,7 @@ mod view_tests {
         };
         let home = app.render_canvas(size, 1.).unwrap();
         save(&home, "home");
-        assert!(app.hits.iter().any(|b| b.action == Click::New));
+        assert!(app.hits.iter().any(|b| b.action == Click::QuickPlay));
         app.action(Click::New);
         let h2 = "h2e2".parse::<dt_protocol::Move>().unwrap().from();
         app.model.choose(h2).unwrap();
@@ -7309,6 +7638,12 @@ mod view_tests {
                     "lacquer-carved",
                 ),
                 (BoardMaterial::Wood, PieceMaterial::Jade, "wood-jade"),
+                (BoardMaterial::Inlaid, PieceMaterial::Jade, "inlaid-jade"),
+                (
+                    BoardMaterial::Inlaid,
+                    PieceMaterial::Porcelain,
+                    "inlaid-porcelain",
+                ),
                 (
                     BoardMaterial::Lacquer,
                     PieceMaterial::Bronze,

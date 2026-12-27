@@ -98,6 +98,65 @@ fn rank_level(profile: &ProfileSummary) -> Option<Level> {
     }
 }
 
+/// Captured material only; the vector belongs to the capturer, not the
+/// defeated side. Read from committed history (or the currently reviewed ply).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CaptureTrays {
+    pub red: Vec<i8>,
+    pub black: Vec<i8>,
+}
+impl CaptureTrays {
+    fn put(&mut self, side: Side, captured: i8) {
+        if side == Side::Red {
+            self.red.push(captured)
+        } else {
+            self.black.push(captured)
+        }
+    }
+}
+fn ordinary_captures(snapshot: &Snapshot, ply: usize) -> CaptureTrays {
+    let mut cells = snapshot
+        .initial_board
+        .as_ref()
+        .map(|b| b.cells().to_vec())
+        .unwrap_or_else(|| dt_rules::Position::initial().board().to_vec());
+    let mut trays = CaptureTrays::default();
+    for mv in snapshot.history.iter().take(ply) {
+        let actor = cells[mv.from().index()];
+        let captured = cells[mv.to().index()];
+        if captured != 0 && actor != 0 {
+            trays.put(if actor > 0 { Side::Red } else { Side::Black }, captured);
+        }
+        cells[mv.to().index()] = actor;
+        cells[mv.from().index()] = 0;
+    }
+    trays
+}
+fn covered_captures(snapshot: &dt_protocol::co_up::CoUpSnapshot, ply: usize) -> CaptureTrays {
+    let mut trays = CaptureTrays::default();
+    for (i, step) in snapshot.plies.iter().take(ply).enumerate() {
+        if let Some(capture) = step.captured {
+            // A dark captured piece remains a public sealed disc here.
+            // Even if another projection supplies a private identity, it
+            // is never exposed in the shared tabletop's capture vessel.
+            let side = if i % 2 == 0 { Side::Red } else { Side::Black };
+            let piece = if capture.was_dark {
+                if side == Side::Red {
+                    -8
+                } else {
+                    8
+                }
+            } else {
+                capture
+                    .piece
+                    .unwrap_or(if side == Side::Red { -8 } else { 8 })
+            };
+            trays.put(side, piece);
+        }
+    }
+    trays
+}
+
 struct PuzzleAnalysis {
     waiting: Assessment,
     results: Receiver<Result<Option<Findings>, String>>,
@@ -1864,6 +1923,18 @@ impl GameModel {
     pub fn snapshot(&self) -> Option<&Snapshot> {
         self.live.as_ref().map(|s| &s.snapshot)
     }
+    pub fn capture_trays(&self) -> CaptureTrays {
+        if self.study_board().is_some() {
+            return CaptureTrays::default();
+        }
+        if let Some(covered) = self.co_up_state() {
+            let state = &covered.snapshot;
+            return covered_captures(state, self.review.unwrap_or(state.ply as usize));
+        }
+        self.snapshot().map_or_else(CaptureTrays::default, |state| {
+            ordinary_captures(state, self.review.unwrap_or(state.ply as usize))
+        })
+    }
     pub fn board(&self) -> Option<Board> {
         if let Some(board) = self.study_board() {
             return Some(board.clone());
@@ -2301,6 +2372,55 @@ mod tests {
             model.poll_engine().unwrap();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn capture_tray_matches_real_history_and_sealed_public_projection() {
+        let temp = Temp::new();
+        let mut model = GameModel::open(&temp.0.join("capture.sqlite")).unwrap();
+        model
+            .start_from(Some(&Start::Fen {
+                fen: "4k4/9/9/9/4p4/9/9/9/4R4/3K5 w".into(),
+            }))
+            .unwrap();
+        assert_eq!(model.capture_trays(), CaptureTrays::default());
+        let mv: Move = "e1e5".parse().unwrap();
+        model.drag_to(mv.from(), mv.to()).unwrap();
+        assert_eq!(model.capture_trays().red, vec![-7]);
+        assert!(model.capture_trays().black.is_empty());
+        let snap = model.snapshot().unwrap().clone();
+        model.review_back();
+        assert_eq!(model.capture_trays(), CaptureTrays::default());
+        model.return_live();
+        assert_eq!(model.capture_trays().red, vec![-7]);
+        assert_eq!(model.snapshot().unwrap(), &snap);
+        use dt_protocol::co_up::{CoUpPly, CoUpSnapshot, CoUpViewMeta, Viewer};
+        let project = |secret: i8| {
+            let plies: Vec<CoUpPly> = serde_json::from_value(serde_json::json!([
+                {"move":"b2e2","revealed":4},
+                {"move":"h7h0","revealed":-5,"captured":{"was_dark":true,"piece":secret}}
+            ]))
+            .unwrap();
+            CoUpSnapshot::project(
+                CoUpViewMeta {
+                    match_id: "CU01".to_owned().try_into().unwrap(),
+                    rev: 2,
+                    status: Status::Active,
+                    legal: vec!["a3a4".parse().unwrap()],
+                    check: false,
+                    winner: None,
+                    reason: None,
+                },
+                Viewer::Public,
+                &plies,
+            )
+            .unwrap()
+        };
+        let a = project(7);
+        let b = project(4);
+        assert_eq!(covered_captures(&a, 2), covered_captures(&b, 2));
+        assert_eq!(covered_captures(&a, 2).black, vec![8]);
+        assert!(covered_captures(&a, 1).black.is_empty());
     }
 
     #[test]

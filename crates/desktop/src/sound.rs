@@ -26,7 +26,7 @@ fn piece_kind(piece: PieceMaterial) -> Kind {
 }
 fn board_kind(board: BoardMaterial) -> Kind {
     match board {
-        BoardMaterial::Wood | BoardMaterial::Lacquer => Kind::Tet,
+        BoardMaterial::Wood | BoardMaterial::Lacquer | BoardMaterial::Inlaid => Kind::Tet,
         BoardMaterial::Paper => Kind::Paper,
     }
 }
@@ -84,6 +84,7 @@ pub fn wave_for(event: GameCue, pair: MaterialPair) -> Vec<u8> {
             BoardMaterial::Wood => (0.78, 0.30),
             BoardMaterial::Lacquer => (0.82, 0.25),
             BoardMaterial::Paper => (0.57, 0.18),
+            BoardMaterial::Inlaid => (0.76, 0.34),
         };
         for (i, x) in mix.iter_mut().enumerate() {
             *x = *x * a + board.get(i).copied().unwrap_or(0.) * b;
@@ -117,7 +118,7 @@ pub fn play_for(event: GameCue, pair: MaterialPair) {
         (pair.board as usize * PieceMaterial::ALL.len() + pair.piece as usize) * 7 + event as usize;
     let bytes = CLIPS[index].get_or_init(|| wave_for(event, pair));
     // SAFETY: an entry is owned by a static OnceLock and never changed/freed
-    // while WinMM's async memory playback reads it. Finite 3x4x7 cache.
+    // while WinMM's async memory playback reads it. Finite board x piece x cue cache.
     unsafe {
         PlaySoundW(
             bytes.as_ptr().cast(),

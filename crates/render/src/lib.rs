@@ -579,6 +579,40 @@ impl Canvas {
             }
         }
     }
+    /// Solid mother-of-pearl inlay, a cut mosaic of shell lamellae, not
+    /// liquid water or animated rainbow. The same lamp lights every shard.
+    fn nacre_patch(&mut self, r: Rect) {
+        let x0 = r.x.round() as i32;
+        let y0 = r.y.round() as i32;
+        let w = r.width.round().max(1.) as i32;
+        let h = r.height.round().max(1.) as i32;
+        for y in 0..h {
+            for x in 0..w {
+                let u = x as f32 / w as f32;
+                let v = y as f32 / h as f32;
+                let cut_u = u + 0.012 * (v * 4.7).sin();
+                let cuts = [0.12, 0.27, 0.43, 0.61, 0.79, 0.93];
+                let shard = cuts.iter().filter(|&&t| cut_u > t).count() as f32;
+                let lamella = (v * 9.5 + u * 13. + shard * 0.6 + (u * 19.).sin() * 0.3).sin();
+                let hue = (u * 12. + v * 5. + shard * 0.48).cos();
+                let glint = 8. * (1. - u) * (1. - v) + 3. * lamella;
+                let seam = if cuts.iter().any(|&t| (cut_u - t).abs() < 0.0015) {
+                    5.
+                } else {
+                    0.
+                };
+                let edge = (u.min(1. - u).min(v.min(1. - v)) * 30.).clamp(0., 1.);
+                let light = glint - seam - 14. * (1. - edge);
+                let rgba = [
+                    (195. + light + 13. * hue).clamp(0., 255.) as u8,
+                    (213. + light + 5. * lamella).clamp(0., 255.) as u8,
+                    (205. + light - 9. * hue).clamp(0., 255.) as u8,
+                    255,
+                ];
+                self.blend_pixel(x0 + x, y0 + y, rgba, 255);
+            }
+        }
+    }
     /// Color variation within a solid polished stone/alloy. The underlying
     /// Cino surface contributes light/press; this translucent pigment is
     /// not a repeated image or a fake glass transparency.
@@ -653,14 +687,16 @@ pub enum BoardMaterial {
     Wood,
     Lacquer,
     Paper,
+    Inlaid,
 }
 impl BoardMaterial {
-    pub const ALL: [Self; 3] = [Self::Wood, Self::Lacquer, Self::Paper];
+    pub const ALL: [Self; 4] = [Self::Wood, Self::Lacquer, Self::Paper, Self::Inlaid];
     pub fn label(self) -> &'static str {
         match self {
             Self::Wood => "Gỗ mật",
             Self::Lacquer => "Sơn mài",
             Self::Paper => "Giấy mực",
+            Self::Inlaid => "Khảm trai",
         }
     }
     fn depth(self) -> f32 {
@@ -668,6 +704,7 @@ impl BoardMaterial {
             Self::Wood => 0.42,
             Self::Lacquer => 0.38,
             Self::Paper => 0.035,
+            Self::Inlaid => 0.48,
         }
     }
     fn contact_reflection(self) -> f32 {
@@ -675,6 +712,7 @@ impl BoardMaterial {
             Self::Wood => 0.55,
             Self::Lacquer => 1.,
             Self::Paper => 0.12,
+            Self::Inlaid => 0.86,
         }
     }
 }
@@ -973,6 +1011,79 @@ impl BoardPainter {
             self.selected_piece = None;
             self.pressed_piece = None;
             self.layers = None;
+        }
+    }
+    /// Arrange only captured public tokens in a shallow vessel supplied by
+    /// the desktop. It uses the same fired/carved material as the live disc,
+    /// with a small contact shadow and no invented identity for sealed discs.
+    pub fn paint_capture_discs(&mut self, canvas: &mut Canvas, r: Rect, cells: &[i8]) {
+        if cells.is_empty() {
+            return;
+        }
+        let columns = cells.len().div_ceil(2).clamp(4, 8);
+        let rows = cells.len().div_ceil(columns).max(1);
+        let slot = ((r.width - 4.) / columns as f32)
+            .min(r.height / rows as f32)
+            .min(30.);
+        if slot < 4. {
+            return;
+        }
+        let size = self.piece_size.max(slot.round() as u32).max(8);
+        for (i, &cell) in cells.iter().take(columns * rows).enumerate() {
+            let code = cell.unsigned_abs();
+            if !(1..=8).contains(&code) {
+                continue;
+            }
+            let p = [
+                r.x + 2. + (i % columns) as f32 * slot + slot / 2.,
+                r.y + (i / columns) as f32 * slot + slot / 2.,
+            ];
+            let fallback;
+            let sprite = if code == 8 {
+                if self.hidden_pieces.is_none() {
+                    self.hidden_pieces = Some([false, true].map(|red| {
+                        piece_sprite(
+                            size,
+                            red,
+                            8,
+                            self.dark_glaze,
+                            self.materials.piece,
+                            MaterialResponse::default(),
+                        )
+                    }));
+                }
+                &self.hidden_pieces.as_ref().unwrap()[usize::from(cell > 0)]
+            } else {
+                let ix = usize::from(code - 1) + if cell > 0 { 7 } else { 0 };
+                if let Some(sprite) = self.pieces.get(ix) {
+                    sprite
+                } else {
+                    fallback = piece_sprite(
+                        size,
+                        cell > 0,
+                        code,
+                        self.dark_glaze,
+                        self.materials.piece,
+                        MaterialResponse::default(),
+                    );
+                    &fallback
+                }
+            };
+            canvas.ellipse(
+                [p[0] + slot * 0.06, p[1] + slot * 0.15],
+                slot * 0.41,
+                slot * 0.23,
+                [17, 9, 5, 150],
+            );
+            canvas.blit_scaled(
+                sprite,
+                Rect {
+                    x: p[0] - slot * 0.58,
+                    y: p[1] - slot * 0.44,
+                    width: slot * 1.16,
+                    height: slot * 0.88,
+                },
+            );
         }
     }
     pub fn paint(
@@ -1378,26 +1489,10 @@ impl BoardPainter {
             if let Some(layers) = &self.layers {
                 layers.draw_shadow(canvas, p, unit);
             } else {
-                paint_contact(
-                    canvas,
-                    p,
-                    unit,
-                    [rx, ry],
-                    lift,
-                    press,
-                    self.materials.board.contact_reflection(),
-                );
+                paint_contact(canvas, p, unit, [rx, ry], lift, press, self.materials.board);
             }
         } else {
-            paint_contact(
-                canvas,
-                p,
-                unit,
-                [rx, ry],
-                lift,
-                press,
-                self.materials.board.contact_reflection(),
-            );
+            paint_contact(canvas, p, unit, [rx, ry], lift, press, self.materials.board);
         }
         if let Some(layers) = &self.layers {
             layers.draw_wall(canvas, center, unit, width_factor, cell > 0);
@@ -1476,15 +1571,7 @@ impl PieceLayers {
         let rx = unit * PIECE_RADIUS_FACTOR;
         let ry = unit * PIECE_RADIUS_FACTOR * 0.78;
         let mut shadow = Canvas::new(d, d).expect("bounded shadow");
-        paint_contact(
-            &mut shadow,
-            center,
-            unit,
-            [rx, ry],
-            0.,
-            0.,
-            pair.board.contact_reflection(),
-        );
+        paint_contact(&mut shadow, center, unit, [rx, ry], 0., 0., pair.board);
         let walls = [false, true].map(|red| {
             let mut c = Canvas::new(d, d).expect("bounded ceramic wall");
             paint_ceramic_wall(&mut c, center, unit, [rx, ry], red, dark, pair.piece);
@@ -1536,8 +1623,19 @@ fn paint_contact(
     [rx, ry]: [f32; 2],
     lift: f32,
     press: f32,
-    reflect: f32,
+    board: BoardMaterial,
 ) {
+    let reflect = board.contact_reflection();
+    let light = if board == BoardMaterial::Inlaid {
+        [209, 232, 222]
+    } else {
+        [251, 211, 145]
+    };
+    let lifted_light = if board == BoardMaterial::Inlaid {
+        [221, 235, 231]
+    } else {
+        [248, 218, 162]
+    };
     let contact = (1. - lift / 0.32).clamp(0., 1.);
     let shadow_center = [
         p[0] + unit * (0.07 + lift * 0.57),
@@ -1567,9 +1665,9 @@ fn paint_contact(
             rx * 0.99,
             ry * 0.76,
             [
-                251,
-                211,
-                145,
+                light[0],
+                light[1],
+                light[2],
                 ((22. * contact + 10. * press) * reflect) as u8,
             ],
         );
@@ -1582,7 +1680,12 @@ fn paint_contact(
             [p[0] - unit * (0.09 + lift * 0.19), p[1] + unit * 0.02],
             rx * (1. + lift * 0.75),
             ry * (0.72 + lift * 0.35),
-            [248, 218, 162, (12. * reflection * reflect) as u8],
+            [
+                lifted_light[0],
+                lifted_light[1],
+                lifted_light[2],
+                (12. * reflection * reflect) as u8,
+            ],
         );
     }
 }
@@ -1703,6 +1806,31 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
     let tr = [cx + far, top];
     let bl = [cx - near, bottom];
     let br = [cx + near, bottom];
+    if material == BoardMaterial::Inlaid {
+        // The board is a low case on four short carved feet; the two near
+        // feet are visible below the apron, far feet hidden by the tabletop.
+        for sx in [-1., 1.] {
+            let x = cx + sx * (near - p * 0.62);
+            let y = bottom + depth * 0.82;
+            c.polygon(
+                &[
+                    [x - p * 0.25, y],
+                    [x + p * 0.25, y],
+                    [x + p * 0.17, y + p * 0.21],
+                    [x + p * 0.10, y + p * 0.23],
+                    [x - p * 0.17, y + p * 0.23],
+                    [x - p * 0.20, y + p * 0.12],
+                ],
+                [32, 20, 17, 255],
+            );
+            c.line(
+                [x - p * 0.23, y + p * 0.015],
+                [x - p * 0.17, y + p * 0.17],
+                (p * 0.023).max(0.65),
+                [145, 99, 54, 200],
+            );
+        }
+    }
     c.polygon(
         &[tr, br, [br[0], br[1] + depth], [tr[0], tr[1] + depth]],
         [45, 21, 12, 255],
@@ -1722,6 +1850,12 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
         let light = (1. - t0).powf(1.4);
         let (r, g, b) = if material == BoardMaterial::Paper {
             (187, 170, 139)
+        } else if material == BoardMaterial::Inlaid {
+            (
+                (22. + 26. * light) as u8,
+                (16. + 15. * light) as u8,
+                (15. + 15. * light) as u8,
+            )
         } else {
             (
                 (64. + 58. * light) as u8,
@@ -1754,6 +1888,20 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
             [br[0] - p * 0.12, bottom + depth * t],
             p * width,
             color,
+        );
+    }
+    if material == BoardMaterial::Inlaid {
+        c.line(
+            [bl[0] + p * 0.22, bottom + depth * 0.27],
+            [br[0] - p * 0.22, bottom + depth * 0.27],
+            (p * 0.045).max(1.),
+            [185, 213, 201, 255],
+        );
+        c.line(
+            [bl[0] + p * 0.22, bottom + depth * 0.32],
+            [br[0] - p * 0.22, bottom + depth * 0.32],
+            (p * 0.012).max(0.7),
+            [235, 238, 218, 200],
         );
     }
     for y in 0..(bottom.ceil() as u32).min(c.height()) {
@@ -1844,7 +1992,7 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
     );
     match material {
         BoardMaterial::Wood => c.wood(inner, p * 0.15, true),
-        BoardMaterial::Lacquer => c.material_face(
+        BoardMaterial::Lacquer | BoardMaterial::Inlaid => c.material_face(
             inner,
             MaterialFace::lacquer(MaterialPart::Well, true, p * 0.12, false),
         ),
@@ -1883,10 +2031,107 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
     );
     let x = p * 0.67;
     let y = p * 0.67;
+    if material == BoardMaterial::Inlaid {
+        // The 'Sở Hà' is a single lowered, solid cut-shell band. Keep the
+        // two rank lines and edge columns completely intact.
+        let river = Rect {
+            x: x + p * 0.14,
+            y: y + p * 4.11,
+            width: p * 7.72,
+            height: p * 0.78,
+        };
+        c.rounded(
+            Rect {
+                x: river.x - 2.,
+                y: river.y - 2.,
+                width: river.width + 4.,
+                height: river.height + 4.,
+            },
+            p * 0.035,
+            [16, 20, 19, 255],
+        );
+        c.nacre_patch(river);
+        c.line(
+            [river.x + 1., river.y],
+            [river.x + river.width - 1., river.y],
+            (p * 0.022).max(1.),
+            [237, 240, 224, 220],
+        );
+        c.line(
+            [river.x + 1., river.y + river.height],
+            [river.x + river.width - 1., river.y + river.height],
+            (p * 0.025).max(1.),
+            [54, 73, 65, 220],
+        );
+        // One original mountain-and-water vignette between the two
+        // inscriptions. Fine grooves are cut into the shell, not ink glow.
+        // Leave the glyph grounds clear; no bridge or fake intersections.
+        let scene_y = y + p * 4.5;
+        let scene_x = x + p * 4.0;
+        let mountain = [
+            [scene_x - p * 0.85, scene_y + p * 0.20],
+            [scene_x - p * 0.58, scene_y - p * 0.06],
+            [scene_x - p * 0.36, scene_y + p * 0.05],
+            [scene_x - p * 0.10, scene_y - p * 0.25],
+            [scene_x + p * 0.18, scene_y + p * 0.04],
+            [scene_x + p * 0.38, scene_y - p * 0.12],
+            [scene_x + p * 0.80, scene_y + p * 0.20],
+        ];
+        c.polygon(&mountain, [79, 119, 103, 85]);
+        for edge in mountain.windows(2) {
+            c.line(edge[0], edge[1], (p * 0.018).max(0.65), [61, 91, 82, 145]);
+        }
+        c.line(
+            [scene_x - p * 0.68, scene_y + p * 0.25],
+            [scene_x + p * 0.67, scene_y + p * 0.25],
+            (p * 0.012).max(0.6),
+            [101, 139, 121, 115],
+        );
+        // Fine shell hairlines follow the outer frame, outside all 90
+        // playing intersections. The grooves remain visible in the light.
+        let a = [p * 0.38, p * 0.23];
+        let b = [w - p * 0.38, p * 0.23];
+        let cc = [w - p * 0.38, h - p * 0.23];
+        let d = [p * 0.38, h - p * 0.23];
+        for (from, to) in [(a, b), (b, cc), (cc, d), (d, a)] {
+            c.line(from, to, (p * 0.014).max(0.65), [176, 204, 190, 180]);
+        }
+        // Four small shell-cut corner flowers live on the frame, not on
+        // playing intersections; original geometry, inspired by inlay craft.
+        for center in [
+            [p * 0.36, p * 0.37],
+            [w - p * 0.36, p * 0.37],
+            [p * 0.36, h - p * 0.37],
+            [w - p * 0.36, h - p * 0.37],
+        ] {
+            for k in 0..4 {
+                let ang = k as f32 * std::f32::consts::FRAC_PI_2 + std::f32::consts::FRAC_PI_4;
+                let radial = [ang.cos(), ang.sin()];
+                let tangent = [-radial[1], radial[0]];
+                let pt = |a: f32, b: f32| {
+                    [
+                        center[0] + (radial[0] * a + tangent[0] * b) * p,
+                        center[1] + (radial[1] * a + tangent[1] * b) * p,
+                    ]
+                };
+                c.polygon(
+                    &[
+                        pt(0.025, 0.),
+                        pt(0.13, -0.050),
+                        pt(0.19, 0.),
+                        pt(0.13, 0.050),
+                    ],
+                    [200, 220, 205, 245],
+                );
+            }
+            c.ellipse(center, p * 0.035, p * 0.035, [236, 194, 113, 255]);
+        }
+    }
     let line = match material {
         BoardMaterial::Wood => [92, 53, 27, 255],
         BoardMaterial::Lacquer => [225, 186, 108, 255],
         BoardMaterial::Paper => [119, 42, 28, 255],
+        BoardMaterial::Inlaid => [207, 225, 214, 255],
     };
     let thick = (p * 0.023).max(1.);
     let groove = |canvas: &mut Canvas, a: [f32; 2], b: [f32; 2]| {
@@ -1900,13 +2145,21 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
             [a[0] - offset, a[1] - offset],
             [b[0] - offset, b[1] - offset],
             thick,
-            [248, 207, 137, 180],
+            if material == BoardMaterial::Inlaid {
+                [239, 245, 229, 205]
+            } else {
+                [248, 207, 137, 180]
+            },
         );
         canvas.line(
             [a[0] + offset * 0.5, a[1] + offset * 0.5],
             [b[0] + offset * 0.5, b[1] + offset * 0.5],
             thick * 1.15,
-            [111, 65, 33, 180],
+            if material == BoardMaterial::Inlaid {
+                [43, 66, 61, 180]
+            } else {
+                [111, 65, 33, 180]
+            },
         );
         canvas.line(a, b, thick, line);
     };
@@ -1953,7 +2206,17 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
     }
     let han = han_font();
     for (col, ch) in [(1.65, '楚'), (2.35, '河'), (5.65, '漢'), (6.35, '界')] {
-        c.glyph(han, ch, [x + col * p, y + 4.5 * p], p * 0.64, line);
+        c.glyph(
+            han,
+            ch,
+            [x + col * p, y + 4.5 * p],
+            p * 0.64,
+            if material == BoardMaterial::Inlaid {
+                [38, 48, 42, 255]
+            } else {
+                line
+            },
+        );
     }
 }
 fn piece_sprite(
