@@ -1,8 +1,6 @@
 # Dịch Trận M3 · thiết kế Giải thế / Phân tích / Hồ sơ
 
-Kế thừa `design-m1.md`, Cino UI 0.20.0 pinned ca89749 và gói thiết kế owner.
-Chỉ là layout/luồng trạng thái A1; **không phải UI đã chạy**, không đánh dấu đạt
-mỹ thuật. Triển khai thật A2/A3 sau khi B bàn giao API và capability.
+Kế thừa `design-m1.md`, [ngôn ngữ thiết kế cập nhật](design-language.md), Cino UI draw-only 0.20.3 pinned 994a9ef và gói thiết kế owner. A2 thử trên Host B2 thật, chưa phải nghiệm thu native hoặc mỹ thuật; A3 chờ scoring/profile.
 
 ## Truy cập / trạng thái
 

@@ -615,13 +615,13 @@ pub fn piece_glyph(cell: i8) -> Option<char> {
     Some(if cell > 0 { red[n - 1] } else { black[n - 1] })
 }
 
-/// Bundled OFL traditional Chinese serif subset, independent of system font
+/// Bundled OFL traditional Chinese Kai-style subset, independent of system font
 /// availability (including clean offline Windows).
 pub fn han_font() -> &'static Font {
     static FONT: OnceLock<Font> = OnceLock::new();
     FONT.get_or_init(|| {
         Font::from_bytes(
-            include_bytes!("../assets/DichTranHanPieces-Bold.otf").as_slice(),
+            include_bytes!("../assets/DichTranHanKai-Bold.ttf").as_slice(),
             FontSettings::default(),
         )
         .expect("bundled Han font verified")
@@ -932,7 +932,10 @@ impl BoardPainter {
             );
         }
         if let Some(sq) = view.focus {
-            corners(canvas, at(sq), pitch * 0.45, pitch * 0.13, GOLD, 2.);
+            // Board is a light wood surface even in the dark app: dark outer
+            // focus corners plus a light inner stroke remain visible on both.
+            corners(canvas, at(sq), pitch * 0.45, pitch * 0.13, INK, 4.);
+            corners(canvas, at(sq), pitch * 0.45, pitch * 0.13, IVORY, 1.5);
         }
         if let Some(sq) = view.checked {
             let p = at(sq);
@@ -1370,7 +1373,7 @@ fn piece_sprite(
     let rgb = &c.rgba()[i..i + 3];
     let dark_surface =
         (u32::from(rgb[0]) * 21 + u32::from(rgb[1]) * 72 + u32::from(rgb[2]) * 7) / 100 < 120;
-    let glyph_size = size as f32 * 0.62;
+    let glyph_size = size as f32 * 0.69;
     let relief = (size as f32 * 0.018).max(0.6);
     c.glyph(
         han_font(),

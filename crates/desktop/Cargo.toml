@@ -17,7 +17,7 @@ dt-host = { path = "../host" }
 dt-protocol = { path = "../protocol" }
 dt-render = { path = "../render" }
 dt-rules = { path = "../rules" }
-cino-ui = { git = "https://github.com/iamcino/Cino-UI", rev = "ca8974986817a0c715501740a0abcb4d4b513e18", default-features = false, features = ["draw"] }
+cino-ui = { git = "https://github.com/iamcino/Cino-UI", rev = "994a9eff88ad2bd1b58c54314a4214e14d720efe", default-features = false, features = ["draw"] }
 fontdue = "=0.9.5"
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "dx12", "vulkan", "gles", "wgsl"] }
 winit = "0.30"

@@ -52,3 +52,5 @@ Kiểm tra tích hợp Cino UI riêng với Rust stable bằng lệnh dưới đ
 ```powershell
 cargo +stable build --manifest-path contracts/ui-probe/Cargo.toml --target x86_64-pc-windows-msvc
 ```
+
+- [Ngôn ngữ thiết kế, typography và design theory Cino UI 0.20.3](docs/design-language.md) (đề xuất chờ nghiệm thu mỹ thuật).

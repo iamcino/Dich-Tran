@@ -62,6 +62,7 @@ enum Click {
     Hint,
     PuzzleCatalog,
     PuzzleBack,
+    PuzzleSelect(usize),
     PuzzleStart(usize),
     PuzzleSaved(usize),
     PuzzleIdea,
@@ -182,6 +183,7 @@ impl Click {
             Self::StudyPrevLine => 108,
             Self::StudyNextLine => 109,
             Self::StudyClose => 110,
+            Self::PuzzleSelect(i) => 30_000 + i as u64,
             Self::PuzzleStart(i) => 10_000 + i as u64,
             Self::PuzzleSaved(i) => 20_000 + i as u64,
         }
@@ -451,6 +453,7 @@ struct App {
     sound: bool,
     show_rules: bool,
     puzzle_catalog_open: bool,
+    puzzle_selected: usize,
     puzzle_saved: Vec<dt_protocol::Id>,
     start_draft: StartDraft,
     start_edit: Option<StartDraft>,
@@ -582,6 +585,11 @@ impl App {
                 Click::PuzzleBack => {
                     self.puzzle_catalog_open = false;
                     self.focus_button = None;
+                }
+                Click::PuzzleSelect(index) => {
+                    if index < self.model.puzzles.len() {
+                        self.puzzle_selected = index;
+                    }
                 }
                 Click::PuzzleStart(index) => {
                     self.model.start_puzzle(index)?;
@@ -1559,7 +1567,7 @@ impl App {
                 },
                 "Giải thế",
                 Click::PuzzleCatalog,
-                true,
+                false,
                 s,
             );
         }
@@ -1634,17 +1642,9 @@ impl App {
             true,
         );
     }
-    fn button(
-        &mut self,
-        c: &mut Canvas,
-        r: Rect,
-        label: &str,
-        action: Click,
-        primary: bool,
-        s: f32,
-    ) {
+    fn material_press_pose(&self, r: Rect, action: Click) -> Option<(f32, f32, f32, f32)> {
         let pressed = self.pressed == Some(action);
-        let pose = if pressed {
+        if pressed {
             let p = self.pointer_down.unwrap_or(self.pointer);
             let pressure = if self.reduced_motion {
                 1.
@@ -1676,26 +1676,81 @@ impl App {
                 })
         } else {
             None
-        };
+        }
+    }
+    fn button(
+        &mut self,
+        c: &mut Canvas,
+        r: Rect,
+        label: &str,
+        action: Click,
+        primary: bool,
+        s: f32,
+    ) {
+        let pose = self.material_press_pose(r, action);
         let key_focus = self.focus_button == Some(self.hits.len());
         self.faces
             .draw(c, r, MaterialPart::Key, 7. * s, primary, pose);
         // The four rules share one row. Fit long names within the material
         // rim at narrow widths rather than clipping or touching neighbours.
         let nominal = 14. * s;
-        let advance = label
-            .chars()
-            .map(|ch| self.font.metrics(ch, nominal).advance_width)
-            .sum::<f32>();
-        let size = nominal * ((r.width - 12. * s).max(1.) / advance.max(1.)).min(1.);
-        c.text(
-            &self.font,
-            label,
-            r.center(),
-            size,
-            if primary { INK } else { IVORY },
-            true,
-        );
+        let minimum = 12. * s;
+        let available = (r.width - 12. * s).max(1.);
+        let measure = |text: &str, size: f32| {
+            text.chars()
+                .map(|ch| self.heading.metrics(ch, size).advance_width)
+                .sum::<f32>()
+        };
+        let text_color = if primary { INK } else { IVORY };
+        if measure(label, nominal) <= available {
+            c.text(&self.heading, label, r.center(), nominal, text_color, true);
+        } else if measure(label, minimum) <= available {
+            c.text(&self.heading, label, r.center(), minimum, text_color, true);
+        } else {
+            // Keep logical captions at 12px. Wrap at a word boundary on
+            // taller keys, otherwise show an explicit ellipsis; the full
+            // text is retained by the accessibility node.
+            let mut split = None;
+            if r.height >= 32. * s {
+                for (i, _) in label.match_indices(' ') {
+                    let (a, b) = label.split_at(i);
+                    if measure(a, minimum) <= available && measure(b.trim(), minimum) <= available {
+                        split = Some((a, b.trim()));
+                        break;
+                    }
+                }
+            }
+            if let Some((a, b)) = split {
+                let [cx, cy] = r.center();
+                c.text(
+                    &self.heading,
+                    a,
+                    [cx, cy - 7. * s],
+                    minimum,
+                    text_color,
+                    true,
+                );
+                c.text(
+                    &self.heading,
+                    b,
+                    [cx, cy + 7. * s],
+                    minimum,
+                    text_color,
+                    true,
+                );
+            } else {
+                let mut shown = String::new();
+                for ch in label.chars() {
+                    let next = format!("{shown}{ch}…");
+                    if measure(&next, minimum) > available {
+                        break;
+                    }
+                    shown.push(ch);
+                }
+                shown.push('…');
+                c.text(&self.heading, &shown, r.center(), minimum, text_color, true);
+            }
+        }
         if key_focus {
             let x = r.x;
             let y = r.y;
@@ -1707,7 +1762,7 @@ impl App {
                 ([x + w, y + h], [x, y + h]),
                 ([x, y + h], [x, y]),
             ] {
-                c.line(a, b, 2. * s, GOLD);
+                c.line(a, b, 2. * s, IVORY);
             }
         }
         self.hits.push(Hit {
@@ -1827,8 +1882,20 @@ impl App {
         let saved = self.model.saved_puzzles();
         self.puzzle_saved.clear();
 
+        if entries.is_empty() {
+            c.text(
+                &self.font,
+                "Chưa có thế đã kiểm chứng",
+                [w / 2., r.y + r.height / 2.],
+                18. * s,
+                IVORY,
+                true,
+            );
+            return;
+        }
+        self.puzzle_selected = self.puzzle_selected.min(entries.len() - 1);
         let wide = w / s >= 960. && h / s >= 640. && entries.len() <= 3;
-        let row_height = ((r.height - 88. * s) / entries.len().max(1) as f32).min(99. * s);
+        let row_height = ((r.height - 145. * s) / entries.len().max(1) as f32).min(99. * s);
         let card_width = (r.width - 36. * s - (entries.len().saturating_sub(1) as f32) * 12. * s)
             / entries.len().max(1) as f32;
         for (index, entry) in entries.iter().enumerate() {
@@ -1837,7 +1904,7 @@ impl App {
                     x: r.x + 18. * s + index as f32 * (card_width + 12. * s),
                     y: r.y + 83. * s,
                     width: card_width,
-                    height: r.height - 106. * s,
+                    height: r.height - 152. * s,
                 }
             } else {
                 Rect {
@@ -1847,20 +1914,22 @@ impl App {
                     height: row_height - 7. * s,
                 }
             };
+            let selected = self.puzzle_selected == index;
+            let pose = self.material_press_pose(row, Click::PuzzleSelect(index));
             self.faces
-                .draw(c, row, MaterialPart::Well, 7. * s, false, None);
+                .draw(c, row, MaterialPart::Well, 7. * s, false, pose);
             let preview = if wide {
                 Rect {
                     x: row.x + 10. * s,
-                    y: row.y + 66. * s,
+                    y: row.y + 64. * s,
                     width: row.width - 20. * s,
-                    height: row.height - 130. * s,
+                    height: row.height - 106. * s,
                 }
             } else {
                 Rect {
                     x: row.x + 6. * s,
                     y: row.y + 5. * s,
-                    width: 86. * s,
+                    width: 78. * s,
                     height: row.height - 10. * s,
                 }
             };
@@ -1887,10 +1956,10 @@ impl App {
             let tx = if wide {
                 row.x + row.width / 2.
             } else {
-                row.x + 101. * s
+                row.x + 94. * s
             };
-            let ty = row.y + 20. * s;
-            c.text(&self.font, &entry.title, [tx, ty], 17. * s, IVORY, wide);
+            let ty = row.y + 18. * s;
+            c.text(&self.heading, &entry.title, [tx, ty], 18. * s, IVORY, wide);
             let goal = match entry.goal {
                 PuzzleGoal::RedWin => "Đỏ thắng",
                 PuzzleGoal::Draw => "Giữ hòa",
@@ -1908,55 +1977,97 @@ impl App {
                 GOLD,
                 wide,
             );
-            let previous = saved.iter().find(|a| a.puzzle == entry.key);
-            let bw = 96. * s;
-            let button_y = if wide {
-                row.y + row.height - 47. * s
+            // Whole card is the real selection target. Selection is a text
+            // label plus an accent edge, not another filled primary action.
+            if selected {
+                c.line(
+                    [row.x + 3. * s, row.y + 3. * s],
+                    [row.x + row.width - 3. * s, row.y + 3. * s],
+                    2. * s,
+                    GOLD,
+                );
+            }
+            let marker = if selected {
+                "Đã chọn"
             } else {
-                row.y + 8. * s
+                "Chọn thế"
             };
-            let right = if wide {
-                row.x
-                    + row.width / 2.
-                    + if previous.is_some() {
-                        bw + 3. * s
-                    } else {
-                        bw / 2.
-                    }
+            if wide {
+                c.text(
+                    &self.font,
+                    marker,
+                    [row.x + row.width / 2., row.y + row.height - 18. * s],
+                    14. * s,
+                    if selected { GOLD } else { MUTED },
+                    true,
+                );
             } else {
-                row.x + row.width - 12. * s
-            };
+                c.text(
+                    &self.font,
+                    marker,
+                    [row.x + row.width - 85. * s, row.y + row.height / 2.],
+                    14. * s,
+                    if selected { GOLD } else { MUTED },
+                    true,
+                );
+            }
+            if self.focus_button == Some(self.hits.len()) {
+                let a = [row.x, row.y];
+                let b = [row.x + row.width, row.y];
+                let d = [row.x, row.y + row.height];
+                let e = [row.x + row.width, row.y + row.height];
+                for (from, to) in [(a, b), (b, e), (e, d), (d, a)] {
+                    c.line(from, to, 2. * s, IVORY);
+                }
+            }
+            self.hits.push(Hit {
+                rect: row,
+                action: Click::PuzzleSelect(index),
+                label: format!("{}; {goal}; {difficulty}; {marker}", entry.title),
+            });
+        }
+        let entry = &entries[self.puzzle_selected];
+        let previous = saved.iter().find(|a| a.puzzle == entry.key);
+        let button_y = r.y + r.height - 49. * s;
+        let bw = 128. * s;
+        let right = r.x + r.width - 18. * s;
+        self.button(
+            c,
+            Rect {
+                x: right - bw,
+                y: button_y,
+                width: bw,
+                height: 36. * s,
+            },
+            "Tự giải",
+            Click::PuzzleStart(self.puzzle_selected),
+            true,
+            s,
+        );
+        if let Some(previous) = previous {
+            self.puzzle_saved.push(previous.attempt_id.clone());
             self.button(
                 c,
                 Rect {
-                    x: right - bw,
+                    x: right - 2. * bw - 8. * s,
                     y: button_y,
                     width: bw,
-                    height: 35. * s,
+                    height: 36. * s,
                 },
-                "Tự giải",
-                Click::PuzzleStart(index),
-                true,
+                "Mở lại",
+                Click::PuzzleSaved(0),
+                false,
                 s,
             );
-            if let Some(previous) = previous {
-                let i = self.puzzle_saved.len();
-                self.puzzle_saved.push(previous.attempt_id.clone());
-                self.button(
-                    c,
-                    Rect {
-                        x: right - 2. * bw - 6. * s,
-                        y: button_y,
-                        width: bw,
-                        height: 35. * s,
-                    },
-                    "Mở lại",
-                    Click::PuzzleSaved(i),
-                    false,
-                    s,
-                );
-            }
         }
+        c.text(
+            &self.font,
+            &format!("Đã chọn: {}", entry.title),
+            [r.x + 18. * s, button_y + 18. * s],
+            14. * s,
+            IVORY,
+            false,
+        );
     }
 
     fn draw_puzzle_hud(&mut self, c: &mut Canvas, l: &Layout) {
@@ -2080,7 +2191,12 @@ impl App {
                     },
                     label,
                     action,
-                    false,
+                    action == Click::Next
+                        && self.model.study_ply
+                            < self.model.puzzle.as_ref().unwrap().study().unwrap().lines()
+                                [self.model.study_line]
+                                .moves
+                                .len(),
                     s,
                 );
             }
@@ -2172,7 +2288,7 @@ impl App {
                         },
                         label,
                         action,
-                        false,
+                        action == Click::PuzzleAnalyze,
                         s,
                     );
                 }
@@ -3410,7 +3526,7 @@ impl App {
                     &self.font,
                     &format!("Chưa rõ: Đỏ {red} · Đen {black}"),
                     [20. * s, 102. * s],
-                    11. * s,
+                    12. * s,
                     MUTED,
                     false,
                 );
@@ -3501,7 +3617,7 @@ impl App {
                     &self.font,
                     &format!("Sâu {depth}"),
                     [w - 165. * s, 153. * s],
-                    11. * s,
+                    12. * s,
                     MUTED,
                     false,
                 );
@@ -3509,7 +3625,7 @@ impl App {
                     &self.font,
                     &pv,
                     [w - 165. * s, 170. * s],
-                    11. * s,
+                    12. * s,
                     MUTED,
                     false,
                 );
@@ -4056,7 +4172,7 @@ impl App {
                 &self.font,
                 &footer.chars().take(42).collect::<String>(),
                 [x, r.y + r.height - 10. * s],
-                11. * s,
+                12. * s,
                 GOLD,
                 false,
             );
@@ -4337,32 +4453,23 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
         }
     }
 }
-fn system_font(name: &str) -> Option<Font> {
-    let root = std::env::var_os("WINDIR")?;
-    let bytes = std::fs::read(PathBuf::from(root).join("Fonts").join(name)).ok()?;
-    Font::from_bytes(bytes, FontSettings::default()).ok()
-}
+// App-specific typography: Vietnamese thư tịch serif paired with the
+// bundled tabular Inter digits. Identical on Windows and preview hosts.
 fn font() -> Result<Font, Box<dyn std::error::Error>> {
-    if let Some(f) = system_font("segoeui.ttf") {
-        return Ok(f);
-    }
     Ok(Font::from_bytes(
-        include_bytes!("../../../assets/brand/fonts/Inter-Regular.ttf").as_slice(),
+        include_bytes!("../../../assets/brand/fonts/DichTranThuTich-Medium.ttf").as_slice(),
         FontSettings::default(),
     )?)
 }
 fn heading_font() -> Result<Font, Box<dyn std::error::Error>> {
     Ok(Font::from_bytes(
-        include_bytes!("../../../assets/brand/fonts/DichTranSerifTitle-Bold.otf").as_slice(),
+        include_bytes!("../../../assets/brand/fonts/DichTranThuTich-SemiBold.ttf").as_slice(),
         FontSettings::default(),
     )?)
 }
 fn number_font() -> Result<Font, Box<dyn std::error::Error>> {
-    if let Some(f) = system_font("seguisb.ttf") {
-        return Ok(f);
-    }
     Ok(Font::from_bytes(
-        include_bytes!("../../../assets/brand/fonts/Inter-Medium.ttf").as_slice(),
+        include_bytes!("../../../assets/brand/fonts/DichTranClock-Medium.ttf").as_slice(),
         FontSettings::default(),
     )?)
 }
@@ -4439,6 +4546,7 @@ impl App {
             sound: true,
             show_rules: false,
             puzzle_catalog_open: false,
+            puzzle_selected: 0,
             puzzle_saved: Vec::new(),
             start_draft: StartDraft::default(),
             start_edit: None,
@@ -5363,6 +5471,25 @@ mod view_tests {
         std::fs::remove_dir_all(temp).unwrap();
     }
     #[test]
+    fn bundled_thu_tich_has_vietnamese_and_tabular_digits() {
+        for f in [font().unwrap(), heading_font().unwrap()] {
+            for code in 0x1EA0..=0x1EF9 {
+                let ch = char::from_u32(code).unwrap();
+                assert_ne!(f.lookup_glyph_index(ch), 0, "missing Vietnamese glyph {ch}");
+                let (metrics, pixels) = f.rasterize(ch, 14.);
+                assert!(metrics.width > 0 && metrics.height > 0 && pixels.iter().any(|p| *p != 0));
+            }
+            for ch in "ĐđĂăÂâÊêÔôƠơƯư…·".chars() {
+                assert_ne!(f.lookup_glyph_index(ch), 0, "missing glyph {ch}");
+            }
+        }
+        let digits = number_font().unwrap();
+        let width = digits.metrics('0', 22.).advance_width;
+        for ch in '0'..='9' {
+            assert!((digits.metrics(ch, 22.).advance_width - width).abs() < 0.01);
+        }
+    }
+    #[test]
     fn m3_real_catalog_study_and_analysis_through_app_actions() {
         use dt_desktop::m3_analysis_session::AnalysisStanding;
         use dt_protocol::puzzle::{AttemptMode, AttemptPhase, HintLevel};
@@ -5397,7 +5524,7 @@ mod view_tests {
             assert_eq!(
                 app.hits
                     .iter()
-                    .filter(|h| matches!(h.action, Click::PuzzleStart(_)))
+                    .filter(|h| matches!(h.action, Click::PuzzleSelect(_)))
                     .count(),
                 3
             );
@@ -5407,6 +5534,9 @@ mod view_tests {
                 .iter()
                 .position(|p| p.key.puzzle_id.as_str() == "thu-binh-bai-chien")
                 .unwrap();
+            app.action(Click::PuzzleSelect(idx));
+            app.render_canvas(size, 1.).unwrap();
+            assert!(app.hits.iter().any(|h| h.action == Click::PuzzleStart(idx)));
             app.action(Click::PuzzleStart(idx));
             assert!(app.model.puzzle.is_some(), "{}", app.model.message);
             let root = app.model.board().unwrap();
@@ -5482,6 +5612,8 @@ mod view_tests {
                 .hits
                 .iter()
                 .any(|h| matches!(h.action, Click::PuzzleSaved(_))));
+            app.action(Click::PuzzleSelect(idx));
+            app.render_canvas(size, 1.).unwrap();
             let saved = app
                 .puzzle_saved
                 .iter()
@@ -5505,6 +5637,9 @@ mod view_tests {
                 .iter()
                 .position(|p| p.key.puzzle_id.as_str() == "song-lo-khuy-ngu")
                 .unwrap();
+            app.action(Click::PuzzleSelect(win));
+            app.render_canvas(size, 1.).unwrap();
+            assert!(app.hits.iter().any(|h| h.action == Click::PuzzleStart(win)));
             app.action(Click::PuzzleStart(win));
             app.action(Click::PuzzleIdea);
             assert_eq!(
