@@ -1,0 +1,305 @@
+//! Browser QA adapter: real shared position, renderer, material and search.
+//! Does not pretend to be the native SQLite Host; no profile or trainer.
+use dt_engine::{CancelToken, Finish, Model, Options};
+use dt_protocol::{Board, Move, Square};
+use dt_render::{
+    BoardGeometry, BoardMaterial, BoardPainter, BoardView, Canvas, MaterialPair, MaterialResponse,
+    Orientation, PieceMaterial, Rect, han_font,
+};
+use dt_rules::{Color, Move as RuleMove, Pace, Position, Ruleset, Terms, Winner};
+use std::cell::RefCell;
+
+struct WebGame {
+    pos: Position,
+    rules: Ruleset,
+    selected: Option<u8>,
+    focus: Option<u8>,
+    painter: BoardPainter,
+    frame: Option<Canvas>,
+    geo: Option<BoardGeometry>,
+    flip: bool,
+    captures: [Vec<i8>; 2],
+    captured_history: Vec<(usize, i8)>,
+}
+impl WebGame {
+    fn new() -> Self {
+        Self {
+            pos: Position::initial(),
+            rules: Ruleset::CasualV1,
+            selected: None,
+            focus: None,
+            painter: BoardPainter::default(),
+            frame: None,
+            geo: None,
+            flip: false,
+            captures: [vec![], vec![]],
+            captured_history: vec![],
+        }
+    }
+    fn play(&mut self, from: u8, to: u8) -> bool {
+        if self.pos.outcome(self.rules).is_some() {
+            return false;
+        }
+        let Some(mv) = RuleMove::new(from, to) else {
+            return false;
+        };
+        let side = usize::from(self.pos.turn() == Color::Black);
+        let captured = self.pos.board()[to as usize];
+        if self.pos.try_make(mv).is_err() {
+            return false;
+        }
+        self.captured_history.push((side, captured));
+        if captured != 0 {
+            self.captures[side].push(captured);
+        }
+        self.selected = None;
+        true
+    }
+    fn choose(&mut self, sq: u8) -> i32 {
+        if self.pos.outcome(self.rules).is_some() {
+            return 0;
+        }
+        let cell = self.pos.board()[sq as usize];
+        if let Some(from) = self.selected {
+            if from == sq {
+                self.selected = None;
+                return 1;
+            }
+            if self.play(from, sq) {
+                return 2;
+            }
+        }
+        if cell != 0 && ((cell > 0) == (self.pos.turn() == Color::Red)) {
+            self.selected = Some(sq);
+            return 1;
+        }
+        0
+    }
+}
+thread_local! { static GAME: RefCell<WebGame> = RefCell::new(WebGame::new()); }
+fn wire(m: RuleMove) -> Move {
+    Move::new(
+        Square::from_index(m.from()).unwrap(),
+        Square::from_index(m.to()).unwrap(),
+    )
+    .unwrap()
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_reset(rule: u32) {
+    GAME.with_borrow_mut(|g| {
+        let materials = g.painter.materials();
+        let flip = g.flip;
+        *g = WebGame::new();
+        g.rules = match rule {
+            1 => Ruleset::Wxf2018,
+            2 => Ruleset::Cxa2020,
+            _ => Ruleset::CasualV1,
+        };
+        g.painter.set_materials(materials);
+        g.flip = flip;
+    });
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_turn() -> u32 {
+    GAME.with_borrow(|g| u32::from(g.pos.turn() == Color::Black))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_ply() -> u32 {
+    GAME.with_borrow(|g| g.pos.ply() as u32)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_cell(sq: u32) -> i32 {
+    if sq >= 90 {
+        return 0;
+    }
+    GAME.with_borrow(|g| i32::from(g.pos.board()[sq as usize]))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_focus(sq: i32) {
+    GAME.with_borrow_mut(|g| {
+        g.focus = if (0..90).contains(&sq) {
+            Some(sq as u8)
+        } else {
+            None
+        }
+    });
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_selected() -> i32 {
+    GAME.with_borrow(|g| g.selected.map_or(-1, i32::from))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_status() -> u32 {
+    GAME.with_borrow(|g| match g.pos.outcome(g.rules).map(|o| o.winner) {
+        Some(Winner::Red) => 2,
+        Some(Winner::Black) => 3,
+        Some(Winner::Draw) => 4,
+        None => u32::from(g.pos.in_check()),
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_capture_count(side: u32) -> u32 {
+    GAME.with_borrow(|g| g.captures[(side != 0) as usize].len() as u32)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_history_at(i: u32) -> u32 {
+    GAME.with_borrow(|g| {
+        g.pos
+            .moves()
+            .nth(i as usize)
+            .map_or(0xffff, |m| u32::from(m.from()) * 128 + u32::from(m.to()))
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_apply_move(from: u32, to: u32) -> i32 {
+    if from >= 90 || to >= 90 {
+        return 0;
+    }
+    GAME.with_borrow_mut(|g| i32::from(g.play(from as u8, to as u8)))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_choose(sq: u32) -> i32 {
+    if sq >= 90 {
+        return 0;
+    }
+    GAME.with_borrow_mut(|g| g.choose(sq as u8))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_hit(x: f32, y: f32) -> i32 {
+    GAME.with_borrow(|g| {
+        g.geo
+            .and_then(|geo| geo.square_at([x, y]))
+            .map_or(-1, |sq| sq.index() as i32)
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_undo() -> u32 {
+    GAME.with_borrow_mut(|g| {
+        if g.pos.unmake().is_none() {
+            return 0;
+        }
+        if let Some((side, cell)) = g.captured_history.pop() {
+            if cell != 0 {
+                g.captures[side].pop();
+            }
+        }
+        g.selected = None;
+        1
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_flip(flipped: u32) {
+    GAME.with_borrow_mut(|g| g.flip = flipped != 0)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_materials(board: u32, piece: u32) {
+    GAME.with_borrow_mut(|g| {
+        let pair = MaterialPair {
+            board: BoardMaterial::ALL[(board as usize).min(3)],
+            piece: PieceMaterial::ALL[(piece as usize).min(3)],
+        };
+        g.painter.set_materials(pair);
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
+    if !(160..=1600).contains(&w) || !(160..=1600).contains(&h) {
+        return std::ptr::null();
+    }
+    GAME.with_borrow_mut(|g| {
+        let mut c = Canvas::new(w, h).unwrap();
+        c.table_light();
+        let (w, h) = (w as f32, h as f32);
+        let s = (w / 760.).clamp(0.5, 1.5);
+        let tray_h = 60. * s;
+        let margin = 10. * s;
+        let orientation = if g.flip {
+            Orientation::BlackBelow
+        } else {
+            Orientation::RedBelow
+        };
+        let area = Rect {
+            x: margin,
+            y: margin,
+            width: w - 2. * margin,
+            height: h - tray_h - 3. * margin,
+        };
+        let Some(geo) = BoardGeometry::fit(area, orientation) else {
+            return std::ptr::null();
+        };
+        g.geo = Some(geo);
+        let board = Board::try_from(g.pos.board().to_vec()).unwrap();
+        let legal = g
+            .pos
+            .legal_moves()
+            .into_iter()
+            .map(wire)
+            .collect::<Vec<_>>();
+        let selected = g.selected.and_then(Square::from_index);
+        let checked = if g.pos.in_check() {
+            let own = if g.pos.turn() == Color::Red { 1 } else { -1 };
+            g.pos
+                .board()
+                .iter()
+                .position(|&x| x == own)
+                .and_then(|i| Square::from_index(i as u8))
+        } else {
+            None
+        };
+        let view = BoardView {
+            board: &board,
+            legal: &legal,
+            selected,
+            focus: g.focus.and_then(Square::from_index),
+            last_move: g.pos.moves().last().map(wire),
+            drag: None,
+            animation: None,
+            drag_lift: 0.,
+            selected_response: if selected.is_some() {
+                MaterialResponse::selected()
+            } else {
+                MaterialResponse::default()
+            },
+            pressed_response: None,
+            checked,
+        };
+        g.painter.paint(&mut c, geo, han_font(), &view);
+        for i in 0..2 {
+            let tray = Rect {
+                x: margin + i as f32 * (w - margin) / 2.,
+                y: h - tray_h - margin,
+                width: (w - 3. * margin) / 2.,
+                height: tray_h,
+            };
+            g.painter.paint_capture_drawer(&mut c, tray, s);
+            let inner = Rect {
+                x: tray.x + 5. * s,
+                y: tray.y + 6. * s,
+                width: tray.width - 10. * s,
+                height: tray.height - 15. * s,
+            };
+            g.painter
+                .paint_capture_discs(&mut c, inner, &g.captures[i], false);
+        }
+        g.frame = Some(c);
+        g.frame.as_ref().unwrap().rgba().as_ptr()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_engine_move(level: u32) -> u32 {
+    GAME.with_borrow(|g| {
+        let limits = dt_engine::Level::ALL[(level as usize).min(2)].limits();
+        let mut searcher = Model::bundled().searcher(16 << 20);
+        match searcher.search(
+            &g.pos,
+            Terms::new(g.rules, Pace::Standard),
+            limits,
+            Options::default(),
+            &CancelToken::default(),
+            |_| {},
+        ) {
+            Finish::Best { mv, .. } => u32::from(mv.from()) * 128 + u32::from(mv.to()),
+            _ => 0xffff,
+        }
+    })
+}
