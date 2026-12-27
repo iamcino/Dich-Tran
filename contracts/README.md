@@ -118,6 +118,10 @@ Hai lệnh dùng vỏ v1 hiện có, danh tính lấy từ phiên, không tự k
   quân được coi là khai cuộc; chỉ đề nghị trong giờ của mình; bị chặn
   khi đã đề nghị nhiều hơn đối phương. Cờ thế không biết số hiệp trước
   khai cuộc nên không áp giới hạn 25 hiệp nếu không phải thế khai cuộc.
+- WXF: hai danh tính riêng chỉ đề nghị sau nước của mình (khi tới lượt
+  đối phương); một danh tính giữ cả hai ghế đề nghị thay bên tới lượt.
+  Không đề nghị hai lần liên tiếp khi đối phương chưa đề nghị ở giữa.
+  Xác nhận hòa theo Host, trọng tài ngoài ứng dụng không được giả lập.
 - Accept kết thúc atomically với `status=finished,winner=draw,reason=agreement`,
   legal rỗng, dừng đồng hồ và xóa lời chờ. Decline xóa lời chờ, ván
   tiếp tục. Kết thúc do luật/hết giờ cũng xóa lời chờ. Quyền, stale_rev,

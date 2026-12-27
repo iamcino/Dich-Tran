@@ -102,6 +102,7 @@ pub(crate) struct Game {
     draw_offer: Option<DrawOffer>,
     /// Số lần Đỏ và Đen đã đề nghị hòa.
     offers: [u32; 2],
+    last_offer: Option<Side>,
 }
 
 impl Game {
@@ -138,6 +139,7 @@ impl Game {
             edition,
             draw_offer: None,
             offers: [0; 2],
+            last_offer: None,
         };
         if game.outcome().is_some() {
             return Err("thế tự chọn đã kết thúc".into());
@@ -301,18 +303,33 @@ impl Game {
                 } else {
                     opposite(turn)
                 };
-                if self.rules == dt_rules::Ruleset::Cxa2020 {
-                    // CXA 4.3: 25 hiệp đầu không được đề nghị hòa.
-                    if self.pos.ply() < Position::EARLY_PLIES && self.pos.from_opening() {
-                        return Err(ErrorCode::Forbidden);
+                match self.rules {
+                    dt_rules::Ruleset::CasualV1 => {}
+                    dt_rules::Ruleset::Wxf2018 => {
+                        // WXF 17.3.H: chỉ đề nghị sau khi đi xong nước của mình. Người giữ cả
+                        // hai ghế thì giao ước coi là bên đang đến lượt, nên không xét.
+                        let both = self.holds(who, opposite(own));
+                        if !both && (own == turn || self.pos.ply() == 0) {
+                            return Err(ErrorCode::WrongTurn);
+                        }
+                        // WXF 13.5: bị từ chối thì không được đề nghị liên tiếp.
+                        if self.last_offer == Some(own) {
+                            return Err(ErrorCode::Forbidden);
+                        }
                     }
-                    // CXA 22.1: chỉ đề nghị trong giờ của mình.
-                    if own != turn {
-                        return Err(ErrorCode::WrongTurn);
-                    }
-                    // CXA 22.1 và 8.1.3: hơn đối phương hai lần đề nghị là phạm lỗi.
-                    if self.offers[own as usize] > self.offers[opposite(own) as usize] {
-                        return Err(ErrorCode::Forbidden);
+                    dt_rules::Ruleset::Cxa2020 => {
+                        // CXA 4.3: 25 hiệp đầu không được đề nghị hòa.
+                        if self.pos.ply() < Position::EARLY_PLIES && self.pos.from_opening() {
+                            return Err(ErrorCode::Forbidden);
+                        }
+                        // CXA 22.1: chỉ đề nghị trong giờ của mình.
+                        if own != turn {
+                            return Err(ErrorCode::WrongTurn);
+                        }
+                        // CXA 22.1 và 8.1.3: hơn đối phương hai lần đề nghị là phạm lỗi.
+                        if self.offers[own as usize] > self.offers[opposite(own) as usize] {
+                            return Err(ErrorCode::Forbidden);
+                        }
                     }
                 }
                 Ok(Change::OfferDraw { side: own })
@@ -402,6 +419,7 @@ impl Game {
                     return Err("đã có lời đề nghị hòa đang chờ".into());
                 }
                 self.offers[side as usize] += 1;
+                self.last_offer = Some(side);
                 self.draw_offer = Some(DrawOffer {
                     offered_by: side,
                     offer_rev: self.rev + 1,
@@ -783,75 +801,96 @@ mod tests {
         }
     }
 
-    /// CXA 4.3, 22.1 và 8.1.3. Các bộ luật khác chỉ theo giao ước.
-    #[test]
-    fn cxa_limits_when_a_draw_can_be_offered() {
-        let offer = DrawAction::OfferDraw {};
-        let decline = DrawAction::AnswerDraw { accept: false };
-        let shuffle = ["a0a1", "a9a8", "a1a0", "a8a9"];
-        for ruleset in Ruleset::ALL {
-            let cxa = ruleset == Ruleset::Cxa2020;
-            let mut start = setup("r", "b");
-            start.ruleset = ruleset;
-            let game = Game::new(id("m"), start.clone()).unwrap();
-            let early = game.decide_draw(&id("r"), &offer);
-            let expected = if cxa {
-                Err(ErrorCode::Forbidden)
-            } else {
-                Ok(Change::OfferDraw { side: Side::Red })
-            };
-            assert_eq!(early, expected);
-            assert_eq!(
-                game.decide_draw(&id("b"), &offer).is_ok(),
-                ruleset != Ruleset::Cxa2020
-            );
+    /// Đề nghị hòa, trả về lỗi nếu bị từ chối.
+    fn offer(game: &mut Game, who: &str) -> Result<(), ErrorCode> {
+        let change = game.decide_draw(&id(who), &DrawAction::OfferDraw {})?;
+        game.change(change).unwrap();
+        Ok(())
+    }
 
-            // Cờ thế không có 25 hiệp đầu.
-            let mut cells = vec![0i8; 90];
-            (cells[3], cells[85], cells[0], cells[81]) = (-1, 1, -5, 5);
-            start.initial_board = Some(cells.try_into().unwrap());
-            start.initial_turn = Some(Side::Red);
-            let mut game = Game::new(id("m"), start).unwrap();
-            let off_turn = game.decide_draw(&id("b"), &offer);
-            assert_eq!(off_turn == Err(ErrorCode::WrongTurn), cxa);
-            let ask = |game: &mut Game, who, action: &DrawAction| {
-                let change = game.decide_draw(&id(who), action)?;
-                game.change(change).unwrap();
-                Ok(())
-            };
-            ask(&mut game, "r", &offer).unwrap();
-            ask(&mut game, "b", &decline).unwrap();
-            let again = ask(&mut game, "r", &offer);
-            assert_eq!(again == Err(ErrorCode::Forbidden), cxa);
-            if !cxa {
-                continue;
-            }
-            // Đen đề nghị một lần thì Đỏ lại được đề nghị.
-            let step = |game: &mut Game, mv: &str| {
-                let mv = mv.parse().unwrap();
-                game.change(Change::Move { mv }).unwrap();
-            };
-            step(&mut game, shuffle[0]);
-            ask(&mut game, "b", &offer).unwrap();
-            ask(&mut game, "r", &decline).unwrap();
-            step(&mut game, shuffle[1]);
-            ask(&mut game, "r", &offer).unwrap();
+    fn decline(game: &mut Game, who: &str) {
+        let no = DrawAction::AnswerDraw { accept: false };
+        let change = game.decide_draw(&id(who), &no).unwrap();
+        game.change(change).unwrap();
+    }
+
+    fn step(game: &mut Game, mv: &str) {
+        let mv = mv.parse().unwrap();
+        game.change(Change::Move { mv }).unwrap();
+    }
+
+    #[test]
+    fn casual_draw_offers_have_no_extra_limit() {
+        let mut game = Game::new(id("m"), setup("r", "b")).unwrap();
+        for (who, other) in [("b", "r"), ("b", "r"), ("r", "b"), ("r", "b")] {
+            offer(&mut game, who).unwrap();
+            decline(&mut game, other);
         }
+    }
+
+    /// WXF 17.3.H và 13.5.
+    #[test]
+    fn wxf_draw_offers_follow_a_move_and_never_repeat() {
+        let mut start = setup("r", "b");
+        start.ruleset = Ruleset::Wxf2018;
+        let mut game = Game::new(id("m"), start.clone()).unwrap();
+        // Chưa ai đi xong nước nào.
+        for who in ["r", "b"] {
+            assert_eq!(offer(&mut game, who), Err(ErrorCode::WrongTurn));
+        }
+        step(&mut game, "h2e2");
+        assert_eq!(offer(&mut game, "b"), Err(ErrorCode::WrongTurn));
+        offer(&mut game, "r").unwrap();
+        // Đen đi tiếp là từ chối. Đỏ phải chờ Đen đề nghị rồi mới được đề nghị lại.
+        step(&mut game, "h7e7");
+        step(&mut game, "h0g2");
+        assert_eq!(offer(&mut game, "r"), Err(ErrorCode::Forbidden));
+        step(&mut game, "h9g7");
+        offer(&mut game, "b").unwrap();
+        decline(&mut game, "r");
+        assert_eq!(offer(&mut game, "b"), Err(ErrorCode::Forbidden));
+        step(&mut game, "i0h0");
+        offer(&mut game, "r").unwrap();
+
+        // Một người giữ cả hai ghế: theo giao ước, đề nghị thay bên đang đến lượt.
+        start.black = start.red.clone();
+        let mut alone = Game::new(id("m"), start).unwrap();
+        offer(&mut alone, "r").unwrap();
+        assert_eq!(alone.draw_offer().unwrap().offered_by, Side::Red);
+        decline(&mut alone, "r");
+        assert_eq!(offer(&mut alone, "r"), Err(ErrorCode::Forbidden));
+    }
+
+    /// CXA 4.3, 22.1 và 8.1.3.
+    #[test]
+    fn cxa_draw_offers_wait_and_stay_balanced() {
+        // Cờ thế không có 25 hiệp đầu.
+        let mut cells = vec![0i8; 90];
+        (cells[3], cells[85], cells[0], cells[81]) = (-1, 1, -5, 5);
+        let mut start = setup("r", "b");
+        start.ruleset = Ruleset::Cxa2020;
+        start.initial_board = Some(cells.try_into().unwrap());
+        start.initial_turn = Some(Side::Red);
+        let mut game = Game::new(id("m"), start).unwrap();
+        assert_eq!(offer(&mut game, "b"), Err(ErrorCode::WrongTurn));
+        offer(&mut game, "r").unwrap();
+        decline(&mut game, "b");
+        assert_eq!(offer(&mut game, "r"), Err(ErrorCode::Forbidden));
+        // Đen đề nghị một lần thì Đỏ lại được đề nghị.
+        step(&mut game, "a0a1");
+        offer(&mut game, "b").unwrap();
+        decline(&mut game, "r");
+        step(&mut game, "a9a8");
+        offer(&mut game, "r").unwrap();
 
         // Từ khai cuộc: được đề nghị từ hiệp 26.
         let mut start = setup("r", "b");
         start.ruleset = Ruleset::Cxa2020;
         let mut game = Game::new(id("m"), start).unwrap();
         while game.pos.ply() < Position::EARLY_PLIES {
-            let who = if game.pos.turn() == Color::Red {
-                "r"
-            } else {
-                "b"
-            };
-            assert_eq!(
-                game.decide_draw(&id(who), &offer),
-                Err(ErrorCode::Forbidden)
-            );
+            for who in ["r", "b"] {
+                assert_eq!(offer(&mut game, who), Err(ErrorCode::Forbidden));
+            }
             let next = game.pos.legal_moves().into_iter().find(|&mv| {
                 game.pos.make(mv);
                 let fresh = game.pos.repetitions() == 1 && !game.pos.in_check();
@@ -861,7 +900,7 @@ mod tests {
             let mv = wire_move(next.unwrap());
             game.change(Change::Move { mv }).unwrap();
         }
-        assert!(game.decide_draw(&id("r"), &offer).is_ok());
+        offer(&mut game, "r").unwrap();
     }
 
     #[test]

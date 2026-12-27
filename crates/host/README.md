@@ -76,7 +76,8 @@ Qua `cino-host`, thêm `start` vào lệnh `create`:
    - Đồng hồ vẫn chạy trong lúc chờ. Bên nhận đi một nước hợp lệ là từ chối. Bên đề nghị đi tiếp thì lời vẫn chờ.
    - Tạm dừng hoặc tắt máy không làm mất lời đề nghị, nhưng phải `resume` rồi mới trả lời được. Hoãn nước hoặc hết ván thì xóa lời đó.
    - Ván `cxa-2020` theo sách: không được đề nghị trong 25 hiệp đầu (CXA 4.3, `forbidden`), chỉ đề nghị khi đến lượt mình (CXA 22.1, `wrong_turn`), và đã đề nghị nhiều hơn đối phương một lần thì phải chờ đối phương đề nghị (CXA 8.1.3, 22.1, `forbidden`). Cờ thế không tính 25 hiệp đầu.
-   - `wxf-2018` và `casual-v1` chỉ theo giao ước, không giới hạn thêm.
+   - Ván `wxf-2018` theo sách: chỉ đề nghị sau khi vừa đi xong nước của mình, tức là lúc đến lượt đối phương (WXF 17.3.H, `wrong_turn`), và không được đề nghị hai lần liền khi đối phương chưa đề nghị lần nào ở giữa (WXF 13.5, `forbidden`). Người giữ cả hai ghế không bị xét điều đầu, vì giao ước coi họ là bên đang đến lượt. WXF 12.11 cho trọng tài yêu cầu chơi tiếp khi hòa trước 40 hiệp; máy không có trọng tài nên nhận hòa luôn.
+   - `casual-v1` chỉ theo giao ước, không giới hạn thêm.
 5. `resume` khi ván đang chạy, hoặc hoãn khi chưa có nước của mình, trả `forbidden`.
 
 ## Chưa có

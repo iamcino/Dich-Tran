@@ -61,6 +61,8 @@ chọn đồng ý hoặc từ chối trong hộp xác nhận. Lời chờ hiển
 `MatchState.draw_offer`, cả khi mở lại ván đang dừng. Chỉ tiếp tục ván
 mới trả lời được (không tự resume). UI xác nhận đúng lời chờ và rev đang
 hiển thị, không tự retry khi Host trả stale_rev. Xem kỳ phổ không gửi lệnh.
+WXF không cho một bên đề nghị hai lần liền; CXA giới hạn 25 hiệp đầu
+khai cuộc và số lần đề nghị. Host xác nhận cuối cùng.
 
 Bản tích hợp PR 14 nâng schema DB; không dùng lại tệp đã nâng cấp với
 bản PR 9. Khi kiểm thử dùng `--db` đường dẫn riêng. Ván cũ replay theo

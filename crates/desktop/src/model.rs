@@ -175,6 +175,20 @@ impl GameModel {
         if live.draw_offer.is_some() {
             return Some("Đã có lời đề nghị hòa.");
         }
+        if live.snapshot.ruleset == Ruleset::Wxf2018 {
+            // Local one-identity/two-seat games offer for the side to move;
+            // PR14 WXF still forbids consecutive offers from the same side.
+            let Ok(events) = self.host.history(&live.snapshot.match_id) else {
+                return Some("Không đọc được kỳ phổ.");
+            };
+            let last = events.iter().rev().find_map(|event| match event.change {
+                dt_host::Change::OfferDraw { side } => Some(side),
+                _ => None,
+            });
+            if last == Some(live.snapshot.turn) {
+                return Some("WXF: chờ đối phương đề nghị hòa trước.");
+            }
+        }
         if live.snapshot.ruleset == Ruleset::Cxa2020 {
             let original = live
                 .setup
@@ -650,6 +664,42 @@ mod tests {
             .draw_intent(DrawAction::AnswerDraw { accept: false })
             .unwrap();
         assert!(model.offer_block().unwrap().contains("nhiều hơn"));
+    }
+
+    #[test]
+    fn wxf_local_draw_offer_cannot_repeat_until_other_side_offers() {
+        let temp = Temp::new();
+        let mut model = GameModel::open(&temp.0.join("wxf.sqlite")).unwrap();
+        model.ruleset = Ruleset::Wxf2018;
+        model.start_new().unwrap();
+        assert!(model.offer_block().is_none());
+        model.draw_intent(DrawAction::OfferDraw {}).unwrap();
+        model
+            .draw_intent(DrawAction::AnswerDraw { accept: false })
+            .unwrap();
+        assert!(model.offer_block().unwrap().contains("WXF"));
+        let requests = model.request_no;
+        let before = model.snapshot().unwrap().clone();
+        model.draw_intent(DrawAction::OfferDraw {}).unwrap();
+        assert_eq!(model.request_no, requests);
+        assert_eq!(model.snapshot().unwrap(), &before);
+        model
+            .intent(Action::Move {
+                mv: "h2e2".parse().unwrap(),
+            })
+            .unwrap();
+        assert!(model.offer_block().is_none());
+        model.draw_intent(DrawAction::OfferDraw {}).unwrap();
+        model
+            .draw_intent(DrawAction::AnswerDraw { accept: false })
+            .unwrap();
+        assert!(model.offer_block().is_some());
+        model
+            .intent(Action::Move {
+                mv: "h7e7".parse().unwrap(),
+            })
+            .unwrap();
+        assert!(model.offer_block().is_none());
     }
 
     #[test]
