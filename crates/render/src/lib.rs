@@ -6,7 +6,10 @@ use cino_ui::draw::{
     material::{self, Kind, Part, Surface, PAD},
     Pixels,
 };
-use dt_protocol::{Board, Move, Square};
+use dt_protocol::{
+    co_up::{CoUpBoard, CoUpPly},
+    Board, Move, Square,
+};
 use fontdue::{Font, FontSettings};
 use std::sync::OnceLock;
 use tiny_skia::{Paint, PathBuilder, Pixmap, PixmapPaint, Rect as SkRect, Stroke, Transform};
@@ -632,11 +635,15 @@ pub enum TargetMark {
 }
 /// Only Host-provided legal moves can become target markers, one kind per square.
 pub fn targets(board: &Board, legal: &[Move], from: Square) -> Vec<TargetMark> {
+    targets_cells(board.cells(), legal, from)
+}
+
+fn targets_cells(cells: &[i8], legal: &[Move], from: Square) -> Vec<TargetMark> {
     legal
         .iter()
         .filter(|m| m.from() == from)
         .map(|m| {
-            if board.cells()[m.to().index()] == 0 {
+            if cells[m.to().index()] == 0 {
                 TargetMark::Empty(m.to())
             } else {
                 TargetMark::Capture(m.to())
@@ -645,8 +652,8 @@ pub fn targets(board: &Board, legal: &[Move], from: Square) -> Vec<TargetMark> {
         .collect()
 }
 
-pub struct BoardView<'a> {
-    pub board: &'a Board,
+pub struct BoardView<'a, B = Board> {
+    pub board: &'a B,
     pub legal: &'a [Move],
     pub selected: Option<Square>,
     pub focus: Option<Square>,
@@ -694,12 +701,49 @@ pub const PIECE_RADIUS_FACTOR: f32 = 0.44;
 pub const PIECE_CENTER_LIFT_FACTOR: f32 = 0.112;
 pub const PIECE_HIT_Y_FACTOR: f32 = 0.37;
 
+/// Flip pose for an already committed public reveal. No private piece code is
+/// accepted: the face is always read from the projected board.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CoUpFlip {
+    square: Square,
+    revealed: i8,
+    progress: f32,
+}
+impl CoUpFlip {
+    pub fn from_committed_ply(ply: &CoUpPly, progress: f32) -> Option<Self> {
+        let revealed = ply.revealed?;
+        if !(2..=7).contains(&revealed.unsigned_abs()) || !progress.is_finite() {
+            return None;
+        }
+        Some(Self {
+            square: ply.mv.to(),
+            revealed,
+            progress,
+        })
+    }
+    fn pose(self, cell: i8) -> (i8, f32, f32) {
+        let progress = self.progress.clamp(0., 1.);
+        let angle = progress * std::f32::consts::PI;
+        let face = if progress < 0.5 {
+            8 * cell.signum()
+        } else {
+            cell
+        };
+        (
+            face,
+            angle.cos().abs().max(0.045),
+            angle.sin().max(0.) * 0.30,
+        )
+    }
+}
+
 /// Cached static wooden board and 14 porcelain sprites. During a drag the renderer
 /// only copies the background and sprites, then paints the changing highlights.
 #[derive(Default)]
 pub struct BoardPainter {
     cached: Option<(u32, u32, Canvas)>,
     pieces: Vec<Canvas>,
+    hidden_pieces: Option<[Canvas; 2]>,
     piece_size: u32,
     dark_glaze: bool,
     selected_piece: Option<(i8, [u8; 4], Canvas)>,
@@ -710,6 +754,7 @@ impl BoardPainter {
         if self.dark_glaze != enabled {
             self.dark_glaze = enabled;
             self.pieces.clear();
+            self.hidden_pieces = None;
             self.selected_piece = None;
             self.pressed_piece = None;
         }
@@ -720,6 +765,35 @@ impl BoardPainter {
         geometry: BoardGeometry,
         _font: &Font,
         view: &BoardView<'_>,
+    ) {
+        self.paint_cells(canvas, geometry, view, view.board.cells(), None);
+    }
+
+    /// A separate v2 entry point; it accepts only viewer-projected board cells.
+    /// The Host determines legality and reveals before this render starts.
+    pub fn paint_co_up(
+        &mut self,
+        canvas: &mut Canvas,
+        geometry: BoardGeometry,
+        view: &BoardView<'_, CoUpBoard>,
+        flip: Option<CoUpFlip>,
+    ) {
+        let flip = flip.filter(|f| {
+            f.progress.is_finite()
+                && view.last_move.is_some_and(|m| m.to() == f.square)
+                && view.board.cells()[f.square.index()] == f.revealed
+                && view.drag.is_none()
+        });
+        self.paint_cells(canvas, geometry, view, view.board.cells(), flip);
+    }
+
+    fn paint_cells<B>(
+        &mut self,
+        canvas: &mut Canvas,
+        geometry: BoardGeometry,
+        view: &BoardView<'_, B>,
+        cells: &[i8],
+        flip: Option<CoUpFlip>,
     ) {
         let bounds = geometry.bounds();
         let w = bounds.width.ceil() as u32;
@@ -742,6 +816,7 @@ impl BoardPainter {
         if self.piece_size != desired || self.pieces.len() != 14 {
             self.piece_size = desired;
             self.pieces.clear();
+            self.hidden_pieces = None;
             self.selected_piece = None;
             self.pressed_piece = None;
             for side in [false, true] {
@@ -755,6 +830,19 @@ impl BoardPainter {
                     ));
                 }
             }
+        }
+        if (cells.iter().any(|c| c.unsigned_abs() == 8) || flip.is_some())
+            && self.hidden_pieces.is_none()
+        {
+            self.hidden_pieces = Some([false, true].map(|red| {
+                piece_sprite(
+                    desired,
+                    red,
+                    8,
+                    self.dark_glaze,
+                    MaterialResponse::default(),
+                )
+            }));
         }
         let at = |sq| geometry.point(sq);
         if let Some(m) = view.last_move {
@@ -771,7 +859,7 @@ impl BoardPainter {
         }
         let mut captures = Vec::new();
         if let Some(sq) = view.selected {
-            for mark in targets(view.board, view.legal, sq) {
+            for mark in targets_cells(cells, view.legal, sq) {
                 match mark {
                     TargetMark::Empty(s) => {
                         let p = at(s);
@@ -794,7 +882,7 @@ impl BoardPainter {
             (0..90).rev().collect()
         };
         for i in indices {
-            let cell = view.board.cells()[i];
+            let cell = cells[i];
             if cell == 0 {
                 continue;
             }
@@ -813,7 +901,12 @@ impl BoardPainter {
             } else {
                 None
             };
-            self.piece(canvas, cell, at(sq), geometry, 0., response);
+            if let Some(f) = flip.filter(|f| f.square == sq) {
+                let (face, width, lift) = f.pose(cell);
+                self.piece_pose(canvas, face, at(sq), geometry, lift, response, width);
+            } else {
+                self.piece(canvas, cell, at(sq), geometry, 0., response);
+            }
         }
         for sq in captures {
             let p = at(sq);
@@ -853,13 +946,18 @@ impl BoardPainter {
             );
         }
         if let Some((sq, p, lift)) = view.animation {
-            let cell = view.board.cells()[sq.index()];
+            let cell = cells[sq.index()];
             if cell != 0 {
-                self.piece(canvas, cell, p, geometry, lift, None);
+                let moving_face = if flip.is_some_and(|f| f.square == sq) {
+                    cell.signum() * 8
+                } else {
+                    cell
+                };
+                self.piece(canvas, moving_face, p, geometry, lift, None);
             }
         }
         if let Some((sq, p)) = view.drag {
-            let cell = view.board.cells()[sq.index()];
+            let cell = cells[sq.index()];
             if cell != 0 {
                 self.piece(
                     canvas,
@@ -886,10 +984,23 @@ impl BoardPainter {
         lift: f32,
         response: Option<(MaterialResponse, bool)>,
     ) {
+        self.piece_pose(canvas, cell, p, geometry, lift, response, 1.);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn piece_pose(
+        &mut self,
+        canvas: &mut Canvas,
+        cell: i8,
+        p: [f32; 2],
+        geometry: BoardGeometry,
+        lift: f32,
+        response: Option<(MaterialResponse, bool)>,
+        width_factor: f32,
+    ) {
         let scale = geometry.scale_at(p);
         let unit = geometry.pitch() * scale;
-        let rx = unit * PIECE_RADIUS_FACTOR;
-        let ry = rx * 0.78;
+        let rx = unit * PIECE_RADIUS_FACTOR * width_factor;
+        let ry = unit * PIECE_RADIUS_FACTOR * 0.78;
         // Contact shadow is on the board, not attached to the lifted piece.
         canvas.ellipse(
             [p[0] + unit * 0.035, p[1] + unit * 0.075],
@@ -960,11 +1071,15 @@ impl BoardPainter {
                 ));
             }
             cache.as_ref().map(|(_, _, pic)| pic)
+        } else if cell.unsigned_abs() == 8 {
+            self.hidden_pieces
+                .as_ref()
+                .map(|p| &p[usize::from(cell > 0)])
         } else {
             self.pieces.get(ix)
         };
         if let Some(pic) = sprite {
-            let width = pic.width() as f32 * scale;
+            let width = pic.width() as f32 * scale * width_factor;
             let height = pic.height() as f32 * scale * 0.78;
             canvas.blit_scaled(
                 pic,
@@ -1238,7 +1353,19 @@ fn piece_sprite(
         },
     );
     let cell = if red { piece as i8 } else { -(piece as i8) };
-    let glyph = piece_glyph(cell).expect("piece index");
+    let Some(glyph) = piece_glyph(cell) else {
+        // The sealed porcelain back has one neutral engraved seal, common to
+        // every hidden identity. Nothing in this sprite depends on the bag.
+        c.oval_ring(center, r * 0.38, r * 0.38, (r * 0.035).max(0.65), outline);
+        c.oval_ring(
+            [center[0] - r * 0.012, center[1] - r * 0.02],
+            r * 0.34,
+            r * 0.34,
+            (r * 0.025).max(0.55),
+            [245, 204, 120, 185],
+        );
+        return c;
+    };
     let i = ((center[1] as usize) * c.width() as usize + center[0] as usize) * 4;
     let rgb = &c.rgba()[i..i + 3];
     let dark_surface =
