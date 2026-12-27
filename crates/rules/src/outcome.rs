@@ -4,7 +4,7 @@ use crate::{
     cxa,
     judge::{Ply, in_check},
     position::Position,
-    types::Color,
+    types::{Color, Piece},
     wxf,
 };
 
@@ -93,10 +93,14 @@ pub enum Reason {
     PerpetualCheck,
     /// Bên thua đuổi dai, kể cả khi xen với chiếu hoặc dọa chiếu hết.
     PerpetualChase,
+    /// CXA 4.3: thế lặp quá sớm mà Đỏ không đổi nước.
+    EarlyRepetition,
+    /// Không bên nào còn quân có thể tấn công.
+    NoWinningChance,
 }
 
 impl Reason {
-    /// Chuỗi đề xuất cho trường `reason`. Giao ước v1 chưa chốt danh sách này.
+    /// Chuỗi của trường `reason` trong giao ước v1.
     pub fn as_str(self) -> &'static str {
         match self {
             Reason::Checkmate => "checkmate",
@@ -105,6 +109,8 @@ impl Reason {
             Reason::NoCapture => "no_capture",
             Reason::PerpetualCheck => "perpetual_check",
             Reason::PerpetualChase => "perpetual_chase",
+            Reason::EarlyRepetition => "early_repetition",
+            Reason::NoWinningChance => "no_winning_chance",
         }
     }
 }
@@ -145,19 +151,46 @@ impl Position {
             Ruleset::Wxf2018 => self
                 .repetition_outcome(4, wxf::offender)
                 .or_else(|| self.long_attack(wxf::offender))
-                .or_else(|| self.natural_limit(50, 10)),
+                .or_else(|| self.natural_limit(50, 10))
+                .or_else(|| self.no_winning_chance()),
             // 23.5.1: chiếu dai một phía thua ngay ở lần thứ ba. 23.5.2: các
             // trường hợp khác còn được đi tiếp để đổi nước.
             Ruleset::Cxa2020 => self
                 .perpetual_loss(3, perpetual_checker)
-                .or_else(|| self.repetition_outcome(4, cxa::offender))
+                .or_else(|| {
+                    let outcome = self.repetition_outcome(4, cxa::offender)?;
+                    let early = outcome.reason == Reason::Repetition
+                        && self.ply() <= Self::EARLY_PLIES
+                        && self.from_opening();
+                    Some(if early {
+                        Outcome::loss(Color::Red, Reason::EarlyRepetition)
+                    } else {
+                        outcome
+                    })
+                })
                 .or_else(|| self.long_attack(cxa::offender))
                 .or_else(|| match pace {
                     Pace::Standard => self.natural_limit(60, 10),
                     // 29.1.1
                     Pace::Rapid => self.natural_limit(50, 8),
-                }),
+                })
+                .or_else(|| self.no_winning_chance()),
         }
+    }
+
+    /// WXF 3.2.A, CXA 4.2.2. Sách để trọng tài nhận định, máy chỉ xử khi chắc chắn:
+    /// hai bên chỉ còn Tướng, Sĩ, Tượng thì không ai chiếu được hay hết nước đi.
+    fn no_winning_chance(&self) -> Option<Outcome> {
+        let attacks = |&cell: &i8| {
+            matches!(
+                Piece::from_cell(cell),
+                Some((
+                    Piece::Horse | Piece::Chariot | Piece::Cannon | Piece::Soldier,
+                    _
+                ))
+            )
+        };
+        (!self.board().iter().any(attacks)).then(|| Outcome::draw(Reason::NoWinningChance))
     }
 
     /// Bên phạm luật suốt các vòng nối `times` lần xuất hiện gần nhất của thế

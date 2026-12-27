@@ -8,7 +8,7 @@ mod migrate;
 
 use std::{fmt, path::Path, time::Duration};
 
-use dt_protocol::{Command, Id, Receipt, Snapshot, Status};
+use dt_protocol::{Id, Receipt, Snapshot, Status, WireCommand};
 use rusqlite::{
     params, Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior,
 };
@@ -81,7 +81,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Clone, Copy)]
 pub struct Answered<'a> {
     pub identity: &'a Id,
-    pub command: &'a Command,
+    pub command: &'a WireCommand,
     pub receipt: &'a Receipt,
 }
 
@@ -97,6 +97,8 @@ pub struct Commit<'a> {
 /// Dữ liệu để dựng lại một ván.
 pub struct Saved {
     pub setup: String,
+    /// Bản cài luật ghi lúc tạo ván.
+    pub edition: u32,
     /// Ảnh trạng thái dạng JSON. Nơi gọi đối chiếu với kết quả dựng từ `events`.
     pub snapshot: String,
     /// Sự kiện theo thứ tự `rev` tăng dần, bắt đầu từ 1.
@@ -146,18 +148,25 @@ impl Store {
         Ok(())
     }
 
-    pub fn create(&mut self, setup: &str, snapshot: &Snapshot, at_ms: i64) -> Result<()> {
+    pub fn create(
+        &mut self,
+        setup: &str,
+        edition: u32,
+        snapshot: &Snapshot,
+        at_ms: i64,
+    ) -> Result<()> {
         let tx = self.write()?;
         let added = tx.execute(
-            "INSERT INTO matches (match_id, setup, rev, status, snapshot, created_ms, updated_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6) ON CONFLICT DO NOTHING",
+            "INSERT INTO matches (match_id, setup, rev, status, snapshot, created_ms, updated_ms, edition)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7) ON CONFLICT DO NOTHING",
             params![
                 snapshot.match_id.as_str(),
                 setup,
                 sql_rev(snapshot.rev),
                 status(snapshot.status),
                 serde_json::to_string(snapshot)?,
-                at_ms
+                at_ms,
+                edition
             ],
         )?;
         if added == 0 {
@@ -227,7 +236,7 @@ impl Store {
         match_id: &Id,
         identity: &Id,
         request_id: &Id,
-    ) -> Result<Option<(Command, Receipt)>> {
+    ) -> Result<Option<(WireCommand, Receipt)>> {
         let row: Option<(String, String)> = self
             .conn
             .query_row(
@@ -251,12 +260,12 @@ impl Store {
         let head = self
             .conn
             .query_row(
-                "SELECT setup, snapshot FROM matches WHERE match_id = ?1",
+                "SELECT setup, edition, snapshot FROM matches WHERE match_id = ?1",
                 [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let Some((setup, snapshot)) = head else {
+        let Some((setup, edition, snapshot)) = head else {
             return Ok(None);
         };
         let events = self
@@ -266,6 +275,7 @@ impl Store {
             .collect::<Result<_, _>>()?;
         Ok(Some(Saved {
             setup,
+            edition,
             snapshot,
             events,
         }))
@@ -315,13 +325,17 @@ fn insert_receipt(conn: &Connection, answered: &Answered) -> Result<()> {
         command,
         receipt,
     } = answered;
+    let (match_id, request_id) = match command {
+        WireCommand::Game(c) => (&c.match_id, &c.request_id),
+        WireCommand::Draw(c) => (&c.match_id, &c.request_id),
+    };
     conn.execute(
         "INSERT INTO receipts (match_id, identity, request_id, command, receipt)
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
-            command.match_id.as_str(),
+            match_id.as_str(),
             identity.as_str(),
-            command.request_id.as_str(),
+            request_id.as_str(),
             serde_json::to_string(command)?,
             serde_json::to_string(receipt)?
         ],

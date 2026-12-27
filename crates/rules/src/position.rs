@@ -70,6 +70,10 @@ pub struct Position {
 }
 
 impl Position {
+    /// Số lượt của 25 hiệp đầu. Trong đoạn này luật Trung Quốc không cho hòa vì lặp
+    /// thế hay vì đề nghị (CXA 4.3), nếu ván [bắt đầu từ khai cuộc](Self::from_opening).
+    pub const EARLY_PLIES: usize = 50;
+
     /// Khai cuộc chuẩn, Đỏ đi trước.
     pub fn initial() -> Self {
         Self::from_board(INITIAL, Color::Red).expect("khai cuộc hợp lệ")
@@ -117,6 +121,19 @@ impl Position {
     /// Số lượt đã đi từ thế gốc.
     pub fn ply(&self) -> usize {
         self.history.len()
+    }
+
+    /// Thế gốc có phải khai cuộc không, kể cả khai cuộc cờ chấp: ít nhất một bên còn
+    /// đủ 16 quân đứng nguyên chỗ. Cờ thế là giữa ván, không biết đã qua bao nhiêu hiệp.
+    pub fn from_opening(&self) -> bool {
+        let mut start = self.clone();
+        while start.unmake().is_some() {}
+        [Color::Red, Color::Black].into_iter().any(|side| {
+            INITIAL
+                .iter()
+                .zip(&start.board)
+                .all(|(&cell, &now)| cell * side.sign() <= 0 || now == cell)
+        })
     }
 
     /// Các nước đã đi từ thế gốc.

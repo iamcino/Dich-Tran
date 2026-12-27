@@ -1,15 +1,23 @@
 use std::time::Instant;
 
 use dt_protocol::{
-    Action, Board, ErrorCode, Id, Move, Ruleset, Side, Snapshot, Square, Status, Winner, V1,
+    Action, Board, DrawAction, DrawOffer, ErrorCode, Id, Move, Ruleset, Side, Snapshot, Square,
+    Status, Winner, V1,
 };
-use dt_rules::{Color, Pace, Position};
+use dt_rules::{Color, Outcome, Pace, Position, Reason};
 use serde::{Deserialize, Serialize};
 
 use crate::clock::{opposite, Clock, SavedClock, TimeControl, REASON_TIMEOUT};
 
 /// Giá trị của trường `reason` khi một bên nhận thua.
 pub const REASON_RESIGN: &str = "resign";
+
+/// Giá trị của trường `reason` khi hai bên đồng ý hòa.
+pub const REASON_AGREEMENT: &str = "agreement";
+
+/// Bản cài luật dùng cho ván mới, lưu cùng ván. Khi đổi cách xử của một `ruleset` thì
+/// tăng số này và giữ cách cũ trong [`Game::outcome`], để ván cũ phát lại không đổi.
+pub(crate) const EDITION: u32 = 2;
 
 /// Cách bày một ván, cố định từ lúc tạo.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +61,15 @@ pub enum Change {
     Timeout {
         side: Side,
     },
+    /// Bên `side` đề nghị hòa.
+    OfferDraw {
+        side: Side,
+    },
+    /// Bên `side` trả lời lời đề nghị đang chờ.
+    AnswerDraw {
+        side: Side,
+        accept: bool,
+    },
 }
 
 /// Một dòng nhật ký. `rev` là rev của ván ngay sau thay đổi này.
@@ -81,11 +98,22 @@ pub(crate) struct Game {
     status: Status,
     result: Option<(Winner, String)>,
     clock: Option<Clock>,
+    edition: u32,
+    draw_offer: Option<DrawOffer>,
+    /// Số lần Đỏ và Đen đã đề nghị hòa.
+    offers: [u32; 2],
 }
 
 impl Game {
     /// Ván mới tại rev 0. Đồng hồ còn dừng, xem [`Game::start_clock`].
-    pub fn new(id: Id, mut setup: Setup) -> Result<Self, String> {
+    pub fn new(id: Id, setup: Setup) -> Result<Self, String> {
+        Self::with_edition(id, setup, EDITION)
+    }
+
+    fn with_edition(id: Id, mut setup: Setup, edition: u32) -> Result<Self, String> {
+        if !(1..=EDITION).contains(&edition) {
+            return Err(format!("không có bản cài luật {edition}"));
+        }
         let pos = match (&setup.initial_board, setup.initial_turn) {
             (None, None) => Position::initial(),
             (Some(board), Some(turn)) => {
@@ -97,11 +125,8 @@ impl Game {
         let rules = rules(setup.ruleset)?;
         // WXF 4.3, CXA 5.7: đi rồi thì không được đi lại.
         setup.allow_undo &= rules == dt_rules::Ruleset::CasualV1;
-        if pos.outcome_at(rules, pace(&setup)).is_some() {
-            return Err("thế tự chọn đã kết thúc".into());
-        }
         let clock = setup.control.map(|c| Clock::new(c, side(pos.turn())));
-        Ok(Self {
+        let game = Self {
             id,
             setup,
             rules,
@@ -110,12 +135,19 @@ impl Game {
             status: Status::Active,
             result: None,
             clock,
-        })
+            edition,
+            draw_offer: None,
+            offers: [0; 2],
+        };
+        if game.outcome().is_some() {
+            return Err("thế tự chọn đã kết thúc".into());
+        }
+        Ok(game)
     }
 
     /// Dựng lại ván từ nhật ký. Đồng hồ đọc lên luôn đang dừng.
-    pub fn replay(id: Id, setup: Setup, events: &[Event]) -> Result<Self, String> {
-        let mut game = Self::new(id, setup)?;
+    pub fn replay(id: Id, setup: Setup, edition: u32, events: &[Event]) -> Result<Self, String> {
+        let mut game = Self::with_edition(id, setup, edition)?;
         for event in events {
             let was = game.status;
             game.change(event.change)
@@ -149,6 +181,24 @@ impl Game {
         self.status
     }
 
+    /// Lời đề nghị hòa đang chờ trả lời.
+    pub fn draw_offer(&self) -> Option<DrawOffer> {
+        self.draw_offer
+    }
+
+    /// Kết quả theo luật tại thế hiện tại, đúng như bản cài luật lúc tạo ván.
+    fn outcome(&self) -> Option<Outcome> {
+        let end = self.pos.outcome_at(self.rules, pace(&self.setup))?;
+        match end.reason {
+            Reason::EarlyRepetition if self.edition < 2 => Some(Outcome {
+                winner: dt_rules::Winner::Draw,
+                reason: Reason::Repetition,
+            }),
+            Reason::NoWinningChance if self.edition < 2 => None,
+            _ => Some(end),
+        }
+    }
+
     pub fn start_clock(&mut self, now: Instant) {
         if let Some(clock) = &mut self.clock {
             clock.start(now).expect("đồng hồ mới còn đủ giờ");
@@ -172,15 +222,25 @@ impl Game {
         }
     }
 
+    pub fn seated(&self, who: &Id) -> bool {
+        *who == self.setup.red || *who == self.setup.black
+    }
+
+    fn holds(&self, who: &Id, side: Side) -> bool {
+        match side {
+            Side::Red => *who == self.setup.red,
+            Side::Black => *who == self.setup.black,
+        }
+    }
+
     /// Người này có được ra lệnh này trong ván không, chưa xét trạng thái ván.
     pub fn permits(&self, who: &Id, action: &Action) -> bool {
-        let seated = *who == self.setup.red || *who == self.setup.black;
         // Chỉ trọng tài được dừng đồng hồ (WXF 6.4, CXA 22.2). Một người giữ cả
         // hai ghế thì tự làm trọng tài.
         let clock_must_run = self.rules != dt_rules::Ruleset::CasualV1
             && self.clock.is_some()
             && self.setup.red != self.setup.black;
-        seated
+        self.seated(who)
             && match action {
                 Action::Undo {} => self.setup.allow_undo,
                 Action::Pause {} => !clock_must_run,
@@ -191,10 +251,7 @@ impl Game {
     /// Đổi lệnh của người có quyền thành thay đổi, hoặc nêu lý do từ chối.
     pub fn decide(&self, who: &Id, action: &Action) -> Result<Change, ErrorCode> {
         let turn = side(self.pos.turn());
-        let holds = |side| match side {
-            Side::Red => *who == self.setup.red,
-            Side::Black => *who == self.setup.black,
-        };
+        let holds = |side| self.holds(who, side);
         // Người giữ cả hai ghế luôn được coi là bên đang đến lượt.
         let own = if holds(turn) { turn } else { opposite(turn) };
         match (self.status, action) {
@@ -228,6 +285,50 @@ impl Game {
         }
     }
 
+    /// Như [`Game::decide`], cho hai lệnh về hòa.
+    pub fn decide_draw(&self, who: &Id, action: &DrawAction) -> Result<Change, ErrorCode> {
+        match self.status {
+            Status::Active => {}
+            Status::Paused => return Err(ErrorCode::Paused),
+            Status::Finished => return Err(ErrorCode::Finished),
+        }
+        let turn = side(self.pos.turn());
+        match (action, self.draw_offer) {
+            (DrawAction::OfferDraw {}, None) => {
+                // Người giữ cả hai ghế đề nghị thay bên đang đến lượt.
+                let own = if self.holds(who, turn) {
+                    turn
+                } else {
+                    opposite(turn)
+                };
+                if self.rules == dt_rules::Ruleset::Cxa2020 {
+                    // CXA 4.3: 25 hiệp đầu không được đề nghị hòa.
+                    if self.pos.ply() < Position::EARLY_PLIES && self.pos.from_opening() {
+                        return Err(ErrorCode::Forbidden);
+                    }
+                    // CXA 22.1: chỉ đề nghị trong giờ của mình.
+                    if own != turn {
+                        return Err(ErrorCode::WrongTurn);
+                    }
+                    // CXA 22.1 và 8.1.3: hơn đối phương hai lần đề nghị là phạm lỗi.
+                    if self.offers[own as usize] > self.offers[opposite(own) as usize] {
+                        return Err(ErrorCode::Forbidden);
+                    }
+                }
+                Ok(Change::OfferDraw { side: own })
+            }
+            (DrawAction::AnswerDraw { accept }, Some(offer))
+                if self.holds(who, opposite(offer.offered_by)) =>
+            {
+                Ok(Change::AnswerDraw {
+                    side: opposite(offer.offered_by),
+                    accept: *accept,
+                })
+            }
+            _ => Err(ErrorCode::Forbidden),
+        }
+    }
+
     /// Thực hiện một thay đổi tại `now`, gồm cả đồng hồ, và tăng `rev`.
     /// Khi lỗi, ván có thể đã đổi một phần, nên gọi trên bản sao.
     pub fn apply(&mut self, change: Change, now: Instant) -> Result<(), String> {
@@ -241,6 +342,8 @@ impl Game {
             Change::Undo { .. } => clock.set_turn(turn, now),
             Change::Resume => clock.start(now),
             Change::Pause | Change::Resign { .. } => clock.stop(now),
+            // Đồng hồ vẫn chạy. Nếu đồng ý hòa thì dừng ở cuối hàm.
+            Change::OfferDraw { .. } | Change::AnswerDraw { .. } => Ok(()),
             Change::Timeout { .. } => {
                 // `stop` từ chối đồng hồ đã hết giờ, nên chốt số giờ bằng bản ghi.
                 *clock = Clock::from(clock.save(now));
@@ -266,10 +369,15 @@ impl Game {
         }
         match change {
             Change::Move { mv } => {
+                let mover = side(self.pos.turn());
                 self.pos
                     .try_make(rules_move(mv))
                     .map_err(|e| e.to_string())?;
-                if let Some(end) = self.pos.outcome_at(self.rules, pace(&self.setup)) {
+                // Bên nhận đi tiếp là từ chối.
+                if self.draw_offer.is_some_and(|o| o.offered_by != mover) {
+                    self.draw_offer = None;
+                }
+                if let Some(end) = self.outcome() {
                     let winner = match end.winner {
                         dt_rules::Winner::Red => Winner::Red,
                         dt_rules::Winner::Black => Winner::Black,
@@ -282,11 +390,32 @@ impl Game {
                 for _ in 0..plies {
                     self.pos.unmake().ok_or("không còn nước để hoãn")?;
                 }
+                // Lời đề nghị gắn với thế vừa bị gỡ.
+                self.draw_offer = None;
             }
             Change::Pause => self.status = Status::Paused,
             Change::Resume => self.status = Status::Active,
             Change::Resign { side } => self.finish(winner_over(side), REASON_RESIGN),
             Change::Timeout { side } => self.finish(winner_over(side), REASON_TIMEOUT),
+            Change::OfferDraw { side } => {
+                if self.draw_offer.is_some() {
+                    return Err("đã có lời đề nghị hòa đang chờ".into());
+                }
+                self.offers[side as usize] += 1;
+                self.draw_offer = Some(DrawOffer {
+                    offered_by: side,
+                    offer_rev: self.rev + 1,
+                });
+            }
+            Change::AnswerDraw { side, accept } => {
+                self.draw_offer
+                    .take()
+                    .filter(|offer| offer.offered_by != side)
+                    .ok_or("không có lời đề nghị hòa để trả lời")?;
+                if accept {
+                    self.finish(Winner::Draw, REASON_AGREEMENT);
+                }
+            }
         }
         self.rev += 1;
         Ok(())
@@ -295,6 +424,7 @@ impl Game {
     fn finish(&mut self, winner: Winner, reason: &str) {
         self.status = Status::Finished;
         self.result = Some((winner, reason.to_owned()));
+        self.draw_offer = None;
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -609,6 +739,131 @@ mod tests {
         assert!(Game::new(id("m"), custom).is_err());
     }
 
+    /// Ván lưu bằng bản cài luật cũ phải phát lại ra đúng kết quả cũ.
+    #[test]
+    fn an_old_edition_keeps_its_results() {
+        // Lặp trong 25 hiệp đầu.
+        let mut early = setup("r", "b");
+        early.ruleset = Ruleset::Cxa2020;
+        for (edition, winner, reason) in [
+            (1, Winner::Draw, "repetition"),
+            (2, Winner::Black, "early_repetition"),
+        ] {
+            let mut game = Game::with_edition(id("m"), early.clone(), edition).unwrap();
+            for mv in ["h0g2", "h9g7", "g2h0", "g7h9"].iter().cycle().take(12) {
+                let mv = mv.parse().unwrap();
+                game.change(Change::Move { mv }).unwrap();
+            }
+            let state = game.snapshot();
+            state.validate().unwrap();
+            assert_eq!(
+                (state.winner, state.reason.as_deref()),
+                (Some(winner), Some(reason))
+            );
+        }
+        // Đỏ bắt Tốt cuối cùng. Bản cũ còn đi tiếp được.
+        let mut cells = vec![0i8; 90];
+        (cells[3], cells[85], cells[76]) = (-1, 1, -7);
+        let mut last = setup("r", "b");
+        last.ruleset = Ruleset::Wxf2018;
+        last.initial_board = Some(cells.try_into().unwrap());
+        last.initial_turn = Some(Side::Red);
+        for (edition, reason) in [(1, None), (2, Some("no_winning_chance"))] {
+            let mut game = Game::with_edition(id("m"), last.clone(), edition).unwrap();
+            let mv = "e0e1".parse().unwrap();
+            game.change(Change::Move { mv }).unwrap();
+            let state = game.snapshot();
+            state.validate().unwrap();
+            assert_eq!(state.reason.as_deref(), reason);
+            let mv = "d9d8".parse().unwrap();
+            assert_eq!(game.change(Change::Move { mv }).is_ok(), edition == 1);
+        }
+        for edition in [0, EDITION + 1] {
+            assert!(Game::replay(id("m"), last.clone(), edition, &[]).is_err());
+        }
+    }
+
+    /// CXA 4.3, 22.1 và 8.1.3. Các bộ luật khác chỉ theo giao ước.
+    #[test]
+    fn cxa_limits_when_a_draw_can_be_offered() {
+        let offer = DrawAction::OfferDraw {};
+        let decline = DrawAction::AnswerDraw { accept: false };
+        let shuffle = ["a0a1", "a9a8", "a1a0", "a8a9"];
+        for ruleset in Ruleset::ALL {
+            let cxa = ruleset == Ruleset::Cxa2020;
+            let mut start = setup("r", "b");
+            start.ruleset = ruleset;
+            let game = Game::new(id("m"), start.clone()).unwrap();
+            let early = game.decide_draw(&id("r"), &offer);
+            let expected = if cxa {
+                Err(ErrorCode::Forbidden)
+            } else {
+                Ok(Change::OfferDraw { side: Side::Red })
+            };
+            assert_eq!(early, expected);
+            assert_eq!(
+                game.decide_draw(&id("b"), &offer).is_ok(),
+                ruleset != Ruleset::Cxa2020
+            );
+
+            // Cờ thế không có 25 hiệp đầu.
+            let mut cells = vec![0i8; 90];
+            (cells[3], cells[85], cells[0], cells[81]) = (-1, 1, -5, 5);
+            start.initial_board = Some(cells.try_into().unwrap());
+            start.initial_turn = Some(Side::Red);
+            let mut game = Game::new(id("m"), start).unwrap();
+            let off_turn = game.decide_draw(&id("b"), &offer);
+            assert_eq!(off_turn == Err(ErrorCode::WrongTurn), cxa);
+            let ask = |game: &mut Game, who, action: &DrawAction| {
+                let change = game.decide_draw(&id(who), action)?;
+                game.change(change).unwrap();
+                Ok(())
+            };
+            ask(&mut game, "r", &offer).unwrap();
+            ask(&mut game, "b", &decline).unwrap();
+            let again = ask(&mut game, "r", &offer);
+            assert_eq!(again == Err(ErrorCode::Forbidden), cxa);
+            if !cxa {
+                continue;
+            }
+            // Đen đề nghị một lần thì Đỏ lại được đề nghị.
+            let step = |game: &mut Game, mv: &str| {
+                let mv = mv.parse().unwrap();
+                game.change(Change::Move { mv }).unwrap();
+            };
+            step(&mut game, shuffle[0]);
+            ask(&mut game, "b", &offer).unwrap();
+            ask(&mut game, "r", &decline).unwrap();
+            step(&mut game, shuffle[1]);
+            ask(&mut game, "r", &offer).unwrap();
+        }
+
+        // Từ khai cuộc: được đề nghị từ hiệp 26.
+        let mut start = setup("r", "b");
+        start.ruleset = Ruleset::Cxa2020;
+        let mut game = Game::new(id("m"), start).unwrap();
+        while game.pos.ply() < Position::EARLY_PLIES {
+            let who = if game.pos.turn() == Color::Red {
+                "r"
+            } else {
+                "b"
+            };
+            assert_eq!(
+                game.decide_draw(&id(who), &offer),
+                Err(ErrorCode::Forbidden)
+            );
+            let next = game.pos.legal_moves().into_iter().find(|&mv| {
+                game.pos.make(mv);
+                let fresh = game.pos.repetitions() == 1 && !game.pos.in_check();
+                game.pos.unmake();
+                fresh
+            });
+            let mv = wire_move(next.unwrap());
+            game.change(Change::Move { mv }).unwrap();
+        }
+        assert!(game.decide_draw(&id("r"), &offer).is_ok());
+    }
+
     #[test]
     fn replay_rejects_a_damaged_log() {
         let (mut game, t0) = started(setup("r", "b"));
@@ -623,7 +878,7 @@ mod tests {
                 at_ms: 0,
             });
         }
-        let replay = |events: &[Event]| Game::replay(id("DT01"), setup("r", "b"), events);
+        let replay = |events: &[Event]| Game::replay(id("DT01"), setup("r", "b"), EDITION, events);
         let loaded = replay(&events).unwrap();
         assert_eq!(loaded.snapshot(), game.snapshot());
         assert_eq!(loaded.deadline(), None);
