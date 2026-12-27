@@ -1,0 +1,318 @@
+//! Cầu nối giao ước v1: nhận yêu cầu tìm, trả sự kiện, chạy trên một luồng riêng.
+
+use std::{
+    fmt,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{
+        Mutex, PoisonError,
+        mpsc::{self, Receiver, Sender},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use dt_protocol::{EngineEvent, EngineRequest, Id, Move, Side, Snapshot, Square};
+use dt_rules::{Color, Position, Terms};
+
+use crate::search::{CancelToken, Finish, Limits, Options, Report, Searcher};
+
+/// Mã `model` duy nhất hiện có: đánh giá viết tay, không cần tệp trọng số.
+pub const MODEL: &str = "baseline";
+
+/// Luồng tìm đệ quy sâu tới [`crate::MAX_PLY`], rộng hơn ngăn xếp mặc định cho chắc.
+const STACK: usize = 8 << 20;
+
+/// Một yêu cầu tìm kèm bối cảnh luật mà Snapshot v1 chưa mang.
+#[derive(Clone, Debug)]
+pub struct EngineJob {
+    /// Luôn là `EngineRequest::Search`.
+    pub request: EngineRequest,
+    pub terms: Terms,
+    /// Host giữ một bản để dừng tìm ngay khi ván đổi.
+    pub cancel: CancelToken,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobError {
+    /// Yêu cầu không phải `search`, hoặc không khớp với snapshot kèm theo.
+    BadRequest(String),
+    UnknownModel(String),
+    /// Ván theo bản cài luật mà engine này không có.
+    UnsupportedRules(Terms),
+    /// Luồng tìm đã dừng.
+    Stopped,
+}
+
+impl fmt::Display for JobError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            JobError::BadRequest(e) => write!(f, "yêu cầu tìm không hợp lệ: {e}"),
+            JobError::UnknownModel(model) => write!(f, "không có model {model:?}"),
+            JobError::UnsupportedRules(terms) => {
+                write!(f, "engine chưa hỗ trợ bản cài luật {}", terms.edition)
+            }
+            JobError::Stopped => f.write_str("engine đã dừng"),
+        }
+    }
+}
+
+impl std::error::Error for JobError {}
+
+/// Yêu cầu đã kiểm tra, sẵn sàng để tìm.
+struct Task {
+    search_id: Id,
+    match_id: Id,
+    rev: u64,
+    model: Id,
+    pos: Position,
+    terms: Terms,
+    limits: Limits,
+    cancel: CancelToken,
+}
+
+impl Task {
+    fn new(job: EngineJob) -> Result<Self, JobError> {
+        let bad = |e: &str| JobError::BadRequest(e.to_owned());
+        job.request.validate().map_err(bad)?;
+        let EngineRequest::Search {
+            search_id,
+            match_id,
+            rev,
+            state,
+            limits,
+            model,
+        } = job.request
+        else {
+            return Err(bad("không phải lệnh search"));
+        };
+        if model.as_str() != MODEL {
+            return Err(JobError::UnknownModel(model.as_str().to_owned()));
+        }
+        if !job.terms.is_supported() {
+            return Err(JobError::UnsupportedRules(job.terms));
+        }
+        if job.terms.ruleset.as_str() != state.ruleset.as_str() {
+            return Err(bad("bộ luật khác với snapshot"));
+        }
+        Ok(Self {
+            search_id,
+            match_id,
+            rev,
+            model,
+            pos: position(&state).map_err(|e| bad(&e))?,
+            terms: job.terms,
+            limits: Limits {
+                nodes: limits.nodes.get(),
+                time: Some(Duration::from_millis(limits.time_ms.get())),
+                ..Limits::default()
+            },
+            cancel: job.cancel,
+        })
+    }
+
+    fn run(self, searcher: &mut Searcher, emit: &mut dyn FnMut(EngineEvent)) {
+        let started = Instant::now();
+        let turn = self.pos.turn();
+        let info = |report: &Report| EngineEvent::Info {
+            search_id: self.search_id.clone(),
+            match_id: self.match_id.clone(),
+            rev: self.rev,
+            score: report.score(turn),
+            pv: wire_line(&report.pv),
+            depth: report.depth,
+            nodes: report.nodes,
+            elapsed_ms: millis(report.elapsed),
+            model: self.model.clone(),
+        };
+        let finish = searcher.search(
+            &self.pos,
+            self.terms,
+            self.limits,
+            Options::default(),
+            &self.cancel,
+            |report| emit(info(report)),
+        );
+        let (mv, reason, report) = match finish {
+            Finish::Cancelled => {
+                emit(EngineEvent::Cancelled {
+                    search_id: self.search_id,
+                });
+                return;
+            }
+            Finish::Best { mv, report } => (Some(wire_move(mv)), None, report),
+            Finish::Over(end) => {
+                let value = match end.winner {
+                    dt_rules::Winner::Draw => 0,
+                    // Bên đến lượt không bao giờ vừa tự thắng, trừ khi đối phương phạm luật.
+                    dt_rules::Winner::Red => crate::MATE * i32::from(turn.sign()),
+                    dt_rules::Winner::Black => -crate::MATE * i32::from(turn.sign()),
+                };
+                let report = Report {
+                    value,
+                    pv: Vec::new(),
+                    depth: 0,
+                    nodes: 0,
+                    elapsed: started.elapsed(),
+                };
+                (None, Some(end.reason.as_str().to_owned()), report)
+            }
+        };
+        emit(EngineEvent::Best {
+            score: report.score(turn),
+            pv: wire_line(&report.pv),
+            depth: report.depth,
+            nodes: report.nodes,
+            elapsed_ms: millis(report.elapsed),
+            search_id: self.search_id,
+            match_id: self.match_id,
+            rev: self.rev,
+            mv,
+            reason,
+            model: self.model,
+        });
+    }
+}
+
+type Sink = Box<dyn FnMut(EngineEvent) + Send>;
+
+/// Engine chạy nền, mỗi lúc một lần tìm.
+///
+/// Mỗi yêu cầu được nhận sẽ có đúng một sự kiện cuối: `best` hoặc `cancelled`.
+/// Hủy `Engine` thì lần tìm đang chạy cũng bị hủy và luồng dừng hẳn.
+pub struct Engine {
+    tasks: Option<Sender<(Task, Sink)>>,
+    current: Mutex<Option<(Id, CancelToken)>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Engine {
+    /// `table_bytes` là trần RAM của bảng chuyển vị, đề xuất 64 MiB.
+    pub fn start(table_bytes: usize) -> std::io::Result<Self> {
+        let (tasks, queue) = mpsc::channel();
+        let worker = thread::Builder::new()
+            .name("cino-engine".into())
+            .stack_size(STACK)
+            .spawn(move || serve(&queue, table_bytes))?;
+        Ok(Self {
+            tasks: Some(tasks),
+            current: Mutex::new(None),
+            worker: Some(worker),
+        })
+    }
+
+    /// Bắt đầu tìm và trả về ngay. Lần tìm trước, nếu còn, bị hủy.
+    ///
+    /// `sink` được gọi trên luồng của engine, nên chỉ nên chuyển sự kiện đi nơi khác.
+    pub fn search(
+        &self,
+        job: EngineJob,
+        sink: impl FnMut(EngineEvent) + Send + 'static,
+    ) -> Result<(), JobError> {
+        let task = Task::new(job)?;
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, old)) = current.replace((task.search_id.clone(), task.cancel.clone())) {
+            old.cancel();
+        }
+        self.tasks
+            .as_ref()
+            .ok_or(JobError::Stopped)?
+            .send((task, Box::new(sink)))
+            .map_err(|_| JobError::Stopped)
+    }
+
+    /// Hủy lần tìm mang mã này. Gọi nhiều lần, hoặc khi đã xong, đều vô hại.
+    pub fn cancel(&self, search_id: &Id) {
+        let current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((id, token)) = &*current
+            && id == search_id
+        {
+            token.cancel();
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.tasks = None;
+        let current = self
+            .current
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, token)) = current {
+            token.cancel();
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn serve(queue: &Receiver<(Task, Sink)>, table_bytes: usize) {
+    let mut searcher = Searcher::new(table_bytes);
+    for (task, mut sink) in queue {
+        let search_id = task.search_id.clone();
+        let mut ended = false;
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            task.run(&mut searcher, &mut |event| {
+                ended = !matches!(event, EngineEvent::Info { .. });
+                sink(event);
+            });
+        }));
+        // Lỗi trong một lần tìm không được làm mất engine hay để nơi gọi chờ mãi.
+        if run.is_err() {
+            searcher = Searcher::new(table_bytes);
+            if !ended {
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    sink(EngineEvent::Cancelled { search_id });
+                }));
+            }
+        }
+    }
+}
+
+/// Dựng lại ván từ thế gốc và lịch sử, vì lặp thế và đếm lượt cần cả hai.
+fn position(state: &Snapshot) -> Result<Position, String> {
+    let (board, turn) = match (&state.initial_board, state.initial_turn) {
+        (Some(board), Some(turn)) => {
+            let cells = board.cells().try_into().expect("Board luôn có 90 ô");
+            (cells, color(turn))
+        }
+        _ => {
+            let start = Position::initial();
+            (*start.board(), start.turn())
+        }
+    };
+    let moves: Vec<_> = state
+        .history
+        .iter()
+        .map(|mv| {
+            dt_rules::Move::new(mv.from().index() as u8, mv.to().index() as u8)
+                .expect("ô của giao ước luôn trong bàn")
+        })
+        .collect();
+    let pos = Position::replay(board, turn, &moves).map_err(|e| e.to_string())?;
+    if pos.board().as_slice() != state.board.cells() || pos.turn() != color(state.turn) {
+        return Err("bàn cờ không khớp với lịch sử".into());
+    }
+    Ok(pos)
+}
+
+fn color(side: Side) -> Color {
+    match side {
+        Side::Red => Color::Red,
+        Side::Black => Color::Black,
+    }
+}
+
+fn wire_move(mv: dt_rules::Move) -> Move {
+    let square = |sq| Square::from_index(sq).expect("ô của luật luôn trong bàn");
+    Move::new(square(mv.from()), square(mv.to())).expect("nước đi luôn đổi ô")
+}
+
+fn wire_line(pv: &[dt_rules::Move]) -> Vec<Move> {
+    pv.iter().copied().map(wire_move).collect()
+}
+
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}

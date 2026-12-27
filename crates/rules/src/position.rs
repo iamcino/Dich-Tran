@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::{
     judge::{Ply, plies},
-    movegen::{general_attacked, in_palace, on_own_side, pseudo_moves},
+    movegen::{general_attacked, in_palace, on_own_side, piece_moves, pseudo_moves},
     types::{Board, Color, Move, Piece, Square},
 };
 
@@ -210,6 +210,34 @@ impl Position {
         pseudo_moves(&self.board, self.turn, |mv| moves.push(mv));
         let mut scratch = self.board;
         moves.retain(|&mv| self.keeps_general_safe(&mut scratch, mv));
+    }
+
+    /// Chỉ các nước bắt quân của [`Position::legal_moves`], cùng thứ tự.
+    pub fn captures_into(&self, moves: &mut Vec<Move>) {
+        moves.clear();
+        pseudo_moves(&self.board, self.turn, |mv| {
+            if self.board[usize::from(mv.to())] != 0 {
+                moves.push(mv);
+            }
+        });
+        let mut scratch = self.board;
+        moves.retain(|&mv| self.keeps_general_safe(&mut scratch, mv));
+    }
+
+    /// Bên đến lượt còn nước đi không. Dừng ở nước hợp lệ đầu tiên.
+    pub fn has_legal_move(&self) -> bool {
+        let mut scratch = self.board;
+        (0..90).any(|from| {
+            let mut found = false;
+            if let Some((piece, color)) = Piece::from_cell(self.board[from])
+                && color == self.turn
+            {
+                piece_moves(&self.board, from, piece, color, false, &mut |mv| {
+                    found = found || self.keeps_general_safe(&mut scratch, mv);
+                });
+            }
+            found
+        })
     }
 
     pub fn is_legal(&self, mv: Move) -> bool {

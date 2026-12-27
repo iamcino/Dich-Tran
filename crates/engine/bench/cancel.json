@@ -1,0 +1,16 @@
+{
+  "cancelled": 200,
+  "machine": {
+    "arch": "x86_64",
+    "commit": "34f1287a45fa24c76178db8561cf898b5666dd5a",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "eval_version": 1,
+    "model": "baseline",
+    "os": "linux",
+    "release": true,
+    "threads": 1
+  },
+  "max_ms": 21.534256000000003,
+  "p50_ms": 0.011627,
+  "p95_ms": 0.040896
+}

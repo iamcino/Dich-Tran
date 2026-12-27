@@ -3,17 +3,32 @@ use dt_desktop::{
     co_up_accessibility::RevealCue,
     co_up_model::{CoUpSession, Update as CoUpUpdate},
 };
-use dt_host::{CoUpState, Host, MatchState, Setup, Start, TimeControl};
+use dt_engine::{Engine, EngineJob, Level};
+use dt_host::{CoUpState, EngineSeat, Host, MatchState, Setup, Start, TimeControl};
 use dt_protocol::{
-    Action, Board, Command, DrawAction, DrawCommand, Id, Move, Ruleset, Side, Snapshot, Square,
-    Status, WireCommand, V1,
+    Action, Board, Command, DrawAction, DrawCommand, EngineEvent, EngineRequest, Id, Move, Ruleset,
+    Side, Snapshot, Square, Status, WireCommand, V1,
 };
 use std::{
     path::Path,
+    sync::mpsc::{self, Receiver},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+struct Search {
+    request: EngineRequest,
+    events: Receiver<EngineEvent>,
+    hint: bool,
+}
 pub struct GameModel {
+    engine: Option<Engine>,
+    search: Option<Search>,
+    failed_search: Option<(Id, u64)>,
+    pub engine_choice: Option<EngineSeat>,
+    pub hint_move: Option<Move>,
+    pub hint_depth: Option<u32>,
+    pub hint_pv: Vec<Move>,
+    pub search_depth: Option<u32>,
     host: Host,
     who: Id,
     pub live: Option<MatchState>,
@@ -53,6 +68,7 @@ impl GameModel {
         } else {
             None
         };
+        let engine_choice = live.as_ref().and_then(|s| s.engine);
         let home = live.is_none() && co_up.is_none();
         let co_up_choice = co_up.is_some();
         let time = co_up
@@ -60,6 +76,14 @@ impl GameModel {
             .and_then(|s| s.state().setup.control)
             .unwrap_or(TimeControl::RAPID);
         Ok(Self {
+            engine: None,
+            search: None,
+            failed_search: None,
+            engine_choice,
+            hint_move: None,
+            hint_depth: None,
+            hint_pv: Vec::new(),
+            search_depth: None,
             host,
             who,
             live,
@@ -129,7 +153,7 @@ impl GameModel {
             return self.create_co_up(Some(self.time));
         }
         let setup = self.prepare_start(start)?;
-        self.create_match(setup)
+        self.create_match(setup, self.engine_choice)
     }
 
     /// A rematch is the exact original board/turn, not the last editor draft.
@@ -142,13 +166,17 @@ impl GameModel {
         let Some(live) = self.live.as_ref() else {
             return Ok(());
         };
-        let setup = live.setup.clone();
+        let mut setup = live.setup.clone();
+        let seat = live.engine;
+        setup.red = self.who.clone();
+        setup.black = self.who.clone();
+        self.engine_choice = seat;
         self.ruleset = setup.ruleset;
         if let Some(control) = setup.control {
             self.time = control;
         }
         self.return_live();
-        self.create_match(setup)
+        self.create_match(setup, seat)
     }
 
     fn pause_co_up(&mut self) -> Result<(), Box<dyn std::error::Error>> {
@@ -167,12 +195,16 @@ impl GameModel {
         &mut self,
         control: Option<TimeControl>,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        self.cancel_search();
         self.pause_co_up()?;
         if self
             .live
             .as_ref()
             .is_some_and(|s| s.snapshot.status == Status::Active)
         {
+            if !self.can_pause() {
+                return Err("Hãy kết thúc ván thi đấu trước khi tạo ván khác.".into());
+            }
             self.return_live();
             self.intent(Action::Pause {})?;
         }
@@ -181,19 +213,28 @@ impl GameModel {
         self.live = None;
         self.co_up_reveal = None;
         self.co_up_choice = true;
+        self.engine_choice = None;
         self.home = false;
         self.review = None;
         self.selected = None;
         self.message.clear();
         Ok(())
     }
-    fn create_match(&mut self, setup: Setup) -> Result<(), Box<dyn std::error::Error>> {
+    fn create_match(
+        &mut self,
+        setup: Setup,
+        seat: Option<EngineSeat>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.cancel_search();
         self.pause_co_up()?;
         if self
             .live
             .as_ref()
             .is_some_and(|s| s.snapshot.status == Status::Active)
         {
+            if !self.can_pause() {
+                return Err("Hãy kết thúc ván thi đấu trước khi tạo ván khác.".into());
+            }
             self.return_live();
             self.intent(Action::Pause {})?;
         }
@@ -209,7 +250,11 @@ impl GameModel {
             }
             n = n.checked_add(1).ok_or("match ID exhausted")?;
         };
-        self.live = Some(self.host.create(&id, setup)?);
+        self.live = Some(if let Some(seat) = seat {
+            self.host.create_vs_engine(&id, setup, seat)?
+        } else {
+            self.host.create(&id, setup)?
+        });
         self.co_up = None;
         self.co_up_reveal = None;
         self.co_up_choice = false;
@@ -258,6 +303,7 @@ impl GameModel {
         let changed =
             old.snapshot.rev != state.snapshot.rev || clock_seconds(old) != clock_seconds(&state);
         if old.snapshot.rev != state.snapshot.rev {
+            self.cancel_search();
             self.selected = None;
             if let Some(ply) = self.review.as_mut() {
                 *ply = (*ply).min(state.snapshot.history.len());
@@ -265,6 +311,195 @@ impl GameModel {
         }
         self.live = Some(state);
         Ok(changed)
+    }
+    pub fn seat(&self) -> Option<EngineSeat> {
+        self.live.as_ref()?.engine
+    }
+    pub fn human_side(&self) -> Option<Side> {
+        self.seat().map(|seat| {
+            if seat.side == Side::Red {
+                Side::Black
+            } else {
+                Side::Red
+            }
+        })
+    }
+    pub fn machine_turn(&self) -> bool {
+        self.seat()
+            .zip(self.snapshot())
+            .is_some_and(|(seat, s)| s.turn == seat.side && s.status == Status::Active)
+    }
+    pub fn can_play(&self) -> bool {
+        !self.home
+            && self.review.is_none()
+            && !self.machine_turn()
+            && self.match_status() == Some(Status::Active)
+    }
+    pub fn can_pause(&self) -> bool {
+        self.match_status() == Some(Status::Paused)
+            || self.live.as_ref().is_none_or(|s| {
+                s.engine.is_none()
+                    || s.setup.control.is_none()
+                    || s.snapshot.ruleset == Ruleset::CasualV1
+            })
+    }
+    pub fn cancel_search(&mut self) {
+        if let Some(search) = self.search.take() {
+            if let EngineRequest::Search { search_id, .. } = &search.request {
+                if let Some(engine) = &self.engine {
+                    engine.cancel(search_id);
+                }
+            }
+        }
+        self.hint_move = None;
+        self.hint_depth = None;
+        self.hint_pv.clear();
+        self.search_depth = None;
+        self.failed_search = None;
+    }
+    fn start_search(
+        &mut self,
+        job: EngineJob,
+        hint: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let request = job.request.clone();
+        if self.engine.is_none() {
+            self.engine = Some(Engine::start(64 << 20)?);
+        }
+        let (tx, events) = mpsc::channel();
+        self.engine.as_ref().unwrap().search(job, move |event| {
+            let _ = tx.send(event);
+        })?;
+        self.search_depth = None;
+        self.search = Some(Search {
+            request,
+            events,
+            hint,
+        });
+        Ok(())
+    }
+    pub fn engine_failed(&self) -> bool {
+        self.snapshot().is_some_and(|s| {
+            self.failed_search
+                .as_ref()
+                .is_some_and(|(id, rev)| *id == s.match_id && *rev == s.rev)
+        })
+    }
+    pub fn hint_pending(&self) -> bool {
+        self.search.as_ref().is_some_and(|s| s.hint)
+    }
+    pub fn can_hint(&self) -> bool {
+        self.can_play() && self.seat().is_some() && self.search.is_none()
+    }
+    pub fn request_hint(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if !self.can_hint() {
+            return Ok(());
+        }
+        let id = self.snapshot().ok_or("Chưa có ván")?.match_id.clone();
+        let job = self.host.hint(&self.who, &id, Level::Medium)?;
+        self.hint_move = None;
+        self.hint_depth = None;
+        self.hint_pv.clear();
+        self.start_search(job, true)?;
+        self.message = "Đang tìm gợi ý…".into();
+        Ok(())
+    }
+    /// Only the Host can commit a machine move. Hint and stale events never write.
+    pub fn poll_engine(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        if self.home
+            || self.review.is_some()
+            || self.seat().is_none()
+            || self.match_status() != Some(Status::Active)
+        {
+            self.cancel_search();
+            return Ok(false);
+        }
+        let current = self.snapshot().unwrap().clone();
+        if let Some(search) = self.search.as_ref() {
+            let mut end = None;
+            let mut progress = false;
+            loop {
+                match search.events.try_recv() {
+                    Ok(event @ (EngineEvent::Best { .. } | EngineEvent::Cancelled { .. })) => {
+                        end = Some(event);
+                        break;
+                    }
+                    Ok(event @ EngineEvent::Info { depth, .. }) => {
+                        if event.matches_active_search(&current, Some(&search.request))
+                            && self.search_depth != Some(depth)
+                        {
+                            self.search_depth = Some(depth);
+                            progress = true;
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        let hint = search.hint;
+                        self.search = None;
+                        if !hint {
+                            self.failed_search = Some((current.match_id.clone(), current.rev));
+                        }
+                        self.message = "Engine ngắt kết nối; không tự gửi nước.".into();
+                        return Ok(true);
+                    }
+                }
+            }
+            if let Some(event) = end {
+                let search = self.search.take().unwrap();
+                self.search_depth = None;
+                let candidate = event.candidate_for(&current, Some(&search.request));
+                if search.hint {
+                    self.hint_move = candidate;
+                    if candidate.is_some() {
+                        if let EngineEvent::Best { depth, pv, .. } = &event {
+                            self.hint_depth = Some(*depth);
+                            self.hint_pv = pv.clone();
+                        }
+                    }
+                    self.message = candidate.map_or("Không có gợi ý.".into(), |mv| {
+                        format!("Gợi ý: {}{}", mv.from(), mv.to())
+                    });
+                } else if candidate.is_some() && self.machine_turn() {
+                    match self.host.submit_best(event) {
+                        Ok(Some(receipt)) => {
+                            if let Err(error) = self.finish_receipt(receipt) {
+                                self.failed_search = Some((current.match_id.clone(), current.rev));
+                                return Err(error);
+                            }
+                        }
+                        Ok(None) => {
+                            self.failed_search = Some((current.match_id.clone(), current.rev));
+                            self.message = "Kết quả máy đã cũ; không tự gửi lại.".into();
+                        }
+                        Err(error) => {
+                            self.failed_search = Some((current.match_id.clone(), current.rev));
+                            return Err(error.into());
+                        }
+                    }
+                } else {
+                    self.failed_search = Some((current.match_id.clone(), current.rev));
+                    self.message = "Máy không trả nước hợp lệ.".into();
+                }
+                return Ok(true);
+            }
+            return Ok(progress);
+        }
+        if self.machine_turn()
+            && self.failed_search.as_ref() != Some(&(current.match_id.clone(), current.rev))
+        {
+            let result = self
+                .host
+                .engine_turn(&self.who, &current.match_id)
+                .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })
+                .and_then(|job| self.start_search(job, false));
+            if let Err(error) = result {
+                self.failed_search = Some((current.match_id.clone(), current.rev));
+                return Err(error);
+            }
+            self.message = "Máy đang nghĩ…".into();
+            return Ok(true);
+        }
+        Ok(false)
     }
     /// All UI entrypoints share one capability gate. This includes legacy saved
     /// tournament setups, which may contain allow_undo=true before PR #11.
@@ -275,6 +510,10 @@ impl GameModel {
                     && live.snapshot.ruleset == Ruleset::CasualV1
                     && live.snapshot.status == Status::Active
                     && live.snapshot.ply > 0
+                    && live.engine.is_none_or(|seat| {
+                        let first = live.snapshot.initial_turn.unwrap_or(Side::Red);
+                        first != seat.side || live.snapshot.ply > 1
+                    })
             })
     }
     /// A local request is deliberately gated before obtaining a request ID.
@@ -292,7 +531,11 @@ impl GameModel {
         if live.draw_offer.is_some() {
             return Some("Đã có lời đề nghị hòa.");
         }
+        let own_side = self.human_side().unwrap_or(live.snapshot.turn);
         if live.snapshot.ruleset == Ruleset::Wxf2018 {
+            if live.engine.is_some() && own_side == live.snapshot.turn {
+                return Some("WXF: đề nghị hòa sau khi đi nước.");
+            }
             // Local one-identity/two-seat games offer for the side to move;
             // PR14 WXF still forbids consecutive offers from the same side.
             let Ok(events) = self.host.history(&live.snapshot.match_id) else {
@@ -302,11 +545,14 @@ impl GameModel {
                 dt_host::Change::OfferDraw { side } => Some(side),
                 _ => None,
             });
-            if last == Some(live.snapshot.turn) {
+            if last == Some(own_side) {
                 return Some("WXF: chờ đối phương đề nghị hòa trước.");
             }
         }
         if live.snapshot.ruleset == Ruleset::Cxa2020 {
+            if own_side != live.snapshot.turn {
+                return Some("CXA: chỉ đề nghị hòa khi đến lượt mình.");
+            }
             let original = live
                 .setup
                 .initial_board
@@ -330,7 +576,7 @@ impl GameModel {
             let mut other = 0;
             for event in events {
                 if let dt_host::Change::OfferDraw { side } = event.change {
-                    if side == live.snapshot.turn {
+                    if side == own_side {
                         own += 1;
                     } else {
                         other += 1;
@@ -347,7 +593,9 @@ impl GameModel {
     pub fn can_answer_draw(&self) -> bool {
         self.review.is_none()
             && self.live.as_ref().is_some_and(|live| {
-                live.snapshot.status == Status::Active && live.draw_offer.is_some()
+                live.engine.is_none()
+                    && live.snapshot.status == Status::Active
+                    && live.draw_offer.is_some()
             })
     }
 
@@ -394,6 +642,13 @@ impl GameModel {
         }
         if self.review.is_some() {
             self.message = "Đang xem kỳ phổ; hãy về trực tiếp.".into();
+            return Ok(());
+        }
+        if matches!(action, Action::Move { .. }) && !self.can_play() {
+            return Ok(());
+        }
+        if matches!(action, Action::Pause {}) && !self.can_pause() {
+            self.message = "Luật thi đấu không cho tự tạm dừng.".into();
             return Ok(());
         }
         if matches!(action, Action::Undo {}) && !self.can_undo() {
@@ -444,7 +699,7 @@ impl GameModel {
             self.message.clear();
             return Ok(());
         }
-        if self.review.is_some() {
+        if !self.can_play() {
             return Ok(());
         }
         let Some(snapshot) = self.snapshot() else {
@@ -477,7 +732,7 @@ impl GameModel {
             self.message.clear();
             return Ok(());
         }
-        if self.review.is_some() {
+        if !self.can_play() {
             return Ok(());
         }
         let Some(live) = self.snapshot() else {
@@ -545,6 +800,7 @@ impl GameModel {
         Board::try_from(board).ok()
     }
     pub fn review_back(&mut self) {
+        self.cancel_search();
         if let Some(session) = self.co_up.as_mut() {
             session.review_at(
                 self.review
@@ -574,6 +830,9 @@ impl GameModel {
         }
     }
     pub fn return_live(&mut self) {
+        if self.review.is_some() {
+            self.cancel_search();
+        }
         if let Some(session) = self.co_up.as_mut() {
             session.return_live();
         }
@@ -588,6 +847,9 @@ impl GameModel {
         self.co_up.as_ref()?.board().ok()
     }
     pub fn legal_moves(&self) -> &[Move] {
+        if !self.can_play() {
+            return &[];
+        }
         if let Some(state) = self.co_up_state() {
             &state.snapshot.legal
         } else {
@@ -930,5 +1192,184 @@ mod tests {
         drop(model);
         let model = GameModel::open(&file).unwrap();
         assert_eq!(model.snapshot().unwrap(), &finished);
+    }
+    fn wait_engine(model: &mut GameModel, ready: impl Fn(&GameModel) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        while !ready(model) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "engine timeout: {}",
+                model.message
+            );
+            model.refresh().unwrap();
+            model.poll_engine().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn real_engine_first_human_black_hint_undo_pause_reopen() {
+        let temp = Temp::new();
+        let file = temp.0.join("engine.sqlite");
+        let mut model = GameModel::open(&file).unwrap();
+        model.engine_choice = Some(EngineSeat {
+            side: Side::Red,
+            level: Level::Easy,
+        });
+        model.start_new().unwrap();
+        assert_eq!(model.human_side(), Some(Side::Black));
+        assert_eq!(
+            model.live.as_ref().unwrap().setup.red.as_str(),
+            dt_host::ENGINE_ID
+        );
+        let opening = model.snapshot().unwrap().clone();
+        let move_for_machine = opening.legal[0];
+        model.choose(move_for_machine.from()).unwrap();
+        model
+            .drag_to(move_for_machine.from(), move_for_machine.to())
+            .unwrap();
+        model
+            .intent(Action::Move {
+                mv: move_for_machine,
+            })
+            .unwrap();
+        assert_eq!(model.snapshot().unwrap(), &opening);
+        assert!(model.legal_moves().is_empty());
+        assert!(model.poll_engine().unwrap());
+        // A genuine revision change cancels the originating job before a late result.
+        model.intent(Action::Pause {}).unwrap();
+        let paused = model.snapshot().unwrap().clone();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!model.poll_engine().unwrap());
+        assert_eq!(model.snapshot().unwrap(), &paused);
+        model.intent(Action::Resume {}).unwrap();
+        wait_engine(&mut model, |m| m.snapshot().unwrap().ply == 1);
+        assert!(model.can_play());
+        assert!(!model.can_undo(), "human has not moved yet");
+        let before = model.snapshot().unwrap().clone();
+        model.request_hint().unwrap();
+        wait_engine(&mut model, |m| m.hint_move.is_some());
+        assert_eq!(model.snapshot().unwrap(), &before);
+        let hint = model.hint_move.unwrap();
+        assert!(before.legal.contains(&hint));
+        model.choose(hint.from()).unwrap();
+        model.choose(hint.to()).unwrap();
+        assert!(model.hint_move.is_none());
+        wait_engine(&mut model, |m| m.snapshot().unwrap().ply == 3);
+        assert!(model.can_undo());
+        model.intent(Action::Undo {}).unwrap();
+        assert_eq!(model.snapshot().unwrap().ply, 1);
+        assert_eq!(model.snapshot().unwrap().turn, Side::Black);
+        let saved = model.snapshot().unwrap().board.clone();
+        drop(model);
+        let mut model = GameModel::open(&file).unwrap();
+        assert_eq!(model.human_side(), Some(Side::Black));
+        assert_eq!(model.snapshot().unwrap().board, saved);
+        assert_eq!(model.snapshot().unwrap().status, Status::Paused);
+        assert!(!model.poll_engine().unwrap());
+        model.intent(Action::Resume {}).unwrap();
+        model.intent(Action::Resign {}).unwrap();
+        assert_eq!(
+            model.snapshot().unwrap().winner,
+            Some(dt_protocol::Winner::Red)
+        );
+        model.rematch().unwrap();
+        assert_eq!(model.human_side(), Some(Side::Black));
+        assert!(model.machine_turn());
+    }
+
+    #[test]
+    fn tournament_engine_pause_block_and_review_cancels_without_commit() {
+        let temp = Temp::new();
+        let mut model = GameModel::open(&temp.0.join("tournament.sqlite")).unwrap();
+        model.ruleset = Ruleset::Cxa2020;
+        model.time = TimeControl::RAPID;
+        model.engine_choice = Some(EngineSeat {
+            side: Side::Black,
+            level: Level::Easy,
+        });
+        model.start_new().unwrap();
+        assert_eq!(model.live.as_ref().unwrap().rules.pace, "rapid");
+        assert!(!model.can_pause());
+        assert!(!model.can_undo());
+        let opening = model.snapshot().unwrap().clone();
+        model.intent(Action::Pause {}).unwrap();
+        assert_eq!(model.snapshot().unwrap(), &opening);
+        model
+            .intent(Action::Move {
+                mv: opening.legal[0],
+            })
+            .unwrap();
+        assert!(model.poll_engine().unwrap());
+        model.review_back();
+        let before = model.snapshot().unwrap().clone();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!model.poll_engine().unwrap());
+        assert_eq!(model.snapshot().unwrap(), &before);
+        model.return_live();
+        wait_engine(&mut model, |m| m.snapshot().unwrap().ply == 2);
+        assert!(model.can_play());
+    }
+
+    #[test]
+    fn cxa_engine_terminal_history_and_saved_edition_gate() {
+        use dt_engine::{CancelToken, Finish, Limits, Options, Searcher};
+        use dt_rules::{Color, Pace, Position, Reason, Ruleset as R, Terms, Winner as W};
+        let mut prior = Position::initial();
+        for code in ["h0g2", "h9g7", "g2h0", "g7h9"]
+            .into_iter()
+            .cycle()
+            .take(11)
+        {
+            prior.try_make(code.parse().unwrap()).unwrap();
+        }
+        let mut fresh = Position::from_board(*prior.board(), Color::Black).unwrap();
+        assert_eq!(prior.key(), fresh.key());
+        let candidate = "g7h9".parse().unwrap();
+        prior.try_make(candidate).unwrap();
+        fresh.try_make(candidate).unwrap();
+        assert_eq!(prior.key(), fresh.key());
+        let old = Terms {
+            ruleset: R::Cxa2020,
+            pace: Pace::Standard,
+            edition: 1,
+        };
+        let new = Terms { edition: 2, ..old };
+        let cases = [
+            (&prior, old, Some((W::Draw, Reason::Repetition))),
+            (&prior, new, Some((W::Black, Reason::EarlyRepetition))),
+            (&fresh, new, None),
+        ];
+        let mut warm = Searcher::new(1 << 20);
+        for round in [cases, [cases[2], cases[1], cases[0]]] {
+            for (position, terms, expected) in round {
+                let run = |s: &mut Searcher| {
+                    s.search(
+                        position,
+                        terms,
+                        Limits {
+                            depth: 1,
+                            ..Limits::default()
+                        },
+                        Options::EXACT,
+                        &CancelToken::default(),
+                        |_| {},
+                    )
+                };
+                let cold = run(&mut Searcher::new(1 << 20));
+                let warm_result = run(&mut warm);
+                for result in [cold, warm_result] {
+                    match (expected, result) {
+                        (Some((winner, reason)), Finish::Over(outcome)) => {
+                            assert_eq!((outcome.winner, outcome.reason), (winner, reason))
+                        }
+                        (None, Finish::Best { mv, .. }) => {
+                            assert!(position.legal_moves().contains(&mv))
+                        }
+                        (expected, result) => panic!("context {expected:?} got {result:?}"),
+                    }
+                }
+            }
+        }
     }
 }

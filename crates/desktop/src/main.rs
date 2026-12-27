@@ -11,7 +11,8 @@ mod starts;
 
 use brand::Brand;
 use dt_desktop::co_up_accessibility::RevealCue;
-use dt_host::TimeControl;
+use dt_engine::Level;
+use dt_host::{EngineSeat, TimeControl};
 use dt_protocol::co_up::CoUpSnapshot;
 use dt_protocol::{
     Action, Board, DrawAction, DrawOffer, Move, Ruleset, Side, Snapshot, Square, Status, Winner,
@@ -51,6 +52,14 @@ enum Click {
     Wxf,
     Cxa,
     CoUp,
+    Local,
+    VsEngine,
+    HumanRed,
+    HumanBlack,
+    Easy,
+    Medium,
+    Hard,
+    Hint,
     Pause,
     Undo,
     Resign,
@@ -395,6 +404,7 @@ impl App {
                     } else {
                         self.model.return_live();
                         self.model.home = true;
+                        self.model.cancel_search();
                     }
                 }
                 Click::Continue => {
@@ -404,6 +414,7 @@ impl App {
                 Click::Home => {
                     self.model.return_live();
                     self.model.home = true;
+                    self.model.cancel_search();
                 }
                 Click::Standard => self.model.time = TimeControl::STANDARD,
                 Click::Rapid => self.model.time = TimeControl::RAPID,
@@ -421,9 +432,37 @@ impl App {
                     self.model.ruleset = Ruleset::Cxa2020;
                 }
                 Click::CoUp => {
+                    self.model.engine_choice = None;
                     self.model.co_up_choice = true;
                     self.start_edit = None;
                 }
+                Click::Local => self.model.engine_choice = None,
+                Click::VsEngine => {
+                    self.model.co_up_choice = false;
+                    self.model.engine_choice.get_or_insert(EngineSeat {
+                        side: Side::Black,
+                        level: Level::Medium,
+                    });
+                }
+                Click::HumanRed | Click::HumanBlack => {
+                    if let Some(seat) = self.model.engine_choice.as_mut() {
+                        seat.side = if action == Click::HumanRed {
+                            Side::Black
+                        } else {
+                            Side::Red
+                        };
+                    }
+                }
+                Click::Easy | Click::Medium | Click::Hard => {
+                    if let Some(seat) = self.model.engine_choice.as_mut() {
+                        seat.level = match action {
+                            Click::Easy => Level::Easy,
+                            Click::Hard => Level::Hard,
+                            _ => Level::Medium,
+                        };
+                    }
+                }
+                Click::Hint => self.model.request_hint()?,
                 Click::Pause => {
                     if self.draw_dialog {
                         self.draw_shown_offer = None;
@@ -595,6 +634,9 @@ impl App {
                 Click::Next => self.model.review_forward(),
                 Click::Live => self.model.return_live(),
                 Click::Flip => {
+                    if self.model.seat().is_some() {
+                        return Ok(());
+                    }
                     self.orientation = match self.orientation {
                         Orientation::RedBelow => Orientation::BlackBelow,
                         Orientation::BlackBelow => Orientation::RedBelow,
@@ -632,6 +674,13 @@ impl App {
             action,
             Click::New | Click::Home | Click::Continue | Click::Rematch
         ) {
+            if !self.model.home {
+                self.orientation = if self.model.human_side() == Some(Side::Black) {
+                    Orientation::BlackBelow
+                } else {
+                    Orientation::RedBelow
+                };
+            }
             self.confirm_resign = false;
             self.draw_dialog = false;
             self.draw_shown_offer = None;
@@ -1514,8 +1563,8 @@ impl App {
         };
         self.faces
             .draw(c, r, MaterialPart::Card, 12. * s, false, None);
-        let center = [r.x + r.width * 0.26, r.y + r.height * 0.43];
-        let icon = r.height.min(r.width * 0.36) * 0.55;
+        let center = [r.x + r.width * 0.26, r.y + r.height * 0.25];
+        let icon = r.height.min(r.width * 0.36) * 0.47;
         c.image_rgba(
             &self.brand.large.rgba,
             self.brand.large.width,
@@ -1530,11 +1579,83 @@ impl App {
         c.text(
             &self.font,
             "Một bàn cờ, một cõi sơn hà.",
-            [center[0], center[1] + icon / 2. + 40. * s],
+            [center[0], center[1] + icon / 2. + 25. * s],
             18. * s,
             IVORY,
             true,
         );
+        let lx = r.x + 20. * s;
+        let lw = r.width * 0.46;
+        let half = (lw - 6. * s) / 2.;
+        let mode_y = r.y + r.height - 171. * s;
+        let seat = self.model.engine_choice;
+        for (i, (action, label, chosen)) in [
+            (Click::Local, "Hai người", seat.is_none()),
+            (Click::VsEngine, "Đấu máy", seat.is_some()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.choice(
+                c,
+                Rect {
+                    x: lx + i as f32 * (half + 6. * s),
+                    y: mode_y,
+                    width: half,
+                    height: 34. * s,
+                },
+                label,
+                action,
+                chosen,
+                s,
+            );
+        }
+        if let Some(seat) = seat {
+            for (i, (action, label, chosen)) in [
+                (Click::HumanRed, "Cầm Đỏ", seat.side == Side::Black),
+                (Click::HumanBlack, "Cầm Đen", seat.side == Side::Red),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.choice(
+                    c,
+                    Rect {
+                        x: lx + i as f32 * (half + 6. * s),
+                        y: mode_y + 39. * s,
+                        width: half,
+                        height: 34. * s,
+                    },
+                    label,
+                    action,
+                    chosen,
+                    s,
+                );
+            }
+            let third = (lw - 12. * s) / 3.;
+            for (i, (action, label, level)) in [
+                (Click::Easy, "Dễ", Level::Easy),
+                (Click::Medium, "Vừa", Level::Medium),
+                (Click::Hard, "Khó", Level::Hard),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.choice(
+                    c,
+                    Rect {
+                        x: lx + i as f32 * (third + 6. * s),
+                        y: mode_y + 78. * s,
+                        width: third,
+                        height: 34. * s,
+                    },
+                    label,
+                    action,
+                    seat.level == level,
+                    s,
+                );
+            }
+        }
         if !self.model.co_up_choice {
             self.button(
                 c,
@@ -1564,7 +1685,11 @@ impl App {
         let mut y = r.y + 35. * s;
         c.text(
             &self.font,
-            "Hai người cùng máy",
+            if self.model.engine_choice.is_some() {
+                "Đấu với máy"
+            } else {
+                "Hai người cùng máy"
+            },
             [x, y],
             26. * s,
             IVORY,
@@ -2288,6 +2413,15 @@ impl App {
                     true,
                     s,
                 );
+            } else if live.engine.is_some() {
+                c.text(
+                    &self.font,
+                    "Máy từ chối bằng cách đi tiếp.",
+                    [x, r.y + 88. * s],
+                    14. * s,
+                    MUTED,
+                    false,
+                );
             } else if live.snapshot.status == Status::Paused {
                 c.text(
                     &self.font,
@@ -2321,14 +2455,14 @@ impl App {
                 false,
             );
         } else {
-            let side = if live.snapshot.turn == Side::Red {
+            let side = if self.model.human_side().unwrap_or(live.snapshot.turn) == Side::Red {
                 "Đỏ"
             } else {
                 "Đen"
             };
             c.text(
                 &self.font,
-                &format!("{side} đang đến lượt. Đề nghị không dừng giờ."),
+                &format!("{side} đề nghị. Đồng hồ không dừng."),
                 [x, r.y + 64. * s],
                 14. * s,
                 MUTED,
@@ -2447,7 +2581,7 @@ impl App {
                 return;
             };
         let s = l.scale;
-        let legal = if self.model.review.is_none() {
+        let legal = if self.model.can_play() {
             snapshot.legal.as_slice()
         } else {
             &[]
@@ -2554,7 +2688,14 @@ impl App {
             c.ellipse([rect.x + 18. * s, y + 20. * s], 5. * s, 5. * s, color);
             c.text(
                 &self.font,
-                if side == Side::Red { "Đỏ" } else { "Đen" },
+                match (self.model.seat(), side) {
+                    (Some(seat), Side::Red) if seat.side == Side::Red => "Máy Đỏ",
+                    (Some(seat), Side::Black) if seat.side == Side::Black => "Máy Đen",
+                    (Some(_), Side::Red) => "Bạn Đỏ",
+                    (Some(_), Side::Black) => "Bạn Đen",
+                    (_, Side::Red) => "Đỏ",
+                    (_, Side::Black) => "Đen",
+                },
                 [rect.x + 33. * s, y + 20. * s],
                 15. * s,
                 IVORY,
@@ -2562,8 +2703,16 @@ impl App {
             );
             c.text(
                 &self.font,
-                if active { "Đến lượt" } else { "Chờ" },
-                [rect.x + 90. * s, y + 20. * s],
+                if active && self.model.engine_failed() {
+                    "Lỗi"
+                } else if active && self.model.machine_turn() {
+                    "Đang nghĩ"
+                } else if active {
+                    "Đến lượt"
+                } else {
+                    "Chờ"
+                },
+                [rect.x + 110. * s, y + 20. * s],
                 12. * s,
                 if active { JADE } else { MUTED },
                 false,
@@ -2629,6 +2778,86 @@ impl App {
                 s,
             );
         }
+        if let Some(seat) = self.model.seat() {
+            let level = match seat.level {
+                Level::Easy => "Dễ",
+                Level::Medium => "Vừa",
+                Level::Hard => "Khó",
+            };
+            c.text(
+                &self.font,
+                &if let Some(depth) = self.model.search_depth {
+                    format!("Máy · {level} · sâu {depth}")
+                } else {
+                    format!("Máy · {level}")
+                },
+                [w - 165. * s, 115. * s],
+                12. * s,
+                MUTED,
+                false,
+            );
+        }
+        if self.model.can_hint() {
+            self.button(
+                c,
+                Rect {
+                    x: w - 165. * s,
+                    y: 73. * s,
+                    width: 145. * s,
+                    height: 36. * s,
+                },
+                "Gợi ý",
+                Click::Hint,
+                false,
+                s,
+            );
+        }
+        if self.model.hint_pending() {
+            c.text(
+                &self.font,
+                "Đang tìm gợi ý…",
+                [w - 165. * s, 135. * s],
+                13. * s,
+                GOLD,
+                false,
+            );
+        }
+        if let Some(mv) = self.model.hint_move {
+            c.text(
+                &self.font,
+                &format!("Gợi ý: {}{}", mv.from(), mv.to()),
+                [w - 165. * s, 135. * s],
+                13. * s,
+                GOLD,
+                false,
+            );
+            if let Some(depth) = self.model.hint_depth {
+                let pv = self
+                    .model
+                    .hint_pv
+                    .iter()
+                    .take(3)
+                    .map(|&m| String::from(m))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                c.text(
+                    &self.font,
+                    &format!("Sâu {depth}"),
+                    [w - 165. * s, 153. * s],
+                    11. * s,
+                    MUTED,
+                    false,
+                );
+                c.text(
+                    &self.font,
+                    &pv,
+                    [w - 165. * s, 170. * s],
+                    11. * s,
+                    MUTED,
+                    false,
+                );
+            }
+        }
         let status = if let Some(p) = self.model.review {
             format!("Đang xem {p}/{}", snapshot.ply)
         } else {
@@ -2639,6 +2868,8 @@ impl App {
                     Some(Winner::Black) => "Đen thắng".into(),
                     _ => "Hòa".into(),
                 },
+                Status::Active if self.model.engine_failed() => "Máy lỗi · chưa ghi nước".into(),
+                Status::Active if self.model.machine_turn() => "Máy đang nghĩ…".into(),
                 Status::Active if snapshot.check => "Đang bị chiếu".into(),
                 Status::Active => {
                     format!("Ván {} · {} nước", snapshot.match_id.as_str(), snapshot.ply)
@@ -2671,7 +2902,10 @@ impl App {
             s,
         );
         if !self.drawer_open {
-            if snapshot.status != Status::Finished && self.model.review.is_none() {
+            if snapshot.status != Status::Finished
+                && self.model.review.is_none()
+                && self.model.can_pause()
+            {
                 self.button(
                     c,
                     Rect {
@@ -2703,7 +2937,7 @@ impl App {
                     true,
                     s,
                 );
-            } else {
+            } else if self.model.review.is_some() {
                 self.button(
                     c,
                     Rect {
@@ -3025,7 +3259,14 @@ impl App {
         }
         let y = y + 45. * s;
         for (i, (a, label)) in [
-            (Click::Flip, "Đảo bàn"),
+            (
+                Click::Flip,
+                if self.model.seat().is_some() {
+                    "Giữ hướng"
+                } else {
+                    "Đảo bàn"
+                },
+            ),
             (Click::Glaze, "Đổi men"),
             (
                 Click::Rules,
@@ -3104,7 +3345,9 @@ impl App {
                     width: bw,
                     height: 40. * s,
                 };
-                if a == Click::Undo && !self.model.can_undo() {
+                if (a == Click::Undo && !self.model.can_undo())
+                    || (a == Click::Pause && !self.model.can_pause())
+                {
                     self.faces
                         .draw(c, rect, MaterialPart::Key, 7. * s, false, None);
                     c.text(
@@ -3305,7 +3548,19 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         if now >= self.tick {
-            self.tick = now + Duration::from_millis(if self.occluded { 1000 } else { 200 });
+            self.tick = now
+                + Duration::from_millis(
+                    if !self.model.home
+                        && self.model.review.is_none()
+                        && (self.model.machine_turn() || self.model.hint_pending())
+                    {
+                        50
+                    } else if self.occluded {
+                        1000
+                    } else {
+                        200
+                    },
+                );
             if self.retry_frame {
                 self.request();
             }
@@ -3322,6 +3577,23 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                     self.request();
                 }
                 Ok(false) => {}
+            }
+            let prior = self.model.snapshot().cloned();
+            // Keep committed transit/settle feedback intact before the next move.
+            if self.animation.is_none() {
+                match self.model.poll_engine() {
+                    Ok(true) => {
+                        if let Some(prior) = prior {
+                            self.move_feedback(&prior, None);
+                        }
+                        self.request();
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        self.model.message = error.to_string();
+                        self.request();
+                    }
+                }
             }
         }
         self.prune_co_up_feedback();
@@ -3443,6 +3715,11 @@ impl App {
         model: GameModel,
         metrics: Option<std::io::BufWriter<std::fs::File>>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        let orientation = if model.human_side() == Some(Side::Black) {
+            Orientation::BlackBelow
+        } else {
+            Orientation::RedBelow
+        };
         Ok(App {
             model,
             font: font()?,
@@ -3457,7 +3734,7 @@ impl App {
             board: BoardPainter::default(),
             ambient: None,
             faces: Faces::default(),
-            orientation: Orientation::RedBelow,
+            orientation,
             dark_glaze: false,
             pointer: [0., 0.],
             pointer_down: None,
@@ -4242,6 +4519,90 @@ mod view_tests {
             app.action(Click::New);
             assert_eq!(app.model.co_up_state().unwrap().snapshot.ply, 0);
             assert_ne!(app.model.co_up_state().unwrap().snapshot.match_id, id);
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn engine_app_home_black_below_real_machine_feedback_and_hint() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-engine-view-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("games.sqlite")).unwrap(), None).unwrap();
+            app.sound = false;
+            let size = PhysicalSize::new(760, 520);
+            let save = |frame: Canvas, name: &str| {
+                if let Some(dir) = std::env::var_os("DT_ENGINE_EVIDENCE_DIR") {
+                    let p = PathBuf::from(dir);
+                    std::fs::create_dir_all(&p).unwrap();
+                    frame.save_png(p.join(format!("{name}.png"))).unwrap();
+                }
+            };
+            app.action(Click::VsEngine);
+            app.action(Click::HumanBlack);
+            app.action(Click::Easy);
+            save(app.render_canvas(size, 1.).unwrap(), "engine-home-black");
+            for a in [
+                Click::New,
+                Click::Local,
+                Click::VsEngine,
+                Click::HumanBlack,
+                Click::HumanRed,
+                Click::Easy,
+                Click::Medium,
+                Click::Hard,
+                Click::StartEditor,
+            ] {
+                let hit = app.hits.iter().find(|hit| hit.action == a).unwrap();
+                assert!(
+                    hit.rect.x >= 0.
+                        && hit.rect.x + hit.rect.width <= 760.
+                        && hit.rect.y + hit.rect.height <= 520.
+                );
+            }
+            app.action(Click::New);
+            assert_eq!(app.orientation, Orientation::BlackBelow);
+            let opening = app.model.snapshot().unwrap().clone();
+            save(app.render_canvas(size, 1.).unwrap(), "engine-red-first");
+            assert!(app.model.machine_turn());
+            assert!(app.hits.iter().all(|h| h.action != Click::Hint));
+            app.board_intent(opening.legal[0].from(), None);
+            assert!(app.model.selected.is_none());
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while app.model.snapshot().unwrap().ply == 0 {
+                assert!(Instant::now() < deadline);
+                app.model.refresh().unwrap();
+                app.model.poll_engine().unwrap();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            app.move_feedback(&opening, None);
+            assert!(app.animation.is_some());
+            save(app.render_canvas(size, 1.).unwrap(), "engine-real-move");
+            app.animation = None;
+            let prior = app.model.snapshot().unwrap().clone();
+            app.action(Click::Hint);
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while app.model.hint_move.is_none() {
+                assert!(Instant::now() < deadline);
+                app.model.poll_engine().unwrap();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(app.model.snapshot().unwrap(), &prior);
+            save(app.render_canvas(size, 1.).unwrap(), "engine-hint");
+            app.action(Click::Flip);
+            assert_eq!(app.orientation, Orientation::BlackBelow);
+            app.action(Click::Home);
+            save(app.render_canvas(size, 1.).unwrap(), "engine-home-saved");
+            assert!(app.hits.iter().any(|h| h.action == Click::Continue));
+            app.action(Click::Continue);
+            assert_eq!(app.orientation, Orientation::BlackBelow);
         }
         std::fs::remove_dir_all(temp).unwrap();
     }

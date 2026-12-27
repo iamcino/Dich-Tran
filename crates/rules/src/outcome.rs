@@ -38,6 +38,37 @@ pub enum Pace {
     Rapid,
 }
 
+/// Mọi điều quyết định cách xử một ván, cố định từ lúc tạo ván.
+///
+/// Host lấy từ ván đã lưu rồi truyền cho Engine, để hai bên xử giống hệt nhau.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Terms {
+    pub ruleset: Ruleset,
+    pub pace: Pace,
+    /// Bản cài luật, trong khoảng 1..=[`Terms::EDITION`].
+    pub edition: u32,
+}
+
+impl Terms {
+    /// Bản cài luật cho ván mới. Khi đổi cách xử của một `ruleset` thì tăng số này và
+    /// giữ cách cũ trong [`Position::outcome_under`], để ván cũ phát lại không đổi.
+    /// Bản 2 thêm `early_repetition` và `no_winning_chance`.
+    pub const EDITION: u32 = 2;
+
+    /// Luật của ván mới.
+    pub fn new(ruleset: Ruleset, pace: Pace) -> Self {
+        Self {
+            ruleset,
+            pace,
+            edition: Self::EDITION,
+        }
+    }
+
+    pub fn is_supported(self) -> bool {
+        (1..=Self::EDITION).contains(&self.edition)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnknownRuleset(pub String);
 
@@ -126,6 +157,16 @@ impl Position {
     /// Ván cờ nhanh dùng [`Position::outcome_at`].
     pub fn outcome(&self, ruleset: Ruleset) -> Option<Outcome> {
         self.outcome_at(ruleset, Pace::Standard)
+    }
+
+    /// Như [`Position::outcome_at`], đúng theo bản cài luật lúc tạo ván.
+    pub fn outcome_under(&self, terms: Terms) -> Option<Outcome> {
+        let end = self.outcome_at(terms.ruleset, terms.pace)?;
+        match end.reason {
+            Reason::EarlyRepetition if terms.edition < 2 => Some(Outcome::draw(Reason::Repetition)),
+            Reason::NoWinningChance if terms.edition < 2 => None,
+            _ => Some(end),
+        }
     }
 
     /// Như [`Position::outcome`], theo loại thời gian của ván.
