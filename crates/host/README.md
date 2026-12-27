@@ -126,7 +126,7 @@ Qua `cino-host`: `create_co_up`, `list_co_up`, `view`, `view_history` và `view_
 - Mở ván là chạy lại nhật ký bằng luật, kiểm số giờ từng bước, rồi đối chiếu ảnh trạng thái. Ảnh hỏng được dựng lại. Nhật ký hỏng thì chỉ ván đó báo `Corrupt`.
 - Ván đang chạy được tạm dừng khi đóng Host, hoặc ở lần mở sau nếu Host tắt đột ngột. Khi tắt đột ngột, giờ nghĩ từ nước cuối không bị trừ.
 - Mỗi ván giữ số bản cài luật lúc tạo (`edition`). Khi cách xử thay đổi, ván cũ vẫn phát lại theo cách cũ. Bản 2 thêm `early_repetition` và `no_winning_chance`.
-- Cấu trúc tệp nằm ở `migrations/`, chỉ thêm tệp mới. Bản cũ không mở tệp của bản mới hơn.
+- Cấu trúc tệp nằm ở `migrations/`, chỉ thêm tệp mới. Bản cũ không mở tệp của bản mới hơn. `tests/upgrade.rs` nâng tệp thật do bản 1 và 2 ghi, nên khi thêm bước mới thì chép thêm một tệp mẫu của bản trước.
 
 ## Quy ước lệnh
 

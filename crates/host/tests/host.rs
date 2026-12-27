@@ -1160,6 +1160,134 @@ mod engine {
         assert!(limits.time_ms.get() <= 5_000);
     }
 
+    /// Nước ép cho máy đi, qua đúng đường ghi của Host.
+    fn force(host: &Host, name: &Id, mv: &str) -> Receipt {
+        let job = host.engine_turn(&id("r"), name).unwrap();
+        let EngineRequest::Search {
+            search_id,
+            match_id,
+            rev,
+            model,
+            ..
+        } = job.request
+        else {
+            panic!("phải là lệnh search");
+        };
+        let best = EngineEvent::Best {
+            search_id,
+            match_id,
+            rev,
+            mv: Some(mv.parse().unwrap()),
+            reason: None,
+            score: dt_protocol::Score::Cp(0),
+            pv: Vec::new(),
+            depth: 0,
+            nodes: 0,
+            elapsed_ms: 0,
+            model,
+        };
+        host.submit_best(best).unwrap().unwrap()
+    }
+
+    /// Đưa ván tới sát lúc luật xử rồi để máy tự đi nước quyết định. Host phải ghi đúng
+    /// kết quả, không cho đi tiếp, và mở lại vẫn thế.
+    #[test]
+    fn the_engine_ends_games_on_the_edge_of_the_rules() {
+        const RETURN: [&str; 4] = ["h0g2", "h9g7", "g2h0", "g7h9"];
+        const CHECKS: [&str; 4] = ["a8a9", "e9e8", "a9a8", "e8e9"];
+        const CHECKER: &str = "4k4/R8/8b/9/6b2/9/9/p1p1p1p2/6p2/5K3 w";
+        let cases = [
+            // Lặp sớm: Đỏ không đổi nước thì Đen được.
+            (
+                Ruleset::Cxa2020,
+                "",
+                RETURN,
+                11,
+                Winner::Black,
+                "early_repetition",
+            ),
+            // Đỏ chiếu dai: CXA xử ở lần thứ ba, WXF ở lần thứ tư.
+            (
+                Ruleset::Cxa2020,
+                CHECKER,
+                CHECKS,
+                7,
+                Winner::Black,
+                "perpetual_check",
+            ),
+            (
+                Ruleset::Wxf2018,
+                CHECKER,
+                CHECKS,
+                11,
+                Winner::Black,
+                "perpetual_check",
+            ),
+            // Vây hết nước mà không chiếu.
+            (
+                Ruleset::Wxf2018,
+                "3k5/9/3P5/9/9/9/9/9/9/4K4 w",
+                RETURN,
+                0,
+                Winner::Red,
+                "no_moves",
+            ),
+            // Bắt quân tấn công cuối cùng.
+            (
+                Ruleset::Cxa2020,
+                "3k5/9/9/9/9/9/9/9/5p3/5K3 w",
+                RETURN,
+                0,
+                Winner::Draw,
+                "no_winning_chance",
+            ),
+        ];
+        let engine = Engine::start(1 << 20).unwrap();
+        for (ruleset, fen, line, plies, winner, reason) in cases {
+            let dir = Dir::new();
+            let name = id("DT01");
+            let mut setup = alone(None);
+            setup.ruleset = ruleset;
+            if !fen.is_empty() {
+                let start = dt_host::Start::Fen { fen: fen.into() };
+                setup = setup.starting_from(&start).unwrap();
+            }
+            let side = if plies % 2 == 0 {
+                Side::Red
+            } else {
+                Side::Black
+            };
+            let level = Level::Easy;
+            let host = Host::open(dir.db()).unwrap();
+            host.create_vs_engine(&name, setup, EngineSeat { side, level })
+                .unwrap();
+            for (ply, mv) in line.iter().cycle().take(plies).enumerate() {
+                let engines = (ply % 2 == 0) == (side == Side::Red);
+                let receipt = if engines {
+                    force(&host, &name, mv)
+                } else {
+                    play(&host, ply as u64, &format!("m{ply}"), mv)
+                };
+                assert!(receipt.ok, "{reason} {ply}: {receipt:?}");
+            }
+            let job = host.engine_turn(&id("r"), &name).unwrap();
+            assert!(host.submit_best(think(&engine, job)).unwrap().unwrap().ok);
+            let state = host.state(&name).unwrap().snapshot;
+            assert_eq!(state.status, Status::Finished, "{reason}");
+            assert_eq!(
+                (state.winner, state.reason.as_deref()),
+                (Some(winner), Some(reason))
+            );
+            assert_eq!(
+                refused(host.engine_turn(&id("r"), &name)),
+                ErrorCode::Finished
+            );
+            drop(host);
+            let host = Host::open(dir.db()).unwrap();
+            assert_eq!(host.state(&name).unwrap().snapshot, state);
+        }
+    }
+
     #[test]
     fn cino_host_plays_a_whole_exchange() {
         let dir = Dir::new();

@@ -4,7 +4,9 @@
 //! cino-engine-bench speed  [mili giây...]          mặc định 100 500 2000
 //! cino-engine-bench cancel [số lần]                mặc định 100
 //! cino-engine-bench ablate [độ sâu]                mặc định 5
-//! cino-engine-bench match  <mức A> <mức B> [cặp ván]  mặc định 10
+//! cino-engine-bench levels                         ba mức với giới hạn thật
+//! cino-engine-bench match  <A> <B> [cặp ván]       mặc định 10, A và B là mức chơi,
+//!                                                  số nút, depth:N hoặc random
 //! ```
 
 use std::{
@@ -39,10 +41,11 @@ fn main() -> ExitCode {
         ["cancel", n] => numbers(&[n]).and_then(|n| cancel(n[0].max(1))),
         ["ablate"] => ablate(5),
         ["ablate", n] => numbers(&[n]).and_then(|n| ablate(n[0].clamp(1, 20) as u32)),
+        ["levels"] => levels(),
         ["match", a, b] => play_match(a, b, 10),
         ["match", a, b, n] => numbers(&[n]).and_then(|n| play_match(a, b, n[0])),
         _ => {
-            eprintln!("cách dùng: cino-engine-bench speed|cancel|ablate|match, xem README");
+            eprintln!("cách dùng: cino-engine-bench speed|cancel|ablate|levels|match, xem README");
             return ExitCode::from(2);
         }
     };
@@ -104,8 +107,16 @@ fn machine() -> Value {
     })
 }
 
-/// RAM cao nhất của cả tiến trình, chỉ đọc được trên Linux.
+/// RAM cao nhất của cả tiến trình.
 fn peak_ram() -> Option<u64> {
+    if cfg!(windows) {
+        let query = format!("(Get-Process -Id {}).PeakWorkingSet64", std::process::id());
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &query])
+            .output()
+            .ok()?;
+        return String::from_utf8_lossy(&out.stdout).trim().parse().ok();
+    }
     let text = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = text.lines().find(|l| l.starts_with("VmHWM:"))?;
     let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
@@ -206,6 +217,66 @@ fn cancel(count: u64) -> Result<Value> {
         "p95_ms": at(0.95),
         "max_ms": at(1.0),
     }))
+}
+
+/// Mỗi mức chơi nghĩ bao lâu và sâu đến đâu, trên các thế liên tiếp của ván thật.
+fn levels() -> Result<Value> {
+    let mut searcher = Searcher::new(TABLE);
+    let mut line = Vec::new();
+    for (_, mut pos) in positions()? {
+        for _ in 0..8 {
+            if pos.outcome_under(terms()).is_some() {
+                break;
+            }
+            line.push(pos.clone());
+            let cancel = CancelToken::default();
+            let limits = Limits {
+                nodes: 20_000,
+                ..Limits::default()
+            };
+            let finish =
+                searcher.search(&pos, terms(), limits, Options::default(), &cancel, |_| {});
+            if let Finish::Best { mv, .. } = finish {
+                pos.make(mv);
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    for level in Level::ALL {
+        let limits = level.limits();
+        let (mut times, mut depths, mut cut) = (Vec::new(), Vec::new(), 0);
+        for pos in &line {
+            let cancel = CancelToken::default();
+            let started = Instant::now();
+            let finish = searcher.search(pos, terms(), limits, Options::default(), &cancel, |_| {});
+            let took = started.elapsed();
+            if let Finish::Best { report, .. } = finish {
+                // Một nước duy nhất thì dừng ngay, không nói lên sức của mức chơi.
+                if pos.legal_moves().len() > 1 {
+                    depths.push(report.depth);
+                }
+                cut += u32::from(limits.time.is_some_and(|limit| took >= limit));
+                times.push(took.as_secs_f64() * 1e3);
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        depths.sort_unstable();
+        rows.push(json!({
+            "level": level,
+            "positions": times.len(),
+            "node_limit": limits.nodes,
+            "time_limit_ms": limits.time.map(|t| t.as_millis() as u64),
+            "stopped_by_time": cut,
+            "p50_ms": times[times.len() / 2],
+            "p95_ms": times[times.len() * 95 / 100],
+            "max_ms": times[times.len() - 1],
+            "min_depth": depths[0],
+            "median_depth": depths[depths.len() / 2],
+            "max_depth": depths[depths.len() - 1],
+            "unfinished_first_depth": depths.iter().filter(|&&d| d == 0).count(),
+        }));
+    }
+    Ok(json!({ "machine": machine(), "levels": rows }))
 }
 
 fn request(pos: &Position, search_id: Id) -> Result<EngineRequest> {
@@ -313,24 +384,41 @@ fn ablate(depth: u32) -> Result<Value> {
     Ok(json!({ "machine": machine(), "depth": depth, "variants": rows }))
 }
 
-/// `easy`, `medium`, `hard`, hoặc số nút mỗi nước.
-fn strength(word: &str) -> Result<Limits> {
+/// Người chơi trong trận đấu.
+#[derive(Clone, Copy)]
+enum Player {
+    /// Chọn đều một nước hợp lệ, làm mốc thấp nhất.
+    Random,
+    Engine(Limits),
+}
+
+/// `easy`, `medium`, `hard`, số nút mỗi nước, `depth:N`, hoặc `random`.
+fn player(word: &str) -> Result<Player> {
+    if word == "random" {
+        return Ok(Player::Random);
+    }
+    if let Some(depth) = word.strip_prefix("depth:") {
+        return Ok(Player::Engine(Limits {
+            depth: numbers(&[depth])?[0].clamp(1, 20) as u32,
+            ..Limits::default()
+        }));
+    }
     if let Some(level) = Level::ALL.into_iter().find(|l| l.as_str() == word) {
         // Chỉ giữ giới hạn nút để ván đấu lặp lại được trên máy khác.
-        return Ok(Limits {
+        return Ok(Player::Engine(Limits {
             time: None,
             ..level.limits()
-        });
+        }));
     }
-    Ok(Limits {
+    Ok(Player::Engine(Limits {
         nodes: numbers(&[word])?[0],
         ..Limits::default()
-    })
+    }))
 }
 
 /// Mỗi khai cuộc ngẫu nhiên đấu hai ván đổi màu.
 fn play_match(a: &str, b: &str, pairs: u64) -> Result<Value> {
-    let limits = [strength(a)?, strength(b)?];
+    let rivals = [player(a)?, player(b)?];
     let workers = thread::available_parallelism().map_or(1, usize::from) as u64;
     let results: Vec<[Option<bool>; 2]> = thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
@@ -339,7 +427,7 @@ fn play_match(a: &str, b: &str, pairs: u64) -> Result<Value> {
                     let mut players = [Searcher::new(16 << 20), Searcher::new(16 << 20)];
                     (w..pairs)
                         .step_by(workers as usize)
-                        .map(|seed| [0, 1].map(|red| duel(&mut players, limits, seed, red)))
+                        .map(|seed| [0, 1].map(|red| duel(&mut players, rivals, seed, red)))
                         .collect::<Vec<_>>()
                 })
             })
@@ -362,8 +450,9 @@ fn play_match(a: &str, b: &str, pairs: u64) -> Result<Value> {
 }
 
 /// `Some(true)` khi người chơi 0 thắng. `red` là người cầm Đỏ.
-fn duel(players: &mut [Searcher; 2], limits: [Limits; 2], seed: u64, red: usize) -> Option<bool> {
+fn duel(players: &mut [Searcher; 2], rivals: [Player; 2], seed: u64, red: usize) -> Option<bool> {
     let mut pos = opening(seed);
+    let mut below = random(!seed);
     while pos.ply() < LONGEST_GAME {
         if let Some(end) = pos.outcome_under(terms()) {
             return match end.winner {
@@ -377,9 +466,17 @@ fn duel(players: &mut [Searcher; 2], limits: [Limits; 2], seed: u64, red: usize)
         } else {
             1 - red
         };
+        let limits = match rivals[who] {
+            Player::Engine(limits) => limits,
+            Player::Random => {
+                let moves = pos.legal_moves();
+                pos.make(moves[below(moves.len())]);
+                continue;
+            }
+        };
         let cancel = CancelToken::default();
         let options = Options::default();
-        match players[who].search(&pos, terms(), limits[who], options, &cancel, |_| {}) {
+        match players[who].search(&pos, terms(), limits, options, &cancel, |_| {}) {
             Finish::Best { mv, .. } => pos.try_make(mv).expect("engine đi đúng luật"),
             finish => unreachable!("{finish:?}"),
         }
@@ -389,13 +486,7 @@ fn duel(players: &mut [Searcher; 2], limits: [Limits; 2], seed: u64, red: usize)
 
 /// Sáu lượt ngẫu nhiên mà không bên nào mất quân trắng.
 fn opening(seed: u64) -> Position {
-    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
-    let mut below = |n: usize| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % n as u64) as usize
-    };
+    let mut below = random(seed);
     let mut judge = Searcher::new(1 << 20);
     loop {
         let mut pos = Position::initial();
@@ -415,5 +506,16 @@ fn opening(seed: u64) -> Position {
         {
             return pos;
         }
+    }
+}
+
+/// Số ngẫu nhiên nhỏ hơn `n`, lặp lại được theo `seed`.
+fn random(seed: u64) -> impl FnMut(usize) -> usize {
+    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    move |n| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
     }
 }

@@ -1,0 +1,16 @@
+{
+  "cancelled": 200,
+  "machine": {
+    "arch": "x86_64",
+    "commit": "9d2d5774aa25e766facfc8906c7abb5142573e27",
+    "cpu": "Intel64 Family 6 Model 207 Stepping 2, GenuineIntel",
+    "eval_version": 1,
+    "model": "baseline",
+    "os": "windows",
+    "release": true,
+    "threads": 1
+  },
+  "max_ms": 14.6783,
+  "p50_ms": 0.0103,
+  "p95_ms": 0.038099999999999995
+}

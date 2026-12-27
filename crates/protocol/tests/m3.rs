@@ -255,12 +255,18 @@ fn goal_grade_is_not_official_winner_and_provisional_never_earns_credit() {
     wrong = grade(0);
     wrong.actual_solver_moves = 2;
     assert!(wrong.validate_for(&attempt(0)).is_err());
+    let observed: AttemptAssessment = from_value(catalog()["observed_completion"].clone()).unwrap();
+    assert_eq!(observed.evidence, GoalEvidence::ObservedTerminal);
+    assert!(observed.validate_for(&attempt(0)).is_ok());
+    let mut not_proven = observed;
+    not_proven.comparison = Comparison::Equivalent;
+    assert!(not_proven.validate_for(&attempt(0)).is_err());
 }
 
 #[test]
 fn analysis_roundtrip_binds_full_source_and_never_enters_move_contract() {
     let f = analysis();
-    for i in 0..3 {
+    for i in 0..f["reports"].as_array().unwrap().len() {
         assert_eq!(to_value(report(i)).unwrap(), f["reports"][i]);
     }
     let r = report(0);

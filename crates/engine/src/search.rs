@@ -386,7 +386,8 @@ impl<'a> Run<'a> {
         done
     }
 
-    /// Nước hợp lệ khi chưa xong vòng đầu: bắt quân có lời trước, tránh nước thua ngay.
+    /// Nước hợp lệ khi chưa xong vòng đầu: nước tốt nhất trong số đã thử, còn nếu chưa
+    /// thử xong nước nào thì bắt quân có lời trước và tránh nước thua ngay.
     fn fallback(&mut self) -> Finish {
         let value = self.static_score();
         self.pos.legal_moves_into(&mut self.scratch);
@@ -400,8 +401,12 @@ impl<'a> Run<'a> {
             pos.unmake();
             end.is_some_and(|end| end.winner == winner(us.opposite()))
         };
-        let safe = moves.iter().find(|&&(_, mv)| !loses(&mut self.pos, mv));
-        let &(_, mv) = safe.unwrap_or(&moves[0]);
+        let tried = self.pv[0].first().copied();
+        let mv = tried
+            .into_iter()
+            .chain(moves.iter().map(|&(_, mv)| mv))
+            .find(|&mv| !loses(&mut self.pos, mv))
+            .unwrap_or(moves[0].1);
         Finish::Best {
             mv,
             report: Report {

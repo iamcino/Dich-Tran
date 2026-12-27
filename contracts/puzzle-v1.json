@@ -260,5 +260,22 @@
     "puzzles_v1": "fixture-m3-v1",
     "analysis_v1": true,
     "profiles_v1": true
+  },
+  "observed_completion": {
+    "attempt_id": "attempt-test-red-win",
+    "attempt_rev": 1,
+    "puzzle": {
+      "puzzle_id": "test-red-win",
+      "catalog_version": "fixture-m3-v1"
+    },
+    "status": "solved_verified",
+    "evidence": "observed_terminal",
+    "comparison": "unproven",
+    "solution_version": "fixture-solution-v1",
+    "optimal_solver_moves": null,
+    "actual_solver_moves": 1,
+    "points": 100,
+    "max_points": 100,
+    "independent_eligible": true
   }
 }
