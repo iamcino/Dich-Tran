@@ -2,13 +2,17 @@
 //!
 //! `fixtures/games-v1.sql`, `games-v2.sql` và `games-v3.sql` là bản chép từ tệp thật do
 //! `cino-host` ở commit dbd589b, 176bbc3 và 1e429fd tạo ra, bị tắt đột ngột khi ván `running` còn đang chạy.
+//! `fixtures/attempt-v4.sql` từ commit 6ce0c5d, có một lượt giải đã thắng và đã đánh giá.
 //! Tệp `.json` cùng tên là ảnh trạng thái mà chính bản cũ trả về ngay trước khi tắt.
 
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
-use dt_engine::{puzzle::Library, Level};
+use dt_engine::{
+    puzzle::{assess, Library},
+    Level,
+};
 use dt_host::{EngineSeat, Host, HostError, Setup};
-use dt_protocol::{Command, ErrorCode, Id, Side, Status, Winner};
+use dt_protocol::{analysis::AnalysisReport, Command, ErrorCode, Id, Side, Status, Winner};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
@@ -128,7 +132,7 @@ fn old_files_open_with_every_game_intact() {
             let host = Host::open(file.path()).unwrap();
             check_games(&host, &expected, version);
             drop(host);
-            assert_eq!(file.version(), 4);
+            assert_eq!(file.version(), 5);
         }
         assert_eq!(file.read::<String>("PRAGMA integrity_check"), "ok");
         assert_eq!(
@@ -233,7 +237,7 @@ fn a_failed_puzzle_step_leaves_version_three() {
     let (_, sql, states) = VERSIONS[2];
     let file = File::new("retry-4", sql);
     // Bảng cuối của bước này đã có sẵn.
-    file.sql("CREATE TABLE game_reports (x)");
+    file.sql("CREATE TABLE attempt_reports (x)");
     assert!(matches!(
         Host::open(file.path()),
         Err(HostError::Storage(_))
@@ -241,9 +245,35 @@ fn a_failed_puzzle_step_leaves_version_three() {
     assert_eq!(file.version(), 3);
     let made = "SELECT count(*) FROM sqlite_master WHERE name = 'attempts'";
     assert_eq!(file.read::<u32>(made), 0);
-    file.sql("DROP TABLE game_reports");
+    file.sql("DROP TABLE attempt_reports");
     let host = Host::open(file.path()).unwrap();
     check_games(&host, &serde_json::from_str(states).unwrap(), 3);
+}
+
+/// Báo cáo của bản 4 còn nguyên nhưng không có điểm. Đánh giá lại thì có điểm, đúng một lần.
+#[test]
+fn a_version_four_attempt_keeps_its_report_and_can_be_scored() {
+    let file = File::new("scored", include_str!("fixtures/attempt-v4.sql"));
+    let old: String = file.read("SELECT report FROM attempt_reports");
+    let old: AnalysisReport = serde_json::from_str(&old).unwrap();
+    let host = Host::open(file.path()).unwrap();
+    host.attach_puzzles(Library::bundled().unwrap()).unwrap();
+    let me = id("me");
+    let attempt_id = host.attempts(&me).unwrap()[0].attempt_id.clone();
+    let saved = || host.attempt_report(&me, &attempt_id).unwrap().unwrap();
+    assert_eq!(saved(), old);
+    assert_eq!(host.profile(&me).unwrap().challenge_points, 0);
+    for _ in 0..2 {
+        let waiting = host.assess(&me, &attempt_id).unwrap();
+        let findings = assess(&waiting.job, &waiting.cancel).unwrap();
+        let new = host.finish_assessment(&waiting.job.analysis_id, findings);
+        assert_eq!(saved(), new.unwrap().unwrap());
+        assert_eq!(host.profile(&me).unwrap().challenge_points, 200);
+    }
+    drop(host);
+    assert_eq!(file.version(), 5);
+    let kept = "SELECT count(*) FROM attempt_reports";
+    assert_eq!(file.read::<u32>(kept), 2);
 }
 
 /// Ghế máy ghi hỏng chỉ làm hỏng ván đó.

@@ -46,7 +46,13 @@ impl App {
         let mut nodes = Vec::new();
         let mut children = Vec::new();
         let mut focus = ROOT;
-        if self.materials_open {
+        if self.training_modal.is_some() {
+            let mut status = Node::new(Role::Label);
+            status.set_live(Live::Polite);
+            status.set_label(self.training_status());
+            nodes.push((STATUS, status));
+            children.push(STATUS);
+        } else if self.materials_open {
             let mut status = Node::new(Role::Label);
             let pair = self.board.materials();
             status.set_label(format!(
@@ -193,7 +199,12 @@ impl App {
             nodes.push((STATUS, status));
             children.push(STATUS);
         }
-        if !(self.materials_open || self.model.home || self.drawer_open || self.draw_dialog) {
+        if !(self.materials_open
+            || self.training_modal.is_some()
+            || self.model.home
+            || self.drawer_open
+            || self.draw_dialog)
+        {
             if let Some(live) = self.model.co_up_state() {
                 let projected = if self.model.review.is_some() {
                     self.model.co_up_board().map(|board| {
@@ -283,7 +294,7 @@ impl App {
                 nodes.push((BOARD, group));
             }
         }
-        if !self.materials_open {
+        if !self.materials_open && self.training_modal.is_none() {
             if let (Some(draft), Some(geo)) = (self.start_edit.as_ref(), self.setup_geo) {
                 if let Ok(board) = draft.board_draft() {
                     let mut group = Node::new(Role::Group);

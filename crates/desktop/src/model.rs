@@ -7,12 +7,14 @@ use dt_desktop::{
 };
 use dt_engine::{
     puzzle::{assess, Findings, Library},
-    Engine, EngineJob, Level,
+    Engine, EngineJob, Level, Review,
 };
 use dt_host::{Assessment, CoUpState, EngineSeat, Host, MatchState, Setup, Start, TimeControl};
 use dt_protocol::{
-    analysis::AnalysisSource,
-    puzzle::{AttemptAction, AttemptMode, AttemptPhase, HintRequestLevel, PuzzlePublic},
+    analysis::{AnalysisReport, AnalysisSource, ProfileSummary, ReportState},
+    puzzle::{
+        AttemptAction, AttemptMode, AttemptPhase, HintRequestLevel, Pace, PuzzlePublic, RuleTerms,
+    },
     Action, Board, Command, DrawAction, DrawCommand, EngineEvent, EngineRequest, Id, Move, Ruleset,
     Side, Snapshot, Square, Status, WireCommand, V1,
 };
@@ -25,6 +27,20 @@ use std::{
 struct PuzzleAnalysis {
     waiting: Assessment,
     results: Receiver<Result<Option<Findings>, String>>,
+}
+
+enum ReviewEvent {
+    Progress(usize, usize),
+    Finished(Box<Result<Review, String>>),
+}
+struct GameReview {
+    waiting: Assessment,
+    events: Receiver<ReviewEvent>,
+}
+impl Drop for GameReview {
+    fn drop(&mut self) {
+        self.waiting.cancel.cancel();
+    }
 }
 
 struct Search {
@@ -50,6 +66,13 @@ pub struct GameModel {
     pub puzzles: Vec<PuzzlePublic>,
     puzzle_analysis: AnalysisSession,
     puzzle_worker: Option<PuzzleAnalysis>,
+    game_analysis: AnalysisSession,
+    game_worker: Option<GameReview>,
+    pub game_report: Option<AnalysisReport>,
+    pub review_progress: Option<(usize, usize)>,
+    pub review_subject: Side,
+    pub analysis_available: bool,
+    pub profile_available: bool,
     pub study_line: usize,
     pub study_ply: usize,
     pub co_up: Option<CoUpSession>,
@@ -75,6 +98,7 @@ impl GameModel {
             .and_then(|library| host.attach_puzzles(library).ok())
             .and_then(|_| catalog(&host).ok())
             .unwrap_or_default();
+        let capabilities = host.capabilities()?;
         let ordinary = host.list()?;
         let covered = host.list_co_up()?;
         let latest_co_up = covered
@@ -119,6 +143,13 @@ impl GameModel {
             puzzles,
             puzzle_analysis: AnalysisSession::default(),
             puzzle_worker: None,
+            game_analysis: AnalysisSession::default(),
+            game_worker: None,
+            game_report: None,
+            review_progress: None,
+            review_subject: Side::Red,
+            analysis_available: capabilities.analysis_v1,
+            profile_available: capabilities.profiles_v1,
             study_line: 0,
             study_ply: 0,
             co_up,
@@ -172,6 +203,7 @@ impl GameModel {
             return Err("Đợi máy đi xong.".into());
         }
         self.leave_puzzle()?;
+        self.clear_game_review();
         self.cancel_search();
         self.pause_co_up()?;
         if self
@@ -345,6 +377,212 @@ impl GameModel {
             }
         }
     }
+    // The immutable source is independently derived from the actual saved
+    // Host state, never from a renderer, currently selected square, or job.
+    fn game_source(&self, subject: Side) -> Option<AnalysisSource> {
+        if !self.analysis_available || self.puzzle.is_some() || self.co_up.is_some() {
+            return None;
+        }
+        let live = self.live.as_ref()?;
+        if live.snapshot.status != Status::Finished {
+            return None;
+        }
+        let holder = if subject == Side::Red {
+            &live.setup.red
+        } else {
+            &live.setup.black
+        };
+        let profile_id = (holder.as_str() != dt_host::ENGINE_ID
+            && live.setup.red != live.setup.black)
+            .then(|| holder.clone());
+        let pace = match live.rules.pace {
+            "standard" => Pace::Standard,
+            "rapid" => Pace::Rapid,
+            _ => return None,
+        };
+        Some(AnalysisSource::Game {
+            state: Box::new(live.snapshot.clone()),
+            subject,
+            profile_id,
+            terms: RuleTerms {
+                ruleset: live.snapshot.ruleset,
+                pace,
+                rule_edition: live.rules.rule_edition.try_into().ok()?,
+            },
+        })
+    }
+    pub fn can_review_game(&self) -> bool {
+        !self.home && self.game_source(self.review_subject).is_some()
+    }
+    fn current_versions(job: &dt_protocol::analysis::AnalysisJob) -> bool {
+        job.model.as_str() == dt_engine::MODEL
+            && job.eval_version.as_str() == dt_engine::REVIEW_VERSION
+            && job.scoring_version.as_str() == dt_engine::scoring::SCORING_VERSION
+    }
+    pub fn load_game_review(&mut self, subject: Side) -> Result<(), Box<dyn std::error::Error>> {
+        self.clear_game_review();
+        self.review_subject = subject;
+        let source = self
+            .game_source(subject)
+            .ok_or("Chưa có ván thường đã kết thúc")?;
+        if let Some(report) = self
+            .host
+            .game_report(&self.who, &source.state().match_id, subject)?
+        {
+            if Self::current_versions(&report.job)
+                && self.game_analysis.start(report.job.clone(), &source)
+                && self.game_analysis.accept(&report, &source)
+            {
+                self.game_report = Some(report);
+            }
+        }
+        Ok(())
+    }
+    pub fn game_panel(&self) -> Option<AnalysisPanel<'_>> {
+        let source = self.game_source(self.review_subject)?;
+        Some(self.game_analysis.panel(&source))
+    }
+    pub fn cancel_game_review(&mut self) {
+        self.game_analysis.cancel();
+        self.game_worker = None; // drops receiver and cancels real token
+        self.review_progress = None;
+    }
+    fn clear_game_review(&mut self) {
+        self.cancel_game_review();
+        self.game_analysis = AnalysisSession::default();
+        self.game_report = None;
+    }
+    pub fn begin_game_review(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.game_worker.is_some() {
+            return Ok(());
+        }
+        let source = self
+            .game_source(self.review_subject)
+            .ok_or("Chưa có ván thường đã kết thúc")?;
+        if self.home {
+            return Err("Hãy mở ván trước.".into());
+        }
+        self.cancel_search();
+        self.cancel_puzzle_analysis();
+        let waiting =
+            self.host
+                .review_game(&self.who, &source.state().match_id, self.review_subject)?;
+        if !Self::current_versions(&waiting.job)
+            || !self.game_analysis.start(waiting.job.clone(), &source)
+        {
+            waiting.cancel.cancel();
+            return Err("Job phân tích không khớp ván.".into());
+        }
+        let run = waiting.clone();
+        let (tx, events) = mpsc::channel();
+        if let Err(e) = std::thread::Builder::new()
+            .name("dt-game-review".into())
+            .spawn(move || {
+                let result = dt_engine::review(&run.job, &run.cancel, |n, all| {
+                    let _ = tx.send(ReviewEvent::Progress(n, all));
+                })
+                .map_err(|e| e.to_string());
+                let _ = tx.send(ReviewEvent::Finished(Box::new(result)));
+            })
+        {
+            waiting.cancel.cancel();
+            self.game_analysis.cancel();
+            return Err(e.into());
+        }
+        self.review_progress = None;
+        self.game_worker = Some(GameReview { waiting, events });
+        Ok(())
+    }
+    pub fn poll_game_review(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        let Some(worker) = self.game_worker.as_ref() else {
+            return Ok(false);
+        };
+        let Some(source) = self.game_source(self.review_subject) else {
+            self.clear_game_review();
+            return Ok(true);
+        };
+        if self.home || source != worker.waiting.job.source {
+            self.clear_game_review();
+            return Ok(true);
+        }
+        let mut changed = false;
+        loop {
+            match worker.events.try_recv() {
+                Ok(ReviewEvent::Progress(n, all)) => {
+                    if all > 0
+                        && n <= all
+                        && self
+                            .review_progress
+                            .is_none_or(|(old, total)| n >= old && total == all)
+                    {
+                        self.review_progress = Some((n, all));
+                        changed = true;
+                    }
+                }
+                Ok(ReviewEvent::Finished(result)) => {
+                    let worker = self.game_worker.take().unwrap();
+                    self.review_progress = None;
+                    let review = match *result {
+                        Ok(review)
+                            if review.report.job == worker.waiting.job
+                                && review.report.validate().is_ok() =>
+                        {
+                            review
+                        }
+                        Ok(_) => {
+                            self.game_analysis.cancel();
+                            return Err("Báo cáo không khớp ván.".into());
+                        }
+                        Err(e) => {
+                            self.game_analysis.cancel();
+                            return Err(e.into());
+                        }
+                    };
+                    if review.report.status == ReportState::Cancelled {
+                        self.game_analysis.cancel();
+                        // Real cancelled result is accepted by Host, never recorded.
+                        let _ = self.host.finish_review(review)?;
+                        return Ok(true);
+                    }
+                    match self.host.finish_review(review) {
+                        Ok(Some(report)) if self.game_analysis.accept(&report, &source) => {
+                            self.game_report = Some(report);
+                            return Ok(true);
+                        }
+                        Ok(_) => {
+                            self.game_analysis.cancel();
+                            return Err("Host không nhận báo cáo hiện tại.".into());
+                        }
+                        Err(e) => {
+                            self.game_analysis.cancel();
+                            return Err(e.into());
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return Ok(changed),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.cancel_game_review();
+                    return Err("Luồng phân tích đã dừng.".into());
+                }
+            }
+        }
+    }
+    pub fn training_profile(&self) -> Result<ProfileSummary, Box<dyn std::error::Error>> {
+        if !self.profile_available {
+            return Err("Host chưa hỗ trợ hồ sơ.".into());
+        }
+        let profile = self.host.profile(&self.who)?;
+        profile.validate()?;
+        if profile.profile_id != self.who
+            || profile.scoring_version.as_str() != dt_engine::scoring::SCORING_VERSION
+            || profile.model.as_str() != dt_engine::MODEL
+            || profile.eval_version.as_str() != dt_engine::REVIEW_VERSION
+        {
+            return Err("Hồ sơ không khớp phiên bản hiện tại.".into());
+        }
+        Ok(profile)
+    }
+
     pub fn puzzle_action(
         &mut self,
         action: AttemptAction,
@@ -530,6 +768,7 @@ impl GameModel {
         &mut self,
         control: Option<TimeControl>,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        self.clear_game_review();
         self.cancel_search();
         self.pause_co_up()?;
         if self
@@ -560,6 +799,7 @@ impl GameModel {
         setup: Setup,
         seat: Option<EngineSeat>,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        self.clear_game_review();
         self.cancel_search();
         self.pause_co_up()?;
         if self
@@ -1625,6 +1865,66 @@ mod tests {
             model.poll_engine().unwrap();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn a3_real_engine_game_profile_does_not_double_count_and_no_fake_estimate() {
+        let temp = Temp::new();
+        let file = temp.0.join("real-profile.sqlite");
+        let mut model = GameModel::open(&file).unwrap();
+        model.engine_choice = Some(EngineSeat {
+            side: Side::Black,
+            level: Level::Easy,
+        });
+        model.start_new().unwrap();
+        let human: Move = "h2e2".parse().unwrap();
+        model.drag_to(human.from(), human.to()).unwrap();
+        wait_engine(&mut model, |m| m.snapshot().unwrap().ply == 2);
+        model.intent(Action::Resign {}).unwrap();
+        let terminal = model.snapshot().unwrap().clone();
+        model.load_game_review(Side::Red).unwrap();
+        let assess = |m: &mut GameModel| {
+            m.begin_game_review().unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+            while m.game_worker.is_some() {
+                m.poll_game_review().unwrap();
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        assess(&mut model);
+        let report = model.game_report.as_ref().unwrap();
+        assert!(
+            matches!(&report.job.source,AnalysisSource::Game{profile_id:Some(id),..} if id==&model.who)
+        );
+        assert!(report.assessed_moves > 0);
+        let profile = model.training_profile().unwrap();
+        assert_eq!(profile.games_assessed, 1);
+        assert_eq!(profile.scored_moves, report.assessed_moves);
+        assert!(profile.estimate.is_none());
+        assess(&mut model);
+        let after = model.training_profile().unwrap();
+        assert_eq!(after.games_assessed, 1);
+        assert_eq!(after.scored_moves, profile.scored_moves);
+        assert_eq!(after.challenge_points, profile.challenge_points);
+        assert_eq!(model.snapshot().unwrap(), &terminal);
+        model.load_game_review(Side::Black).unwrap();
+        assess(&mut model);
+        assert!(matches!(
+            &model.game_report.as_ref().unwrap().job.source,
+            AnalysisSource::Game {
+                profile_id: None,
+                ..
+            }
+        ));
+        assert_eq!(model.training_profile().unwrap().games_assessed, 1);
+        drop(model);
+        let reopened = GameModel::open(&file).unwrap();
+        assert_eq!(
+            reopened.training_profile().unwrap().scored_moves,
+            profile.scored_moves
+        );
+        assert_eq!(reopened.snapshot().unwrap(), &terminal);
     }
 
     #[test]

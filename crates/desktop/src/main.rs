@@ -60,6 +60,19 @@ enum Click {
     Medium,
     Hard,
     Hint,
+    GameReview,
+    ReviewRed,
+    ReviewBlack,
+    ReviewAnalyze,
+    ReviewStop,
+    ReviewPagePrev,
+    ReviewPageNext,
+    ReviewDetails(usize),
+    ReviewDetailsBack,
+    ReviewInspect(usize),
+    Profile,
+    ProfilePuzzle(usize),
+    TrainingClose,
     PuzzleCatalog,
     PuzzleBack,
     PuzzleSelect(usize),
@@ -176,6 +189,19 @@ impl Click {
             Self::DrawAccept => 53,
             Self::DrawDecline => 54,
             Self::DrawClose => 55,
+            Self::GameReview => 140,
+            Self::ReviewRed => 141,
+            Self::ReviewBlack => 142,
+            Self::ReviewAnalyze => 143,
+            Self::ReviewStop => 144,
+            Self::ReviewPagePrev => 145,
+            Self::ReviewPageNext => 146,
+            Self::Profile => 147,
+            Self::TrainingClose => 148,
+            Self::ReviewInspect(i) => 50_000 + i as u64,
+            Self::ReviewDetails(i) => 70_000 + i as u64,
+            Self::ReviewDetailsBack => 149,
+            Self::ProfilePuzzle(i) => 60_000 + i as u64,
             Self::PuzzleCatalog => 100,
             Self::PuzzleBack => 101,
             Self::PuzzleIdea => 102,
@@ -425,6 +451,26 @@ impl CoUpFx {
         CoUpFlip::from_committed_ply(state.plies.last()?, progress.clamp(0., 1.))
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrainingModal {
+    Game,
+    Profile,
+}
+// Host trend timestamps are UTC days; present deterministically without a
+// local clock or timezone conversion changing the recorded sample date.
+fn utc_day_date(day: u32) -> String {
+    let z = i64::from(day) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + i64::from(m <= 2);
+    format!("{d:02}/{m:02}/{year:04}")
+}
 struct App {
     model: GameModel,
     font: Font,
@@ -439,6 +485,10 @@ struct App {
     board: BoardPainter,
     material_preview: BoardPainter,
     materials_open: bool,
+    training_modal: Option<TrainingModal>,
+    review_page: usize,
+    review_detail: Option<usize>,
+    profile_data: Option<dt_protocol::analysis::ProfileSummary>,
     ambient: Option<Canvas>,
     faces: Faces,
     orientation: Orientation,
@@ -513,7 +563,11 @@ impl App {
         if self.drag_origin.is_some() || self.setup_down.is_some() {
             return CursorIcon::Grabbing;
         }
-        if !self.model.can_play() || self.materials_open || self.confirm_resign {
+        if !self.model.can_play()
+            || self.materials_open
+            || self.training_modal.is_some()
+            || self.confirm_resign
+        {
             return CursorIcon::Default;
         }
         if let Some(sq) = square {
@@ -574,6 +628,26 @@ impl App {
         Layout::new(w.inner_size(), w.scale_factor(), self.orientation)
     }
     fn action(&mut self, action: Click) {
+        // Stale pointer/keyboard/accessibility hits from beneath a training
+        // dialog cannot navigate away or mutate a ván.
+        if self.training_modal.is_some()
+            && !matches!(
+                action,
+                Click::ReviewRed
+                    | Click::ReviewBlack
+                    | Click::ReviewAnalyze
+                    | Click::ReviewStop
+                    | Click::ReviewPagePrev
+                    | Click::ReviewPageNext
+                    | Click::ReviewDetails(_)
+                    | Click::ReviewDetailsBack
+                    | Click::ReviewInspect(_)
+                    | Click::ProfilePuzzle(_)
+                    | Click::TrainingClose
+            )
+        {
+            return;
+        }
         let result: Result<(), Box<dyn std::error::Error>> = (|| {
             match action {
                 Click::New => {
@@ -595,6 +669,7 @@ impl App {
                         self.model.return_live();
                         self.model.close_puzzle_study();
                         self.model.cancel_puzzle_analysis();
+                        self.model.cancel_game_review();
                         self.model.home = true;
                         self.model.cancel_search();
                     }
@@ -606,6 +681,7 @@ impl App {
                 Click::Home => {
                     self.model.close_puzzle_study();
                     self.model.cancel_puzzle_analysis();
+                    self.model.cancel_game_review();
                     self.puzzle_catalog_open = false;
                     if self.model.machine_clock_running() {
                         return Err("Đợi máy đi xong trước khi về trang chủ.".into());
@@ -661,12 +737,107 @@ impl App {
                     }
                 }
                 Click::Hint => self.model.request_hint()?,
+                Click::GameReview => {
+                    if self.model.can_review_game() {
+                        let subject = self.model.human_side().unwrap_or(self.model.review_subject);
+                        self.model.load_game_review(subject)?;
+                        self.training_modal = Some(TrainingModal::Game);
+                        self.hits.clear();
+                        self.model.message.clear();
+                        self.review_page = 0;
+                        self.review_detail = None;
+                        self.focus_button = None;
+                        self.focus = None;
+                    }
+                }
+                Click::ReviewRed | Click::ReviewBlack => {
+                    let subject = if action == Click::ReviewRed {
+                        Side::Red
+                    } else {
+                        Side::Black
+                    };
+                    self.model.load_game_review(subject)?;
+                    self.review_page = 0;
+                    self.review_detail = None;
+                }
+                Click::ReviewAnalyze => {
+                    self.review_detail = None;
+                    self.model.begin_game_review()?;
+                }
+                Click::ReviewStop => self.model.cancel_game_review(),
+                Click::ReviewPagePrev => self.review_page = self.review_page.saturating_sub(1),
+                Click::ReviewPageNext => {
+                    if self
+                        .model
+                        .game_report
+                        .as_ref()
+                        .is_some_and(|r| (self.review_page + 1) * 4 < r.moves.len())
+                    {
+                        self.review_page += 1;
+                    }
+                }
+                Click::ReviewDetails(i) => {
+                    if self
+                        .model
+                        .game_report
+                        .as_ref()
+                        .is_some_and(|r| i < r.moves.len())
+                    {
+                        self.review_detail = Some(i);
+                        self.focus_button = None;
+                    }
+                }
+                Click::ReviewDetailsBack => {
+                    self.review_detail = None;
+                    self.focus_button = None;
+                }
+                Click::ReviewInspect(i) => {
+                    if let Some(row) = self.model.game_report.as_ref().and_then(|r| r.moves.get(i))
+                    {
+                        self.model.review = Some(row.ply.saturating_sub(1) as usize);
+                        self.model.clear_selection();
+                        self.model.cancel_game_review();
+                        self.training_modal = None;
+                        self.focus_button = None;
+                        self.drawer_open = true;
+                    }
+                }
+                Click::Profile => {
+                    if self.model.home && self.model.profile_available {
+                        self.profile_data = Some(self.model.training_profile()?);
+                        self.training_modal = Some(TrainingModal::Profile);
+                        self.hits.clear();
+                        self.model.message.clear();
+                        self.focus_button = None;
+                    }
+                }
+                Click::ProfilePuzzle(i) => {
+                    if self.profile_data.as_ref().is_some_and(|profile| {
+                        self.model
+                            .puzzles
+                            .get(i)
+                            .is_some_and(|p| profile.recommendations.contains(&p.key))
+                    }) {
+                        self.training_modal = None;
+                        self.profile_data = None;
+                        self.puzzle_catalog_open = true;
+                        self.puzzle_selected = i;
+                        self.focus_button = None;
+                    }
+                }
+                Click::TrainingClose => {
+                    self.model.cancel_game_review();
+                    self.training_modal = None;
+                    self.profile_data = None;
+                    self.focus_button = None;
+                }
                 Click::PuzzleCatalog => {
                     if self.model.puzzles.is_empty() {
                         return Ok(());
                     }
                     self.model.cancel_search();
                     self.model.cancel_puzzle_analysis();
+                    self.model.cancel_game_review();
                     self.model.close_puzzle_study();
                     self.puzzle_catalog_open = true;
                     self.model.home = true;
@@ -986,6 +1157,7 @@ impl App {
     }
     fn blocks_board(&self, p: [f32; 2]) -> bool {
         self.materials_open
+            || self.training_modal.is_some()
             || self.draw_dialog
             || self
                 .layout()
@@ -1358,6 +1530,7 @@ impl App {
     /// accepted state transition produces movement/reveal feedback.
     fn board_intent(&mut self, square: Square, drag: Option<(Square, [f32; 2])>) {
         if self.materials_open
+            || self.training_modal.is_some()
             || self.model.home
             || self.confirm_resign
             || self.draw_dialog
@@ -1528,6 +1701,10 @@ impl App {
     }
     fn keyboard(&mut self, key: KeyCode) {
         self.hover_fx = None;
+        if self.training_modal.is_some() && key == KeyCode::Escape {
+            self.action(Click::TrainingClose);
+            return;
+        }
         if self.materials_open && key == KeyCode::Escape {
             self.action(Click::MaterialsClose);
             return;
@@ -1593,7 +1770,7 @@ impl App {
                 self.action(action);
                 return;
             }
-            if self.materials_open || self.draw_dialog {
+            if self.materials_open || self.training_modal.is_some() || self.draw_dialog {
                 return;
             }
             if self.start_edit.is_some() {
@@ -1633,7 +1810,12 @@ impl App {
             }
             return;
         }
-        if self.materials_open || self.model.home || self.drawer_open || self.draw_dialog {
+        if self.materials_open
+            || self.training_modal.is_some()
+            || self.model.home
+            || self.drawer_open
+            || self.draw_dialog
+        {
             return;
         }
         let dir = match key {
@@ -1705,14 +1887,16 @@ impl App {
             IVORY,
             false,
         );
-        frame.text(
-            &self.font,
-            "Sở Hà · Hán Giới",
-            [265. * s, 36. * s],
-            14. * s,
-            GOLD,
-            false,
-        );
+        if !self.model.home || size.width as f32 / s >= 920. {
+            frame.text(
+                &self.font,
+                "Sở Hà · Hán Giới",
+                [265. * s, 36. * s],
+                14. * s,
+                GOLD,
+                false,
+            );
+        }
         frame.line(
             [20. * s, 66. * s],
             [size.width as f32 - 20. * s, 66. * s],
@@ -1720,6 +1904,21 @@ impl App {
             [100, 69, 39, 255],
         );
         self.hits.clear();
+        if self.model.home && !self.puzzle_catalog_open && self.model.profile_available {
+            self.button(
+                &mut frame,
+                Rect {
+                    x: size.width as f32 - 400. * s,
+                    y: 16. * s,
+                    width: 120. * s,
+                    height: 40. * s,
+                },
+                "Hồ sơ",
+                Click::Profile,
+                false,
+                s,
+            );
+        }
         if self.model.home && !self.puzzle_catalog_open {
             self.button(
                 &mut frame,
@@ -1778,6 +1977,10 @@ impl App {
         if self.materials_open {
             self.hits.clear();
             self.draw_material_selector(&mut frame, &layout, size);
+        }
+        if self.training_modal.is_some() {
+            self.hits.clear();
+            self.draw_training_modal(&mut frame, &layout, size);
         }
         Ok(frame)
     }
@@ -1979,6 +2182,577 @@ impl App {
                 [x + 10. * d, y - 4. * d],
                 1.8 * d,
                 GOLD,
+            );
+        }
+    }
+
+    fn training_status(&self) -> String {
+        use dt_desktop::m3_presentation::profile_presentation;
+        match self.training_modal {
+            Some(TrainingModal::Game) => {
+                let Some(panel) = self.model.game_panel() else {
+                    return "Chưa có ván để phân tích".into();
+                };
+                let mut status = panel.standing.label().to_owned();
+                if let Some((n, all)) = self.model.review_progress {
+                    status.push_str(&format!("; Đã xét {n}/{all} nước"));
+                }
+                if let Some(report) = panel.last_report {
+                    status.push_str(&format!(
+                        "; {}; {}; {}",
+                        report.coverage, report.quality, report.limitation
+                    ));
+                }
+                if let Some(row) = self
+                    .review_detail
+                    .and_then(|i| self.model.game_report.as_ref()?.moves.get(i))
+                {
+                    status.push_str(&format!(
+                        "; Nước {}: {}, {}",
+                        row.ply,
+                        String::from(row.played),
+                        row.quality
+                            .map_or("chưa chấm".into(), |q| format!("{q}/100"))
+                    ));
+                    if let Some(best) = row.best.as_ref() {
+                        status.push_str(&format!("; Máy chọn {}", String::from(best.mv)));
+                    }
+                }
+                status
+            }
+            Some(TrainingModal::Profile) => self
+                .profile_data
+                .as_ref()
+                .and_then(|p| {
+                    profile_presentation(
+                        p,
+                        &p.profile_id,
+                        &p.scoring_version,
+                        &p.model,
+                        &p.eval_version,
+                    )
+                })
+                .map_or_else(
+                    || "Chưa có hồ sơ".into(),
+                    |p| {
+                        format!(
+                            "{}; {}; {}; {}",
+                            p.challenge_points, p.quality, p.estimate, p.sample
+                        )
+                    },
+                ),
+            None => String::new(),
+        }
+    }
+    fn draw_training_modal(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        use dt_protocol::analysis::{Bound, Confidence, MoveClass, MoveTag, SkillFacet};
+        let s = l.scale;
+        let w = size.width as f32;
+        let h = size.height as f32;
+        let r = Rect {
+            x: 20. * s,
+            y: 76. * s,
+            width: w - 40. * s,
+            height: h - 96. * s,
+        };
+        self.faces
+            .draw(c, r, MaterialPart::Card, 12. * s, false, None);
+        let x = r.x + 22. * s;
+        let y = r.y;
+        let button = |x: f32, y: f32, width: f32| Rect {
+            x,
+            y,
+            width: width * s,
+            height: 32. * s,
+        };
+        let confidence = |v| match v {
+            Confidence::High => "cao",
+            Confidence::Medium => "vừa",
+            Confidence::Low => "thấp",
+            Confidence::Unknown => "chưa rõ",
+        };
+        let title = if self.training_modal == Some(TrainingModal::Game) {
+            "Kỳ phổ · Phân tích ván"
+        } else {
+            "Hồ sơ luyện tập"
+        };
+        c.text(
+            &self.heading,
+            title,
+            [w / 2., y + 25. * s],
+            22. * s,
+            IVORY,
+            true,
+        );
+        self.button(
+            c,
+            button(r.x + r.width - 118. * s, r.y + r.height - 43. * s, 96.),
+            "Đóng",
+            Click::TrainingClose,
+            true,
+            s,
+        );
+        if !self.model.message.is_empty() {
+            c.text(
+                &self.font,
+                &self.model.message,
+                [x, r.y + r.height - 58. * s],
+                11. * s,
+                [222, 126, 100, 255],
+                false,
+            );
+        }
+        if self.training_modal == Some(TrainingModal::Game) {
+            let subject = self.model.review_subject;
+            for (i, (side, label, action)) in [
+                (Side::Red, "Đỏ", Click::ReviewRed),
+                (Side::Black, "Đen", Click::ReviewBlack),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.choice(
+                    c,
+                    button(x + i as f32 * 88. * s, y + 50. * s, 80.),
+                    label,
+                    action,
+                    subject == side,
+                    s,
+                );
+            }
+            let panel = self.model.game_panel();
+            let running = panel.as_ref().is_some_and(|p| {
+                p.standing == dt_desktop::m3_analysis_session::AnalysisStanding::Running
+            });
+            let status = panel
+                .as_ref()
+                .map_or("Chưa phân tích", |p| p.standing.label());
+            let summary = panel.and_then(|p| p.last_report.cloned());
+            c.text(
+                &self.font,
+                status,
+                [x + 184. * s, y + 66. * s],
+                14. * s,
+                GOLD,
+                false,
+            );
+            self.button(
+                c,
+                button(r.x + r.width - 158. * s, y + 50. * s, 136.),
+                if running { "Dừng" } else { "Phân tích" },
+                if running {
+                    Click::ReviewStop
+                } else {
+                    Click::ReviewAnalyze
+                },
+                !running,
+                s,
+            );
+            if let Some((n, all)) = self.model.review_progress {
+                c.text(
+                    &self.font,
+                    &format!("Tiến độ xét nước: {n}/{all}"),
+                    [x, y + 98. * s],
+                    14. * s,
+                    JADE,
+                    false,
+                );
+            }
+            let (quality, coverage, limitation) = summary.map_or(
+                (
+                    "Chưa có kết quả".into(),
+                    "".into(),
+                    "Chỉ phân tích ván đã kết thúc.",
+                ),
+                |v| (v.quality, v.coverage, v.limitation),
+            );
+            c.text(
+                &self.heading,
+                &quality,
+                [x, y + 124. * s],
+                18. * s,
+                IVORY,
+                false,
+            );
+            c.text(
+                &self.font,
+                &coverage,
+                [r.x + r.width * 0.53, y + 124. * s],
+                15. * s,
+                GOLD,
+                false,
+            );
+            c.text(
+                &self.font,
+                limitation,
+                [x, y + 148. * s],
+                12. * s,
+                MUTED,
+                false,
+            );
+            let rows = self
+                .model
+                .game_report
+                .as_ref()
+                .map(|v| v.moves.clone())
+                .unwrap_or_default();
+            let has_profile = self.model.game_report.as_ref().is_some_and(|v| {
+                matches!(
+                    &v.job.source,
+                    dt_protocol::analysis::AnalysisSource::Game {
+                        profile_id: Some(_),
+                        ..
+                    }
+                )
+            });
+            c.text(
+                &self.font,
+                if has_profile {
+                    "Ghế định danh: Host có thể cập nhật hồ sơ."
+                } else {
+                    "Hai người chung danh tính / ghế máy: không gán điểm cá nhân."
+                },
+                [x, y + 169. * s],
+                12. * s,
+                MUTED,
+                false,
+            );
+            if let Some((index, row)) = self.review_detail.and_then(|i| rows.get(i).map(|r| (i, r)))
+            {
+                c.text(
+                    &self.heading,
+                    &format!("Nước #{} · {}", row.ply, String::from(row.played)),
+                    [x, y + 194. * s],
+                    17. * s,
+                    IVORY,
+                    false,
+                );
+                let tags = row
+                    .tags
+                    .iter()
+                    .map(|t| match t {
+                        MoveTag::FoundMate => "Tìm thấy sát cục",
+                        MoveTag::MissedMate => "Bỏ lỡ sát cục",
+                        MoveTag::GoodDefence => "Phòng thủ tốt",
+                        MoveTag::TurningPoint => "Bước ngoặt",
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                c.text(
+                    &self.font,
+                    if tags.is_empty() {
+                        "Không có nhận xét đặc biệt."
+                    } else {
+                        &tags
+                    },
+                    [x, y + 219. * s],
+                    13. * s,
+                    GOLD,
+                    false,
+                );
+                for (n, (label, eval)) in [
+                    ("Đã đi", row.played_eval.as_ref()),
+                    ("Máy chọn", row.best.as_ref()),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let yy = y + (246. + n as f32 * 54.) * s;
+                    let desc = eval.map_or("Chưa có đánh giá".into(), |e| {
+                        let score = match e.score {
+                            dt_protocol::Score::Cp(v) => format!("{v:+} cp (Đỏ)"),
+                            dt_protocol::Score::Mate(v) => format!("Sát cục {v:+} (Đỏ)"),
+                        };
+                        let bound = match e.bound {
+                            Bound::Exact => "điểm",
+                            Bound::Lower => "cận dưới",
+                            Bound::Upper => "cận trên",
+                        };
+                        format!("{} · {bound} {score} · sâu {}", String::from(e.mv), e.depth)
+                    });
+                    c.text(
+                        &self.font,
+                        &format!("{label}: {desc}"),
+                        [x, yy],
+                        14. * s,
+                        IVORY,
+                        false,
+                    );
+                    if let Some(e) = eval {
+                        let pv =
+                            e.pv.iter()
+                                .take(7)
+                                .map(|&mv| String::from(mv))
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                        c.text(
+                            &self.font,
+                            &format!("Biến máy: {pv}"),
+                            [x, yy + 22. * s],
+                            13. * s,
+                            MUTED,
+                            false,
+                        );
+                    }
+                }
+                self.button(
+                    c,
+                    button(x, r.y + r.height - 43. * s, 90.),
+                    "Danh sách",
+                    Click::ReviewDetailsBack,
+                    false,
+                    s,
+                );
+                self.button(
+                    c,
+                    button(x + 100. * s, r.y + r.height - 43. * s, 180.),
+                    "Xem thế trước nước",
+                    Click::ReviewInspect(index),
+                    false,
+                    s,
+                );
+                return;
+            }
+            for (i, row) in rows.iter().enumerate().skip(self.review_page * 4).take(4) {
+                let ry = y + (190. + (i % 4) as f32 * 37.) * s;
+                let class = match row.class {
+                    MoveClass::Best => "Tốt nhất",
+                    MoveClass::Good => "Tốt",
+                    MoveClass::Inaccuracy => "Thiếu chính xác",
+                    MoveClass::Mistake => "Sai lầm",
+                    MoveClass::Blunder => "Sai lầm lớn",
+                    MoveClass::Forced => "Bắt buộc",
+                    MoveClass::Unclear => "Chưa rõ",
+                };
+                let actual = format!("#{} · {}", row.ply, String::from(row.played));
+                let best = row.best.as_ref().map_or("—".into(), |b| String::from(b.mv));
+                let points = row.quality.map_or("—".into(), |q| format!("{q}/100"));
+                self.button(
+                    c,
+                    button(x, ry, 132.),
+                    &actual,
+                    Click::ReviewDetails(i),
+                    false,
+                    s,
+                );
+                c.text(
+                    &self.font,
+                    &format!("{class} · {points}"),
+                    [x + 145. * s, ry + 16. * s],
+                    14. * s,
+                    IVORY,
+                    false,
+                );
+                c.text(
+                    &self.font,
+                    &format!("Máy xét: {best} · tin cậy {}", confidence(row.confidence)),
+                    [r.x + r.width * 0.57, ry + 16. * s],
+                    13. * s,
+                    GOLD,
+                    false,
+                );
+            }
+            if rows.is_empty() {
+                c.text(
+                    &self.font,
+                    "Không có nước được nhận xét để hiển thị.",
+                    [x, y + 220. * s],
+                    14. * s,
+                    MUTED,
+                    false,
+                );
+            }
+            if self.review_page > 0 {
+                self.button(
+                    c,
+                    button(x, r.y + r.height - 43. * s, 80.),
+                    "Trước",
+                    Click::ReviewPagePrev,
+                    false,
+                    s,
+                );
+            }
+            if (self.review_page + 1) * 4 < rows.len() {
+                self.button(
+                    c,
+                    button(x + 90. * s, r.y + r.height - 43. * s, 80.),
+                    "Sau",
+                    Click::ReviewPageNext,
+                    false,
+                    s,
+                );
+            }
+        } else if let Some(profile) = self.profile_data.clone() {
+            let Some(p) = dt_desktop::m3_presentation::profile_presentation(
+                &profile,
+                &profile.profile_id,
+                &profile.scoring_version,
+                &profile.model,
+                &profile.eval_version,
+            ) else {
+                return;
+            };
+            let rx = r.x + r.width * 0.53;
+            c.text(
+                &self.heading,
+                &p.challenge_points,
+                [x, y + 62. * s],
+                22. * s,
+                GOLD,
+                false,
+            );
+            c.text(
+                &self.font,
+                &p.quality,
+                [x, y + 93. * s],
+                16. * s,
+                IVORY,
+                false,
+            );
+            c.text(
+                &self.font,
+                &p.estimate,
+                [x, y + 120. * s],
+                14. * s,
+                IVORY,
+                false,
+            );
+            c.text(
+                &self.font,
+                &p.sample,
+                [x, y + 146. * s],
+                12. * s,
+                MUTED,
+                false,
+            );
+            c.text(
+                &self.heading,
+                "Năng lực theo mẫu",
+                [x, y + 183. * s],
+                17. * s,
+                GOLD,
+                false,
+            );
+            for (i, facet) in profile.facets.iter().take(5).enumerate() {
+                let label = match facet.facet {
+                    SkillFacet::Opening => "Khai cuộc",
+                    SkillFacet::Middlegame => "Trung cuộc",
+                    SkillFacet::Endgame => "Tàn cuộc",
+                    SkillFacet::Tactics => "Chiến thuật",
+                    SkillFacet::Defence => "Phòng thủ",
+                };
+                let quality = facet.quality.map_or("—".into(), |q| format!("{q}/100"));
+                c.text(
+                    &self.font,
+                    &format!(
+                        "{label}: {quality} · {} mẫu · {}",
+                        facet.samples,
+                        confidence(facet.confidence)
+                    ),
+                    [x, y + (212. + 27. * i as f32) * s],
+                    13. * s,
+                    IVORY,
+                    false,
+                );
+            }
+            c.text(
+                &self.heading,
+                "Tiến trình",
+                [rx, y + 183. * s],
+                17. * s,
+                GOLD,
+                false,
+            );
+            if let Some(sample) = profile.trend.last() {
+                c.text(
+                    &self.font,
+                    &format!(
+                        "{} UTC · {} nước · {} điểm",
+                        utc_day_date(sample.utc_day),
+                        sample.scored_moves,
+                        sample.challenge_points
+                    ),
+                    [rx, y + 212. * s],
+                    14. * s,
+                    IVORY,
+                    false,
+                );
+                if let Some(first) = profile
+                    .trend
+                    .first()
+                    .filter(|f| f.utc_day != sample.utc_day)
+                {
+                    c.text(
+                        &self.font,
+                        &format!(
+                            "Từ {} · {} nước · {} điểm",
+                            utc_day_date(first.utc_day),
+                            first.scored_moves,
+                            first.challenge_points
+                        ),
+                        [rx, y + 235. * s],
+                        12. * s,
+                        MUTED,
+                        false,
+                    );
+                }
+            } else {
+                c.text(
+                    &self.font,
+                    "Chưa có dữ liệu theo ngày.",
+                    [rx, y + 212. * s],
+                    13. * s,
+                    MUTED,
+                    false,
+                );
+            }
+            c.text(
+                &self.heading,
+                "Gợi ý luyện tập",
+                [rx, y + 265. * s],
+                17. * s,
+                GOLD,
+                false,
+            );
+            let recs: Vec<_> = profile
+                .recommendations
+                .iter()
+                .filter_map(|key| self.model.puzzles.iter().position(|p| &p.key == key))
+                .take(2)
+                .collect();
+            if recs.is_empty() {
+                c.text(
+                    &self.font,
+                    "Chưa có đề xuất phù hợp.",
+                    [rx, y + 292. * s],
+                    13. * s,
+                    MUTED,
+                    false,
+                );
+            }
+            for (n, i) in recs.into_iter().enumerate() {
+                let title = self.model.puzzles[i].title.clone();
+                self.button(
+                    c,
+                    Rect {
+                        x: rx,
+                        y: y + (280. + 37. * n as f32) * s,
+                        width: r.x + r.width - rx - 22. * s,
+                        height: 32. * s,
+                    },
+                    &title,
+                    Click::ProfilePuzzle(i),
+                    false,
+                    s,
+                );
+            }
+            c.text(
+                &self.font,
+                "Điểm luyện tập cục bộ, không phải Elo thi đấu.",
+                [x, r.y + r.height - 24. * s],
+                12. * s,
+                MUTED,
+                false,
             );
         }
     }
@@ -3892,6 +4666,21 @@ impl App {
                 s,
             );
         }
+        if self.model.can_review_game() {
+            self.button(
+                c,
+                Rect {
+                    x: 20. * s,
+                    y: 73. * s,
+                    width: 145. * s,
+                    height: 36. * s,
+                },
+                "Phân tích ván",
+                Click::GameReview,
+                false,
+                s,
+            );
+        }
         if let Some(seat) = self.model.seat() {
             let level = match seat.level {
                 Level::Easy => "Dễ",
@@ -4735,6 +5524,14 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                     self.request();
                 }
             }
+            match self.model.poll_game_review() {
+                Ok(true) => self.request(),
+                Ok(false) => {}
+                Err(e) => {
+                    self.model.message = e.to_string();
+                    self.request();
+                }
+            }
             let prior = self.model.snapshot().cloned();
             // Keep committed transit/settle feedback intact before the next move.
             if self.animation.is_none() {
@@ -4893,6 +5690,10 @@ impl App {
             board: BoardPainter::default(),
             material_preview: BoardPainter::default(),
             materials_open: false,
+            training_modal: None,
+            review_page: 0,
+            review_detail: None,
+            profile_data: None,
             ambient: None,
             faces: Faces::default(),
             orientation,
@@ -5852,6 +6653,132 @@ mod view_tests {
         std::fs::remove_dir_all(temp).unwrap();
     }
 
+    #[test]
+    fn a3_real_finished_game_review_profile_and_reopen() {
+        assert_eq!(utc_day_date(0), "01/01/1970");
+        assert_eq!(utc_day_date(11016), "29/02/2000");
+        let temp = std::env::temp_dir().join(format!(
+            "dt-a3-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        let file = temp.join("real.sqlite");
+        let size = PhysicalSize::new(760, 520);
+        let output = std::env::var_os("DT_A3_EVIDENCE_DIR").map(PathBuf::from);
+        if let Some(d) = &output {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let save = |app: &mut App, name: &str| {
+            let image = app.render_canvas(size, 1.).unwrap();
+            if let Some(d) = &output {
+                image.save_png(d.join(format!("{name}.png"))).unwrap();
+            }
+        };
+        let original;
+        let stored;
+        {
+            let mut app = App::new(GameModel::open(&file).unwrap(), None).unwrap();
+            app.sound = false;
+            app.action(Click::Profile);
+            assert!(app.training_modal == Some(TrainingModal::Profile));
+            assert_eq!(app.profile_data.as_ref().unwrap().estimate, None);
+            assert!(app.training_status().contains("Chưa đủ dữ liệu"));
+            save(&mut app, "profile-empty");
+            app.action(Click::TrainingClose);
+            app.action(Click::New);
+            save(&mut app, "active-game");
+            assert!(!app.hits.iter().any(|h| h.action == Click::GameReview));
+            assert!(app.model.begin_game_review().is_err());
+            let fixture: Vec<dt_protocol::Snapshot> =
+                serde_json::from_str(include_str!("../../../contracts/states.json")).unwrap();
+            for state in fixture.iter().take(5).skip(1) {
+                let mv = *state.history.last().unwrap();
+                app.model.drag_to(mv.from(), mv.to()).unwrap();
+            }
+            app.model.intent(dt_protocol::Action::Resign {}).unwrap();
+            original = app.model.snapshot().unwrap().clone();
+            save(&mut app, "finished-game");
+            assert!(app.hits.iter().any(|h| h.action == Click::GameReview));
+            app.action(Click::GameReview);
+            save(&mut app, "review-idle");
+            let layout = Layout::new(size, 1., app.orientation).unwrap();
+            assert!(!app
+                .accessibility_tree(&layout)
+                .nodes
+                .iter()
+                .any(|(id, _)| id.0 == 3));
+            app.action(Click::ReviewAnalyze);
+            app.action(Click::ReviewStop);
+            assert_eq!(
+                app.model.game_panel().unwrap().standing,
+                dt_desktop::m3_analysis_session::AnalysisStanding::Cancelled
+            );
+            assert!(app.model.game_report.is_none());
+            app.action(Click::ReviewAnalyze);
+            let deadline = Instant::now() + Duration::from_secs(40);
+            while app.model.game_panel().unwrap().standing
+                == dt_desktop::m3_analysis_session::AnalysisStanding::Running
+            {
+                app.model.poll_game_review().unwrap();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            stored = app
+                .model
+                .game_report
+                .clone()
+                .expect("Host must return finished report");
+            assert!(!stored.moves.is_empty());
+            assert_eq!(stored.job.source.state(), &original);
+            assert!(matches!(
+                stored.job.source,
+                dt_protocol::analysis::AnalysisSource::Game {
+                    profile_id: None,
+                    ..
+                }
+            ));
+            assert_eq!(app.model.snapshot().unwrap(), &original);
+            save(&mut app, "review-result");
+            app.action(Click::ReviewDetails(0));
+            save(&mut app, "review-detail");
+            assert!(app.hits.iter().any(|h| h.action == Click::ReviewInspect(0)));
+            app.action(Click::ReviewDetailsBack);
+            app.action(Click::ReviewAnalyze);
+            app.action(Click::ReviewStop);
+            assert_eq!(app.model.game_report.as_ref(), Some(&stored));
+            app.action(Click::ReviewBlack);
+            assert!(app.model.game_report.is_none());
+            app.action(Click::ReviewRed);
+            assert_eq!(app.model.game_report.as_ref(), Some(&stored));
+            app.action(Click::ReviewInspect(0));
+            assert_eq!(app.model.review, Some(stored.moves[0].ply as usize - 1));
+            assert_eq!(app.model.snapshot().unwrap(), &original);
+            app.action(Click::Home);
+            app.action(Click::Profile);
+            let profile = app.profile_data.as_ref().unwrap();
+            assert_eq!(
+                profile.games_assessed, 0,
+                "shared identity is not attributed"
+            );
+            assert!(profile.estimate.is_none());
+        }
+        {
+            let mut app = App::new(GameModel::open(&file).unwrap(), None).unwrap();
+            assert_eq!(app.model.snapshot().unwrap(), &original);
+            app.action(Click::GameReview);
+            assert_eq!(app.model.game_report.as_ref(), Some(&stored));
+            app.action(Click::ReviewAnalyze);
+            app.action(Click::TrainingClose);
+            app.action(Click::Rematch);
+            assert!(app.model.game_report.is_none());
+            assert_eq!(app.model.snapshot().unwrap().status, Status::Active);
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
     #[test]
     fn material_pair_selection_is_independent_and_preserves_real_game() {
         let temp = std::env::temp_dir().join(format!(

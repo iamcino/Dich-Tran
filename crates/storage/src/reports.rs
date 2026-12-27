@@ -104,7 +104,7 @@ impl Store {
             .conn
             .query_row(
                 "SELECT report FROM attempt_reports WHERE attempt_id = ?1
-                 ORDER BY saved_ms DESC LIMIT 1",
+                 ORDER BY saved_ms DESC, scoring_version DESC LIMIT 1",
                 [attempt_id.as_str()],
                 |row| row.get(0),
             )
@@ -163,7 +163,7 @@ impl Store {
             .conn
             .query_row(
                 "SELECT report FROM game_reports WHERE match_id = ?1 AND side = ?2
-                 ORDER BY saved_ms DESC LIMIT 1",
+                 ORDER BY saved_ms DESC, scoring_version DESC LIMIT 1",
                 [match_id.as_str(), side],
                 |row| row.get(0),
             )

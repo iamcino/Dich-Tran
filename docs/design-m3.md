@@ -1,12 +1,12 @@
 # Dịch Trận M3 · thiết kế Giải thế / Phân tích / Hồ sơ
 
-Kế thừa `design-m1.md`, [ngôn ngữ thiết kế cập nhật](design-language.md), Cino UI draw-only 0.20.4 pinned cc66cef và gói thiết kế owner. A2 thử trên Host B2 thật, chưa phải nghiệm thu native hoặc mỹ thuật; A3 chờ scoring/profile.
+Kế thừa `design-m1.md`, [ngôn ngữ thiết kế cập nhật](design-language.md), Cino UI draw-only 0.20.4 pinned cc66cef và gói thiết kế owner. A2 thử trên Host B2 thật, chưa phải nghiệm thu native hoặc mỹ thuật; A3 nối scoring/profile thật từ Host B3; chưa phải nghiệm thu Windows.
 
 ## Truy cập / trạng thái
 
 - Trang chủ: vùng lựa chọn hiện tại giữ nguyên các mode đã có. Thêm một nút
   sơn mài **Giải thế** nếu `Capabilities.puzzles_v1` có version hợp lệ; không
-  thêm ô giả khi capability thiếu. Tách **Tiến độ** khi profiles_v1 có thật.
+  thêm ô giả khi capability thiếu. Tách **Hồ sơ** khi profiles_v1 có thật.
 - Màn thư viện: tiêu đề serif, thẻ sơn mài chứa tên + mục tiêu + độ khó + nguồn
   + tiến độ; trạng thái chỉ đọc từ public catalog/profile. Filter bằng chip
   chọn một (mục tiêu, sát cục/phòng thủ/tàn cuộc, độ khó, đã giải). Empty state
@@ -143,3 +143,10 @@ sau khi người giải đi nước khác, read-only và không có banner hòa;
 sự lưu hint, submit sớm provisional, retry sticky; kiểm App click/tương tác
 và 90 ô UIA Study disabled tại 760×520, render catalog 1100×720.
 Chưa phải nghiệm thu native Windows hoặc phê duyệt mỹ thuật.
+
+### A3 · Phân tích ván thường và hồ sơ (Host B3)
+
+- Nút Phân tích ván chỉ xuất hiện ở ván thường đã kết thúc, không xuất hiện khi đang chơi, đang giải thế hoặc Cờ úp. Chọn Đỏ/Đen; Host tạo immutable job từ saved snapshot, rule edition/pace và subject/profile. A kiểm nguồn, scoring/model/eval và dùng luồng `dt_engine::review` thực. Tiến độ `n/all` là số nước đã xét, không phải độ bao phủ điểm. Nút Dừng/drop/context switch hủy token trước khi bỏ receiver; completion cũ không gửi Host.
+- Kết quả đến từ Host.finish_review, reload bằng game_report, score và coverage riêng. Từng nước có class, confidence, điểm nếu B đã chấm, chi tiết điểm cp/mate/cận/độ sâu và PV (tối đa 7 nước hiển thị), tag do B trả. Xem thế trước nước bằng kỳ phổ chỉ đọc; không thực thi biến máy. Không cộng điểm cho hai ghế chung danh tính hoặc ghế máy. Báo cáo tạm tính không biến thành trình độ.
+- Hồ sơ đọc Host.profile đúng người dùng và đúng ba phiên bản; điểm giải thế, chất lượng/100, ước lượng luyện tập kèm cỡ mẫu, năm facet, mốc đầu/cuối UTC nếu có và hai đề xuất có key/version khớp catalog thật. Không có Elo, không tự tính điểm/cấp độ hay dựng dữ liệu; không tạo đường biểu đồ giả khi thiếu mẫu. Giao diện hiện tại là tóm tắt các mốc, biểu đồ theo ngày đầy đủ có thể mở rộng.
+- Modal sơn mài có hit/focus riêng, che board trong AccessKit; ngăn action stale dưới modal, Escape/Đóng/Bàn phím Tab và live status. Giữ nguyên renderer, vật liệu và bàn chính diện. Kiểm ảnh thực trên 760×520 trước; phải kiểm native Windows trước nghiệm thu.

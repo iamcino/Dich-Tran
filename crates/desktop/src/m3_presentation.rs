@@ -153,7 +153,12 @@ pub fn profile_presentation(
                 };
                 format!(
                     "Trình độ luyện tập: {} · độ tin cậy {confidence}",
-                    estimate.band.as_str()
+                    match estimate.band.as_str() {
+                        "easy" => "Dễ",
+                        "medium" => "Vừa",
+                        "hard" => "Khó",
+                        other => other,
+                    }
                 )
             },
         ),
