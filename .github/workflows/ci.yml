@@ -13,7 +13,8 @@ jobs:
       - run: node contracts/check.mjs
   protocol:
     runs-on: windows-latest
-    timeout-minutes: 15
+    # Cold Windows release builds can exceed 15 min after M3. Keep every check.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:

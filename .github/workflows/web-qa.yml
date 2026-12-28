@@ -1,0 +1,41 @@
+name: Web QA
+on:
+  pull_request:
+    paths:
+      - 'web-qa/**'
+      - 'crates/rules/**'
+      - 'crates/protocol/**'
+      - 'crates/engine/**'
+      - 'crates/render/**'
+      - 'assets/brand/**'
+      - '.github/workflows/web-qa.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'web-qa/**'
+      - 'crates/rules/**'
+      - 'crates/protocol/**'
+      - 'crates/engine/**'
+      - 'crates/render/**'
+      - 'assets/brand/**'
+      - '.github/workflows/web-qa.yml'
+permissions:
+  contents: read
+jobs:
+  browser-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt --target wasm32-wasip1
+      - run: cargo +1.95.0 fmt --manifest-path web-qa/Cargo.toml --check
+      - run: node web-qa/build.mjs
+      - run: node web-qa/test.mjs
+      - run: node web-qa/ui-test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dich-Tran-web-qa-${{ github.sha }}
+          path: web-qa/dist/
+          if-no-files-found: error

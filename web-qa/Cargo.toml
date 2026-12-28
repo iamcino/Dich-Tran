@@ -1,0 +1,19 @@
+[package]
+name = "dt-web-qa"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+[lib]
+crate-type = ["cdylib"]
+[workspace]
+[dependencies]
+dt-rules = { path = "../crates/rules" }
+dt-protocol = { path = "../crates/protocol" }
+dt-render = { path = "../crates/render" }
+dt-engine = { path = "../crates/engine" }
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = true
