@@ -17,7 +17,7 @@ use dt_rules::{Color, Move, Outcome, Position, Ruleset, Terms, Winner};
 use crate::{
     attack::{defended, wins},
     eval::{VALUE, can_attack, cell_score},
-    net::{Net, Sums},
+    net::{Net, Sums, regroups},
     table::{Bound, Entry, Table},
     trap::Foe,
     tune::Tune,
@@ -887,6 +887,11 @@ impl<'a> Run<'a> {
     fn make(&mut self, mv: Move) {
         let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
         let (moved, captured) = (self.pos.board()[from], self.pos.board()[to]);
+        // Các thế trước phải tính xong khi còn biết bàn cờ, rồi thế sau nước này tính từ đầu.
+        let regroup = self.net.filter(|_| regroups(moved, from, to));
+        if let Some(net) = regroup {
+            self.current_sums(net);
+        }
         self.pos.make(mv);
         let last = *self.top();
         let key = self.pos.key();
@@ -928,6 +933,11 @@ impl<'a> Run<'a> {
             repeated,
             path: mix(last.path ^ key),
         });
+        if let Some(net) = regroup {
+            self.sums.truncate(self.known);
+            self.sums.push(Sums::new(net, self.pos.board()));
+            self.known += 1;
+        }
     }
 
     /// Nhường lượt. Hoàn tác bằng [`Run::unmake`] như một nước thường.
