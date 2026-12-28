@@ -4,6 +4,7 @@ import {WASI} from 'node:wasi';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {createGateway} from './gateway.mjs';
+import {Sessions} from './sessions.mjs';
 const exe=resolve(process.argv[2]||'target/debug/cino-host');
 const root=await mkdtemp(join(tmpdir(),'dt-web-full-'));
 let g;
@@ -91,3 +92,43 @@ try{
  assert.deepEqual(await host({op:'list'},b.cookie),[]);
  console.log('PASS: actual native Host transport, two isolated sessions, clock/revision/idempotency, engine, Cờ úp public, catalog, profile and persisted restart');
 }finally{if(g)await g.close();await rm(root,{recursive:true,force:true});}
+
+// Capacity and retention exercise in separate disposable roots, never public data.
+const expiryRoot=await mkdtemp(join(tmpdir(),'dt-web-expiry-'));
+let expiry;
+try{
+ const path=join(expiryRoot,'db'),opts={exe,dataRoot:path,dist:resolve('web-qa/dist'),maxWorkers:1,maxSessions:1,maxStoredSessions:1,sessionTtlMs:300,purgeExpired:true,idleMs:100,maxNewSessionsPerMinute:10};
+ expiry=await createGateway(opts);
+ const post=async(path,data,cookie)=>{const res=await fetch(expiry.url+path,{method:'POST',headers:{'content-type':'application/json',origin:expiry.url,...(cookie?{cookie}:{})},body:JSON.stringify(data)});return {status:res.status,cookie:res.headers.get('set-cookie')?.split(';')[0],body:await res.json()};};
+ const a=await post('/api/session',{});assert.equal(a.status,200);
+ assert.equal((await post('/api/session',{})).status,503);
+ assert.equal((await post('/api/host',{op:'create',match_id:'keep-while-live',setup:{ruleset:'casual-v1'}},a.cookie)).status,200);
+ // Valid activity refreshes the server lease; restart preserves cookie and data.
+ assert.equal((await post('/api/host',{op:'list'},a.cookie)).status,200);
+ await new Promise(ok=>setTimeout(ok,650));
+ assert.equal((await post('/api/host',{op:'list'},a.cookie)).status,401);
+ const b=await post('/api/session',{});assert.equal(b.status,200);assert.notEqual(a.cookie,b.cookie);
+ const fresh=await post('/api/host',{op:'list'},b.cookie);assert.deepEqual(fresh.body,[]);
+ await expiry.close();expiry=null;
+ // No automatic purge default: stored session count remains bounded and explicit.
+ expiry=await createGateway({...opts,dataRoot:join(expiryRoot,'retain'),purgeExpired:false,maxRequestsPerMinute:2});
+ const c=await post('/api/session',{});assert.equal(c.status,200);
+ assert.equal((await post('/api/host',{op:'list'},c.cookie)).status,200);
+ assert.equal((await post('/api/host',{op:'list'},c.cookie)).status,429);
+ await new Promise(ok=>setTimeout(ok,650));assert.equal((await post('/api/host',{op:'list'},c.cookie)).status,401);
+ assert.equal((await post('/api/session',{})).status,503); // retained storage cap
+ console.log('PASS: expiry denies old cookies, approved purge frees bounded capacity, retain default never automatically deletes, request quota');
+}finally{if(expiry)await expiry.close();await rm(expiryRoot,{recursive:true,force:true})}
+
+// Direct registry lifetime test: a live lease represents the in-flight request,
+// regardless of how quickly a particular native engine finishes on the runner.
+const registryRoot=await mkdtemp(join(tmpdir(),'dt-web-registry-'));
+try{
+ const registry=new Sessions(registryRoot,{ttlMs:100,maxSessions:1,maxStoredSessions:1,purgeExpired:true,maxRequestsPerMinute:10,maxNewSessionsPerMinute:10},{has:()=>false,closeIdle:async()=>{}});
+ const active=await registry.acquire(null,true);
+ await new Promise(ok=>setTimeout(ok,150));
+ await assert.rejects(registry.acquire(null,true),e=>e.status===503);
+ await active.release();await new Promise(ok=>setTimeout(ok,150));
+ const next=await registry.acquire(null,true);assert.notEqual(next.id,active.id);await next.release();
+ console.log('PASS: an expired-looking but in-flight lease is never recycled');
+}finally{await rm(registryRoot,{recursive:true,force:true})}

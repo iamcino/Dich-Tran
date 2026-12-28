@@ -27,3 +27,10 @@ Cầu chỉ listen 127.0.0.1, port 4174. Dùng native Host thật. Web Full có 
 
 ### Gate W4 vòng đời dữ liệu
 Kiểm thử hết hạn phiên phải giải phóng slot; không xóa Host đang bận hay ván còn được phép khôi phục. Chính sách retention/xóa tài khoản và quota disk phải được đội vận hành chốt trước public. Telemetry tự nguyện tách khỏi lưu ván; pilot engine đánh giá các kết quả giải/gợi ý/bỏ cuộc trên tập thế có pin phiên bản, không tự promote model.
+
+### W4 guest retention and capacity (proposed pre-deployment policy)
+
+- Each guest has a server-side lease, renewed on successful authenticated activity and after work finishes. Idle cookie lifetime is 30 days by default; expired credentials return 401 and cannot reuse their former database. A busy request or a Host still closing must never be purged.
+- Active sessions, stored sessions, concurrent Hosts and requests/new sessions per minute are bounded. A database without a valid lease is retained rather than silently deleted. Current default is **retain expired data**, with a separate stored-directory cap. For a public deployment, the owner must approve a retention period, user notice and storage plan; only then may operations enable `DT_WEB_PURGE_EXPIRED=1`. That opt-in removes only known expired, idle guest directories. Do not enable it against an existing data directory without reviewing retention and backup policy.
+- All data stays separate from Web QA's explicit #39 opt-in training upload. No session database is automatically exported to the engine training corpus.
+- This gateway is a single process over a private data root; do not run multiple replicas over the same root. Production reverse proxy must add per-client burst and body limits, TLS, disk quota, process memory/CPU limits and monitoring; this local gateway alone is not a production load certification.
