@@ -2,6 +2,7 @@
 
 use std::{
     error::Error,
+    fs,
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
@@ -36,6 +37,8 @@ pub struct Answer {
     /// Điểm nhìn từ bên đến lượt.
     pub score: i32,
     pub mate: bool,
+    /// Độ sâu engine báo ở dòng cuối.
+    pub depth: u32,
 }
 
 pub struct Uci {
@@ -48,9 +51,20 @@ pub struct Uci {
 impl Uci {
     /// Mạng của engine phải nằm cùng thư mục với tệp chạy.
     pub fn start(teacher: Teacher, path: &Path) -> Result<Self, Box<dyn Error>> {
+        Self::start_with(teacher, path, 8)
+    }
+
+    /// Như [`Uci::start`], với bảng nhớ `hash` MiB.
+    pub fn start_with(teacher: Teacher, path: &Path, hash: usize) -> Result<Self, Box<dyn Error>> {
         let path = path.canonicalize()?;
+        let dir = path.parent().ok_or("thiếu thư mục engine")?;
+        // Thiếu mạng thì Fairy-Stockfish lặng lẽ dùng cách chấm cũ, yếu hơn nhiều.
+        let net = match teacher {
+            Teacher::Fairy => Some(network(dir)?),
+            Teacher::Pikafish => None,
+        };
         let mut child = Command::new(&path)
-            .current_dir(path.parent().ok_or("thiếu thư mục engine")?)
+            .current_dir(dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -64,14 +78,22 @@ impl Uci {
         };
         uci.say("uci")?;
         uci.wait("uciok")?;
-        if teacher == Teacher::Fairy {
+        if let Some(net) = net {
+            uci.say(&format!("setoption name EvalFile value {net}"))?;
             uci.say("setoption name UCI_Variant value xiangqi")?;
         }
-        uci.say("setoption name Hash value 8")?;
+        uci.say(&format!("setoption name Hash value {hash}"))?;
         uci.say("setoption name Threads value 1")?;
         uci.say("isready")?;
         uci.wait("readyok")?;
         Ok(uci)
+    }
+
+    /// Quên ván cũ, và đợi xong hẳn để việc dọn bảng không ăn vào giờ của nước đầu.
+    pub fn new_game(&mut self) -> Result<(), Box<dyn Error>> {
+        self.say("ucinewgame")?;
+        self.say("isready")?;
+        self.wait("readyok")
     }
 
     pub fn say(&mut self, line: &str) -> std::io::Result<()> {
@@ -101,18 +123,32 @@ impl Uci {
         let moves: Vec<String> = moves.iter().map(|mv| self.write(*mv)).collect();
         self.say(&format!("position fen {fen} moves {}", moves.join(" ")))?;
         self.say(&format!("go {limit}"))?;
-        let (mut score, mut mate) = (0, false);
+        let (mut score, mut mate, mut sure, mut depth) = (0, false, false, 0);
         loop {
             let line = self.line()?;
             let words: Vec<&str> = line.split_whitespace().collect();
             if let ["bestmove", mv, ..] = words[..] {
                 let mv = self.read(mv)?;
-                return Ok(Answer { mv, score, mate });
+                return Ok(Answer {
+                    mv,
+                    score,
+                    mate,
+                    depth,
+                });
+            }
+            if let ["info", "depth", now, ..] = words[..] {
+                depth = now.parse()?;
+            }
+            // Hết nút giữa chừng thì dòng cuối chỉ là cận trên hay cận dưới, có thể lệch rất xa.
+            let bound = words.iter().any(|w| w.ends_with("bound"));
+            if bound && sure {
+                continue;
             }
             if let Some(at) = words.iter().position(|&w| w == "score")
                 && let [kind, value, ..] = words[at + 1..]
             {
                 let value: i32 = value.parse()?;
+                sure = !bound;
                 mate = kind == "mate";
                 score = if mate { 3_000 * value.signum() } else { value };
             }
@@ -120,7 +156,7 @@ impl Uci {
     }
 
     /// Fairy-Stockfish đếm hàng từ 1, dự án và Pikafish đếm từ 0.
-    fn write(&self, mv: Move) -> String {
+    pub fn write(&self, mv: Move) -> String {
         let text = mv.to_string();
         if self.teacher == Teacher::Pikafish {
             return text;
@@ -143,6 +179,15 @@ impl Uci {
         }
         plain.parse().map_err(|_| format!("nước lạ: {text}").into())
     }
+}
+
+/// Tên tệp mạng cờ tướng nằm trong `dir`.
+pub fn network(dir: &Path) -> Result<String, Box<dyn Error>> {
+    let names = fs::read_dir(dir)?.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
+    names
+        .into_iter()
+        .find(|name| name.starts_with("xiangqi-") && name.ends_with(".nnue"))
+        .ok_or_else(|| "thiếu mạng xiangqi-*.nnue cạnh Fairy-Stockfish".into())
 }
 
 impl Drop for Uci {

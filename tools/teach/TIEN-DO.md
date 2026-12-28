@@ -1,0 +1,258 @@
+# Nhật ký luyện engine
+
+Ghi sau mỗi chặng. Elo là tự đấu, kèm sai số 95%. "Đối chứng" là một engine ngoài chỉ dùng để đo.
+
+## Mốc trước khi bắt đầu (2026-12-28)
+
+Đấu engine đối chứng, 0,1 giây mỗi nước, một luồng, 400 ván (đợt 52 tới 55 của `duel`):
+thắng 2, hòa 231, thua 167, được 29,4%. Máy 4 nhân Xeon 2,3 GHz.
+
+## Chặng 1: cắt tỉa theo đổi quân, bù điểm tĩnh, bảng giảm độ sâu mới
+
+Mọi con số nằm ở `crates/engine/src/tune.rs`, số 0 là tắt. `Tune::OFF` cho đúng cách tìm cũ, và
+`Options::FIRST` dùng bộ đó, nên hai mức Dễ, Vừa không đổi.
+
+Gói đầu tiên so với bản cũ, 8.000 nút mỗi nước, 600 ván (đợt 1): **+62,6 ± 17,8 Elo**.
+Gồm: `swaps`, `swap_take`, `swap_quiet`, ba số `fix_*`, `table_score`, `table_deep`, `taken`, các số `late_*`.
+
+Riêng lẻ trên bản cũ, mỗi thứ 600 ván: `swaps=1` -5,8 ± 16,7; thêm `swap_take=100` +7,5 ± 17,3.
+
+Không còn xóa bảng `follow` (3,6 MB) ở mỗi lần tìm: nhanh hơn khoảng 20% khi mỗi nước 12.000 nút.
+
+Cùng gói đó, 0,1 giây mỗi nước, 400 ván (đợt 3): **+31,4 ± 18,5 Elo**. Lợi ích ở số nút thấp co
+lại khoảng một nửa khi có thời gian thật, nên từ đây mọi thứ nhận vào phải đo lại ở 0,1 giây.
+
+## Cách đo với engine đối chứng
+
+Phần lớn ván hòa ở luật thường là nhờ chiếu mãi lúc đang thua. Engine đối chứng chơi theo luật thi
+đấu nên không tránh việc đó. Vì vậy `duel` có thêm `100ms@wxf` (cấm chiếu mãi cho cả hai bên), và mỗi
+lần đo báo cả hai số. Gói đầu, đợt 52, 100 ván: luật thường 26,5% (1-51-48), luật thi đấu 3,5%
+(0-7-93). `duel` nhận thêm tệp ghi ván ở cuối để xem lại từng nước.
+
+Fairy-Stockfish dựng không nhúng mạng thì lặng lẽ dùng cách chấm cũ rất yếu. `uci.rs` giờ tự chỉ
+đường tới `xiangqi-*.nnue` cạnh tệp chạy và báo lỗi khi thiếu.
+
+## Chặng 2: mạng nhiều lớp và bài kiểm tra từng nước
+
+Mạng nhiều lớp (512, 16, 32), 8.000 nút mỗi nước, 400 ván mỗi trận: +28,7 ± 25,3 Elo so với bản
+trong ứng dụng, nhưng -10,4 ± 23,6 so với gói đầu, và chậm hơn 40%. **Bỏ.** Đầu vào theo ô Tướng gần
+như không giảm sai số (0,006355 so với 0,006400 sau một vòng), cũng bỏ.
+
+Trên gói đầu, `single=6` -1,7 ± 19,7 (400 ván) và `pass_*` +0,6 ± 17,2 (600 ván): để tắt.
+
+`dt-teach exam` chấm từng nước bằng một engine ngoài nhìn sâu, trên cùng 2.000 thế. Mức mất trung
+bình của engine này và của Fairy-Stockfish khi cả hai có cùng số nút (càng nhỏ càng tốt):
+
+| Nút mỗi nước | Engine này | Fairy-Stockfish | Chênh |
+|---:|---:|---:|---:|
+| 1.000 | 4,18% | 3,74% | 0,43 ± 0,33 |
+| 3.000 | 3,60% | 2,66% | 0,93 ± 0,27 |
+| 30.000 | 2,17% | 1,31% | 0,86 ± 0,17 |
+
+Vậy chỗ yếu chính là cách tìm nước, vì ở rất ít nút thì hai bên gần nhau. 5% số thế chiếm 36% mức
+mất. Bật tắt từng phần ở 3.000 nút chưa thấy phần nào có lợi rõ; `prune_main=1` hại rõ.
+
+`uci.rs` trước đây lấy cả điểm mới là cận trên hoặc cận dưới khi engine ngoài hết nút giữa chừng. Đã
+sửa. Bộ 22,8 triệu thế được chấm qua đường cũ nên có thể lẫn điểm như vậy; chưa đo là bao nhiêu.
+
+Năm số mới trong `tune.rs`, đều đang tắt và chưa đo bằng ván: `hint_low`, `praise_known`,
+`late_first`, `late_hopeless`, `evade`.
+
+## Chặng 3: nhớ điểm của nhánh có thế lặp, rồi chỉnh 32 số cùng lúc
+
+`trust=1`: ghi điểm vào bảng cả khi nhánh có thế lặp. Trước đây một thế lặp ở rất sâu làm mọi nút
+phía trên mất quyền dùng lại điểm. 10.000 nút, 596 ván: **+22,2 ± 15,4 Elo**.
+
+`check_extension=0`, 532 ván: -17,6 ± 19,2, bỏ.
+
+SPSA 6.000 bước (12.000 ván, 8.000 nút) từ bộ số có mọi ý mới ở mức nhẹ. So với `trust=1`, 8.000 nút,
+264 ván: +45,0 ± 29,2. So với gói đầu ở **0,1 giây mỗi nước, 400 ván: +65,0 ± 18,7 Elo**. Đã nhận.
+
+Đo gói hai, 0,1 giây mỗi nước: so với bản trong ứng dụng (`main` a177ce2), 300 ván, **+93,7 ± 20,0
+Elo**. Với engine đối chứng, đợt 60, 100 ván mỗi luật: luật thường 32,5% (0-65-35), luật thi đấu 5,5%
+(0-11-89). Test của `dt-rules`, `dt-engine`, `dt-protocol`, clippy và `contracts/check.mjs` đều qua.
+
+Điểm chấm dở trong dữ liệu cũ: 53% số thế có dòng cuối là cận, nhưng chỉ lệch 0,019 phần thắng (căn
+trung bình bình phương), nhỏ so với sai số của mạng. Không cần tạo lại dữ liệu.
+
+Khi cho chính engine này nhìn sâu làm giám khảo, ở 3.000 nút nó vẫn mất 3,31%, nên chỗ yếu là cách
+tìm chứ không chỉ do hai bên đánh giá khác nhau.
+
+## Chặng 4: tự học, thử nước đã nhớ trước, sửa lỗi tràn số
+
+**Tự học không cần engine ngoài** (`dt-teach own` rồi `tune`). Tự đấu 800 nút mỗi nước, 20 phút, 5,5
+triệu thế, học tiếp 4 vòng từ mạng kèm app. Đấu ở 8.000 nút:
+
+| Cách học | Ván | Elo so với mạng cũ |
+|---|---:|---:|
+| bước 1e-4, 100% theo điểm | 154 | +56,9 ± 33,1 |
+| bước 3e-5, 80% điểm và 20% kết quả ván | 600 | +14,5 ± 17,5 |
+| **bước 1e-4, 80% điểm và 20% kết quả ván** (nhận) | 190 | +66,6 ± 35,1 |
+
+Hai số lớn là ván dừng sớm nên cao hơn thật. Bản nhận ở 0,1 giây, 400 ván: **+23,5 ± 17,4**. Kiểm định
+400 cặp ở 20.000 nút: 54,7%, cận dưới 52,9%. Lặp thêm một đợt: +1,3 ± 15,8 (800 ván). Học từ đầu trên
+33,4 triệu thế trộn: +2,9 ± 18,8. Hai cái sau không nhận.
+
+**Cách tìm**, 10.000 nút, 800 ván mỗi thứ: `hint_first=1` +12,2 ± 13,9 và nhanh hơn 21%, nhận;
+`quiet_late=1` -1,3 ± 14,4, để tắt.
+
+**Lỗi tràn số**: `dot` trong `net.rs` cộng 512 nút vào số 32 bit, trọng số lớn nhất mà tệp cho phép thì
+tràn. Đã cộng theo 256 nút vào số 64 bit, có test. Mạng kèm app chưa từng chạm tới.
+
+**Cách đo công bằng hơn**: `duel` cho hai bên bảng nhớ bằng nhau 32 MiB, đợi engine ngoài sẵn sàng, đếm
+lý do hết ván. Bản PR 45 đo lại với bảng bằng nhau: luật thường 32,5%, luật thi đấu 7,0% (trước 5,5%).
+
+**Gói ba (PR 47)** so với bản trong app (PR 45), 0,1 giây, 400 ván: **+55,2 ± 15,9 Elo**. Với đối chứng,
+hai đợt 100 ván mỗi luật: luật thường 39,5% rồi 40,0%, luật thi đấu 8,0% rồi 7,0%, có 4 ván thắng đầu
+tiên. Mức Khó bỏ trần 2 triệu nút, giữ trần 5 giây.
+
+## Phân tích: vì sao thua đối chứng
+
+110 ván thua của 200 ván (đợt 70). Mốc ngoặt là lúc đối chứng bắt đầu luôn thấy hơn 150 điểm.
+
+| Nguyên nhân | Luật thi đấu (88) | Luật thường (22) |
+|---|---:|---:|
+| Thế xấu dần, quân còn cân | 45 | 9 |
+| Một nước hỏng, quân còn cân | 22 | 6 |
+| Mất quân, sau khi thế đã xấu | 13 | 3 |
+| Mất quân do một nước | 8 | 4 |
+
+70 trên 110 ván ngoặt khi còn 9 tới 12 quân mạnh, thường quanh nửa nước thứ 20 tới 30.
+
+Cho giờ lệch nhau, luật thi đấu: mình gấp 10 lần giờ (10 ms gặp 100 ms) được 23,0% (100 ván); gấp 8 lần
+(100 ms gặp 800 ms) được 16,2% (40 ván). Nghĩ lâu hơn không tự nó lấp được khoảng cách.
+
+Mức mất trung bình mỗi nước trên cùng 480 thế từ ván thật, luật thi đấu, đối chứng nhìn 300.000 nút chấm.
+Chấm lại bằng Fairy-Stockfish cho cùng hình dạng, nên không phải do giám khảo thiên vị:
+
+| Nút | Mình (sâu) | Fairy-Stockfish (sâu) | Đối chứng (sâu) |
+|---:|---:|---:|---:|
+| 1.000 | 2,37% (3,5) | 2,87% (4,6) | 2,47% (5,6) |
+| 4.000 | 2,11% (5,5) | 1,87% (7,7) | 1,24% (8,8) |
+| 16.000 | 1,71% (7,8) | 1,02% (10,7) | 0,67% (11,6) |
+| 64.000 | 1,23% (10,3) | 0,85% (14,4) | 0,51% (15,4) |
+| 256.000 | 1,05% | | |
+
+Hai điều rút ra:
+
+- **Tốn nút:** cùng độ sâu thì nước của mình tốt ngang Fairy-Stockfish, nhưng cần khoảng 4 lần số nút.
+- **Chấm thế:** từ 256.000 lên 1 triệu nút mình không khá thêm. Điểm tĩnh của mình lệch 11,2% phần thắng so
+  với thầy nhìn 100.000 nút, điểm tĩnh của thầy lệch 9,6%, của đối chứng 7,3% (994 thế).
+
+Đếm nút của mình ở 64.000 nút: 39% ở bước xét bắt quân; nước đầu gây cắt 86%; nước xếp sau được giảm độ
+sâu 39%, và chỉ 1,1% trong đó phải tìm lại. Nhưng 20 cách giảm và cắt mạnh tay hơn, thi trên 1.200 thế ở
+16.000 nút, đều không khá hơn quá sai số (`late_base`, `late_slope`, `late_cut`, `late_first`,
+`late_captures`, `prune_reduced`, `margin_depth`, `quiet_count`, `swap_quiet`, `no_hint`, `pass_depth`;
+`razor=250` +0,13 ± 0,17 là khá nhất). Vặn riêng từng số ở quanh đây không còn lợi.
+
+**Nhãn của thầy:** thế chấm ở 100 nút lệch 9,7% so với 100.000 nút, ở 1.000 nút 6,9%, 3.000 nút 5,4%,
+10.000 nút 4,0%. Dữ liệu cũ chấm ở 60 tới 200 nút. `dt-teach relabel` chấm lại sâu hơn.
+
+## Nhiều nhân và phần tăng tốc của PR 50 (2026-12-29, PR 49)
+
+Các luồng dùng chung bảng chuyển vị không khóa. 0,1 giây mỗi nước, luật thường, so với một luồng: hai luồng
++73,1 ± 36,9 Elo (82 ván, dừng sớm), ba luồng **+88,7 ± 33,8 Elo** (120 ván).
+
+Tăng tốc bằng AVX2, nạp trước hàng của bảng, `lto = "thin"` và một `codegen-unit`: 0,81 lên 0,97 triệu nút
+mỗi giây trên cùng máy, nước đi và số nút giống hệt (48 ván ở 3.000 nút, mọi cặp đối xứng).
+
+Các cách tìm của PR 50, mỗi cách thử riêng ở 60.000 nút:
+
+| Cách | Ván | Elo | Quyết định |
+|---|---:|---:|---|
+| `mate_near`: cắt đường chiếu hết dài hơn đường đã có | 198 | -1,8 ± 9,1 | tắt: mọi cặp trừ 7 giống hệt nhau, nên hầu như không đổi gì |
+| `pass_check=10`: tìm lại sau khi nhường lượt gây cắt | 300 | +6,9 ± 15,7 | tắt, đáng thử lại với nhiều ván hơn |
+| Đổi chỗ thay vì dồn dãy khi xếp nước | 100 | -13,9 ± 37,3 | chưa rõ, đang đấu thêm; nhanh hơn 2% |
+| Cách chia việc khác giữa ba luồng, kèm bỏ phiếu lấy nước, 0,1 giây | 50 | 0,0 ± 27,3 | chưa rõ, sẽ đấu thêm |
+
+Mã của bốn cách này còn ở commit `9033013` của nhánh `cino/engine-threads`, bật bằng các số trong `tune.rs`.
+
+Bản gộp so với bản trong ứng dụng ở 0,1 giây: một luồng **+24,4 ± 24,7 Elo** (200 ván), ba luồng
+**+79,5 ± 33,5 Elo** (80 ván, dừng sớm).
+
+## Sổ các ý tưởng
+
+Cino, 2026-12-29: đừng bác một ý chỉ vì đọc thấy không hay, phải thử. Từ đây một ý chỉ được bỏ khi nằm ở bảng
+đầu: đã đấu thật và yếu hơn hoặc không hơn với sai số đủ nhỏ. Sai số trên dữ liệu để riêng không đủ để bỏ, vì đã
+nhiều lần không đi cùng sức chơi.
+
+**Đã đấu, yếu hơn hoặc không hơn**
+
+| Ý tưởng | Ván | Elo |
+|---|---:|---|
+| Mạng nhiều lớp luyện lâu, cùng số nút, mà chậm hơn 2,2 lần | 400 | -3 ± 23 |
+| Gài, chia cùng tổng số nút | 80 | -25 điểm phần trăm, xem dưới |
+
+**Đã đấu, chưa rõ**
+
+| Ý tưởng | Ván | Elo | Còn phải làm |
+|---|---:|---|---|
+| Mạng biết trạng thái từng quân (6 trạng thái), 8.000 nút, học 10,2 triệu thế, sai số giảm 5,1% | 260 | -10,7 ± 31,0 | Học đủ dữ liệu rồi đấu lại |
+| `pass_check=10`, 60.000 nút | 300 | +6,9 ± 15,7 | Thêm 1.000 ván |
+| Đổi chỗ khi xếp nước, 60.000 nút | 100 | -13,9 ± 37,3 | Thêm 600 ván |
+| Cách chia việc khác giữa ba luồng, 0,1 giây | 50 | 0,0 ± 27,3 | Thêm 150 ván, cần máy rảnh |
+| Gài mà không tính thời gian tốn thêm | 128 | +5 ± 13 và -1,6 ± 5,2 điểm phần trăm | Thêm ván, và đối thủ giống người hơn |
+
+**Chưa đấu**
+
+| Ý tưởng | Mới biết gì |
+|---|---|
+| Mạng chia 6 nhóm theo ô Tướng | Sai số cao hơn, chưa hề đấu |
+| Dạy bằng thế mà cách tìm đem đi chấm | Ở đó mạng lệch hơn thế trong ván 21%; đang làm dữ liệu |
+| Thêm lại thế đang ăn quân hay bị chiếu, chấm ở thế lặng cuối đường tính, cùng số thế | Chưa chạy |
+| Giải thế sách bằng tìm theo số bằng chứng, tự viết từ cách đã công bố | Chưa chạy |
+| Ván tự đấu dừng ở 240 lượt thì chỉ học từ điểm | Chưa chạy. Mạng hiện nay học 20% từ kết quả ván |
+| Nhãn tự đấu 3.800 nút thay cho 800, cùng thời gian máy | Chưa chạy |
+
+Kho thế gài làm sẵn: 0 trên 6.000 thế trong ván thật trùng 1.322 thế trong kho, 0,02% cách trong hai ô, nên không có
+chỗ để dùng. Đây là phép đếm, không phải trận đấu.
+
+## Báo cáo ngoài đã đọc
+
+Các báo cáo học từ cờ vua, cờ vây và cờ Shogi (Cino gửi, 2026-12-28 tới 29) là điều cần kiểm, không phải kết quả
+của mình. Những ý của chúng nằm ở bảng "Chưa đấu".
+
+## Đang làm
+
+- Mục tiêu gần: hơn bản đang có trong ứng dụng càng nhiều càng tốt, đo ở thời gian thật. Vượt engine đối
+  chứng là đích dài hạn. Cino: mạnh trước, tối ưu sau.
+- Mạng lớn hơn (nhiều lớp, nhóm theo ô Tướng) luyện lâu hơn, trên nhãn chấm sâu hơn.
+
+## Cho người hoặc agent làm tiếp
+
+Đo sức, theo thứ tự rẻ tới đắt:
+
+```sh
+T=tools/teach/target/release/dt-teach         # RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release
+$T deep e1.txt 100000 mang.net                # điểm tĩnh lệch bao nhiêu, vài giây
+$T exam 16000 the.txt fairy <engine> 40000 - -:razor=250   # từng nước, vài phút
+$T trial moi.net - 8000 300 7 0               # tự đấu ở số nút cố định; đợt phải mới
+$T trial moi.net - 100ms 200 8 0              # con số được phép báo cáo
+$T duel - <tên engine> <tệp chạy> 100ms@wxf 50 70 van.tsv   # và lại với 100ms
+$T duel - <tên engine> <tệp chạy> 100ms:800ms@wxf 20 71     # mình 800 ms, bên kia 100 ms
+cino-trainer match moi.net cu.net 400 20000   # cổng nhận mạng, không được nới
+```
+
+Kiểm rằng tăng tốc không đổi kết quả: cùng số nút, cùng thế thì nước, điểm, độ sâu và số nút phải giống hệt
+trước khi sửa. Dễ và Vừa dùng `Options::FIRST`, luôn phải giống `main`.
+
+Việc tăng tốc đã hoãn, chưa làm:
+
+- `[profile.release]` ở gốc: `lto = "thin"`, `codegen-units = 1` (chỉ bản web có). Đổi thời gian dựng trên CI.
+- Sinh riêng nước bắt quân; bớt `has_legal_move` ở mỗi nút xét bắt quân.
+- Ghi điểm tĩnh vào bảng; khóa bảng ngắn hơn để vừa nhiều hàng hơn.
+- SIMD và nhiều luồng cần Cino quyết, vì đụng `forbid(unsafe_code)` và cách dùng máy của người chơi.
+
+## Đợt đã dùng
+
+`trial`: 1 tới 3, 9 tới 14 và các đợt SPSA. `duel`: 52 tới 55, 60, 70, 71.
+
+## Công cụ mới
+
+```sh
+$T trial -:probe=150 - 8000 300 7 0          # bên mới, bên cũ, nút mỗi nước, số cặp, đợt, Elo mong đợi
+$T spsa - late_slope=20,probe=20 8000 4000 1 spsa.log
+$T speed - 100ms
+```
+
+`-` là mạng kèm engine. Elo mong đợi khác 0 thì trận dừng ngay khi đủ rõ (SPRT).
