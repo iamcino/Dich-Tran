@@ -17,6 +17,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "dt-public-game-v1";
 const CONSENT_VERSION: &str = "2026-12-v1";
+const SCHEMA_V2: &str = "dt-public-game-v2";
+const CONSENT_VERSION_V2: &str = "2026-12-v2";
 const VALIDATOR_VERSION: &str = "dt-public-validator-v1";
 const MAX_BODY: usize = 32 * 1024;
 const MAX_HEADER: usize = 8 * 1024;
@@ -45,7 +47,34 @@ struct GameResult {
     winner: String,
 }
 
-/// Giao ước dt-public-game-v1. Thứ tự trường cố định để hash canonical ổn định.
+/// Nguồn tự khai của từng ghế. Không xác minh danh tính hay suy đoán từ HTTP.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Actor {
+    Human,
+    Agent,
+    Assisted,
+    NativeEngine,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Actors {
+    red: Actor,
+    black: Actor,
+}
+
+// Khác Option<T> mặc định: trường hiện diện với null không hợp lệ.
+// Giữ đúng v1 (hai trường hoàn toàn vắng mặt), kể cả hash canonical/retry cũ.
+fn present_non_null<'de, D, T>(de: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(de).map(Some)
+}
+
+/// Giao ước dt-public-game-v1/v2. Thứ tự trường cố định để hash canonical ổn định.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Submission {
@@ -62,6 +91,18 @@ struct Submission {
     undo_count: u32,
     moves: Vec<String>,
     result: GameResult,
+    #[serde(
+        default,
+        deserialize_with = "present_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    consent: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "present_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    actors: Option<Actors>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -158,8 +199,21 @@ fn is_hex(s: &str, len: usize) -> bool {
 
 /// Kiểm cấu trúc (400) và chính sách (403). Trả mã lỗi HTTP.
 fn validate_shape(s: &Submission, cfg: &Config) -> Result<Ruleset, u16> {
-    if s.schema != SCHEMA || s.consent_version != CONSENT_VERSION {
-        return Err(403);
+    match (s.schema.as_str(), s.consent_version.as_str()) {
+        (SCHEMA, CONSENT_VERSION) => {
+            if s.consent.is_some() || s.actors.is_some() {
+                return Err(400);
+            }
+        }
+        (SCHEMA_V2, CONSENT_VERSION_V2) => {
+            if s.consent != Some(true) {
+                return Err(403);
+            }
+            if s.actors.is_none() {
+                return Err(400);
+            }
+        }
+        _ => return Err(403),
     }
     if s.pace != "standard" || s.start != "standard" {
         return Err(403);
@@ -179,6 +233,25 @@ fn validate_shape(s: &Submission, cfg: &Config) -> Result<Ruleset, u16> {
             }
         }
         _ => return Err(400),
+    }
+    if let Some(actors) = &s.actors {
+        // human_side là tên wire cũ: ghế đối diện engine tích hợp,
+        // có thể là người, agent hoặc người được hỗ trợ.
+        let consistent = match (s.mode.as_str(), s.human_side.as_deref()) {
+            ("machine", Some("red")) => {
+                actors.red != Actor::NativeEngine && actors.black == Actor::NativeEngine
+            }
+            ("machine", Some("black")) => {
+                actors.black != Actor::NativeEngine && actors.red == Actor::NativeEngine
+            }
+            ("local", None) => {
+                actors.red != Actor::NativeEngine && actors.black != Actor::NativeEngine
+            }
+            _ => false,
+        };
+        if !consistent {
+            return Err(400);
+        }
     }
     if s.moves.is_empty() || s.moves.len() > MAX_PLY {
         return Err(400);
@@ -317,7 +390,7 @@ fn day_string(days: i64) -> String {
 // ---------------------------------------------------------------- DB
 
 fn open_db(path: &Path) -> rusqlite::Result<Connection> {
-    let conn = Connection::open(path)?;
+    let mut conn = Connection::open(path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "FULL")?;
     conn.pragma_update(None, "busy_timeout", 5_000)?;
@@ -336,13 +409,31 @@ fn open_db(path: &Path) -> rusqlite::Result<Connection> {
             replay_validated INTEGER NOT NULL DEFAULT 1);
          CREATE TABLE IF NOT EXISTS revocations(
             receipt_hash TEXT PRIMARY KEY,
-            revoked_day TEXT NOT NULL);
+            revoked_day TEXT NOT NULL,
+            game_hash TEXT);
          CREATE TABLE IF NOT EXISTS counters(
             day TEXT NOT NULL,
             kind TEXT NOT NULL,
             n INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(day, kind));",
     )?;
+    // V1 already exported receipt-only revocations. Their game hashes cannot be
+    // reconstructed after the record is deleted; preserve them as NULL, flag count.
+    // Serialize migrations so serve/export/purge can safely open the same old DB.
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let has_game_hash = {
+        let mut stmt = tx.prepare("PRAGMA table_info(revocations)")?;
+        let columns = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        columns
+            .collect::<Result<Vec<_>, _>>()?
+            .iter()
+            .any(|n| n == "game_hash")
+    };
+    if !has_game_hash {
+        tx.execute_batch("ALTER TABLE revocations ADD COLUMN game_hash TEXT")?;
+    }
+    tx.execute_batch("CREATE INDEX IF NOT EXISTS revocations_game_hash ON revocations(game_hash)")?;
+    tx.commit()?;
     Ok(conn)
 }
 
@@ -564,6 +655,28 @@ fn handle_submission(state: &State, req: &Request) -> (u16, String) {
                 reply(409, "conflict")
             });
         }
+        // Không vô tình khôi phục đóng góp đã rút khi client retry.
+        let revoked_key: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM revocations WHERE receipt_hash=?1)",
+                params![receipt_hash],
+                |r| r.get(0),
+            )
+            .ok()?;
+        if revoked_key {
+            return Some(reply(409, "withdrawn"));
+        }
+        let revoked_game: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM revocations WHERE game_hash=?1)",
+                params![g_hash],
+                |r| r.get(0),
+            )
+            .ok()?;
+        if revoked_game {
+            // Same generic response as duplicate: no disclosure of withdrawal.
+            return Some(reply(200, "already_exists"));
+        }
         // Trùng ván khác khóa: không lộ biên nhận của người trước.
         let by_game: Option<i64> = tx
             .query_row(
@@ -635,17 +748,19 @@ fn handle_withdraw(state: &State, req: &Request) -> (u16, String) {
         Ok(t) => t,
         Err(_) => return reject(state, 503),
     };
-    let exported: Option<i64> = tx
+    let found: Option<(String, i64)> = match tx
         .query_row(
-            "SELECT exported FROM records WHERE receipt_hash=?1",
+            "SELECT game_hash,exported FROM records WHERE receipt_hash=?1",
             params![receipt_hash],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
-        .ok()
-        .flatten();
-    match exported {
-        Some(was_exported) => {
+    {
+        Ok(found) => found,
+        Err(_) => return reject(state, 503),
+    };
+    match found {
+        Some((game_hash, _was_exported)) => {
             if tx
                 .execute(
                     "DELETE FROM records WHERE receipt_hash=?1",
@@ -655,11 +770,15 @@ fn handle_withdraw(state: &State, req: &Request) -> (u16, String) {
             {
                 return reject(state, 503);
             }
-            if was_exported != 0 {
-                let _ = tx.execute(
-                    "INSERT OR IGNORE INTO revocations(receipt_hash,revoked_day) VALUES(?1,?2)",
-                    params![receipt_hash, day],
-                );
+            // Tombstone even before export: same game must not return via retry.
+            if tx
+                .execute(
+                    "INSERT INTO revocations(receipt_hash,revoked_day,game_hash) VALUES(?1,?2,?3)",
+                    params![receipt_hash, day, game_hash],
+                )
+                .is_err()
+            {
+                return reject(state, 503);
             }
             if tx.commit().is_err() {
                 return reject(state, 503);
@@ -825,7 +944,7 @@ fn export(db: &Path, out: &Path) -> Result<(), String> {
     {
         let mut stmt = tx
             .prepare(
-                "SELECT payload_json,reason,validator_version,received_day,status
+                "SELECT payload_json,reason,validator_version,received_day,status,game_hash
                  FROM records ORDER BY id",
             )
             .map_err(|e| e.to_string())?;
@@ -837,16 +956,42 @@ fn export(db: &Path, out: &Path) -> Result<(), String> {
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
         for row in rows {
-            let (payload, reason, validator, day, status) = row.map_err(|e| e.to_string())?;
+            let (payload, reason, validator, day, status, dataset_game_hash) =
+                row.map_err(|e| e.to_string())?;
             let mut value: serde_json::Value =
                 serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-            // Không receipt/IP/UA/giờ chính xác: payload gốc vốn không có,
-            // meta chỉ thêm reason, validator, ngày và trạng thái.
+            // Không suy diễn tác nhân v1 từ human_side, IP hay UA. v2 chỉ tự khai.
+            // Parse theo kiểu để không đưa provenance từ payload tay chèn vào DB.
+            let parsed: Submission = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+            let actor_provenance = match parsed.schema.as_str() {
+                SCHEMA_V2
+                    if parsed.actors.is_some()
+                        && parsed.consent == Some(true)
+                        && parsed.consent_version == CONSENT_VERSION_V2 =>
+                {
+                    "self_declared"
+                }
+                SCHEMA
+                    if parsed.actors.is_none()
+                        && parsed.consent.is_none()
+                        && parsed.consent_version == CONSENT_VERSION =>
+                {
+                    "unknown"
+                }
+                _ => return Err("unsupported stored submission version".into()),
+            };
+            // Không receipt/IP/UA/giờ chính xác; actor chỉ là enum hữu hạn.
+            if dataset_game_hash != game_hash(&parsed) {
+                return Err("stored game hash mismatch".into());
+            }
             value["meta"] = serde_json::json!({
+                "game_hash": dataset_game_hash,
+                "actor_provenance": actor_provenance,
                 "reason": reason,
                 "validator_version": validator,
                 "received_day": day,
@@ -860,23 +1005,32 @@ fn export(db: &Path, out: &Path) -> Result<(), String> {
     }
     let revoked: Vec<String> = {
         let mut stmt = tx
-            .prepare("SELECT receipt_hash FROM revocations ORDER BY receipt_hash")
+            .prepare("SELECT DISTINCT game_hash FROM revocations WHERE game_hash IS NOT NULL ORDER BY game_hash")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |r| r.get::<_, String>(0))
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
     };
+    let legacy_unmappable: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM revocations WHERE game_hash IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     tx.execute("UPDATE records SET exported=1", [])
         .map_err(|e| e.to_string())?;
     std::fs::write(out, &lines).map_err(|e| e.to_string())?;
     let (_, day) = today_utc();
     let manifest = serde_json::json!({
-        "schema": "dt-public-export-v1",
+        "schema": "dt-public-export-v2",
+        "submission_schemas": [SCHEMA, SCHEMA_V2],
         "generated_day": day,
         "records": count,
         "ndjson_sha256": sha256_hex(lines.as_bytes()),
-        "revoked_receipt_hashes": revoked,
+        "revoked_game_hashes": revoked,
+        "legacy_unmappable_revocations": legacy_unmappable,
     });
     let manifest_path = out.with_extension("manifest.json");
     std::fs::write(
@@ -986,6 +1140,8 @@ mod tests {
             result: GameResult {
                 winner: winner.into(),
             },
+            consent: None,
+            actors: None,
         }
     }
 
@@ -1044,6 +1200,270 @@ mod tests {
             .unwrap()
             .query_row("SELECT COUNT(*) FROM records", [], |r| r.get(0))
             .unwrap()
+    }
+
+    fn v2(mut sub: Submission, red: Actor, black: Actor) -> Submission {
+        sub.schema = SCHEMA_V2.into();
+        sub.consent_version = CONSENT_VERSION_V2.into();
+        sub.consent = Some(true);
+        sub.actors = Some(Actors { red, black });
+        sub
+    }
+
+    fn raw_post(state: &State, value: &serde_json::Value, key: &str) -> u16 {
+        let req = Request {
+            method: "POST".into(),
+            path: "/api/v1/submissions".into(),
+            origin: Some(state.cfg.origin.clone()),
+            content_type: Some("application/json".into()),
+            content_encoding: None,
+            idempotency_key: Some(key.into()),
+            body: serde_json::to_vec(value).unwrap(),
+            peer_loopback: false,
+        };
+        handle(state, &req).0
+    }
+
+    #[test]
+    fn v2_accepts_declared_participants_and_validates_roles() {
+        let (st, _dir) = state();
+        let mut machine = v2(
+            submission("casual-v1", shuttle(2), "draw"),
+            Actor::Agent,
+            Actor::NativeEngine,
+        );
+        assert_eq!(post(&st, &machine, "key-agent-0123456789ab").0, 201);
+        machine.human_side = Some("black".into());
+        assert_eq!(post(&st, &machine, "key-bad-0123456789abc").0, 400);
+        machine.actors = Some(Actors {
+            red: Actor::NativeEngine,
+            black: Actor::Assisted,
+        });
+        assert_eq!(validate_shape(&machine, &st.cfg), Ok(Ruleset::CasualV1));
+        machine.actors = Some(Actors {
+            red: Actor::Human,
+            black: Actor::Agent,
+        });
+        assert_eq!(validate_shape(&machine, &st.cfg), Err(400));
+
+        let mut local = v2(
+            submission("wxf-2018", shuttle(3), "draw"),
+            Actor::Human,
+            Actor::Agent,
+        );
+        local.mode = "local".into();
+        local.human_side = None;
+        local.machine_level = None;
+        assert_eq!(post(&st, &local, "key-local-0123456789ab").0, 201);
+        local.actors = Some(Actors {
+            red: Actor::Agent,
+            black: Actor::Agent,
+        });
+        assert_eq!(validate_shape(&local, &st.cfg), Ok(Ruleset::Wxf2018));
+        local.actors = Some(Actors {
+            red: Actor::NativeEngine,
+            black: Actor::Human,
+        });
+        assert_eq!(validate_shape(&local, &st.cfg), Err(400));
+        local.actors = Some(Actors {
+            red: Actor::Agent,
+            black: Actor::Agent,
+        });
+        local.human_side = Some("black".into());
+        assert_eq!(validate_shape(&local, &st.cfg), Err(400));
+        assert_eq!(record_count(&st), 2);
+    }
+
+    #[test]
+    fn v2_explicit_consent_and_strict_enums() {
+        let (st, _dir) = state();
+        let sub = v2(
+            submission("casual-v1", shuttle(2), "draw"),
+            Actor::Human,
+            Actor::NativeEngine,
+        );
+        let good = serde_json::to_value(&sub).unwrap();
+        let key = "key-consent-0123456789";
+        let mut wrong = good.clone();
+        wrong["consent"] = false.into();
+        assert_eq!(raw_post(&st, &wrong, key), 403);
+        wrong = good.clone();
+        wrong.as_object_mut().unwrap().remove("consent");
+        assert_eq!(raw_post(&st, &wrong, key), 403);
+        wrong = good.clone();
+        wrong["consent"] = serde_json::Value::Null;
+        assert_eq!(raw_post(&st, &wrong, key), 400);
+        wrong = good.clone();
+        wrong["consent_version"] = CONSENT_VERSION.into();
+        assert_eq!(raw_post(&st, &wrong, key), 403);
+        wrong = good.clone();
+        wrong.as_object_mut().unwrap().remove("actors");
+        assert_eq!(raw_post(&st, &wrong, key), 400);
+        wrong = good.clone();
+        wrong["actors"]["red"] = "unknown".into();
+        assert_eq!(raw_post(&st, &wrong, key), 400);
+        wrong = good.clone();
+        wrong["actors"]["agent_name"] = "A-user@example.test".into();
+        assert_eq!(raw_post(&st, &wrong, key), 400);
+        wrong = good.clone();
+        wrong["schema"] = SCHEMA.into();
+        wrong["consent_version"] = CONSENT_VERSION.into();
+        assert_eq!(raw_post(&st, &wrong, key), 400);
+        wrong = serde_json::to_value(submission("casual-v1", shuttle(2), "draw")).unwrap();
+        wrong["actors"] = serde_json::Value::Null;
+        assert_eq!(raw_post(&st, &wrong, key), 400);
+        assert_eq!(record_count(&st), 0);
+    }
+
+    #[test]
+    fn v1_legacy_retry_hash_and_v2_export_replay_dedup_withdraw() {
+        let (st, dir) = state();
+        let old = submission("casual-v1", shuttle(2), "draw");
+        // Canonical string produced by the legacy v1 encoder.
+        let legacy = format!(
+            r#"{{"schema":"dt-public-game-v1","consent_version":"2026-12-v1","client_build":{{"head":"{HEAD}","wasm_sha256":"{WASM}"}},"ruleset":"casual-v1","rules_edition":{},"pace":"standard","start":"standard","mode":"machine","human_side":"red","machine_level":"medium","undo_count":0,"moves":{},"result":{{"winner":"draw"}}}}"#,
+            Terms::EDITION,
+            serde_json::to_string(&shuttle(2)).unwrap()
+        );
+        assert_eq!(serde_json::to_string(&old).unwrap(), legacy);
+        let old_key = "key-old-0123456789abcd";
+        let db = st.cfg.db.clone();
+        {
+            let conn = st.db.lock().unwrap();
+            conn.execute(
+                "INSERT INTO records(game_hash,payload_hash,receipt_hash,payload_json,reason,validator_version,received_day)
+                 VALUES(?1,?2,?3,?4,'repetition',?5,?6)",
+                params![game_hash(&old),sha256_hex(legacy.as_bytes()),sha256_hex(old_key.as_bytes()),legacy,VALIDATOR_VERSION,today_utc().1],
+            ).unwrap();
+        }
+        assert_eq!(post(&st, &old, old_key).0, 200);
+        let duplicate = v2(old, Actor::Agent, Actor::NativeEngine);
+        let (code, body) = post(&st, &duplicate, "key-dupe-0123456789abc");
+        assert_eq!(code, 200);
+        assert!(body.contains("already_exists"));
+        assert_eq!(post(&st, &duplicate, old_key).0, 409);
+
+        let mut new = v2(
+            submission("cxa-2020", shuttle(3), "black"),
+            Actor::Agent,
+            Actor::NativeEngine,
+        );
+        let new_key = "key-new-0123456789abcd";
+        assert_eq!(post(&st, &new, new_key).0, 201);
+        assert_eq!(post(&st, &new, new_key).0, 200);
+        new.result.winner = "red".into();
+        assert_eq!(post(&st, &new, "key-forged-0123456789a").0, 422);
+        assert_eq!(record_count(&st), 2);
+        let out = dir.join("actors.ndjson");
+        export(&db, &out).unwrap();
+        let text = std::fs::read_to_string(&out).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(rows[0]["meta"]["actor_provenance"], "unknown");
+        assert!(rows[0].get("actors").is_none());
+        assert_eq!(rows[1]["meta"]["actor_provenance"], "self_declared");
+        assert_eq!(rows[1]["actors"]["red"], "agent");
+        assert_eq!(rows[1]["actors"]["black"], "native_engine");
+        assert_eq!(rows[1]["meta"]["reason"], "early_repetition");
+        assert_eq!(rows[1]["meta"]["status"], "quarantine");
+        assert_eq!(rows[1]["meta"]["replay_validated"], true);
+        let revoked_game_hash = rows[1]["meta"]["game_hash"].as_str().unwrap().to_owned();
+        assert_eq!(revoked_game_hash, game_hash(&new));
+        assert!(!text.contains(new_key));
+        assert!(!text.contains(old_key));
+        let manifest: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("actors.manifest.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["schema"], "dt-public-export-v2");
+        assert_eq!(manifest["ndjson_sha256"], sha256_hex(text.as_bytes()));
+        let req = Request {
+            method: "POST".into(),
+            path: "/api/v1/withdraw".into(),
+            origin: Some(st.cfg.origin.clone()),
+            content_type: Some("application/json".into()),
+            content_encoding: None,
+            idempotency_key: None,
+            body: serde_json::to_vec(&serde_json::json!({"receipt":new_key})).unwrap(),
+            peer_loopback: false,
+        };
+        assert_eq!(handle(&st, &req).0, 200);
+        assert_eq!(record_count(&st), 1);
+        let conn = st.db.lock().unwrap();
+        let revoked: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM revocations WHERE receipt_hash=?1",
+                params![sha256_hex(new_key.as_bytes())],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(revoked, 1);
+        drop(conn);
+        new.result.winner = "black".into();
+        assert_eq!(post(&st, &new, new_key).0, 409);
+        let (code, body) = post(&st, &new, "key-new-dupe-0123456789ab");
+        assert_eq!(code, 200);
+        assert!(body.contains("already_exists"));
+        assert_eq!(record_count(&st), 1);
+
+        let out2 = dir.join("after.ndjson");
+        export(&db, &out2).unwrap();
+        let after = std::fs::read_to_string(&out2).unwrap();
+        assert!(!after.contains(&revoked_game_hash));
+        let manifest2: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("after.manifest.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            manifest2["revoked_game_hashes"],
+            serde_json::json!([revoked_game_hash])
+        );
+        assert_eq!(manifest2["legacy_unmappable_revocations"], 0);
+        assert!(manifest2.get("revoked_receipt_hashes").is_none());
+        assert!(
+            !manifest2
+                .to_string()
+                .contains(&sha256_hex(new_key.as_bytes()))
+        );
+    }
+
+    #[test]
+    fn legacy_receipt_revocations_migrate_and_flag_without_exporting_secret_hash() {
+        let (st, dir) = state();
+        let db = st.cfg.db.clone();
+        drop(st);
+        let legacy_hash = sha256_hex(b"key-legacy-0123456789abcd");
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "DROP TABLE revocations;
+                CREATE TABLE revocations(receipt_hash TEXT PRIMARY KEY,revoked_day TEXT NOT NULL)",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO revocations(receipt_hash,revoked_day) VALUES(?1,?2)",
+                params![legacy_hash, today_utc().1],
+            )
+            .unwrap();
+        }
+        // Real legacy SQLite schema, then migrate via export and reopen.
+        let out = dir.join("legacy.ndjson");
+        export(&db, &out).unwrap();
+        let manifest = std::fs::read_to_string(dir.join("legacy.manifest.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert_eq!(value["legacy_unmappable_revocations"], 1);
+        assert_eq!(value["revoked_game_hashes"], serde_json::json!([]));
+        assert!(!manifest.contains(&legacy_hash));
+        assert!(value.get("revoked_receipt_hashes").is_none());
+        let conn = open_db(&db).unwrap();
+        let found: (String, Option<String>) = conn
+            .query_row("SELECT receipt_hash,game_hash FROM revocations", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(found, (legacy_hash, None));
     }
 
     #[test]

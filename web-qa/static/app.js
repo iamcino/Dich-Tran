@@ -1,10 +1,10 @@
 import {openEngine} from "./wasi.js";
 import {SoundDesk} from "./audio.js";
-import {contributionResult} from "./consent.mjs";
+import {contributionResult,declaredActors,withConsentV2} from "./consent.mjs";
 const $=id=>document.getElementById(id), canvas=$("board"), wrap=$("boardWrap"), ctx=canvas.getContext("2d",{alpha:true});
 let e, soundDesk, motion=null, motionGeneration=0, matchSerial=0, worker, generation=0, pending=false, flipped=false, focusSq=85, ptr=null;
 let game={mode:"machine",side:"red",level:1,rule:0}, config={...game};
-let undoCount=0, consentDecided=false, consentPayload=null, consentPending=false, consentSending=false, consentKey=null;
+let undoCount=0, consentDecided=false, consentPayload=null, consentPending=false, consentSending=false, consentKey=null,consentFinal=null;
 let prefs={side:"red",level:1,rule:0,board:0,piece:0,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35,musicTrack:0,day:false};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-web-qa-preferences")||"{}")};}catch{}
 function savePrefs(){try{localStorage.setItem("dt-web-qa-preferences",JSON.stringify(prefs));}catch{}}
@@ -91,11 +91,18 @@ async function buildPayload(){
     result:{winner:["","","red","black","draw"][status]}
   };
 }
+function actorChoice(){return declaredActors(game.mode,game.mode==="machine"?game.side:null,$("consentRedActor").value,$("consentBlackActor").value);}
 function consentReady(){
-  if(consentDecided||consentSending||!$("consentToggle").checked)return false;
+  if(consentDecided||consentSending||!$("consentToggle").checked||!(consentFinal||actorChoice()))return false;
   return game.mode!=="local"||($("consentRed").checked&&$("consentBlack").checked);
 }
-function refreshConsent(){$("consentSend").disabled=!consentReady()||!consentPayload;$("consentDecline").disabled=consentSending||consentDecided;$("new").disabled=consentSending;$("quick").disabled=consentSending;}
+function refreshConsent(){
+ $("consentSend").disabled=!consentReady()||!consentPayload;$("consentDecline").disabled=consentSending||consentDecided;$("new").disabled=consentSending;$("quick").disabled=consentSending;
+ $("consentRedActorLabel").hidden=game.mode==="machine"&&game.side!=="red";$("consentBlackActorLabel").hidden=game.mode==="machine"&&game.side!=="black";
+ for(const id of ["consentRedActor","consentBlackActor"])$(id).disabled=consentSending||!!consentFinal||consentDecided;
+ const actors=actorChoice();
+ $("consentPreview").textContent=consentFinal?JSON.stringify(consentFinal,null,2):consentPayload&&actors?JSON.stringify(withConsentV2(consentPayload,actors),null,2):"Chọn nguồn nước đi để xem đúng dữ liệu sẽ gửi.";
+}
 async function maybeConsent(status){
   if(status<2||consentDecided||!$("consent").hidden)return;
   if(consentPending)return;
@@ -113,22 +120,22 @@ async function maybeConsent(status){
   refreshConsent();
 }
 function resetConsent(){
-  undoCount=0;consentDecided=false;consentPayload=null;consentPending=false;consentSending=false;consentKey=null;
+  undoCount=0;consentDecided=false;consentPayload=null;consentPending=false;consentSending=false;consentKey=null;consentFinal=null;
   $("consent").hidden=true;$("consentToggle").checked=false;
-  $("consentRed").checked=false;$("consentBlack").checked=false;
+  $("consentRed").checked=false;$("consentBlack").checked=false;$("consentRedActor").value="";$("consentBlackActor").value="";
   $("consentStatus").textContent="";$("consentSend").disabled=true;
 }
-for(const id of ["consentToggle","consentRed","consentBlack"])$(id).addEventListener("change",refreshConsent);
+for(const id of ["consentToggle","consentRed","consentBlack","consentRedActor","consentBlackActor"])$(id).addEventListener("change",refreshConsent);
 $("consentDecline").addEventListener("click",()=>{
   if(consentSending)return;consentDecided=true;$("consent").hidden=true;
 });
 $("consentSend").addEventListener("click",async()=>{
   if(!consentReady()||!consentPayload)return;
-  consentSending=true;refreshConsent();
+  consentFinal??=withConsentV2(consentPayload,actorChoice());consentSending=true;refreshConsent();
   const serial=matchSerial;
   const key=consentKey??=[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join("");
   try{
-    const res=await fetch("/api/v1/submissions",{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":key},body:JSON.stringify(consentPayload),signal:AbortSignal.timeout(15000)});
+    const res=await fetch("/api/v1/submissions",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json","Idempotency-Key":key},body:JSON.stringify(consentFinal),signal:AbortSignal.timeout(15000)});
     const result=await contributionResult(res,key);
     if(serial!==matchSerial)return;
     consentSending=false;consentDecided=result.done;
