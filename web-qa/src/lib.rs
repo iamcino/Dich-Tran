@@ -110,6 +110,10 @@ pub extern "C" fn dt_reset(rule: u32) {
     });
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn dt_terms_edition() -> u32 {
+    Terms::EDITION
+}
+#[unsafe(no_mangle)]
 pub extern "C" fn dt_turn() -> u32 {
     GAME.with_borrow(|g| u32::from(g.pos.turn() == Color::Black))
 }
