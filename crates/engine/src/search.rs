@@ -1177,15 +1177,26 @@ impl<'a> Run<'a> {
             }
         }
 
-        self.pos.legal_moves_given(check, &mut self.scratch);
-        if self.scratch.is_empty() {
-            return Value::board(ply as i32 - MATE);
-        }
         let only = self.only.filter(|_| ply == 0);
-        if let Some(only) = only {
-            self.scratch.retain(|&mv| mv == only);
+        // Nước trong bảng thường gây cắt ngay, nên thử nó trước khi sinh các nước còn lại.
+        let first = hint.filter(|&mv| {
+            tune.hint_first > 0 && ply > 0 && whole && options.ordering && self.pos.is_legal(mv)
+        });
+        if let Some(first) = first {
+            self.moves[ply].clear();
+            self.moves[ply].push((4_000_000, first));
+        } else {
+            self.pos.legal_moves_given(check, &mut self.scratch);
+            if self.scratch.is_empty() {
+                return Value::board(ply as i32 - MATE);
+            }
+            if let Some(only) = only {
+                self.scratch.retain(|&mv| mv == only);
+            }
+            self.moves[ply].clear();
+            let later = tune.quiet_late > 0 && options.ordering;
+            self.rank_more(ply, hint, !options.ordering, later);
         }
-        self.rank(ply, hint, !options.ordering);
         let mut moves = mem::take(&mut self.moves[ply]);
 
         let mut best = -INFINITY;
@@ -1203,8 +1214,25 @@ impl<'a> Run<'a> {
             6
         };
         let hint_takes = hint.is_some_and(|mv| self.pos.board()[usize::from(mv.to())] != 0);
-        for index in 0..moves.len() {
+        let mut next_index = 0;
+        loop {
+            let index = next_index;
+            next_index += 1;
+            if index == 1 && first.is_some() {
+                self.pos.legal_moves_given(check, &mut self.scratch);
+                self.scratch.retain(|&mv| Some(mv) != first);
+                self.moves[ply] = moves;
+                self.rank_more(ply, None, false, tune.quiet_late > 0);
+                moves = mem::take(&mut self.moves[ply]);
+            }
+            if index >= moves.len() {
+                break;
+            }
             if options.ordering {
+                pull_best(&mut moves[index..]);
+            }
+            if moves[index].0 == LATER {
+                self.rank_quiets(ply, &mut moves[index..]);
                 pull_best(&mut moves[index..]);
             }
             let (rank, mv) = moves[index];
@@ -1226,8 +1254,25 @@ impl<'a> Run<'a> {
             } else {
                 depth
             };
+            let hopeless = options.skip_quiets
+                && quiet
+                && may_skip
+                && left <= shallow
+                && rank < 1_000_000
+                && {
+                    let gap = if tune.quiet_slope > 0 {
+                        tune.quiet_base + tune.quiet_slope * left
+                    } else {
+                        120 + 100 * depth
+                    };
+                    let far = guess.is_some_and(|score| score + gap <= alpha);
+                    let bad = tune.quiet_bad > 0 && rank < -tune.quiet_bad * depth;
+                    let late = index >= enough && !(tune.prune_reduced > 0 && depth > shallow);
+                    far || bad || late
+                };
             // Nước mất quân thì ở độ sâu thấp không đáng thử.
-            let loses = may_skip
+            let loses = !hopeless
+                && may_skip
                 && depth <= 8
                 && if quiet {
                     tune.swap_quiet > 0
@@ -1237,29 +1282,14 @@ impl<'a> Run<'a> {
                         && rank < 0
                         && !wins(self.pos.board(), from, to, -tune.swap_take * depth)
                 };
-            self.make(mv);
-            if loses && !self.check() {
-                self.unmake();
+            // Nước có chiếu thì không bỏ. Đã bỏ nước thì điểm thấp nhất có thể nói là cửa sổ.
+            if (loses || hopeless) && !self.pos.might_check(mv) {
                 continue;
             }
-            if options.skip_quiets && quiet && may_skip && left <= shallow && rank < 1_000_000 {
-                let gap = if tune.quiet_slope > 0 {
-                    tune.quiet_base + tune.quiet_slope * left
-                } else {
-                    120 + 100 * depth
-                };
-                let far = guess.is_some_and(|score| score + gap <= alpha);
-                let bad = tune.quiet_bad > 0 && rank < -tune.quiet_bad * depth;
-                let enough = if tune.prune_reduced > 0 && depth > shallow {
-                    usize::MAX
-                } else {
-                    enough
-                };
-                if (far || bad || index >= enough) && !self.check() {
-                    self.unmake();
-                    // Đã bỏ nước thì điểm thấp nhất có thể nói là cửa sổ.
-                    continue;
-                }
+            self.make(mv);
+            if (loses || hopeless) && !self.check() {
+                self.unmake();
+                continue;
             }
             let next = depth - 1 + if Some(mv) == hint { extra } else { 0 };
             let mut value;
@@ -1785,8 +1815,14 @@ impl<'a> Run<'a> {
 
     /// Chuyển các nước trong `scratch` vào bộ đệm của `ply`, kèm điểm để sắp thứ tự.
     fn rank(&mut self, ply: usize, first: Option<Move>, plain: bool) {
+        self.moves[ply].clear();
+        self.rank_more(ply, first, plain, false);
+    }
+
+    /// Như [`Run::rank`], thêm vào sau các nước đang có. `later` là để nước yên tĩnh lại cho
+    /// [`Run::rank_quiets`].
+    fn rank_more(&mut self, ply: usize, first: Option<Move>, plain: bool, later: bool) {
         let mut ranked = mem::take(&mut self.moves[ply]);
-        ranked.clear();
         let board = self.pos.board();
         let killers = self.killers[ply];
         let (moved, _, to) = self.frames[self.frames.len() - 1].moved;
@@ -1826,33 +1862,62 @@ impl<'a> Run<'a> {
                 } else {
                     2_000_000 + rank
                 }
-            } else if killers[0] == Some(mv) {
-                1_000_001
-            } else if killers[1] == Some(mv) {
-                1_000_000
-            } else if answer == Some(mv) {
-                999_999
+            } else if later {
+                LATER
             } else {
-                let to = usize::from(mv.to());
-                let mut score = self.history[(piece + 7) as usize][to];
-                for (i, before) in follow.into_iter().flatten().enumerate() {
-                    if let Some(before) = before {
-                        let part = i32::from(self.follow[before * SLOTS + slot(piece, to)]);
-                        score += if i == 2 {
-                            part * tune.follow_far / 1024
-                        } else {
-                            part
-                        };
-                    }
-                }
-                score
+                self.quiet_rank(mv, piece, killers, answer, follow)
             };
             (rank, mv)
         }));
         self.moves[ply] = ranked;
     }
+
+    /// Xếp hạng các nước yên tĩnh đã để lại ở [`Run::rank_more`].
+    fn rank_quiets(&self, ply: usize, moves: &mut [(i32, Move)]) {
+        let killers = self.killers[ply];
+        let (moved, _, to) = self.top().moved;
+        let answer = self.answers[(moved + 7) as usize][usize::from(to)];
+        let follow = self.options.better_history.then(|| self.befores());
+        for (rank, mv) in moves.iter_mut().filter(|(rank, _)| *rank == LATER) {
+            let piece = self.pos.board()[usize::from(mv.from())];
+            *rank = self.quiet_rank(*mv, piece, killers, answer, follow);
+        }
+    }
+
+    fn quiet_rank(
+        &self,
+        mv: Move,
+        piece: i8,
+        killers: [Option<Move>; 2],
+        answer: Option<Move>,
+        follow: Option<[Option<usize>; 3]>,
+    ) -> i32 {
+        if killers[0] == Some(mv) {
+            return 1_000_001;
+        } else if killers[1] == Some(mv) {
+            return 1_000_000;
+        } else if answer == Some(mv) {
+            return 999_999;
+        }
+        let to = usize::from(mv.to());
+        let mut score = self.history[(piece + 7) as usize][to];
+        for (i, before) in follow.into_iter().flatten().enumerate() {
+            if let Some(before) = before {
+                let part = i32::from(self.follow[before * SLOTS + slot(piece, to)]);
+                score += if i == 2 {
+                    part * self.options.tune.follow_far / 1024
+                } else {
+                    part
+                };
+            }
+        }
+        score
+    }
 }
 
+/// Hạng tạm của nước yên tĩnh chưa xếp hạng: sau các nước bắt quân có lời, trước mọi nước khác.
+/// Nhiều nút bị cắt trước khi tới chúng, nên chỉ xếp khi thật sự cần.
+const LATER: i32 = 1_500_000;
 /// Số chỗ của mỗi phần trong `fixes`.
 const FIXES: usize = 1 << 14;
 /// Giá trị lớn nhất trong `fixes`.

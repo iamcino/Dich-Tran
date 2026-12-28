@@ -217,6 +217,13 @@ impl Position {
         check
     }
 
+    /// `mv` của bên đến lượt có thể chiếu Tướng kia không, khi Tướng kia đang không bị chiếu.
+    /// `false` là chắc chắn không, `true` thì phải đi rồi hỏi [`Position::checked_by_last`].
+    pub fn might_check(&self, mv: Move) -> bool {
+        let general = self.general(self.turn.opposite());
+        may_check(general, mv.from().into(), mv.to().into())
+    }
+
     /// Mọi nước hợp lệ theo cách đi của quân. Thứ tự cố định theo ô đi.
     ///
     /// Không xét ván đã hòa hay tạm dừng, xem [`Position::outcome`].

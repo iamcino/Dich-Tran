@@ -8,8 +8,13 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{Rng, game};
-use dt_engine::{CancelToken, Finish, Limits, Options, Searcher};
+use dt_engine::{CancelToken, Finish, Limits, Model, Options, Searcher};
 use dt_rules::{Color, Move, Outcome, Pace, Position, Reason, Ruleset, Terms, Winner};
+
+/// Engine gốc, và bản mức Khó đang dùng.
+fn searchers() -> [Searcher; 2] {
+    [Model::default(), Model::bundled()].map(|model| model.searcher(1 << 20))
+}
 
 fn think(searcher: &mut Searcher, pos: &Position, terms: Terms, nodes: u64) -> Move {
     let limits = Limits {
@@ -77,8 +82,11 @@ fn scattered(rng: &mut Rng) -> Position {
 /// thắng ngay khi có. Cả hai do luật quyết định sau nước đi, nên gồm mọi lý do hết ván.
 #[test]
 fn never_throws_a_game_away_by_rule() {
+    searchers().into_iter().for_each(plays_by_the_rules);
+}
+
+fn plays_by_the_rules(mut searcher: Searcher) {
     let games = 30 * std::env::var("DT_SOAK").map_or(1, |n| n.parse::<usize>().unwrap());
-    let mut searcher = Searcher::new(1 << 20);
     let mut reasons = BTreeMap::new();
     let rulesets = [Ruleset::Wxf2018, Ruleset::Cxa2020, Ruleset::CasualV1];
     for seed in 0..games {
@@ -175,6 +183,10 @@ fn diagrams(text: &str) -> Vec<(String, Position, Vec<Move>, usize, String)> {
 /// đi nếu sắp thắng.
 #[test]
 fn acts_on_every_ruling_in_the_books() {
+    searchers().into_iter().for_each(acts_on_the_books);
+}
+
+fn acts_on_the_books(mut searcher: Searcher) {
     let books = [
         (
             Ruleset::Wxf2018,
@@ -185,7 +197,6 @@ fn acts_on_every_ruling_in_the_books() {
             include_str!("../../rules/fixtures/cxa-diagrams.json"),
         ),
     ];
-    let mut searcher = Searcher::new(1 << 20);
     let (mut ruled, mut avoided, mut claimed, mut forced) = (0, 0, 0, 0);
     for (ruleset, text) in books {
         let terms = Terms::new(ruleset, Pace::Standard);
