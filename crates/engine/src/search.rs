@@ -811,6 +811,16 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Bên bị chiếu chỉ còn vài nước đáp thì nhìn thêm một lượt: chặn hết đường lui rồi mới đánh.
+    fn cornered(&mut self, ply: usize) -> bool {
+        let few = self.options.tune.few_replies;
+        if few == 0 || ply as u32 > self.depth * 2 {
+            return false;
+        }
+        self.pos.legal_moves_into(&mut self.scratch);
+        self.scratch.len() as i32 <= few
+    }
+
     /// Bên đến lượt mà đi nước vu vơ thì có bị chiếu bí ngay không. Điểm tĩnh không thấy được điều
     /// này, nên cắt theo điểm tĩnh sẽ bỏ sót những đòn thí quân.
     fn mated_if_idle(&mut self, ply: usize, cut: bool) -> bool {
@@ -1112,7 +1122,7 @@ impl<'a> Run<'a> {
         };
         let until = self.options.tune.check_depth;
         let extend = check && self.options.check_extension && (until == 0 || depth < until);
-        let depth = depth + i32::from(extend);
+        let depth = depth + i32::from(extend) + i32::from(extend && self.cornered(ply));
         if depth > 0 {
             return self.inside(depth, alpha, beta, ply, check, cut);
         }

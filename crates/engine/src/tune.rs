@@ -150,6 +150,8 @@ tune! {
     trap_desperate = 0, 0, 200;
     /// Đối phương mắc bẫy thì mình phải hơn thêm ít nhất chừng này.
     trap_gain = 0, 50, 500;
+    /// Bên bị chiếu còn nhiều nhất chừng này nước đáp thì nhìn sâu thêm một lượt. 0 là tắt.
+    few_replies = 0, 0, 4;
     /// Trước khi cắt theo điểm tĩnh thì xem có đang bị dọa chiếu bí không. Tốn thời gian ở mọi nút,
     /// nên chỉ bộ giải cờ thế dùng.
     mate_look = 0, 0, 1;
