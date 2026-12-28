@@ -8,11 +8,14 @@ use dt_render::{
 };
 use dt_rules::{Color, Move as RuleMove, Pace, Position, Ruleset, Terms, Winner};
 use std::cell::RefCell;
+mod odds;
 mod remote;
 use remote::Remote;
 
 struct WebGame {
     remote: Option<Remote>,
+    review: Option<usize>,
+    setup: Option<odds::Odds>,
     pos: Position,
     rules: Ruleset,
     selected: Option<u8>,
@@ -31,6 +34,8 @@ impl WebGame {
     fn new() -> Self {
         Self {
             remote: None,
+            review: None,
+            setup: None,
             pos: Position::initial(),
             rules: Ruleset::CasualV1,
             selected: None,
@@ -47,7 +52,7 @@ impl WebGame {
         }
     }
     fn play(&mut self, from: u8, to: u8) -> bool {
-        if self.remote.is_some() || self.pos.outcome(self.rules).is_some() {
+        if self.setup.is_some() || self.remote.is_some() || self.pos.outcome(self.rules).is_some() {
             return false;
         }
         let Some(mv) = RuleMove::new(from, to) else {
@@ -66,7 +71,7 @@ impl WebGame {
         true
     }
     fn choose(&mut self, sq: u8) -> i32 {
-        if self.remote.is_some() || self.pos.outcome(self.rules).is_some() {
+        if self.setup.is_some() || self.remote.is_some() || self.pos.outcome(self.rules).is_some() {
             return 0;
         }
         let cell = self.pos.board()[sq as usize];
@@ -131,11 +136,13 @@ pub extern "C" fn dt_cell(sq: u32) -> i32 {
         return 0;
     }
     GAME.with_borrow(|g| {
-        i32::from(
-            g.remote
-                .as_ref()
-                .map_or_else(|| g.pos.board()[sq as usize], |r| r.cells()[sq as usize]),
-        )
+        if let Some(setup) = g.setup.as_ref() {
+            return i32::from(setup.cells[sq as usize]);
+        }
+        i32::from(g.remote.as_ref().map_or_else(
+            || g.pos.board()[sq as usize],
+            |r| r.cells_at(g.review)[sq as usize],
+        ))
     })
 }
 #[unsafe(no_mangle)]
@@ -217,10 +224,10 @@ pub extern "C" fn dt_undo() -> u32 {
         if g.remote.is_some() || g.pos.unmake().is_none() {
             return 0;
         }
-        if let Some((side, cell)) = g.captured_history.pop() {
-            if cell != 0 {
-                g.captures[side].pop();
-            }
+        if let Some((side, cell)) = g.captured_history.pop()
+            && cell != 0
+        {
+            g.captures[side].pop();
         }
         g.selected = None;
         g.motion_ms = None;
@@ -269,13 +276,25 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
             return std::ptr::null();
         };
         g.geo = Some(geo);
-        if let Some(r) = g.remote.as_ref() {
-            r.paint(
+        if let Some(s) = g.setup.as_ref() {
+            s.paint(
                 &mut c,
                 geo,
                 &mut g.painter,
                 g.selected.and_then(Square::from_index),
                 g.focus.and_then(Square::from_index),
+            );
+        } else if let Some(r) = g.remote.as_ref() {
+            r.paint(
+                &mut c,
+                geo,
+                &mut g.painter,
+                remote::PaintState {
+                    selected: g.selected.and_then(Square::from_index),
+                    focus: g.focus.and_then(Square::from_index),
+                    review: g.review,
+                    motion_ms: g.motion_ms,
+                },
             );
         } else {
             let board = Board::try_from(g.pos.board().to_vec()).unwrap();
@@ -355,8 +374,16 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
                 width: tray.width - 10. * s,
                 height: tray.height - 15. * s,
             };
-            g.painter
-                .paint_capture_discs(&mut c, inner, &g.captures[i], false);
+            g.painter.paint_capture_discs(
+                &mut c,
+                inner,
+                if g.setup.is_some() {
+                    &[]
+                } else {
+                    &g.captures[i]
+                },
+                false,
+            );
         }
         g.frame = Some(c);
         g.frame.as_ref().unwrap().rgba().as_ptr()

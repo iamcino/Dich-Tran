@@ -2,12 +2,20 @@
 //! The browser cannot update this state from a move request; it renders only
 //! a validated receipt's authoritative snapshot, including the public Co-up view.
 use dt_protocol::{
-    Move, Side, Snapshot, Square, Status, Winner,
-    co_up::{CoUpSnapshot, Viewer},
+    Board, Move, Side, Snapshot, Square, Status, Winner,
+    co_up::{CoUpBoard, CoUpSnapshot, Viewer},
 };
-use dt_render::{BoardGeometry, BoardPainter, BoardView, Canvas, MaterialResponse, han_font};
+use dt_render::{
+    BoardGeometry, BoardPainter, BoardView, Canvas, CoUpFlip, MaterialResponse, han_font,
+};
 use std::cell::RefCell;
 
+pub struct PaintState {
+    pub selected: Option<Square>,
+    pub focus: Option<Square>,
+    pub review: Option<usize>,
+    pub motion_ms: Option<f32>,
+}
 pub enum Remote {
     Ordinary(Snapshot),
     CoUp(CoUpSnapshot),
@@ -76,7 +84,38 @@ impl Remote {
             Self::CoUp(s) => s.plies.get(index).map(|p| p.mv),
         }
     }
-    fn captures(&self) -> [Vec<i8>; 2] {
+    /// Replay only the already-validated public journal. For covered pieces
+    /// a face first appears at the committed reveal ply, never before it.
+    pub fn cells_at(&self, review: Option<usize>) -> Vec<i8> {
+        let Some(n) = review else {
+            return self.cells().to_vec();
+        };
+        match self {
+            Self::Ordinary(s) => {
+                let mut cells = s
+                    .initial_board
+                    .as_ref()
+                    .map(|b| b.cells().to_vec())
+                    .unwrap_or_else(|| dt_rules::Position::initial().board().to_vec());
+                for mv in s.history.iter().take(n) {
+                    let (a, b) = (mv.from().index(), mv.to().index());
+                    cells[b] = cells[a];
+                    cells[a] = 0;
+                }
+                cells
+            }
+            Self::CoUp(s) => {
+                let mut cells = CoUpBoard::initial().cells().to_vec();
+                for p in s.plies.iter().take(n) {
+                    let (a, b) = (p.mv.from().index(), p.mv.to().index());
+                    cells[b] = p.revealed.unwrap_or(cells[a]);
+                    cells[a] = 0;
+                }
+                cells
+            }
+        }
+    }
+    fn captures(&self, review: Option<usize>) -> [Vec<i8>; 2] {
         let mut trays = [vec![], vec![]];
         match self {
             Self::Ordinary(s) => {
@@ -85,7 +124,7 @@ impl Remote {
                     .as_ref()
                     .map(|b| b.cells().to_vec())
                     .unwrap_or_else(|| dt_rules::Position::initial().board().to_vec());
-                for m in &s.history {
+                for m in s.history.iter().take(review.unwrap_or(s.history.len())) {
                     let (a, b) = (m.from().index(), m.to().index());
                     if cells[b] != 0 && cells[a] != 0 {
                         trays[usize::from(cells[a] < 0)].push(cells[b]);
@@ -95,7 +134,12 @@ impl Remote {
                 }
             }
             Self::CoUp(s) => {
-                for (i, p) in s.plies.iter().enumerate() {
+                for (i, p) in s
+                    .plies
+                    .iter()
+                    .take(review.unwrap_or(s.plies.len()))
+                    .enumerate()
+                {
                     if let Some(c) = p.captured {
                         let covered = if i % 2 == 0 { -8 } else { 8 };
                         trays[i % 2].push(if c.was_dark {
@@ -114,15 +158,71 @@ impl Remote {
         c: &mut Canvas,
         geo: BoardGeometry,
         painter: &mut BoardPainter,
-        selected: Option<Square>,
-        focus: Option<Square>,
+        state: PaintState,
     ) {
-        let last_move = self
-            .ply()
+        let PaintState {
+            selected,
+            focus,
+            review,
+            motion_ms,
+        } = state;
+        let last_move = review
+            .unwrap_or(self.ply() as usize)
             .checked_sub(1)
-            .and_then(|i| self.history_at(i as usize));
-        let checked = self
-            .check()
+            .and_then(|i| self.history_at(i));
+        let cells = self.cells_at(review);
+        let selected = if review.is_some() { None } else { selected };
+        let legal = if review.is_some() {
+            &[][..]
+        } else {
+            self.legal()
+        };
+        let animation = if review.is_none() {
+            motion_ms.and_then(|ms| {
+                let mv = last_move?;
+                let from = geo.point(mv.from());
+                let to = geo.point(mv.to());
+                let (lift, travel, settle, height) = painter.materials().piece.motion();
+                let (lift, travel, settle) = (lift as f32, travel as f32, settle as f32);
+                let smooth = |x: f32| {
+                    let t = x.clamp(0., 1.);
+                    t * t * (3. - 2. * t)
+                };
+                let (u, h) = if ms < lift {
+                    (0., height * smooth(ms / lift))
+                } else if ms < lift + travel {
+                    (smooth((ms - lift) / travel), height)
+                } else {
+                    (1., height * (1. - smooth((ms - lift - travel) / settle)))
+                };
+                Some((
+                    mv.to(),
+                    [
+                        from[0] + (to[0] - from[0]) * u,
+                        from[1] + (to[1] - from[1]) * u,
+                    ],
+                    h,
+                ))
+            })
+        } else {
+            None
+        };
+        let flip = if review.is_none() {
+            if let Self::CoUp(state) = self {
+                motion_ms.and_then(|ms| {
+                    let (lift, travel, settle, _) = painter.materials().piece.motion();
+                    CoUpFlip::from_committed_ply(
+                        state.plies.last()?,
+                        ((ms - lift as f32 - travel as f32) / settle as f32).clamp(0., 1.),
+                    )
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let checked = (review.is_none() && self.check())
             .then(|| {
                 self.cells()
                     .iter()
@@ -134,12 +234,12 @@ impl Remote {
             ($board:expr) => {
                 BoardView {
                     board: $board,
-                    legal: self.legal(),
+                    legal,
                     selected,
                     focus,
                     last_move,
                     drag: None,
-                    animation: None,
+                    animation,
                     drag_lift: 0.,
                     selected_response: if selected.is_some() {
                         MaterialResponse::selected()
@@ -152,8 +252,16 @@ impl Remote {
             };
         }
         match self {
-            Self::Ordinary(s) => painter.paint(c, geo, han_font(), &view!(&s.board)),
-            Self::CoUp(s) => painter.paint_co_up(c, geo, &view!(&s.board), None),
+            Self::Ordinary(_) => {
+                if let Ok(board) = Board::try_from(cells) {
+                    painter.paint(c, geo, han_font(), &view!(&board));
+                }
+            }
+            Self::CoUp(_) => {
+                if let Ok(board) = CoUpBoard::try_from(cells) {
+                    painter.paint_co_up(c, geo, &view!(&board), flip);
+                }
+            }
         }
     }
 }
@@ -179,7 +287,8 @@ pub extern "C" fn dt_remote_commit() -> u32 {
         // Revisions are not invented by the browser. Re-render is read-only.
         g.selected = None;
         g.motion_ms = None;
-        g.captures = remote.captures();
+        g.review = None;
+        g.captures = remote.captures(None);
         g.remote = Some(remote);
     });
     1
@@ -197,7 +306,7 @@ pub extern "C" fn dt_remote_choose(sq: u32) -> u32 {
     }
     super::GAME.with_borrow_mut(|g| {
         let Some(s) = g.remote.as_ref() else { return 0 };
-        if s.status() != Status::Active {
+        if g.setup.is_some() || g.review.is_some() || s.status() != Status::Active {
             return 0;
         }
         if g.selected == Some(sq as u8) {
@@ -216,5 +325,21 @@ pub extern "C" fn dt_remote_choose(sq: u32) -> u32 {
             return 1;
         }
         0
+    })
+}
+
+/// Historical view is local presentation only; it cannot change the Host revision.
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_remote_review(ply: i32) -> u32 {
+    super::GAME.with_borrow_mut(|g| {
+        let Some(r) = g.remote.as_ref() else { return 0 };
+        if ply < -1 || (ply >= 0 && ply as u32 > r.ply()) {
+            return 0;
+        }
+        g.review = if ply < 0 { None } else { Some(ply as usize) };
+        g.selected = None;
+        g.motion_ms = None;
+        g.captures = r.captures(g.review);
+        1
     })
 }

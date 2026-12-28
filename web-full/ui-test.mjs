@@ -17,7 +17,7 @@ globalThis.fetch=async(url,options)=>{
  return res;
 };
 class Element{
- constructor(value=''){this.value=value;this.children=[];this.handlers={};this.classList={toggle(){}};this.disabled=false;this.textContent='';this.hidden=false}
+ constructor(value=''){this.value=value;this.children=[];this.handlers={};this.classList={toggle(){}};this.disabled=false;this.textContent='';this.hidden=false;this.dataset={}}
  addEventListener(event,fn){this.handlers[event]=fn}
  dispatch(event,x={}){if(!this.disabled)this.handlers[event]?.(x)}
  replaceChildren(...children){this.children=children}
@@ -28,7 +28,7 @@ class Element{
  scrollIntoView(){}
 }
 const elements=new Map(),el=id=>elements.get(id)||elements.set(id,new Element()).get(id);
-el("mode").value="machine";el("startType").value="normal";el("fen").value="";
+el("mode").value="machine";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";
 globalThis.document={getElementById:el,createElement:()=>new Element(),documentElement:{dataset:{}}};
 globalThis.localStorage={getItem:()=>null,setItem(){}};
 globalThis.devicePixelRatio=1;globalThis.ImageData=class {};globalThis.ResizeObserver=class{observe(){}};globalThis.matchMedia=()=>({matches:false});globalThis.confirm=()=>true;
@@ -51,9 +51,14 @@ async function start(mode,side='red',rule='0',control='none'){
 try{
  await import('./dist/full.js');
  assert.ok(el('loading').hidden);
+ assert.equal(el('mainMenu').hidden,false);assert.equal(el('gameShell').hidden,true);
+ click('menuLocal');assert.equal(el('gameShell').dataset.screen,'setup');assert.equal(el('mode').value,'local');
  await start('local','red','0','600+5');assert.equal(el('redClock').textContent,'10:00');
  at(70);at(67);await wait(()=>history().length===1&&!el('new').disabled);
  assert.deepEqual(history(),['h2 → e2']);
+ click('reviewBack');assert.match(el('status').textContent,/Xem lại · 0/);assert.equal(el('undo').disabled,true);
+ at(70);at(66);assert.deepEqual(history(),['h2 → e2']);click('reviewForward');assert.match(el('status').textContent,/Xem lại · 1/);
+ click('reviewLive');assert.ok(el('status').textContent.startsWith('Xanh'));
  click('pause');await wait(()=>el('status').textContent==='Đã tạm dừng'&&!el('new').disabled);
  assert.ok(el('undo').disabled);click('pause');await wait(()=>el('status').textContent.startsWith('Xanh')&&!el('new').disabled);
  click('undo');await wait(()=>history().length===0&&!el('new').disabled);
@@ -61,10 +66,35 @@ try{
  await start('local','red','1');at(70);at(67);await wait(()=>history().length===1&&!el('new').disabled);assert.equal(el('undo').disabled,true);
  // Public Cờ úp true move.
  await start('covered');at(64);at(67);await wait(()=>history().length===1&&!el('new').disabled);assert.deepEqual(history(),['b2 → e2']);
- assert.equal(el('offer').disabled,true);
+ assert.equal(el('offer').disabled,true);click('reviewBack');assert.match(el('status').textContent,/Xem lại · 0/);click('reviewLive');
+ // Board-local odds editor never sends a move until an independently validated create.
+ el('mode').value='local';el('startType').value='piece_odds';el('startType').dispatch('change');assert.equal(el('new').disabled,true);
+ at(81);assert.match(el('oddsSummary').textContent,/1 quân/);at(81);assert.equal(el('new').disabled,true);at(81);
+ click('new');await wait(()=>history().length===0&&!el('new').disabled);
+ focus=85;let data=await (await fetch('/api/host',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'list'})})).json();
+ let odds=data.find(x=>x.setup.initial_board?.[81]===0);assert.ok(odds,JSON.stringify(data));
+ el('startType').value='move_odds';el('startType').dispatch('change');
+ at(70);at(67);assert.equal(el('new').disabled,true);at(82);at(65);assert.match(el('oddsSummary').textContent,/2 nước/);
+ click('new');await wait(()=>history().length===0&&!el('new').disabled&&el('status').textContent.startsWith('Xanh'));
+ data=await (await fetch('/api/host',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'list'})})).json();
+ assert.ok(data.some(x=>x.setup.initial_board?.[70]===0&&x.setup.initial_board?.[67]!==0&&x.setup.initial_board?.[82]===0));
+
  await start('machine','black');assert.equal(el('undo').disabled,true);assert.ok(el('status').textContent.startsWith('Xanh'));
  click('refreshSaved');await wait(()=>el('savedList').children.length>=4&&!el('new').disabled);
  click('refreshProfile');await wait(()=>el('profileData').children.length===1&&!el('new').disabled);
  assert.match(el('profileData').children[0].textContent,/Đang làm quen/);
- console.log('PASS: full browser UI handlers, timed native match/pause/resume/undo, WXF gate, Cờ úp, actual machine opening, saved and profile');
+ // Menu returns to a separate destination, pauses the active game first.
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);
+ click('menuPuzzles');await wait(()=>el('puzzleList').children.length>0&&!el('menuPuzzles').disabled);
+ assert.match(el('puzzleCount').textContent,/1273/);
+ el('puzzleDifficulty').value='easy';el('puzzleDifficulty').dispatch('change');assert.ok(el('puzzleList').children.length>0);
+ const first=el('puzzleList').children[0];first.dispatch('click');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);
+ assert.equal(el('puzzleActions').hidden,false);assert.match(el('attemptStatus').textContent,/Mục tiêu/);assert.equal(el('undo').disabled,true);
+ // Reveal is explicit, actual Host reply, and the action is sticky.
+ click('puzzleReveal');await wait(()=>el('studyResult').children.length>0&&!el('new').disabled);
+ assert.match(el('attemptStatus').textContent,/Đã xem lời giải/);
+ click('puzzleRetry');await wait(()=>el('studyResult').children.length===0&&!el('new').disabled);
+ assert.match(el('attemptStatus').textContent,/Đã xem lời giải/);
+
+ console.log('PASS: explicit main menu, real puzzle catalog/reveal/retry, full browser UI handlers, read-only review and direct handicap, timed native match/pause/resume/undo, WXF gate, Cờ úp, actual machine opening, saved and profile');
 }finally{for(const id of intervals)clearInterval(id);await g.close();await rm(root,{recursive:true,force:true})}

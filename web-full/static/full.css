@@ -10,3 +10,72 @@
 #fen{width:100%;min-width:0;padding:10px;border:1px solid var(--line);background:var(--surface);color:var(--paper)}
 .status{overflow-wrap:anywhere}
 @media(max-width:500px){.game-actions .controls{grid-template-columns:repeat(2,minmax(0,1fr))}.full-saved,.full-profile{grid-column:1/-1}.full-saved .ledger-body,.full-profile .ledger-body{grid-template-columns:1fr}}
+.review-controls{display:grid;grid-template-columns:1fr 1fr;gap:.45rem}
+.review-controls #reviewLive,.review-controls #reviewPosition{grid-column:1/-1}
+.review-controls output{font-size:.85rem;text-align:center;color:var(--ink)}
+#oddsPanel{display:grid;gap:.5rem;grid-template-columns:1fr;}
+#oddsPanel[hidden]{display:none}
+#oddsSummary{color:var(--ink);font-size:.85rem}
+/* Explicit destination screens. No match controls on the main menu. */
+.main-menu{max-width:740px;padding:clamp(22px,5vw,52px) 24px 40px;margin:auto;text-align:center}
+.menu-intro{margin-bottom:28px}
+.menu-kicker{letter-spacing:.09em;color:var(--gold);font-size:.9rem}
+.menu-intro h2{font-size:clamp(1.65rem,5vw,2.4rem);line-height:1.3;margin:6px 0;color:var(--paper)}
+.menu-intro p,.mode-key span,#menuStatus{color:var(--muted)}
+.mode-menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.mode-key{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:88px;padding:14px 12px;text-wrap:balance}
+.mode-key strong{font-size:1.16rem}.mode-key span{font-weight:500;font-size:.88rem}
+.mode-key.menu-primary{grid-column:1/-1;min-height:94px;color:var(--cino-on-accent)}
+.mode-key.menu-primary span{color:inherit}
+.menu-continue{width:100%;margin-bottom:18px}
+.menu-secondary{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin:24px 0}
+.menu-secondary button{min-width:130px}
+#menuStatus{font-size:.9rem}
+#gameShell[data-screen="setup"]{display:grid;grid-template-columns:minmax(0,420px);grid-template-areas:"setup";justify-content:center}
+#gameShell[data-screen="setup"]>.table,#gameShell[data-screen="setup"]>.tools,#gameShell[data-screen="setup"]>.journal,#gameShell[data-screen="setup"]>.sound-panel,#gameShell[data-screen="setup"]>.full-saved,#gameShell[data-screen="setup"]>.full-profile,#gameShell[data-screen="setup"]>.full-puzzles{display:none}
+#gameShell[data-screen="setup"][data-editing="true"]{grid-template-columns:minmax(182px,330px) minmax(0,650px);grid-template-areas:"setup table"}
+#gameShell[data-screen="setup"][data-editing="true"]>.table{display:flex}
+#gameShell[data-screen="setup"] .players,#gameShell[data-screen="setup"] .trays,#gameShell[data-screen="setup"] .action-rail,#gameShell[data-screen="setup"] .game-actions{display:none}
+#gameShell[data-screen="setup"] #modeField{display:none}
+#gameShell[data-screen="game"]>.setup,#gameShell[data-screen="game"]>.full-saved,#gameShell[data-screen="game"]>.full-profile,#gameShell[data-screen="game"]>.full-puzzles{display:none}
+#gameShell[data-screen="game"]{grid-template-columns:minmax(0,760px) minmax(0,260px);grid-template-areas:"table tools" "table journal" "table sound";justify-content:center}
+#gameShell[data-screen="game"]>.tools:not([open]),#gameShell[data-screen="game"]>.sound-panel:not([open]),#gameShell[data-screen="game"]>.journal:not([open]){display:none}
+#gameShell[data-screen="saved"],#gameShell[data-screen="profile"],#gameShell[data-screen="puzzles"]{display:block;max-width:760px}
+#gameShell[data-screen="saved"]>*:not(.full-saved),#gameShell[data-screen="profile"]>*:not(.full-profile),#gameShell[data-screen="puzzles"]>*:not(.full-puzzles){display:none}
+.full-puzzles{grid-column:1/-1}
+#puzzleSearch{background:var(--surface);color:var(--paper);width:100%;min-height:46px;border:1px solid var(--line);padding:.6rem}
+#puzzleActions{grid-column:1/-1;display:grid;gap:.5rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+#puzzleActions p,#puzzleResult,#studyResult{grid-column:1/-1}
+#puzzleActions[hidden]{display:none}
+@media(max-width:700px){.main-menu{padding:24px 18px}.mode-menu{gap:14px}.mode-key{min-height:90px}.menu-intro{margin-bottom:20px}
+#gameShell[data-screen="game"]{grid-template-columns:minmax(0,1fr);grid-template-areas:"table" "journal" "tools" "sound";gap:10px}
+#gameShell[data-screen="setup"][data-editing="true"]{grid-template-columns:minmax(0,1fr);grid-template-areas:"setup" "table"}
+}
+@media(max-width:350px){.mode-menu{grid-template-columns:1fr}.mode-key{min-height:70px}.main-menu{padding:18px 14px}}
+/* Chữ bút mực: a Vietnamese-capable calligraphic glyph, the original Cino
+   Ink material pigment as its fill. Keep fine details in Thu Tich. */
+@font-face{font-family:KyDaiBrush;src:url("./fonts/Charm-Regular.ttf") format("truetype");font-display:swap;font-weight:400}
+.brand h1,.menu-intro h2,.mode-key strong{font-family:KyDaiBrush,ThuTich,serif;font-weight:400;line-height:1.45}
+.brand h1{font-size:2rem}.menu-intro h2{font-size:clamp(2.05rem,6vw,3rem)}.mode-key strong{font-size:1.55rem}
+@supports(background-clip:text){
+ @media not(forced-colors:active){
+  .brand h1,.menu-intro h2,.mode-key:not(.menu-primary) strong{
+   background:var(--paper) url("./fonts/cino-ink-dark.webp") 0 0/104px 68px repeat;
+   background-clip:text;-webkit-background-clip:text;color:transparent;
+  }
+  :root[data-theme="light"] :is(.brand h1,.menu-intro h2,.mode-key:not(.menu-primary) strong){
+   background:var(--paper) url("./fonts/cino-ink-light.webp") 0 0/104px 68px repeat;
+   background-clip:text;-webkit-background-clip:text;color:transparent;
+  }
+ }
+}
+@media(max-width:500px){.brand h1{font-size:1.62rem}.mode-key strong{font-size:1.35rem}}
+/* The board never shifts sideways just because a secondary drawer is opened. */
+#gameShell[data-screen="game"]{grid-template-columns:minmax(0,760px);grid-template-areas:"table" "journal" "tools" "sound";justify-content:center}
+#gameShell[data-screen="game"]>.journal:not([open]){display:block}
+#gameShell[data-screen="game"]>.journal{width:100%}
+/* Catalog rows need the full width on small screens, never two narrow columns. */
+#puzzlesPanel .ledger-body{grid-template-columns:minmax(0,1fr)}
+#puzzleList button,#attemptList button{min-height:58px;height:auto;overflow-wrap:anywhere;text-align:left;line-height:1.4;padding:10px 12px}
+#puzzleList,#attemptList{max-height:min(52vh,440px)}
+#puzzleCount{color:var(--muted)}

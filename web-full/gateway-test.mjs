@@ -51,6 +51,14 @@ try{
  const after=await host({op:'view',match_id:'CU1',viewer:'black'},a.cookie);
  assert.equal(after.snapshot.viewer,'public');assert.equal(after.snapshot.board.filter(x=>Math.abs(x)===8).length,29);
  assert.equal(show(after.snapshot),1);assert.equal(e.dt_ply(),1);assert.ok(e.dt_render(390,440)>0);
+ const face=e.dt_cell(67);assert.notEqual(Math.abs(face),8);assert.notEqual(face,0);
+ assert.equal(e.dt_remote_review(0),1);assert.equal(e.dt_cell(64),8);assert.equal(e.dt_cell(67),0);assert.equal(e.dt_remote_choose(0),0);
+ assert.equal(e.dt_remote_rev(),BigInt(after.snapshot.rev));assert.equal(e.dt_ply(),1);
+ assert.equal(e.dt_remote_review(-1),1);assert.equal(e.dt_cell(67),face);
+ // Editor's board and selection cannot become a live revision.
+ assert.equal(e.dt_setup_begin(1,0),1);assert.equal(e.dt_setup_choose(81),2);assert.equal(e.dt_cell(81),0);
+ assert.equal(e.dt_setup_choose(85),0);assert.equal(e.dt_setup_choose(81),2);assert.equal(e.dt_setup_count(),0);e.dt_setup_clear();
+ assert.equal(e.dt_cell(67),face);assert.equal(e.dt_remote_rev(),BigInt(after.snapshot.rev));
  assert.equal((await post('/api/host',{op:'subscribe',match_id:'W1'},a.cookie)).status,400);
  const puzzles=await host({op:'puzzles'},a.cookie);
  assert.ok(puzzles.length>=1273);console.log('Catalog from real Host:',puzzles.length);
