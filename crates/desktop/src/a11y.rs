@@ -83,7 +83,7 @@ impl App {
         } else if self.puzzle_catalog_open || (self.model.home && self.model.puzzle.is_some()) {
             let mut status = Node::new(Role::Label);
             status.set_label(if self.puzzle_catalog_open {
-                "Danh mục Giải thế"
+                "Danh mục Cờ thế"
             } else {
                 "Trang chủ"
             });
@@ -96,7 +96,7 @@ impl App {
             let mut text = if let Some(label) = self.model.study_label() {
                 format!("Học lời giải, chỉ đọc; {label}")
             } else {
-                format!("Giải thế; {:?}; {} nước", a.phase, a.state.ply)
+                format!("Cờ thế; {:?}; {} nước", a.phase, a.state.ply)
             };
             if a.solution_seen {
                 text.push_str("; Đã xem lời giải");

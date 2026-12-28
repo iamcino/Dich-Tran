@@ -1,9 +1,10 @@
 import {openEngine} from "./wasi.js";
 import {SoundDesk} from "./audio.js";
+import {contributionResult} from "./consent.mjs";
 const $=id=>document.getElementById(id), canvas=$("board"), wrap=$("boardWrap"), ctx=canvas.getContext("2d",{alpha:true});
 let e, soundDesk, motion=null, motionGeneration=0, matchSerial=0, worker, generation=0, pending=false, flipped=false, focusSq=85, ptr=null;
 let game={mode:"machine",side:"red",level:1,rule:0}, config={...game};
-let undoCount=0, consentDecided=false, consentPayload=null, consentPending=false, consentKey=null;
+let undoCount=0, consentDecided=false, consentPayload=null, consentPending=false, consentSending=false, consentKey=null;
 let prefs={side:"red",level:1,rule:0,board:0,piece:0,cueVolume:70,voiceVolume:70,voiceEnabled:true,day:false};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-web-qa-preferences")||"{}")};}catch{}
 function savePrefs(){try{localStorage.setItem("dt-web-qa-preferences",JSON.stringify(prefs));}catch{}}
@@ -11,7 +12,7 @@ const coord=n=>String.fromCharCode(97+n%9)+(9-Math.floor(n/9));
 function configFromUI(){return {mode:$("mode").value,side:$("side").value,level:+$("level").value,rule:+$("rule").value};}
 function updateSetup(){
   config=configFromUI();const machine=config.mode==="machine";$("side").disabled=!machine;$("level").disabled=!machine;
-  $("setupSummary").textContent=(machine?"Đấu máy":"Hai người")+" · "+["Phổ thông","WXF 2018","CXA 2020"][config.rule];
+  $("setupSummary").textContent=(machine?"Đấu máy":"Đấu tại chỗ")+" · "+["Phổ thông","WXF 2018","CXA 2020"][config.rule];
 }
 function materialSummary(){ $("materialSummary").textContent=["Gỗ mật","Sơn mài","Giấy mực","Khảm trai"][prefs.board]+" · "+["Sứ","Gỗ khắc","Ngọc","Đồng"][prefs.piece];}
 function applySoundControls(){
@@ -42,7 +43,7 @@ function presentMove(priorCapture,done){
 function applyPrefs(){ $("side").value=prefs.side;$("level").value=String(prefs.level);$("rule").value=String(prefs.rule);$("boardMaterial").value=String(prefs.board);$("pieceMaterial").value=String(prefs.piece);updateSetup();materialSummary();applySoundControls();theme(); }
 function machineTurn(){return game.mode==="machine" && e.dt_status()<2 && e.dt_turn()!==(game.side==="black"?1:0);}
 // The machine-only Red opening is not a human move to undo.
-function canUndo(){return !!e&&!pending&&!motion&&game.rule===0&&e.dt_ply()>(game.mode==="machine"&&game.side==="black"?1:0);}
+function canUndo(){return !!e&&e.dt_status()<2&&!pending&&!motion&&game.rule===0&&e.dt_ply()>(game.mode==="machine"&&game.side==="black"?1:0);}
 function stopWorker(){ generation++; if(worker)worker.terminate();worker=null;pending=false;}
 function render(){
   if(!e)return;
@@ -91,10 +92,10 @@ async function buildPayload(){
   };
 }
 function consentReady(){
-  if(consentDecided||!$("consentToggle").checked)return false;
+  if(consentDecided||consentSending||!$("consentToggle").checked)return false;
   return game.mode!=="local"||($("consentRed").checked&&$("consentBlack").checked);
 }
-function refreshConsent(){$("consentSend").disabled=!consentReady()||!consentPayload;}
+function refreshConsent(){$("consentSend").disabled=!consentReady()||!consentPayload;$("consentDecline").disabled=consentSending||consentDecided;$("new").disabled=consentSending;$("quick").disabled=consentSending;}
 async function maybeConsent(status){
   if(status<2||consentDecided||!$("consent").hidden)return;
   if(consentPending)return;
@@ -112,33 +113,30 @@ async function maybeConsent(status){
   refreshConsent();
 }
 function resetConsent(){
-  undoCount=0;consentDecided=false;consentPayload=null;consentPending=false;consentKey=null;
+  undoCount=0;consentDecided=false;consentPayload=null;consentPending=false;consentSending=false;consentKey=null;
   $("consent").hidden=true;$("consentToggle").checked=false;
   $("consentRed").checked=false;$("consentBlack").checked=false;
-  $("consentStatus").textContent="";$("consentSend").disabled=false;
+  $("consentStatus").textContent="";$("consentSend").disabled=true;
 }
 for(const id of ["consentToggle","consentRed","consentBlack"])$(id).addEventListener("change",refreshConsent);
 $("consentDecline").addEventListener("click",()=>{
-  consentDecided=true;$("consent").hidden=true;
+  if(consentSending)return;consentDecided=true;$("consent").hidden=true;
 });
 $("consentSend").addEventListener("click",async()=>{
   if(!consentReady()||!consentPayload)return;
-  $("consentSend").disabled=true;
+  consentSending=true;refreshConsent();
   const serial=matchSerial;
   const key=consentKey??=[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join("");
   try{
-    const res=await fetch("/api/v1/submissions",{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":key},body:JSON.stringify(consentPayload)});
+    const res=await fetch("/api/v1/submissions",{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":key},body:JSON.stringify(consentPayload),signal:AbortSignal.timeout(15000)});
+    const result=await contributionResult(res,key);
     if(serial!==matchSerial)return;
-    if(res.ok){
-      consentDecided=true;
-      $("consentStatus").textContent="Đã gửi kỳ phổ. Mã biên nhận của bạn (chỉ hiện một lần, giữ để xóa khi muốn): "+key;
-    }else{
-      $("consentStatus").textContent="Chưa gửi được kỳ phổ. Bạn vẫn chơi bình thường.";
-      refreshConsent();
-    }
+    consentSending=false;consentDecided=result.done;
+    $("consentStatus").textContent=result.message;
+    refreshConsent();
   }catch{
     if(serial!==matchSerial)return;
-    $("consentStatus").textContent="Chưa gửi được kỳ phổ. Bạn vẫn chơi bình thường.";
+    consentSending=false;$("consentStatus").textContent="Chưa xác nhận được kết quả gửi. Thử lại bằng cùng mã để nhận biên nhận nếu ván đã được lưu.";
     refreshConsent();
   }
 });
@@ -159,7 +157,7 @@ function requestMachine(){
   worker.postMessage({id,moves,rule:game.rule,level:game.level});
   render();
 }
-function start(next){clearMotion();stopWorker();matchSerial++;soundDesk?.reset();game={...next};resetConsent();flipped=game.mode==="machine"&&game.side==="black";focusSq=flipped?4:85;
+function start(next){if(consentSending)return;clearMotion();stopWorker();matchSerial++;soundDesk?.reset();game={...next};resetConsent();flipped=game.mode==="machine"&&game.side==="black";focusSq=flipped?4:85;
   e.dt_reset(game.rule);e.dt_flip(+flipped);e.dt_focus(-1);
   if(game.mode==="machine"){Object.assign(prefs,{side:game.side,level:game.level,rule:game.rule});savePrefs();}
   render();requestMachine();

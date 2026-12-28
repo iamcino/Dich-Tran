@@ -173,6 +173,26 @@ impl BoardGeometry {
     }
 }
 
+/// A legible glyph mask tinted by a sampled pigment, independent of the
+/// physical material underneath. Texture coordinates follow the text, not
+/// the window, and its contrast remains anchored to the chosen foreground.
+pub struct InkPaint<'a> {
+    pub pigment: &'a [u8; 104 * 68],
+    pub midpoint: u8,
+    pub foreground: [u8; 4],
+}
+impl InkPaint<'_> {
+    fn color(&self, x: i32, y: i32) -> [u8; 4] {
+        let i = y.rem_euclid(68) as usize * 104 + x.rem_euclid(104) as usize;
+        let variation = (i16::from(self.pigment[i]) - i16::from(self.midpoint)) * 2;
+        let mut color = self.foreground;
+        for channel in &mut color[..3] {
+            *channel = (i16::from(*channel) + variation).clamp(0, 255) as u8;
+        }
+        color
+    }
+}
+
 pub struct Canvas {
     pixmap: Pixmap,
 }
@@ -418,6 +438,34 @@ impl Canvas {
         color: [u8; 4],
         center: bool,
     ) {
+        self.text_color(font, text, at, size, center, |_, _| color);
+    }
+    pub fn ink_text(
+        &mut self,
+        font: &Font,
+        text: &str,
+        at: [f32; 2],
+        size: f32,
+        ink: InkPaint<'_>,
+        center: bool,
+    ) {
+        let ratio = (size / 24.).max(0.75);
+        self.text_color(font, text, at, size, center, |x, y| {
+            ink.color(
+                ((x as f32 - at[0]) / ratio).floor() as i32,
+                ((y as f32 - at[1]) / ratio).floor() as i32,
+            )
+        });
+    }
+    fn text_color(
+        &mut self,
+        font: &Font,
+        text: &str,
+        at: [f32; 2],
+        size: f32,
+        center: bool,
+        color: impl Fn(i32, i32) -> [u8; 4],
+    ) {
         let total = text
             .chars()
             .map(|ch| font.metrics(ch, size).advance_width)
@@ -433,7 +481,8 @@ impl Canvas {
                 for col in 0..m.width {
                     let a = coverage[row * m.width + col];
                     if a > 0 {
-                        self.blend_pixel(dx + col as i32, dy + row as i32, color, a);
+                        let (px, py) = (dx + col as i32, dy + row as i32);
+                        self.blend_pixel(px, py, color(px, py), a);
                     }
                 }
             }

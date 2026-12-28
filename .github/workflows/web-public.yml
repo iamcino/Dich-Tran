@@ -20,10 +20,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
       - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt
       - run: cargo +1.95.0 fmt --manifest-path deploy/web-public/Cargo.toml --check
       - run: cargo +1.95.0 test --locked --manifest-path deploy/web-public/Cargo.toml
       - run: cargo +1.95.0 build --locked --release --manifest-path deploy/web-public/Cargo.toml
+      - run: node web-qa/consent-test.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: dt-web-public-${{ github.sha }}

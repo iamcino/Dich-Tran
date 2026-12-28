@@ -268,3 +268,12 @@ Kỳ án là trung tâm. Web có đầu ghế/lượt trước bàn, dải hành
 Âm sắc dùng cùng PCM vật liệu Rust ở desktop và WASM, với âm lượng tiếng quân riêng. Lời xướng “Chiếu tướng!” tùy chọn theo **nước thật đã xác nhận**, không phát lại khi mở lịch sử, đổi giao diện hay xoay bàn. Ban đầu dùng giọng tiếng Việt của máy; xem cập nhật WAV chung dưới đây. Hai âm lượng độc lập. Nhạc nền cổ phong đang duyệt mỹ thuật với Cino, chưa đưa bản nhạc bị từ chối vào gói. Chưa tuyên bố nghiệm thu hình ảnh/âm thanh trên thiết bị Windows khi chưa kiểm thử thực tế.
 
 Sau góp ý 08:57 VN, lời “Chiếu tướng!” chuyển thành một WAV tiếng Việt tổng hợp offline, nhúng chung trong Rust audio/WASM (ghi nguồn và giấy phép ở `crates/audio/assets/VOICE-CREDITS.md`). Không cần giọng hệ thống, không gọi TTS qua mạng; bật mặc định cho cấu hình mới, giữ quyền tắt và âm lượng riêng. Native trộn cue vật liệu cùng lời xướng, web phát cùng PCM trên hai gain độc lập; lời bắt đầu sau va chạm 50ms. Vẫn chỉ phát theo nước đã xác nhận, không phát lại lúc review, đổi đèn, xoay hay mở ván.
+
+### Bút mực Kỳ đài
+
+Dùng Charm Regular OFL cho tên Dịch Trận, Kỳ đài, các tên lối chơi.
+Mặt nạ nét bút được tô từ biến thiên sắc độ vật liệu Ink của Cino UI
+(cùng mẫu có nguồn trong Web Full), tông chữ chọn theo nền để vẫn dễ
+đọc. Không đổi thư tịch dùng cho hướng dẫn, nút chức năng, báo cáo và
+chữ Hán khắc trên quân; đồng hồ vẫn dùng số tabular. Đặt tên “Đấu tại
+chỗ” (hai người chung thiết bị) và “Cờ thế”, không ngầm chỉ chơi mạng.
