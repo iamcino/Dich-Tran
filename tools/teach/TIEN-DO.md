@@ -167,10 +167,14 @@ Các cách tìm của PR 50, mỗi cách thử riêng ở 60.000 nút:
 
 Mã của bốn cách này còn ở commit `9033013` của nhánh `cino/engine-threads`, bật bằng các số trong `tune.rs`.
 
-Bản gộp so với bản trong ứng dụng, một luồng, 0,1 giây, 200 ván: **+24,4 ± 24,7 Elo**.
+Bản gộp so với bản trong ứng dụng ở 0,1 giây: một luồng **+24,4 ± 24,7 Elo** (200 ván), ba luồng
+**+79,5 ± 33,5 Elo** (80 ván, dừng sớm).
 
 ## Đã thử mà không giữ (2026-12-28 tới 29)
 
+- Mạng biết trạng thái từng quân (bị quân rẻ hơn đánh, bị đánh, được giữ; 6 trạng thái cho mỗi quân ở mỗi ô):
+  học cùng 10,2 triệu thế, sai số trên dữ liệu để riêng giảm 5,1% (0,006544 xuống 0,006210), nhưng đấu ở 8.000
+  nút thì -10,7 ± 31,0 Elo sau 260 ván. Lại một lần nữa, sai số trên thế yên tĩnh giảm mà sức không tăng.
 - Mạng nhóm theo ô Tướng (6 nhóm): sai số trên dữ liệu để riêng cao hơn, nên không đấu.
 - Mạng nhiều lớp luyện lâu hơn: -3 ± 23 Elo cùng số nút mà chậm hơn 2,2 lần.
 - Thư viện thế gài: 0 trên 6.000 thế trong ván thật trùng 1.322 thế trong kho, 0,02% cách trong hai ô.
