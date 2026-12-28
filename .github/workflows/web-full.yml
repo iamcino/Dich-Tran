@@ -1,0 +1,36 @@
+name: Web Full Host
+on:
+  pull_request:
+    paths:
+      - 'web-full/**'
+      - 'web-qa/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/web-full.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'web-full/**'
+      - 'web-qa/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/web-full.yml'
+permissions:
+  contents: read
+jobs:
+  real-host-and-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt --target wasm32-wasip1
+      - run: cargo +1.95.0 build --locked -p dt-host --bin cino-host
+      - run: node web-qa/build.mjs
+      - run: node web-qa/test.mjs
+      - run: node web-qa/ui-test.mjs
+      - run: node web-full/gateway-test.mjs target/debug/cino-host

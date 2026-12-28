@@ -8,8 +8,11 @@ use dt_render::{
 };
 use dt_rules::{Color, Move as RuleMove, Pace, Position, Ruleset, Terms, Winner};
 use std::cell::RefCell;
+mod remote;
+use remote::Remote;
 
 struct WebGame {
+    remote: Option<Remote>,
     pos: Position,
     rules: Ruleset,
     selected: Option<u8>,
@@ -27,6 +30,7 @@ struct WebGame {
 impl WebGame {
     fn new() -> Self {
         Self {
+            remote: None,
             pos: Position::initial(),
             rules: Ruleset::CasualV1,
             selected: None,
@@ -43,7 +47,7 @@ impl WebGame {
         }
     }
     fn play(&mut self, from: u8, to: u8) -> bool {
-        if self.pos.outcome(self.rules).is_some() {
+        if self.remote.is_some() || self.pos.outcome(self.rules).is_some() {
             return false;
         }
         let Some(mv) = RuleMove::new(from, to) else {
@@ -62,7 +66,7 @@ impl WebGame {
         true
     }
     fn choose(&mut self, sq: u8) -> i32 {
-        if self.pos.outcome(self.rules).is_some() {
+        if self.remote.is_some() || self.pos.outcome(self.rules).is_some() {
             return 0;
         }
         let cell = self.pos.board()[sq as usize];
@@ -111,18 +115,28 @@ pub extern "C" fn dt_reset(rule: u32) {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_turn() -> u32 {
-    GAME.with_borrow(|g| u32::from(g.pos.turn() == Color::Black))
+    GAME.with_borrow(|g| {
+        u32::from(g.remote.as_ref().map_or(g.pos.turn() == Color::Black, |r| {
+            r.turn() == dt_protocol::Side::Black
+        }))
+    })
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_ply() -> u32 {
-    GAME.with_borrow(|g| g.pos.ply() as u32)
+    GAME.with_borrow(|g| g.remote.as_ref().map_or(g.pos.ply() as u32, Remote::ply))
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_cell(sq: u32) -> i32 {
     if sq >= 90 {
         return 0;
     }
-    GAME.with_borrow(|g| i32::from(g.pos.board()[sq as usize]))
+    GAME.with_borrow(|g| {
+        i32::from(
+            g.remote
+                .as_ref()
+                .map_or_else(|| g.pos.board()[sq as usize], |r| r.cells()[sq as usize]),
+        )
+    })
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_focus(sq: i32) {
@@ -140,11 +154,21 @@ pub extern "C" fn dt_selected() -> i32 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_status() -> u32 {
-    GAME.with_borrow(|g| match g.pos.outcome(g.rules).map(|o| o.winner) {
-        Some(Winner::Red) => 2,
-        Some(Winner::Black) => 3,
-        Some(Winner::Draw) => 4,
-        None => u32::from(g.pos.in_check()),
+    GAME.with_borrow(|g| {
+        if let Some(r) = g.remote.as_ref() {
+            return match r.winner() {
+                Some(dt_protocol::Winner::Red) => 2,
+                Some(dt_protocol::Winner::Black) => 3,
+                Some(dt_protocol::Winner::Draw) => 4,
+                None => u32::from(r.check()),
+            };
+        };
+        match g.pos.outcome(g.rules).map(|o| o.winner) {
+            Some(Winner::Red) => 2,
+            Some(Winner::Black) => 3,
+            Some(Winner::Draw) => 4,
+            None => u32::from(g.pos.in_check()),
+        }
     })
 }
 #[unsafe(no_mangle)]
@@ -154,6 +178,11 @@ pub extern "C" fn dt_capture_count(side: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_history_at(i: u32) -> u32 {
     GAME.with_borrow(|g| {
+        if let Some(r) = g.remote.as_ref() {
+            return r.history_at(i as usize).map_or(0xffff, |m| {
+                m.from().index() as u32 * 128 + m.to().index() as u32
+            });
+        }
         g.pos
             .moves()
             .nth(i as usize)
@@ -185,7 +214,7 @@ pub extern "C" fn dt_hit(x: f32, y: f32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_undo() -> u32 {
     GAME.with_borrow_mut(|g| {
-        if g.pos.unmake().is_none() {
+        if g.remote.is_some() || g.pos.unmake().is_none() {
             return 0;
         }
         if let Some((side, cell)) = g.captured_history.pop() {
@@ -240,68 +269,78 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
             return std::ptr::null();
         };
         g.geo = Some(geo);
-        let board = Board::try_from(g.pos.board().to_vec()).unwrap();
-        let legal = g
-            .pos
-            .legal_moves()
-            .into_iter()
-            .map(wire)
-            .collect::<Vec<_>>();
-        let selected = g.selected.and_then(Square::from_index);
-        let checked = if g.pos.in_check() {
-            let own = if g.pos.turn() == Color::Red { 1 } else { -1 };
-            g.pos
-                .board()
-                .iter()
-                .position(|&x| x == own)
-                .and_then(|i| Square::from_index(i as u8))
+        if let Some(r) = g.remote.as_ref() {
+            r.paint(
+                &mut c,
+                geo,
+                &mut g.painter,
+                g.selected.and_then(Square::from_index),
+                g.focus.and_then(Square::from_index),
+            );
         } else {
-            None
-        };
-        let animation = g.motion_ms.and_then(|ms| {
-            let mv = g.pos.moves().last()?;
-            let from = geo.point(Square::from_index(mv.from())?);
-            let to = geo.point(Square::from_index(mv.to())?);
-            let (lift, travel, settle, height) = g.painter.materials().piece.motion();
-            let (lift, travel, settle) = (lift as f32, travel as f32, settle as f32);
-            let smooth = |x: f32| {
-                let t = x.clamp(0., 1.);
-                t * t * (3. - 2. * t)
-            };
-            let (u, h) = if ms < lift {
-                (0., height * smooth(ms / lift))
-            } else if ms < lift + travel {
-                (smooth((ms - lift) / travel), height)
+            let board = Board::try_from(g.pos.board().to_vec()).unwrap();
+            let legal = g
+                .pos
+                .legal_moves()
+                .into_iter()
+                .map(wire)
+                .collect::<Vec<_>>();
+            let selected = g.selected.and_then(Square::from_index);
+            let checked = if g.pos.in_check() {
+                let own = if g.pos.turn() == Color::Red { 1 } else { -1 };
+                g.pos
+                    .board()
+                    .iter()
+                    .position(|&x| x == own)
+                    .and_then(|i| Square::from_index(i as u8))
             } else {
-                (1., height * (1. - smooth((ms - lift - travel) / settle)))
+                None
             };
-            Some((
-                Square::from_index(mv.to())?,
-                [
-                    from[0] + (to[0] - from[0]) * u,
-                    from[1] + (to[1] - from[1]) * u,
-                ],
-                h,
-            ))
-        });
-        let view = BoardView {
-            board: &board,
-            legal: &legal,
-            selected,
-            focus: g.focus.and_then(Square::from_index),
-            last_move: g.pos.moves().last().map(wire),
-            drag: None,
-            animation,
-            drag_lift: 0.,
-            selected_response: if selected.is_some() {
-                MaterialResponse::selected()
-            } else {
-                MaterialResponse::default()
-            },
-            pressed_response: None,
-            checked,
-        };
-        g.painter.paint(&mut c, geo, han_font(), &view);
+            let animation = g.motion_ms.and_then(|ms| {
+                let mv = g.pos.moves().last()?;
+                let from = geo.point(Square::from_index(mv.from())?);
+                let to = geo.point(Square::from_index(mv.to())?);
+                let (lift, travel, settle, height) = g.painter.materials().piece.motion();
+                let (lift, travel, settle) = (lift as f32, travel as f32, settle as f32);
+                let smooth = |x: f32| {
+                    let t = x.clamp(0., 1.);
+                    t * t * (3. - 2. * t)
+                };
+                let (u, h) = if ms < lift {
+                    (0., height * smooth(ms / lift))
+                } else if ms < lift + travel {
+                    (smooth((ms - lift) / travel), height)
+                } else {
+                    (1., height * (1. - smooth((ms - lift - travel) / settle)))
+                };
+                Some((
+                    Square::from_index(mv.to())?,
+                    [
+                        from[0] + (to[0] - from[0]) * u,
+                        from[1] + (to[1] - from[1]) * u,
+                    ],
+                    h,
+                ))
+            });
+            let view = BoardView {
+                board: &board,
+                legal: &legal,
+                selected,
+                focus: g.focus.and_then(Square::from_index),
+                last_move: g.pos.moves().last().map(wire),
+                drag: None,
+                animation,
+                drag_lift: 0.,
+                selected_response: if selected.is_some() {
+                    MaterialResponse::selected()
+                } else {
+                    MaterialResponse::default()
+                },
+                pressed_response: None,
+                checked,
+            };
+            g.painter.paint(&mut c, geo, han_font(), &view);
+        }
         for i in 0..2 {
             let tray = Rect {
                 x: margin + i as f32 * (w - margin) / 2.,
@@ -326,6 +365,9 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_engine_move(level: u32) -> u32 {
     GAME.with_borrow(|g| {
+        if g.remote.is_some() {
+            return 0xffff;
+        }
         let limits = dt_engine::Level::ALL[(level as usize).min(2)].limits();
         let mut searcher = Model::bundled().searcher(16 << 20);
         match searcher.search(
@@ -372,7 +414,13 @@ pub extern "C" fn dt_cue_bytes() -> u32 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_is_check() -> u32 {
-    GAME.with_borrow(|g| u32::from(g.pos.in_check()))
+    GAME.with_borrow(|g| {
+        u32::from(
+            g.remote
+                .as_ref()
+                .map_or_else(|| g.pos.in_check(), Remote::check),
+        )
+    })
 }
 
 #[unsafe(no_mangle)]
