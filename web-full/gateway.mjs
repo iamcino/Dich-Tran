@@ -9,7 +9,7 @@ import {createReadStream} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 const WHO='web-player';
 const ALLOWED=new Set(['create','get_state','history','list','move','pause','resume','undo','resign','offer_draw','answer_draw','engine_move','hint','create_co_up','list_co_up','view','view_history','capabilities','puzzles','attempts','start_attempt','attempt','command_attempt','attempt_hint','study','assess','attempt_report','review_game','game_report','profile']);
-const MIME={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.wasm':'application/wasm','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8','.json':'application/json'};
+const MIME={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.wasm':'application/wasm','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8','.json':'application/json'};
 const asError=(status,message)=>Object.assign(new Error(message),{status});
 function normalize(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||!ALLOWED.has(value.op))throw asError(400,'op_not_allowed');

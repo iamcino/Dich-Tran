@@ -1,7 +1,7 @@
 // Common Host transport used by the full browser client.
 // All commands go to native Host. Receipts/errors remain protocol values.
 export class NativeHostClient {
- constructor(fetcher=globalThis.fetch){this.fetcher=fetcher;this.connected=false;}
+ constructor(fetcher=globalThis.fetch.bind(globalThis)){this.fetcher=fetcher;this.connected=false;}
  async post(path,payload){
   const res=await this.fetcher(path,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(payload)});
   const value=await res.json();

@@ -53,7 +53,7 @@ try{
  assert.equal(show(after.snapshot),1);assert.equal(e.dt_ply(),1);assert.ok(e.dt_render(390,440)>0);
  assert.equal((await post('/api/host',{op:'subscribe',match_id:'W1'},a.cookie)).status,400);
  const puzzles=await host({op:'puzzles'},a.cookie);
- assert.ok(puzzles.length>=1247);
+ assert.ok(puzzles.length>=1273);console.log('Catalog from real Host:',puzzles.length);
  const capabilities=await host({op:'capabilities'},a.cookie);assert.ok(!capabilities.failed);
  const profile=await host({op:'profile'},a.cookie);assert.ok(!profile.failed);
  // Server restart, same browser cookie => isolated real database persists.

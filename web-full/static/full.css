@@ -1,0 +1,12 @@
+.clock{font-size:1.35rem;font-variant-numeric:tabular-nums;display:block;width:100%;font-weight:600}
+.game-actions{width:min(100%,580px);text-align:left}
+.controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+[hidden]{display:none!important}
+.full-saved{grid-column:1/-1}
+.full-profile{grid-column:1/-1}
+.full-saved[open],.full-profile[open]{max-width:100%}
+.scroll-list{display:grid;gap:8px;max-height:280px;overflow:auto}
+.scroll-list button{text-align:left}
+#fen{width:100%;min-width:0;padding:10px;border:1px solid var(--line);background:var(--surface);color:var(--paper)}
+.status{overflow-wrap:anywhere}
+@media(max-width:500px){.game-actions .controls{grid-template-columns:repeat(2,minmax(0,1fr))}.full-saved,.full-profile{grid-column:1/-1}.full-saved .ledger-body,.full-profile .ledger-body{grid-template-columns:1fr}}

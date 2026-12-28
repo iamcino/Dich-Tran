@@ -7,7 +7,7 @@ Cino yêu cầu đủ chức năng desktop; domain cotuong.cino.work do đội V
 - Web QA tĩnh vẫn chạy riêng không server; web-full sẽ có UI riêng sử dụng cùng tài sản, không đưa thông báo đầy đủ khi còn thiếu.
 
 ## Các gate triển khai
-1. **W1 — Transport và render thẩm quyền**: lệnh Host thật, 2 phiên cách ly, đồng hồ, revision, idempotency, máy thật, Cờ úp public, hình ảnh từ v1/v2, catalog 1247, profile và reopen. Test `gateway-test.mjs` với binary chính, không mock.
+1. **W1 — Transport và render thẩm quyền**: lệnh Host thật, 2 phiên cách ly, đồng hồ, revision, idempotency, máy thật, Cờ úp public, hình ảnh từ v1/v2, catalog 1273, profile và reopen. Test `gateway-test.mjs` với binary chính, không mock.
 2. **W2 — Ván thường/úp**: đấu máy/hai người, ba luật, lựa chọn bên, đồng hồ nhanh/chớp, pause/resume, đi lại theo luật, hòa/thua, đảo bàn, hint, lưu/mở lại, review, captured trays, chấp quân/chấp nước/FEN, quick play. UI chỉ có hành động đúng theo state Host; không tự ghi nước. Auto dùng capability/level thật, không giả khó hơn Khó.
 3. **W3 — Giải thế/hồ sơ**: catalog cuộn/lọc, start/reopen, self-solve, hint, study reveal có xác nhận, submit/retry/cancel, analysis/report thật, xếp hạng và tiến bộ; không gửi đáp án trước reveal, không điểm trước terminal, xem lại không tăng điểm.
 4. **W4 — Tương tác & chất lượng**: chuyển động/âm vật liệu/voice, bản nhạc nguyên tác được Cino duyệt, UI accessibility + 320/390/landscape, user tests, an toàn session, production load/QA và tài liệu triển khai cập nhật gửi đội VPS. Engine tự học dùng B AutoUpgrade và dữ liệu opt-in *đã kiểm chứng*, không cho mỗi guest ghi đè model chung; phần này cần tích hợp/policy B.
@@ -15,11 +15,15 @@ Cino yêu cầu đủ chức năng desktop; domain cotuong.cino.work do đội V
 ## Kiểm thử W1 tại repo
 ```bash
 cargo build --locked -p dt-host --bin cino-host
-node web-qa/build.mjs
+node web-full/build.mjs
 node web-full/gateway-test.mjs target/debug/cino-host
+node web-full/ui-test.mjs target/debug/cino-host
 ```
 Chạy cầu HTTP thử nghiệm:
 ```bash
-node web-full/gateway.mjs target/debug/cino-host /path/private-dt-dev-data web-qa/dist
+node web-full/gateway.mjs target/debug/cino-host /path/private-dt-dev-data web-full/dist
 ```
-Cầu chỉ listen 127.0.0.1, port 4174. Dùng với native Host real; Web QA tĩnh chưa tự chuyển sang chế độ full. Không đưa các tệp DB vào thư mục dist.
+Cầu chỉ listen 127.0.0.1, port 4174. Dùng native Host thật. Web Full có bản UI W2 đang phát triển: ván thường/đấu máy/Cờ úp, đồng hồ/lưu/mở lại, FEN, hồ sơ thật; chưa đạt toàn bộ W2–W4. Web QA tĩnh không tự chuyển sang chế độ full. Không đưa các tệp DB vào thư mục dist.
+
+### Gate W4 vòng đời dữ liệu
+Kiểm thử hết hạn phiên phải giải phóng slot; không xóa Host đang bận hay ván còn được phép khôi phục. Chính sách retention/xóa tài khoản và quota disk phải được đội vận hành chốt trước public. Telemetry tự nguyện tách khỏi lưu ván; pilot engine đánh giá các kết quả giải/gợi ý/bỏ cuộc trên tập thế có pin phiên bản, không tự promote model.
