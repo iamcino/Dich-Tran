@@ -13,9 +13,9 @@ use crate::{CancelToken, Finish, Limits, Options, Searcher, mate_distance};
 
 /// Đường engine đếm ở thế gốc có thể hơi lạc quan, nên các nhánh được dài thêm chừng này nước.
 const SLACK: u32 = 3;
-/// Khi engine chưa thấy đường thắng đủ ngắn thì hỏi lại với từng này lần số nút.
-/// Số lối tìm.
+/// Số lối tìm, xem [`Guide::ask`].
 const WAYS: usize = 3;
+/// Khi engine chưa thấy đường thắng đủ ngắn thì hỏi lại với từng này lần số nút.
 const RETRIES: [u64; 3] = [1, 5, 25];
 
 /// Một nước của bên công, dùng chung giữa các nhánh gặp lại cùng thế.
