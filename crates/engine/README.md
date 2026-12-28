@@ -25,13 +25,13 @@ engine.cancel(&search_id);                  // gọi nhiều lần cũng đượ
 |---|---:|---:|---|
 | `easy` | 600 | 1 giây | Engine gốc |
 | `medium` | 20.000 | 2 giây | Engine gốc |
-| `hard` | 2.000.000 | 5 giây | Bản đã học mới nhất |
+| `hard` | không giới hạn | 5 giây | Bản đã học mới nhất |
 
 - Dễ nhìn trước khoảng một đến hai lượt, ngang engine chỉ tìm sâu 1 (54% điểm sau 120 ván) và kém tìm sâu 2 (28%).
 - Dễ và Vừa giữ engine gốc vì người chơi đã quen sức đó, và mức trong hồ sơ đo bằng nó. Chỉ Khó mạnh lên theo từng lần nâng cấp.
-- Khó nghĩ khoảng 2,5 giây trên máy đo. Đây là số tự đấu, chưa có người chơi thật thử.
+- Khó nghĩ đủ 5 giây, hoặc ít hơn khi ván có đồng hồ, khi chỉ có một nước đi, hay khi đã thấy chiếu hết. Trước đây dừng ở 2 triệu nút, nên engine nhanh lên thì chỉ trả lời sớm hơn chứ không mạnh hơn.
 
-Số nút quyết định sức chơi, nên cùng thế cờ thì máy nào cũng ra cùng nước, trừ khi hết thời gian trước. Hệ quả là máy đi lại đúng nước cũ nếu người chơi lặp lại đúng ván cũ.
+Ở Dễ và Vừa, số nút quyết định sức chơi, nên cùng thế cờ thì máy nào cũng ra cùng nước, trừ khi hết thời gian trước. Khó thì máy nhanh hơn chơi mạnh hơn. Hệ quả ở Dễ và Vừa là máy đi lại đúng nước cũ nếu người chơi lặp lại đúng ván cũ.
 
 ## Cách tìm
 
