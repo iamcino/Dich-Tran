@@ -706,7 +706,8 @@ impl Worker {
             .filter(|_| entry.game.seated(who) && who.as_str() != engine::ENGINE_ID)
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
         engine::ready(&entry.game, seat.side)?;
-        let job = engine::job(&entry.game, seat.level, &entry.model, now)?;
+        let model = engine::opponent(seat.level, &entry.model);
+        let job = engine::job(&entry.game, seat.level, &model, now)?;
         entry.searches.play(&job);
         Ok(job)
     }

@@ -1,15 +1,15 @@
 {
-  "id": "net-de93dac08eb959fa",
+  "id": "net-87026d7258111258",
   "eval_version": 1,
   "engine_version": "0.1.0",
   "ruleset": "casual-v1",
-  "parent": "net-714b42dd25033ff6",
-  "samples": 663532,
+  "parent": "net-de93dac08eb959fa",
+  "samples": 22798369,
   "recipe": {
-    "epochs": 12,
-    "batch": 2048,
-    "rate": 0.001,
-    "trust": 0.7,
+    "epochs": 6,
+    "batch": 4096,
+    "rate": 0.002,
+    "trust": 1.0,
     "width": 300.0,
     "seed": 1,
     "threads": 4
@@ -17,11 +17,11 @@
   "gate_nodes": 20000,
   "verdict": {
     "pairs": 200,
-    "wins": 176,
-    "draws": 149,
-    "losses": 75,
-    "score": 0.62625,
-    "low": 0.5925,
-    "high": 0.66
+    "wins": 395,
+    "draws": 4,
+    "losses": 1,
+    "score": 0.9925,
+    "low": 0.98375,
+    "high": 0.99875
   }
 }

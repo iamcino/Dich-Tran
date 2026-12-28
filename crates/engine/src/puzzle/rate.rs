@@ -27,7 +27,7 @@ pub fn rate(pos: &Position, moves: u32) -> Difficulty {
     };
     let terms = Terms::new(Ruleset::CasualV1, dt_rules::Pace::Standard);
     let cancel = CancelToken::default();
-    let options = Options::default();
+    let options = Options::FIRST;
     let end = Searcher::new(8 << 20).search(pos, terms, limits, options, &cancel, &mut look);
     if let Finish::Best { report, .. } = &end {
         look(report);

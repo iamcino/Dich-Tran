@@ -26,6 +26,8 @@ pub struct Match {
     /// Mỗi đợt kiểm định dùng số khác để có khai cuộc mới.
     pub round: u64,
     pub limits: Limits,
+    /// Cách tìm của bản mới và bản cũ.
+    pub options: [Options; 2],
     pub threads: usize,
     pub terms: Terms,
 }
@@ -112,7 +114,7 @@ fn play(
             });
         }
         let who = usize::from(pos.turn() != side);
-        let options = Options::default();
+        let options = rules.options[who];
         match players[who].search(&pos, rules.terms, rules.limits, options, cancel, |_| {}) {
             Finish::Best { mv, .. } => pos.make(mv),
             _ => return None,

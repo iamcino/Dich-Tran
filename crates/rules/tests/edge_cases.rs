@@ -198,3 +198,20 @@ fn bad_boards_are_rejected() {
         Some(WaitingSideInCheck)
     );
 }
+
+#[test]
+fn passing_only_changes_the_turn_and_undoes_cleanly() {
+    let mut pos = Position::initial();
+    play(&mut pos, "h2e2 h9g7");
+    let before = pos.clone();
+    pos.pass();
+    assert_eq!(pos.board(), before.board());
+    assert_eq!(pos.turn(), Color::Black);
+    assert_eq!((pos.quiet_plies(), pos.repetitions()), (0, 1));
+    assert_ne!(pos.key(), before.key());
+    let reply = pos.legal_moves()[0];
+    pos.make(reply);
+    pos.unmake();
+    pos.unmake();
+    assert_eq!(pos, before);
+}

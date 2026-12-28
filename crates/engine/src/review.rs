@@ -257,7 +257,7 @@ impl Look<'_> {
         let played = crate::puzzle::rules_move(played);
         let (pos, terms, limits) = (self.pos, self.terms, self.limits);
         let mut best = Vec::new();
-        let options = Options::default();
+        let options = Options::FIRST;
         self.searcher
             .search(pos, terms, limits, options, self.cancel, |r| {
                 best.push(r.clone());
@@ -277,7 +277,7 @@ impl Look<'_> {
         };
         let mut only = Vec::new();
         self.searcher
-            .search_move(pos, terms, played, limits, self.cancel, |r| {
+            .search_move(pos, terms, played, limits, options, self.cancel, |r| {
                 only.push(r.clone());
             });
         let chosen = only.pop();

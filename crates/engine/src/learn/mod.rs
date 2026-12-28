@@ -5,6 +5,7 @@
 mod arena;
 mod fit;
 mod games;
+mod puzzles;
 mod round;
 mod store;
 

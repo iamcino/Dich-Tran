@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     mem,
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -14,6 +14,7 @@ use dt_protocol::Score;
 use dt_rules::{Color, Move, Outcome, Position, Ruleset, Terms, Winner};
 
 use crate::{
+    attack::defended,
     eval::{VALUE, can_attack, cell_score},
     net::{Net, Sums},
     table::{Bound, Table},
@@ -91,6 +92,22 @@ pub struct Options {
     pub check_extension: bool,
     /// Coi thế quay lại trong cùng nhánh tìm là lặp mãi, không đợi đủ số lần của luật.
     pub cycles: bool,
+    /// Nhường thử một lượt, đối phương vẫn không gỡ được thì bỏ nhánh.
+    pub null_move: bool,
+    /// Giảm độ sâu theo cả độ sâu lẫn thứ tự nước, thay vì chỉ một hai lượt. Cần `reductions`.
+    pub deep_reductions: bool,
+    /// Gần hết độ sâu thì bỏ các nước yên tĩnh xếp cuối hoặc quá xa cửa sổ.
+    pub skip_quiets: bool,
+    /// Bắt đầu mỗi vòng bằng cửa sổ hẹp quanh điểm của vòng trước.
+    pub aspiration: bool,
+    /// Trừ điểm nước yên tĩnh đã thử mà không gây cắt, và nhớ nước hay sau từng nước đối phương.
+    pub better_history: bool,
+    /// Nước bắt quân lỗ thì thử sau cùng, và bỏ qua khi đã hết độ sâu.
+    pub losing_captures: bool,
+    /// Nghĩ hết giới hạn, và lấy cả nước tốt nhất của vòng còn dở.
+    pub full_budget: bool,
+    /// Khi ván đi tiếp thì dùng lại những gì đã tính ở nước trước.
+    pub carry_over: bool,
 }
 
 impl Default for Options {
@@ -105,11 +122,41 @@ impl Default for Options {
             futility: true,
             check_extension: true,
             cycles: true,
+            null_move: true,
+            deep_reductions: true,
+            skip_quiets: true,
+            aspiration: true,
+            better_history: true,
+            losing_captures: true,
+            full_budget: true,
+            carry_over: true,
         }
     }
 }
 
 impl Options {
+    /// Cách tìm của bản đầu tiên. Thang điểm người chơi, nhận xét nước đi và độ khó của kho thế
+    /// đều đã đo bằng bản này, nên phải giữ nguyên để số cũ và số mới so được với nhau.
+    pub const FIRST: Self = Self {
+        quiescence: true,
+        ordering: true,
+        table: true,
+        same_depth_only: false,
+        pvs: true,
+        reductions: true,
+        futility: true,
+        check_extension: true,
+        cycles: true,
+        null_move: false,
+        deep_reductions: false,
+        skip_quiets: false,
+        aspiration: false,
+        better_history: false,
+        losing_captures: false,
+        full_budget: false,
+        carry_over: false,
+    };
+
     /// Cho đúng điểm của minimax cùng độ sâu: không cắt tỉa chọn lọc, không tìm thêm.
     pub const EXACT: Self = Self {
         quiescence: false,
@@ -121,6 +168,7 @@ impl Options {
         futility: false,
         check_extension: false,
         cycles: false,
+        ..Self::FIRST
     };
 }
 
@@ -191,11 +239,13 @@ struct Frame {
     red: i32,
     /// Số quân còn tấn công được của cả hai bên.
     attackers: u8,
+    /// Số Xe, Pháo, Mã của Đỏ và của Đen.
+    heavy: [u8; 2],
     captured: i8,
     /// Nước dẫn tới thế này: mã quân đi, ô đi, ô đến.
     moved: (i8, u8, u8),
-    /// Bên đến lượt đang bị chiếu. Chỉ có nghĩa từ gốc tìm trở đi.
-    check: bool,
+    /// Bên đến lượt có đang bị chiếu không. Trống là chưa ai hỏi.
+    check: Option<bool>,
     /// Số lần thế này đã xuất hiện, kể cả lần này.
     seen: u32,
     /// Chỗ thế này xuất hiện gần nhất trước đó.
@@ -214,6 +264,16 @@ enum Entered {
 pub struct Searcher {
     table: Table,
     net: Option<Arc<Net>>,
+    /// Ván và cách tìm của lần trước, để biết lần này có đi tiếp ván đó không.
+    last: Option<(Position, Terms, Options)>,
+    memory: Memory,
+}
+
+/// Những gì học được về thứ tự nước đi, dùng tiếp cho nước sau của cùng ván.
+#[derive(Default)]
+struct Memory {
+    history: Vec<[i32; 90]>,
+    follow: Vec<i16>,
 }
 
 impl Searcher {
@@ -222,6 +282,8 @@ impl Searcher {
         Self {
             table: Table::new(table_bytes),
             net: None,
+            last: None,
+            memory: Memory::default(),
         }
     }
 
@@ -262,17 +324,18 @@ impl Searcher {
 
     /// Như [`Searcher::search`], nhưng ở gốc chỉ xét `only`, để so nước này với nước tốt nhất
     /// ở cùng thế và cùng độ sâu. `only` phải là nước hợp lệ.
+    #[allow(clippy::too_many_arguments)]
     pub fn search_move(
         &mut self,
         pos: &Position,
         terms: Terms,
         only: Move,
         limits: Limits,
+        options: Options,
         cancel: &CancelToken,
         on_depth: impl FnMut(&Report),
     ) -> Finish {
         debug_assert!(pos.is_legal(only));
-        let options = Options::default();
         self.run(pos, terms, Some(only), limits, options, cancel, on_depth)
     }
 
@@ -294,7 +357,15 @@ impl Searcher {
         if let Some(outcome) = pos.outcome_under(terms) {
             return Finish::Over(outcome);
         }
-        self.table.start_search();
+        // Tìm riêng một nước thì phải độc lập, để hai lần so được với nhau.
+        let last = self.last.take();
+        let carry = options.carry_over && only.is_none();
+        let keep = carry
+            && last.is_some_and(|(last, same_terms, same)| {
+                same_terms == terms && same == options && continues(pos, &last)
+            });
+        self.table.start_search(keep);
+        let memory = mem::take(&mut self.memory);
         let mut run = Run::new(
             &mut self.table,
             self.net.as_deref(),
@@ -306,11 +377,18 @@ impl Searcher {
             started,
         );
         run.only = only;
+        if keep {
+            run.history = memory.history;
+            run.follow = memory.follow;
+            for score in run.history.iter_mut().flatten() {
+                *score /= 2;
+            }
+        }
         let report = run.deepen(&mut on_depth);
         if cancel.is_cancelled() {
             return Finish::Cancelled;
         }
-        match report {
+        let finish = match report {
             Some(report) => Finish::Best {
                 mv: report.pv[0],
                 report,
@@ -319,8 +397,26 @@ impl Searcher {
                 (Finish::Best { report, .. }, Some(mv)) => Finish::Best { mv, report },
                 (finish, _) => finish,
             },
+        };
+        if carry {
+            self.memory = Memory {
+                history: run.history,
+                follow: run.follow,
+            };
+            self.last = Some((pos.clone(), terms, options));
         }
+        finish
     }
+}
+
+/// `pos` có phải là `last` đi thêm vài nước không.
+fn continues(pos: &Position, last: &Position) -> bool {
+    let more = pos.ply().saturating_sub(last.ply());
+    let mut back = pos.clone();
+    (0..more).for_each(|_| {
+        back.unmake();
+    });
+    more <= 4 && back == *last
 }
 
 struct Run<'a> {
@@ -339,6 +435,8 @@ struct Run<'a> {
     started: Instant,
     nodes: u64,
     stopped: bool,
+    /// Độ sâu của vòng đang tìm.
+    depth: u32,
     /// Vừa làm việc lâu, phải xem đồng hồ ngay ở nút sau.
     clock_due: bool,
     frames: Vec<Frame>,
@@ -352,6 +450,16 @@ struct Run<'a> {
     killers: Vec<[Option<Move>; 2]>,
     /// Điểm các nước yên tĩnh từng gây cắt, theo mã quân và ô đến.
     history: Vec<[i32; 90]>,
+    /// Như `history`, nhưng theo cả nước đi trước đó một và hai lượt.
+    follow: Vec<i16>,
+    /// Nước tốt nhất ở gốc trong vòng đang tìm dở, kèm điểm và biến chính.
+    partial: Option<(i32, Vec<Move>)>,
+    /// Nước yên tĩnh vừa bác được một nước, theo mã quân và ô đến của nước bị bác.
+    answers: Vec<[Option<Move>; 90]>,
+    /// Các nước yên tĩnh đã thử ở mỗi lượt.
+    tried: Vec<Vec<Move>>,
+    /// Điểm tĩnh ở mỗi lượt, để biết thế đang tốt lên hay xấu đi.
+    statics: Vec<Option<i32>>,
     /// Kết luận của luật thi đấu theo đường đi, vì phân xử vòng lặp rất chậm.
     verdicts: HashMap<u64, Option<Outcome>>,
 }
@@ -382,9 +490,10 @@ impl<'a> Run<'a> {
             key: start.key(),
             red: cells().map(|(sq, &cell)| cell_score(cell, sq)).sum(),
             attackers: cells().filter(|&(_, &cell)| can_attack(cell)).count() as u8,
+            heavy: [1, -1].map(|side| cells().filter(|&(_, &c)| is_heavy(c * side)).count() as u8),
             captured: 0,
             moved: (0, 0, 0),
-            check: false,
+            check: None,
             seen: 1,
             before: None,
             repeated: 0,
@@ -408,6 +517,7 @@ impl<'a> Run<'a> {
             started,
             nodes: 0,
             stopped: false,
+            depth: 0,
             clock_due: false,
             frames: vec![first],
             root: played.len(),
@@ -416,6 +526,18 @@ impl<'a> Run<'a> {
             scratch: Vec::new(),
             killers: vec![[None; 2]; MAX_PLY + 2],
             history: vec![[0; 90]; 15],
+            follow: vec![
+                0;
+                if options.better_history {
+                    SLOTS * SLOTS
+                } else {
+                    0
+                }
+            ],
+            partial: None,
+            answers: vec![[None; 90]; 15],
+            tried: vec![Vec::new(); MAX_PLY + 2],
+            statics: vec![None; MAX_PLY + 2],
             verdicts: HashMap::new(),
         };
         for mv in played {
@@ -428,8 +550,19 @@ impl<'a> Run<'a> {
         let only_move = self.pos.legal_moves().len() == 1;
         let mut done: Option<Report> = None;
         for depth in 1..=self.limits.depth.min(MAX_PLY as u32) {
-            let value = self.node(depth as i32, -INFINITY, INFINITY, 0);
+            self.depth = depth;
+            self.partial = None;
+            let value = self.look(depth as i32, done.as_ref().map(|r| r.value));
             if self.stopped {
+                // Vòng dở luôn thử nước tốt nhất của vòng trước đầu tiên, nên nước nó đang
+                // giữ ít nhất cũng tốt bằng.
+                if self.options.full_budget
+                    && let Some(report) = &mut done
+                    && let Some((value, pv)) = self.partial.take()
+                {
+                    report.value = value;
+                    report.pv = pv;
+                }
                 break;
             }
             let report = Report {
@@ -446,6 +579,9 @@ impl<'a> Run<'a> {
             }
             // Vòng sau thường tốn hơn tổng các vòng trước, bắt đầu cũng không kịp xong.
             let late = |limit: Duration| self.started.elapsed() > limit / 2;
+            if self.options.full_budget {
+                continue;
+            }
             if self.nodes > self.limits.nodes / 2 || self.limits.time.is_some_and(late) {
                 break;
             }
@@ -456,6 +592,33 @@ impl<'a> Run<'a> {
             report.elapsed = self.started.elapsed();
         }
         done
+    }
+
+    /// Một vòng ở gốc. Cửa sổ hẹp trượt ra ngoài thì nới dần cho tới khi điểm nằm trong.
+    fn look(&mut self, depth: i32, last: Option<i32>) -> Value {
+        let (mut alpha, mut beta, mut width) = (-INFINITY, INFINITY, 30);
+        if let Some(last) = last
+            && self.options.aspiration
+            && depth >= 4
+            && last.abs() < MATE_BOUND
+        {
+            (alpha, beta) = (last - width, last + width);
+        }
+        loop {
+            let value = self.node(depth, alpha, beta, 0);
+            let low = value.score <= alpha && alpha > -INFINITY;
+            let high = value.score >= beta && beta < INFINITY;
+            if self.stopped || !(low || high) {
+                return value;
+            }
+            width *= 4;
+            let wide = width > 1_000 || value.score.abs() >= MATE_BOUND;
+            if low {
+                alpha = if wide { -INFINITY } else { value.score - width };
+            } else {
+                beta = if wide { INFINITY } else { value.score + width };
+            }
+        }
     }
 
     /// Nước hợp lệ khi chưa xong vòng đầu: nước tốt nhất trong số đã thử, còn nếu chưa
@@ -495,6 +658,12 @@ impl<'a> Run<'a> {
         self.frames.last().expect("luôn có thế gốc của ván")
     }
 
+    /// Bên đến lượt có đang bị chiếu không, nhớ lại cho lần hỏi sau.
+    fn check(&mut self) -> bool {
+        let frame = self.frames.last_mut().expect("luôn có thế gốc của ván");
+        *frame.check.get_or_insert_with(|| self.pos.in_check())
+    }
+
     fn static_score(&mut self) -> i32 {
         let turn = self.pos.turn();
         let plain = self.top().red * i32::from(turn.sign());
@@ -523,7 +692,9 @@ impl<'a> Run<'a> {
             }
             let sums = &mut self.sums[self.known];
             let (from, to) = (usize::from(from), usize::from(to));
-            sums.play(net, moved, from, to, frame.captured);
+            if moved != 0 {
+                sums.play(net, moved, from, to, frame.captured);
+            }
             self.known += 1;
         }
         &self.sums[now - 1]
@@ -547,19 +718,39 @@ impl<'a> Run<'a> {
         if seen > 1 {
             repeated ^= mix(key.wrapping_add(u64::from(seen)));
         }
+        let mut heavy = last.heavy;
+        heavy[usize::from(captured < 0)] -= u8::from(is_heavy(captured.abs()));
         self.frames.push(Frame {
             key,
+            heavy,
             red: last.red + cell_score(moved, to)
                 - cell_score(moved, from)
                 - cell_score(captured, to),
             attackers: last.attackers - u8::from(can_attack(captured)),
             captured,
             moved: (moved, mv.from(), mv.to()),
-            check: false,
+            check: None,
             seen,
             before,
             repeated,
             path: mix(last.path ^ key),
+        });
+    }
+
+    /// Nhường lượt. Hoàn tác bằng [`Run::unmake`] như một nước thường.
+    fn pass(&mut self) {
+        self.pos.pass();
+        let (last, key) = (*self.top(), self.pos.key());
+        self.frames.push(Frame {
+            key,
+            captured: 0,
+            moved: (0, 0, 0),
+            check: None,
+            seen: 1,
+            before: None,
+            repeated: 0,
+            path: mix(last.path ^ key),
+            ..last
         });
     }
 
@@ -590,8 +781,7 @@ impl<'a> Run<'a> {
         if self.stop() {
             return Entered::Leaf(Value::board(0));
         }
-        let check = self.pos.in_check();
-        self.frames.last_mut().expect("có thế gốc").check = check;
+        let check = self.check();
         if ply > 0
             && let Some(value) = self.adjudicate(ply)
         {
@@ -674,8 +864,8 @@ impl<'a> Run<'a> {
         // phương vừa chiếu.
         let now = self.frames.len() - 1;
         let checked = |last: usize| (back + 1..=last).rev().step_by(2);
-        let they = checked(now).all(|i| self.frames[i].check);
-        let we = checked(now - 1).all(|i| self.frames[i].check);
+        let they = checked(now).all(|i| self.frames[i].check == Some(true));
+        let we = checked(now - 1).all(|i| self.frames[i].check == Some(true));
         match (they, we) {
             (true, false) => PERPETUAL,
             (false, true) => -PERPETUAL,
@@ -736,14 +926,56 @@ impl<'a> Run<'a> {
             }
         }
 
-        if options.futility && narrow && !check && depth <= 3 && beta.abs() < MATE_BOUND {
-            let score = self.static_score();
-            if score - 110 * depth >= beta && self.pos.has_legal_move() {
-                return Value::board(score);
+        let selective = options.null_move || options.deep_reductions || options.skip_quiets;
+        let quiet_score = (selective && !check).then(|| self.static_score());
+        self.statics[ply] = quiet_score;
+        let improving = quiet_score.is_some_and(|now| {
+            ply >= 2 && self.statics[ply - 2].is_some_and(|before| now > before)
+        });
+
+        if options.futility && narrow && !check && beta.abs() < MATE_BOUND {
+            let (deepest, step) = if options.skip_quiets {
+                (6, 80)
+            } else {
+                (3, 110)
+            };
+            if depth <= deepest {
+                let score = quiet_score.unwrap_or_else(|| self.static_score());
+                if score - step * depth >= beta && self.pos.has_legal_move() {
+                    return Value::board(score);
+                }
             }
         }
 
-        self.pos.legal_moves_into(&mut self.scratch);
+        // Cờ tàn ít quân hay có thế mà bên phải đi lại thiệt, nên phải còn quân mạnh.
+        let us = usize::from(self.pos.turn() == Color::Black);
+        if options.null_move
+            && narrow
+            && depth >= 3
+            && ply > 0
+            && beta.abs() < MATE_BOUND
+            && self.top().moved.0 != 0
+            && self.top().heavy[us] >= 2
+            && quiet_score.is_some_and(|score| score >= beta)
+            && self.pos.has_legal_move()
+        {
+            let over = quiet_score.map_or(0, |score| (score - beta) / 200).min(3);
+            self.pass();
+            let value = self.child(depth - 3 - depth / 4 - over, beta - 1, beta, ply);
+            self.unmake();
+            if self.stopped {
+                return Value::board(0);
+            }
+            // Thắng thấy được sau khi nhường lượt chưa phải thắng thật.
+            if value.score >= beta {
+                return Value {
+                    score: beta,
+                    ..value
+                };
+            }
+        }
+
+        self.pos.legal_moves_given(check, &mut self.scratch);
         if self.scratch.is_empty() {
             return Value::board(ply as i32 - MATE);
         }
@@ -757,13 +989,31 @@ impl<'a> Run<'a> {
         let mut best = -INFINITY;
         let mut best_move = None;
         let mut historic = false;
+        self.tried[ply].clear();
+        let enough = (4 + depth * depth) as usize / if improving { 1 } else { 2 } + 3;
         for index in 0..moves.len() {
             if options.ordering {
                 pull_best(&mut moves[index..]);
             }
-            let mv = moves[index].1;
+            let (rank, mv) = moves[index];
             self.make(mv);
             let quiet = self.top().captured == 0;
+            if options.skip_quiets
+                && quiet
+                && narrow
+                && !check
+                && depth <= 6
+                && index > 0
+                && best > -MATE_BOUND
+                && rank < 1_000_000
+            {
+                let far = quiet_score.is_some_and(|score| score + 120 + 100 * depth <= alpha);
+                if (far || index >= enough) && !self.check() {
+                    self.unmake();
+                    // Đã bỏ nước thì điểm thấp nhất có thể nói là cửa sổ.
+                    continue;
+                }
+            }
             let next = depth - 1;
             let mut value;
             if index == 0 || !options.pvs {
@@ -775,8 +1025,13 @@ impl<'a> Run<'a> {
                     && depth >= 3
                     && index >= 4
                     && self.killers[ply].iter().all(|&k| k != Some(mv))
-                    && !self.pos.in_check();
-                let less = if late {
+                    && !self.check();
+                let less = if late && options.deep_reductions {
+                    let less = reduction(depth, index) + i32::from(!improving)
+                        - i32::from(!narrow)
+                        - (rank / 14_000).clamp(-1, 2);
+                    less.clamp(0, next - 1)
+                } else if late {
                     1 + i32::from(index >= 14 && depth >= 5)
                 } else {
                     0
@@ -800,6 +1055,9 @@ impl<'a> Run<'a> {
                 if best > alpha {
                     alpha = best;
                     self.extend_pv(ply, mv);
+                    if ply == 0 {
+                        self.partial = Some((best, self.pv[0].clone()));
+                    }
                 }
                 if best >= beta {
                     // Cận dưới chỉ dựa vào nước này.
@@ -809,6 +1067,9 @@ impl<'a> Run<'a> {
                     }
                     break;
                 }
+            }
+            if quiet {
+                self.tried[ply].push(mv);
             }
         }
         self.moves[ply] = moves;
@@ -855,7 +1116,7 @@ impl<'a> Run<'a> {
     ) -> Value {
         let mut best = -INFINITY;
         if check {
-            self.pos.legal_moves_into(&mut self.scratch);
+            self.pos.legal_moves_given(true, &mut self.scratch);
             if self.scratch.is_empty() {
                 return Value::board(ply as i32 - MATE);
             }
@@ -868,9 +1129,10 @@ impl<'a> Run<'a> {
                 return Value::board(best);
             }
             alpha = alpha.max(best);
-            self.pos.captures_into(&mut self.scratch);
+            self.pos.captures_given(false, &mut self.scratch);
         }
         let stand = best;
+        let skip_losing = self.options.losing_captures && !check;
         self.rank(ply, None, !self.options.ordering);
         let mut moves = mem::take(&mut self.moves[ply]);
         let mut historic = false;
@@ -878,7 +1140,10 @@ impl<'a> Run<'a> {
             if self.options.ordering {
                 pull_best(&mut moves[index..]);
             }
-            let mv = moves[index].1;
+            let (rank, mv) = moves[index];
+            if skip_losing && rank < 0 {
+                break;
+            }
             if self.options.futility && !check && alpha.abs() < MATE_BOUND {
                 let to = usize::from(mv.to());
                 let gain = cell_score(self.pos.board()[to], to).abs();
@@ -931,6 +1196,18 @@ impl<'a> Run<'a> {
         if killers[0] != Some(mv) {
             *killers = [Some(mv), killers[0]];
         }
+        if self.options.better_history {
+            let (moved, _, to) = self.top().moved;
+            if moved != 0 {
+                self.answers[(moved + 7) as usize][usize::from(to)] = Some(mv);
+            }
+            let bonus = (depth * depth * 16).min(1_600);
+            self.nudge(mv, bonus);
+            let tried = mem::take(&mut self.tried[ply]);
+            tried.iter().for_each(|&other| self.nudge(other, -bonus));
+            self.tried[ply] = tried;
+            return;
+        }
         let cell = self.pos.board()[usize::from(mv.from())];
         let score = &mut self.history[(cell + 7) as usize][usize::from(mv.to())];
         *score += depth * depth;
@@ -941,12 +1218,37 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Hai nước vừa đi, dạng chỗ trong `follow`. Không có khi là nhường lượt hoặc thế gốc.
+    fn befores(&self) -> [Option<usize>; 2] {
+        [1, 2].map(|back| {
+            let (moved, _, to) = self.frames.get(self.frames.len().checked_sub(back)?)?.moved;
+            (moved != 0).then(|| slot(moved, usize::from(to)))
+        })
+    }
+
+    /// Kéo điểm của nước về phía `bonus`, luôn nằm trong ±16.384.
+    fn nudge(&mut self, mv: Move, bonus: i32) {
+        let cell = self.pos.board()[usize::from(mv.from())];
+        let score = &mut self.history[(cell + 7) as usize][usize::from(mv.to())];
+        *score += bonus - *score * bonus.abs() / 16_384;
+        let now = slot(cell, usize::from(mv.to()));
+        for before in self.befores().into_iter().flatten() {
+            let score = &mut self.follow[before * SLOTS + now];
+            let old = i32::from(*score);
+            *score = (old + bonus - old * bonus.abs() / 16_384) as i16;
+        }
+    }
+
     /// Chuyển các nước trong `scratch` vào bộ đệm của `ply`, kèm điểm để sắp thứ tự.
     fn rank(&mut self, ply: usize, first: Option<Move>, plain: bool) {
         let mut ranked = mem::take(&mut self.moves[ply]);
         ranked.clear();
         let board = self.pos.board();
         let killers = self.killers[ply];
+        let (moved, _, to) = self.frames[self.frames.len() - 1].moved;
+        let answer = self.answers[(moved + 7) as usize][usize::from(to)];
+        let losing = self.options.losing_captures;
+        let follow = self.options.better_history.then(|| self.befores());
         ranked.extend(self.scratch.iter().map(|&mv| {
             let piece = board[usize::from(mv.from())];
             let target = board[usize::from(mv.to())];
@@ -957,18 +1259,59 @@ impl<'a> Run<'a> {
             } else if target != 0 {
                 // Quân bị bắt càng quý, quân bắt càng rẻ thì càng thử trước.
                 let value = |cell: i8| VALUE[usize::from(cell.unsigned_abs())];
-                2_000_000 + value(target) * 16 - value(piece)
+                let rank = value(target) * 16 - value(piece);
+                let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+                let lost = || value(piece) - value(target);
+                if losing && lost() > 50 && defended(board, from, to) {
+                    rank - 1_000_000
+                } else {
+                    2_000_000 + rank
+                }
             } else if killers[0] == Some(mv) {
                 1_000_001
             } else if killers[1] == Some(mv) {
                 1_000_000
+            } else if answer == Some(mv) {
+                999_999
             } else {
-                self.history[(piece + 7) as usize][usize::from(mv.to())]
+                let to = usize::from(mv.to());
+                let mut score = self.history[(piece + 7) as usize][to];
+                for before in follow.into_iter().flatten().flatten() {
+                    score += i32::from(self.follow[before * SLOTS + slot(piece, to)]);
+                }
+                score
             };
             (rank, mv)
         }));
         self.moves[ply] = ranked;
     }
+}
+
+/// Số cặp mã quân và ô.
+const SLOTS: usize = 15 * 90;
+fn slot(cell: i8, to: usize) -> usize {
+    (cell + 7) as usize * 90 + to
+}
+
+fn is_heavy(cell: i8) -> bool {
+    use dt_rules::Piece::{Cannon, Chariot, Horse};
+    [Horse, Chariot, Cannon]
+        .iter()
+        .any(|&piece| piece as i8 == cell)
+}
+
+/// Số lượt tìm nông đi cho nước thứ `index`.
+fn reduction(depth: i32, index: usize) -> i32 {
+    static TABLE: LazyLock<Vec<[u8; 64]>> = LazyLock::new(|| {
+        let row = |d: usize| std::array::from_fn(|i| cell(d, i));
+        fn cell(depth: usize, index: usize) -> u8 {
+            // Chỉ cộng nhân số nguyên trên log2 nhân 16, để mọi máy ra cùng số.
+            let log = |x: usize| (x.max(1).pow(4) as u64).pow(2).ilog2() as usize * 2;
+            ((log(depth) * log(index) / 90 + 8) / 16) as u8
+        }
+        (0..64).map(row).collect()
+    });
+    i32::from(TABLE[depth.clamp(0, 63) as usize][index.min(63)])
 }
 
 /// Đưa nước có điểm cao nhất lên đầu, giữ thứ tự ổn định khi bằng điểm.

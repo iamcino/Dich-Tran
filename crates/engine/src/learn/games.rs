@@ -88,7 +88,7 @@ pub fn opening(seed: u64, plies: usize, terms: Terms) -> Position {
             ..Limits::default()
         };
         let cancel = CancelToken::default();
-        let finish = judge.search(&pos, terms, limits, Options::default(), &cancel, |_| {});
+        let finish = judge.search(&pos, terms, limits, Options::FIRST, &cancel, |_| {});
         // Thế đã hết cờ thì không có nước nào, nên cũng bị bỏ ở đây.
         if let Finish::Best { report, .. } = finish
             && report.value.abs() < 80

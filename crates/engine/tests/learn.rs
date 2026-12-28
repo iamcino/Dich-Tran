@@ -15,6 +15,7 @@ use dt_engine::{
         LearnError, Learner, Manifest, ModelStore, Outcome, Plan, Played, Recipe, Sample, Step,
         Verdict, fit, opening, random, self_play, start,
     },
+    puzzle::{Packed, Proof, verify_win},
 };
 use dt_rules::{Pace, Ruleset, Terms};
 
@@ -51,6 +52,8 @@ fn tiny(seed: u64) -> Recipe {
         epochs: 2,
         batch: 128,
         rate: 0.003,
+        // Ít ván thì điểm tìm gần như trùng điểm gốc, phải có kết quả ván mới thấy là học được.
+        trust: 0.7,
         seed,
         threads: 2,
         ..Recipe::default()
@@ -243,6 +246,8 @@ fn a_damaged_model_falls_back_to_the_previous_one() {
 
 fn small_plan() -> Plan {
     Plan {
+        puzzles: 2,
+        puzzle_nodes: 5_000,
         games: 20,
         nodes: 50,
         keep_games: 30,
@@ -254,19 +259,67 @@ fn small_plan() -> Plan {
     }
 }
 
+/// Hai thế thắng được ngay và một thế chỉ có Tướng với Tốt, không ai thắng nổi.
+const PUZZLES: &str = "3k5/9/9/9/9/9/9/R8/1R7/4K4 w - - 0 1
+4k4/9/R8/9/9/9/9/9/1R7/3K5 w - - 0 1
+4k4/9/9/9/9/2B6/9/1p2B1p2/5K3/9 w - - 0 1
+";
+
+/// Vòng giải rồi học: thế giải được thì thôi, thế chưa giải được thì mỗi bản chỉ thử một lần.
+#[test]
+fn the_current_model_solves_puzzles_before_it_learns() {
+    let dir = Dir::new("solve");
+    let store = ModelStore::open(dir.join("models")).unwrap();
+    let learner = Learner::open(dir.join("data"), store).unwrap();
+    let learner = learner.with_puzzles(PUZZLES);
+    let round = |plan: Plan| {
+        let tries = AtomicUsize::new(0);
+        let count = |step| {
+            let solving = usize::from(matches!(step, Step::Solving { .. }));
+            tries.fetch_add(solving, Ordering::Relaxed);
+        };
+        let cancel = CancelToken::default();
+        let outcome = learner.upgrade(plan, &[], &cancel, count).unwrap();
+        (tries.into_inner(), matches!(outcome, Outcome::Promoted(_)))
+    };
+    let plan = Plan {
+        puzzles: 9,
+        ..small_plan()
+    };
+    let (tries, promoted) = round(plan);
+    assert_eq!(tries, 3);
+    let solved = learner.solved().unwrap();
+    assert_eq!(solved.len(), 2);
+    for line in &solved {
+        let packed = Packed::parse(line).unwrap();
+        assert!(PUZZLES.contains(packed.board));
+        let id: dt_protocol::Id = "the".to_owned().try_into().unwrap();
+        let Proof::Win { lines, .. } = packed.solution(&id, &id).unwrap().proof else {
+            panic!();
+        };
+        let fen = format!("{} w - - 0 1", packed.board);
+        let start = dt_rules::Position::from_fen(&fen).unwrap();
+        verify_win(&start, terms(), &lines[0]).unwrap();
+    }
+    assert_eq!(round(plan).0, usize::from(promoted));
+    assert_eq!(learner.solved().unwrap(), solved);
+}
+
 /// Dừng ở từng bước rồi chạy tiếp phải ra đúng kết quả như chạy một mạch.
 #[test]
 fn a_stopped_round_resumes_where_it_was() {
     let (whole, cut) = (Dir::new("whole"), Dir::new("cut"));
     let learner = |dir: &Dir| {
         let store = ModelStore::open(dir.join("models")).unwrap();
-        Learner::open(dir.join("data"), store).unwrap()
+        let learner = Learner::open(dir.join("data"), store).unwrap();
+        learner.with_puzzles(PUZZLES)
     };
     let plan = small_plan();
     let cancel = CancelToken::default();
     let expected = learner(&whole).upgrade(plan, &[], &cancel, |_| {}).unwrap();
 
     for stop in [
+        |step| matches!(step, Step::Solving { done: 1, .. }),
         |step| matches!(step, Step::Playing { done: 1, .. }),
         |step| matches!(step, Step::Fitting { .. }),
         |step| matches!(step, Step::Gating { .. }),
@@ -301,6 +354,7 @@ fn later_rounds_keep_only_recent_games() {
     let dir = Dir::new("rounds");
     let store = ModelStore::open(dir.join("models")).unwrap();
     let learner = Learner::open(dir.join("data"), store).unwrap();
+    let learner = learner.with_puzzles("");
     for _ in 0..2 {
         let outcome = learner.upgrade(small_plan(), &[], &CancelToken::default(), |_| {});
         if let Outcome::Kept { verdict } = outcome.unwrap() {
@@ -342,6 +396,7 @@ fn finished_games_are_learned_once_and_forgotten_on_request() {
     let dir = Dir::new("played");
     let store = ModelStore::open(dir.join("models")).unwrap();
     let learner = Learner::open(dir.join("data"), store).unwrap();
+    let learner = learner.with_puzzles("");
     let count = || {
         let files = fs::read_dir(dir.join("data")).unwrap().filter(|entry| {
             let name = entry.as_ref().unwrap().file_name();

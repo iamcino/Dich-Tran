@@ -3,8 +3,9 @@
 //! ```sh
 //! cino-trainer run <thư mục> [số đợt] [số luồng]    # dừng lúc nào cũng được, chạy lại là tiếp
 //! cino-trainer status <thư mục>
+//! cino-trainer solved <thư mục>                    # các thế đã tự giải được, theo dạng gọn
 //! cino-trainer rollback <thư mục>
-//! cino-trainer match <mạng | baseline> <mạng | baseline> [số cặp] [số nút]
+//! cino-trainer match <mạng | baseline> <mạng | baseline> [số cặp] [số nút] [first: bên sau tìm theo cách cũ]
 //! ```
 //!
 //! `<thư mục>/models` là kho mạng để ứng dụng dùng, `<thư mục>/data` là dữ liệu tự đấu.
@@ -20,7 +21,7 @@ use std::{
 };
 
 use dt_engine::{
-    CancelToken, Limits, MODEL, Net,
+    CancelToken, Limits, MODEL, Net, Options,
     learn::{Learner, Match, ModelStore, Outcome, Plan, Step, compare},
 };
 use dt_rules::{Pace, Ruleset, Terms};
@@ -31,6 +32,7 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args.as_slice() {
         ["run", dir, rest @ ..] => run(Path::new(dir), rest),
+        ["solved", dir] => solved(Path::new(dir)),
         ["status", dir] => status(Path::new(dir)),
         ["rollback", dir] => roll_back(Path::new(dir)),
         ["match", new, old, rest @ ..] => duel(new, old, rest),
@@ -67,26 +69,29 @@ fn run(dir: &Path, rest: &[&str]) -> Result<(), Box<dyn Error>> {
     for _ in 0..rounds {
         let started = Instant::now();
         let shown = Mutex::new(None);
-        let outcome = learner.upgrade(
-            Plan::new(terms(), threads),
-            &[],
-            &CancelToken::default(),
-            |step| {
-                let (name, done, of) = match step {
-                    Step::Reviewing { done, of } => ("xem lại ván", done, of),
-                    Step::Playing { done, of } => ("tự đấu", done, of),
-                    Step::Fitting { done, of } => ("luyện", done, of),
-                    Step::Gating { done, of } => ("kiểm định", done, of),
-                };
-                // Mỗi phần mười một dòng là đủ để theo dõi.
-                let now = Some((name, done * 10 / of));
-                let mut shown = shown.lock().unwrap_or_else(PoisonError::into_inner);
-                if *shown != now {
-                    *shown = now;
-                    eprintln!("{name} {done}/{of}");
-                }
-            },
-        )?;
+        // Máy này rảnh, nên bản nào cũng thử hết các thế còn mở, và tìm sâu hơn ứng dụng.
+        let plan = Plan {
+            puzzles: usize::MAX,
+            puzzle_nodes: 12_000_000,
+            ..Plan::new(terms(), threads)
+        };
+        let before = learner.solved()?.len();
+        let outcome = learner.upgrade(plan, &[], &CancelToken::default(), |step| {
+            let (name, done, of) = match step {
+                Step::Reviewing { done, of } => ("xem lại ván", done, of),
+                Step::Solving { done, of } => ("giải thế", done, of),
+                Step::Playing { done, of } => ("tự đấu", done, of),
+                Step::Fitting { done, of } => ("luyện", done, of),
+                Step::Gating { done, of } => ("kiểm định", done, of),
+            };
+            // Mỗi phần mười một dòng là đủ để theo dõi.
+            let now = Some((name, done * 10 / of));
+            let mut shown = shown.lock().unwrap_or_else(PoisonError::into_inner);
+            if *shown != now {
+                *shown = now;
+                eprintln!("{name} {done}/{of}");
+            }
+        })?;
         let seconds = started.elapsed().as_secs();
         let result = match outcome {
             Outcome::Promoted(manifest) => json!({ "result": "promoted", "manifest": manifest }),
@@ -95,7 +100,18 @@ fn run(dir: &Path, rest: &[&str]) -> Result<(), Box<dyn Error>> {
                 json!({ "result": "blunders", "found": found, "needed": needed })
             }
         };
-        println!("{}", json!({ "seconds": seconds, "outcome": result }));
+        println!(
+            "{}",
+            json!({ "seconds": seconds, "solved": learner.solved()?.len() - before, "outcome": result })
+        );
+    }
+    Ok(())
+}
+
+fn solved(dir: &Path) -> Result<(), Box<dyn Error>> {
+    let learner = Learner::open(dir.join("data"), store(dir)?)?;
+    for line in learner.solved()? {
+        println!("{line}");
     }
     Ok(())
 }
@@ -119,6 +135,10 @@ fn duel(new: &str, old: &str, rest: &[&str]) -> Result<(), Box<dyn Error>> {
             path => Some(Arc::new(Net::from_bytes(&fs::read(path)?)?)),
         })
     };
+    let old_search = match rest.get(2) {
+        Some(&"first") => Options::FIRST,
+        _ => Options::default(),
+    };
     let rules = Match {
         pairs: rest.first().map_or(Ok(200), |n| n.parse())?,
         round: 0,
@@ -126,6 +146,7 @@ fn duel(new: &str, old: &str, rest: &[&str]) -> Result<(), Box<dyn Error>> {
             nodes: rest.get(1).map_or(Ok(20_000), |n| n.parse())?,
             ..Limits::default()
         },
+        options: [Options::default(), old_search],
         threads: cores(),
         terms: terms(),
     };

@@ -6,7 +6,7 @@
 //! cino-engine-bench ablate [độ sâu]                mặc định 5
 //! cino-engine-bench levels                         ba mức với giới hạn thật
 //! cino-engine-bench match  <A> <B> [cặp ván]       mặc định 10, A và B là mức chơi,
-//!                                                  số nút, depth:N hoặc random
+//!                                                  số nút, depth:N hoặc random. Mức Khó dùng bản đã học
 //! cino-engine-bench review <A> <B> [cặp ván] [nút]  mặc định 4 và 100000: cho A đấu B rồi
 //!                                                  phân tích, để cân thang điểm nước đi
 //! ```
@@ -136,7 +136,7 @@ fn peak_ram() -> Option<u64> {
 }
 
 fn speed(times: &[u64]) -> Result<Value> {
-    let mut searcher = Searcher::new(TABLE);
+    let mut searcher = Model::bundled().searcher(TABLE);
     let mut runs = Vec::new();
     for &ms in times {
         let limits = Limits {
@@ -184,6 +184,7 @@ fn speed(times: &[u64]) -> Result<Value> {
     }
     Ok(json!({
         "machine": machine(),
+        "model": Model::bundled().id(),
         "table_bytes": searcher.table_bytes(),
         "peak_ram_bytes": peak_ram(),
         "runs": runs,
@@ -247,8 +248,7 @@ fn levels() -> Result<Value> {
                 nodes: 20_000,
                 ..Limits::default()
             };
-            let finish =
-                searcher.search(&pos, terms(), limits, Options::default(), &cancel, |_| {});
+            let finish = searcher.search(&pos, terms(), limits, Options::FIRST, &cancel, |_| {});
             if let Finish::Best { mv, .. } = finish {
                 pos.make(mv);
             }
@@ -257,11 +257,13 @@ fn levels() -> Result<Value> {
     let mut rows = Vec::new();
     for level in Level::ALL {
         let limits = level.limits();
+        let model = level_model(level);
+        let mut searcher = model.searcher(TABLE);
         let (mut times, mut depths, mut cut) = (Vec::new(), Vec::new(), 0);
         for pos in &line {
             let cancel = CancelToken::default();
             let started = Instant::now();
-            let finish = searcher.search(pos, terms(), limits, Options::default(), &cancel, |_| {});
+            let finish = searcher.search(pos, terms(), limits, model.options(), &cancel, |_| {});
             let took = started.elapsed();
             if let Finish::Best { report, .. } = finish {
                 // Một nước duy nhất thì dừng ngay, không nói lên sức của mức chơi.
@@ -402,7 +404,25 @@ fn ablate(depth: u32) -> Result<Value> {
 enum Player {
     /// Chọn đều một nước hợp lệ, làm mốc thấp nhất.
     Random,
-    Engine(Limits),
+    /// Giới hạn, và có dùng bản đã học kèm ứng dụng không.
+    Engine(Limits, bool),
+}
+
+impl Player {
+    fn model(self) -> Model {
+        match self {
+            Player::Engine(_, true) => Model::bundled(),
+            _ => Model::default(),
+        }
+    }
+}
+
+/// Bản mà Host dùng cho mức này, trước khi máy người chơi tự học thêm.
+fn level_model(level: Level) -> Model {
+    match level {
+        Level::Easy | Level::Medium => Model::default(),
+        Level::Hard => Model::bundled(),
+    }
 }
 
 /// `easy`, `medium`, `hard`, số nút mỗi nước, `depth:N`, hoặc `random`.
@@ -411,22 +431,25 @@ fn player(word: &str) -> Result<Player> {
         return Ok(Player::Random);
     }
     if let Some(depth) = word.strip_prefix("depth:") {
-        return Ok(Player::Engine(Limits {
+        let limits = Limits {
             depth: numbers(&[depth])?[0].clamp(1, 20) as u32,
             ..Limits::default()
-        }));
+        };
+        return Ok(Player::Engine(limits, false));
     }
     if let Some(level) = Level::ALL.into_iter().find(|l| l.as_str() == word) {
         // Chỉ giữ giới hạn nút để ván đấu lặp lại được trên máy khác.
-        return Ok(Player::Engine(Limits {
+        let limits = Limits {
             time: None,
             ..level.limits()
-        }));
+        };
+        return Ok(Player::Engine(limits, level == Level::Hard));
     }
-    Ok(Player::Engine(Limits {
+    let limits = Limits {
         nodes: numbers(&[word])?[0],
         ..Limits::default()
-    }))
+    };
+    Ok(Player::Engine(limits, false))
 }
 
 /// Mỗi khai cuộc ngẫu nhiên đấu hai ván đổi màu.
@@ -437,7 +460,7 @@ fn play_match(a: &str, b: &str, pairs: u64) -> Result<Value> {
         let handles: Vec<_> = (0..workers)
             .map(|w| {
                 scope.spawn(move || {
-                    let mut players = [Searcher::new(16 << 20), Searcher::new(16 << 20)];
+                    let mut players = rivals.map(|p| p.model().searcher(16 << 20));
                     (w..pairs)
                         .step_by(workers as usize)
                         .map(|seed| {
@@ -488,8 +511,8 @@ fn duel(
         } else {
             1 - red
         };
-        let limits = match rivals[who] {
-            Player::Engine(limits) => limits,
+        let (limits, learned) = match rivals[who] {
+            Player::Engine(limits, learned) => (limits, learned),
             Player::Random => {
                 let moves = pos.legal_moves();
                 pos.make(moves[below(moves.len())]);
@@ -497,7 +520,11 @@ fn duel(
             }
         };
         let cancel = CancelToken::default();
-        let options = Options::default();
+        let options = if learned {
+            Options::default()
+        } else {
+            Options::FIRST
+        };
         match players[who].search(&pos, terms(), limits, options, &cancel, |_| {}) {
             Finish::Best { mv, .. } => pos.try_make(mv).expect("engine đi đúng luật"),
             finish => unreachable!("{finish:?}"),
@@ -516,7 +543,7 @@ fn review_match(a: &str, b: &str, pairs: u64, nodes: u64) -> Result<Value> {
             .map(|w| {
                 let games = &games;
                 scope.spawn(move || {
-                    let mut players = [Searcher::new(16 << 20), Searcher::new(16 << 20)];
+                    let mut players = rivals.map(|p| p.model().searcher(16 << 20));
                     games
                         .iter()
                         .skip(w)
@@ -635,7 +662,7 @@ fn opening(seed: u64) -> Position {
             ..Limits::default()
         };
         let cancel = CancelToken::default();
-        let finish = judge.search(&pos, terms(), limits, Options::default(), &cancel, |_| {});
+        let finish = judge.search(&pos, terms(), limits, Options::FIRST, &cancel, |_| {});
         if let Finish::Best { report, .. } = finish
             && report.value.abs() < 80
             && evaluate(&pos).abs() < 80

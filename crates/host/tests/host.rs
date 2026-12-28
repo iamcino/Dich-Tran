@@ -972,7 +972,7 @@ mod engine {
         let host = Host::open(dir.db()).unwrap();
         let red = EngineSeat {
             side: Side::Red,
-            ..BLACK
+            level: Level::Hard,
         };
         let model_of = |host: &Host, name: &str| {
             let job = host.engine_turn(&id("r"), &id(name)).unwrap();
@@ -985,6 +985,13 @@ mod engine {
         host.create_vs_engine(&id("new"), alone(None), red).unwrap();
         assert_eq!(model_of(&host, "old"), MODEL);
         assert_eq!(model_of(&host, "new"), model.id());
+        let easy = EngineSeat {
+            level: Level::Easy,
+            ..red
+        };
+        host.create_vs_engine(&id("easy"), alone(None), easy)
+            .unwrap();
+        assert_eq!(model_of(&host, "easy"), MODEL);
 
         // Một engine phục vụ cả hai ván, và chỉ nhận đúng bản ghi trong yêu cầu.
         let engine = Engine::start(1 << 20).unwrap();
