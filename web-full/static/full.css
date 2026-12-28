@@ -91,3 +91,6 @@
 .report-moves{margin:0;padding:0 0 0 1.5rem;max-height:28rem;overflow:auto}
 .report-moves li{padding:.55rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .report-moves small{display:block;color:var(--muted)}
+/* Vượng: the primary action is deliberately heavier and easier to read
+   than decorative brush headings, including in forced-color modes. */
+.mode-key.menu-primary strong{font-family:ThuTich,Georgia,serif;font-weight:600;font-size:1.55rem;line-height:1.35;color:inherit;background:none;-webkit-text-fill-color:currentColor}

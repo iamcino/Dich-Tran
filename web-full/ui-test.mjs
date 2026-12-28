@@ -26,6 +26,7 @@ class Element{
  getContext(){return {putImageData(){}}}
  setAttribute(){}
  scrollIntoView(){}
+ focus(){globalThis.document.activeElement=this}
 }
 const elements=new Map(),el=id=>elements.get(id)||elements.set(id,new Element()).get(id);
 el("mode").value="machine";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";
@@ -51,9 +52,9 @@ async function start(mode,side='red',rule='0',control='none'){
 try{
  await import('./dist/full.js');
  assert.ok(el('loading').hidden);
- assert.equal(el('mainMenu').hidden,false);assert.equal(el('gameShell').hidden,true);
- click('menuLocal');assert.equal(el('gameShell').dataset.screen,'setup');assert.equal(el('mode').value,'local');
- await start('local','red','0','600+5');assert.equal(el('redClock').textContent,'10:00');
+ assert.equal(el('mainMenu').hidden,false);assert.equal(el('gameShell').hidden,true);assert.equal(document.activeElement,el('menuTitle'));
+ click('menuLocal');assert.equal(el('gameShell').dataset.screen,'setup');assert.equal(el('mode').value,'local');assert.equal(document.activeElement,el('setupHeading'));
+ await start('local','red','0','600+5');assert.equal(el('redClock').textContent,'10:00');assert.equal(document.activeElement,el('board'));
  at(70);at(67);await wait(()=>history().length===1&&!el('new').disabled);
  assert.deepEqual(history(),['h2 → e2']);
  click('reviewBack');assert.match(el('status').textContent,/Xem lại · 0/);assert.equal(el('undo').disabled,true);
@@ -86,10 +87,13 @@ try{
  // Menu returns to a separate destination, pauses the active game first.
  click('homeOpen');await wait(()=>!el('mainMenu').hidden);
  click('menuPuzzles');await wait(()=>el('puzzleList').children.length>0&&!el('menuPuzzles').disabled);
- assert.match(el('puzzleCount').textContent,/1273/);
+ assert.match(el('puzzleCount').textContent,/1273/);assert.equal(document.activeElement,el('puzzlesHeading'));
  el('puzzleDifficulty').value='easy';el('puzzleDifficulty').dispatch('change');assert.ok(el('puzzleList').children.length>0);
  const first=el('puzzleList').children[0];first.dispatch('click');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);
- assert.equal(el('puzzleActions').hidden,false);assert.match(el('attemptStatus').textContent,/Mục tiêu/);assert.equal(el('undo').disabled,true);
+ assert.equal(el('puzzleActions').hidden,false);assert.equal(document.activeElement,el('board'));
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);assert.equal(el('menuContinue').textContent,'Tiếp tục giải thế');assert.equal(document.activeElement,el('menuTitle'));
+ click('menuContinue');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);assert.equal(document.activeElement,el('board'));
+ assert.match(el('attemptStatus').textContent,/Mục tiêu/);assert.equal(el('undo').disabled,true);
  // Reveal is explicit, actual Host reply, and the action is sticky.
  click('puzzleReveal');await wait(()=>el('studyResult').children.length>0&&!el('studyNext').disabled);
  assert.match(el('attemptStatus').textContent,/Đã xem lời giải/);
@@ -100,7 +104,7 @@ try{
  click('studyNext');assert.match(el('studyPosition').textContent,/1\//);
  at(70);at(67);assert.deepEqual(await get({op:'attempt',attempt_id:id}),beforeStudy);
  click('studyBack');assert.match(el('studyPosition').textContent,/0\//);
- click('studyClose');assert.equal(el('studyControls').hidden,true);assert.equal(el('studyResult').children.length,0);
+ click('studyClose');assert.equal(el('studyControls').hidden,true);assert.equal(document.activeElement,el('puzzleReveal'));assert.equal(el('studyResult').children.length,0);
  click('puzzleRetry');await wait(()=>el('studyResult').children.length===0&&!el('new').disabled);
  assert.match(el('attemptStatus').textContent,/Đã xem lời giải/);
  // A printed excerpt is not a terminal result. Exercise a known one-move book line.

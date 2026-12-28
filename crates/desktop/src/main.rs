@@ -620,6 +620,7 @@ struct App {
     model: GameModel,
     font: Font,
     heading: Font,
+    brush: Font,
     numbers: Font,
     brand: Brand,
     window: Option<Arc<Window>>,
@@ -699,6 +700,32 @@ struct App {
     started: Instant,
 }
 impl App {
+    fn ink(&self, foreground: [u8; 4]) -> dt_render::InkPaint<'static> {
+        if u16::from(foreground[0]) + u16::from(foreground[1]) + u16::from(foreground[2]) < 384 {
+            dt_render::InkPaint {
+                pigment: include_bytes!("../../../assets/brand/fonts/CinoInk-light.r8"),
+                midpoint: 44,
+                foreground,
+            }
+        } else {
+            dt_render::InkPaint {
+                pigment: include_bytes!("../../../assets/brand/fonts/CinoInk-dark.r8"),
+                midpoint: 216,
+                foreground,
+            }
+        }
+    }
+    fn calligraphy(
+        &self,
+        c: &mut Canvas,
+        text: &str,
+        at: [f32; 2],
+        size: f32,
+        foreground: [u8; 4],
+        center: bool,
+    ) {
+        c.ink_text(&self.brush, text, at, size, self.ink(foreground), center)
+    }
     fn text_tone(&self) -> [u8; 4] {
         if self.daylight {
             [43, 24, 15, 255]
@@ -2482,11 +2509,11 @@ impl App {
                 height: 48. * s,
             },
         );
-        frame.text(
-            &self.heading,
+        self.calligraphy(
+            &mut frame,
             "Dịch Trận",
             [80. * s, 36. * s],
-            27. * s,
+            30. * s,
             self.text_tone(),
             false,
         );
@@ -2695,7 +2722,13 @@ impl App {
         // The four rules share one row. Fit long names within the material
         // rim at narrow widths rather than clipping or touching neighbours.
         let comfortably_sized = r.height >= 44. * s;
-        let nominal = if comfortably_sized { 17. * s } else { 14. * s };
+        let nominal = if primary && comfortably_sized {
+            21. * s
+        } else if comfortably_sized {
+            17. * s
+        } else {
+            14. * s
+        };
         let minimum = if comfortably_sized { 14. * s } else { 12. * s };
         let available = (r.width - 12. * s).max(1.);
         let measure = |text: &str, size: f32| {
@@ -3946,7 +3979,7 @@ impl App {
         let rw = r.x + r.width - 22. * s - rx;
         c.text(
             &self.heading,
-            "Giải thế cờ",
+            "Cờ thế",
             [x, r.y + 30. * s],
             25. * s,
             self.text_tone(),
@@ -4197,7 +4230,7 @@ impl App {
             .puzzles
             .iter()
             .find(|entry| entry.key == attempt.puzzle)
-            .map_or("Giải thế".to_owned(), |entry| entry.title.clone());
+            .map_or("Cờ thế".to_owned(), |entry| entry.title.clone());
         let s = l.scale;
         let w = c.width() as f32;
         let h = c.height() as f32;
@@ -4210,7 +4243,7 @@ impl App {
             if study {
                 "Học lời giải"
             } else {
-                "Giải thế cờ"
+                "Cờ thế"
             },
             [left, rail],
             &mut yy,
@@ -4487,11 +4520,11 @@ impl App {
         let text = self.text_tone();
         let detail = self.muted_tone();
         let short = r.height < 60. * s;
-        c.text(
-            &self.heading,
+        self.calligraphy(
+            c,
             title,
             [r.x + 18. * s, r.y + if short { 16. * s } else { 24. * s }],
-            if short { 17. * s } else { 21. * s },
+            if short { 19. * s } else { 23. * s },
             text,
             false,
         );
@@ -4558,14 +4591,48 @@ impl App {
             self.faces
                 .draw(c, r, MaterialPart::Key, 3. * s, false, pose);
         }
-        c.text(
-            &self.heading,
-            title,
-            [r.x + 7. * s, r.center()[1]],
-            18. * s,
-            self.text_tone(),
-            false,
-        );
+        if matches!(
+            action,
+            Click::VsEngine | Click::Local | Click::CoUp | Click::PuzzleCatalog
+        ) {
+            let size = 23. * s;
+            let width = title
+                .chars()
+                .map(|ch| self.brush.metrics(ch, size).advance_width)
+                .sum::<f32>();
+            let fitted = size * ((r.width - 14. * s) / width.max(1.)).min(1.);
+            let local = action == Click::Local;
+            self.calligraphy(
+                c,
+                title,
+                [
+                    r.x + 7. * s,
+                    r.center()[1] - if local { 7. * s } else { 0. },
+                ],
+                fitted,
+                self.text_tone(),
+                false,
+            );
+            if local {
+                c.text(
+                    &self.font,
+                    "Chung một thiết bị",
+                    [r.x + 7. * s, r.y + r.height - 10. * s],
+                    12. * s,
+                    self.muted_tone(),
+                    false,
+                );
+            }
+        } else {
+            c.text(
+                &self.heading,
+                title,
+                [r.x + 7. * s, r.center()[1]],
+                18. * s,
+                self.text_tone(),
+                false,
+            );
+        }
         c.line(
             [r.x + 6. * s, r.y + r.height - 3. * s],
             [r.x + r.width - 6. * s, r.y + r.height - 3. * s],
@@ -4584,7 +4651,11 @@ impl App {
         self.hits.push(Hit {
             rect: r,
             action,
-            label: title.to_owned(),
+            label: if action == Click::Local {
+                format!("{title}. Hai người chơi chung một thiết bị")
+            } else {
+                title.to_owned()
+            },
         });
     }
     fn draw_home(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
@@ -4630,11 +4701,11 @@ impl App {
             self.muted_tone(),
             true,
         );
-        c.text(
-            &self.heading,
+        self.calligraphy(
+            c,
             "Kỳ đài",
             [left, 92. * s],
-            24. * s,
+            27. * s,
             self.text_tone(),
             false,
         );
@@ -4648,9 +4719,9 @@ impl App {
         );
         for (i, (label, action)) in [
             ("Đấu máy", Click::VsEngine),
-            ("Hai người", Click::Local),
+            ("Đấu tại chỗ", Click::Local),
             ("Cờ úp", Click::CoUp),
-            ("Giải thế", Click::PuzzleCatalog),
+            ("Cờ thế", Click::PuzzleCatalog),
         ]
         .into_iter()
         .enumerate()
@@ -4905,8 +4976,8 @@ impl App {
         );
         let modes = [
             (
-                "Hai người",
-                "Cùng chơi trên một máy",
+                "Đấu tại chỗ",
+                "Hai người chung một thiết bị",
                 Click::Local,
                 seat.is_none() && !self.model.co_up_choice,
             ),
@@ -4918,7 +4989,7 @@ impl App {
             ),
             (
                 "Cờ úp",
-                "Hai người · quân úp",
+                "Chung một thiết bị, quân úp",
                 Click::CoUp,
                 self.model.co_up_choice,
             ),
@@ -4953,7 +5024,7 @@ impl App {
             self.hall_slip(
                 c,
                 key(x, bottom - 66. * s, lw, 52.),
-                "Giải thế cờ",
+                "Cờ thế",
                 Click::PuzzleCatalog,
                 s,
             );
@@ -4969,7 +5040,7 @@ impl App {
         } else if seat.is_some() {
             "Đấu máy"
         } else {
-            "Hai người"
+            "Đấu tại chỗ"
         };
         c.text(
             &self.heading,
@@ -7243,6 +7314,12 @@ fn heading_font() -> Result<Font, Box<dyn std::error::Error>> {
         FontSettings::default(),
     )?)
 }
+fn brush_font() -> Result<Font, Box<dyn std::error::Error>> {
+    Ok(Font::from_bytes(
+        include_bytes!("../../../assets/brand/fonts/Charm-Regular.ttf").as_slice(),
+        FontSettings::default(),
+    )?)
+}
 fn number_font() -> Result<Font, Box<dyn std::error::Error>> {
     Ok(Font::from_bytes(
         include_bytes!("../../../assets/brand/fonts/DichTranClock-Medium.ttf").as_slice(),
@@ -7282,6 +7359,7 @@ impl App {
             model,
             font: font()?,
             heading: heading_font()?,
+            brush: brush_font()?,
             numbers: number_font()?,
             brand: Brand::load()?,
             window: None,
@@ -7415,6 +7493,14 @@ mod view_tests {
         };
         let dark = app.render_canvas(size, 1.).unwrap();
         save(&dark, "home-night.png");
+        assert!(app
+            .hits
+            .iter()
+            .any(|hit| hit.action == Click::Local && hit.label.starts_with("Đấu tại chỗ")));
+        assert!(app
+            .hits
+            .iter()
+            .any(|hit| hit.action == Click::PuzzleCatalog && hit.label == "Cờ thế"));
         app.set_room_light(true);
         let light = app.render_canvas(size, 1.).unwrap();
         save(&light, "home-day.png");
@@ -8919,6 +9005,32 @@ mod view_tests {
                 assert_ne!(f.lookup_glyph_index(ch), 0, "missing glyph {ch}");
             }
         }
+        let brush = brush_font().unwrap();
+        for ch in "Dịch Trận Kỳ đài Chơi nhanh Đấu máy Đấu tại chỗ Cờ úp Cờ thế"
+            .chars()
+            .filter(|c| !c.is_whitespace())
+        {
+            assert_ne!(brush.lookup_glyph_index(ch), 0, "missing brush glyph {ch}");
+        }
+        // Actual sampled pigment changes the raster, not simply the font.
+        let mut plain = Canvas::new(300, 100).unwrap();
+        let mut ink = Canvas::new(300, 100).unwrap();
+        plain.text(&brush, "Dịch Trận", [150., 50.], 30., IVORY, true);
+        let pigment = include_bytes!("../../../assets/brand/fonts/CinoInk-dark.r8");
+        assert!(pigment.windows(2).any(|w| w[0] != w[1]));
+        ink.ink_text(
+            &brush,
+            "Dịch Trận",
+            [150., 50.],
+            30.,
+            dt_render::InkPaint {
+                pigment,
+                midpoint: 216,
+                foreground: IVORY,
+            },
+            true,
+        );
+        assert_ne!(ink.rgba(), plain.rgba());
         let digits = number_font().unwrap();
         let width = digits.metrics('0', 22.).advance_width;
         for ch in '0'..='9' {

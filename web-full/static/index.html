@@ -8,7 +8,7 @@
 <header class="masthead"><div class="brand"><img src="./logo.png" alt="" width="48" height="48"><div><h1>Dịch Trận</h1><span>Sở Hà · Hán Giới</span></div></div>
 <div class="header-actions"><button id="homeOpen" hidden class="quiet-key" type="button">‹ Menu chính</button><button id="materialsOpen" hidden class="quiet-key" type="button" aria-controls="toolsPanel">Chất liệu</button><button id="light" class="quiet-key" type="button" aria-pressed="false">Đèn · Đêm</button><button id="audioOpen" class="quiet-key" type="button" aria-controls="audioPanel" aria-expanded="false">Âm thanh</button></div></header>
 <main id="mainMenu" class="main-menu" aria-labelledby="menuTitle">
-<div class="menu-intro"><span class="menu-kicker">Kỳ đài Dịch Trận</span><h2 id="menuTitle">Chọn lối chơi</h2><p>Một kỳ đài, nhiều cách chơi.</p></div>
+<div class="menu-intro"><span class="menu-kicker">Kỳ đài Dịch Trận</span><h2 id="menuTitle" tabindex="-1">Chọn lối chơi</h2><p>Một kỳ đài, nhiều cách chơi.</p></div>
 <button id="menuContinue" class="menu-continue cino-piece-off" type="button" hidden>Tiếp tục ván đang chơi</button>
 <div class="mode-menu">
 <button id="menuQuick" class="mode-key cino-piece-key menu-primary" disabled type="button"><strong>Chơi nhanh</strong><span>Đấu máy theo lựa chọn gần nhất</span></button>
@@ -36,7 +36,7 @@
 <div id="gameAnalysis" hidden><label>Đánh giá bên<select id="analysisSide"><option value="red">Đỏ</option><option value="black">Xanh</option></select></label><button id="gameReport" type="button">Đánh giá ván</button><div id="gameResult" aria-live="polite"></div></div><button id="pause" disabled type="button">Tạm dừng</button><button id="offer" disabled type="button">Đề nghị hòa</button><button id="accept" disabled type="button" hidden>Đồng ý hòa</button><button id="decline" disabled type="button" hidden>Từ chối hòa</button><button id="resign" disabled type="button">Xin thua</button><button id="requestHint" disabled type="button">Gợi ý</button>
 </div></details>
 </section>
-<details class="setup ledger" id="setupPanel" open><summary><span>01 · Khai cuộc</span><small id="setupSummary">Đấu máy · Phổ thông</small></summary><div class="ledger-body">
+<details class="setup ledger" id="setupPanel" open><summary id="setupHeading"><span>01 · Khai cuộc</span><small id="setupSummary">Đấu máy · Phổ thông</small></summary><div class="ledger-body">
 <label id="modeField">Chế độ<select class="cino-piece-well" id="mode"><option value="machine">Đấu với máy</option><option value="local">Đấu tại chỗ</option><option value="covered">Cờ úp</option></select></label>
 <div class="pair"><label>Bên người chơi<select class="cino-piece-well" id="side"><option value="red">Đỏ</option><option value="black">Xanh (Đen)</option></select></label>
 <label>Độ khó<select class="cino-piece-well" id="level"><option value="0">Dễ</option><option value="1" selected>Vừa</option><option value="2">Khó</option><option value="auto">Tự động</option></select></label></div>
@@ -61,13 +61,13 @@
 <label>Lời xướng <output for="voiceVolume" id="voiceLevel">70%</output><input id="voiceVolume" type="range" min="0" max="100" step="10" value="70"></label>
 <p id="voiceStatus" class="quiet" role="status">Lời xướng tiếng Việt có sẵn, không cần giọng hệ thống.</p>
 </div></details>
-<details class="ledger full-saved" id="savedPanel"><summary>05 · Ván đã lưu</summary><div class="ledger-body"><button id="refreshSaved" disabled type="button">Tải ván đã lưu</button><div id="savedList" class="scroll-list"></div></div></details>
-<details class="ledger full-puzzles" id="puzzlesPanel"><summary>Cờ thế</summary><div class="ledger-body">
+<details class="ledger full-saved" id="savedPanel"><summary id="savedHeading">05 · Ván đã lưu</summary><div class="ledger-body"><button id="refreshSaved" disabled type="button">Tải ván đã lưu</button><div id="savedList" class="scroll-list"></div></div></details>
+<details class="ledger full-puzzles" id="puzzlesPanel"><summary id="puzzlesHeading">Cờ thế</summary><div class="ledger-body">
 <label>Tìm thế cờ<input id="puzzleSearch" type="search" placeholder="Tên thế hoặc nguồn"></label>
 <label>Độ khó<select id="puzzleDifficulty"><option value="">Tất cả</option><option value="easy">Dễ</option><option value="medium">Vừa</option><option value="hard">Khó</option></select></label>
 <output id="puzzleCount" aria-live="polite"></output><div id="puzzleList" class="scroll-list"></div><button id="morePuzzles" type="button">Xem thêm</button>
 <h3>Lượt đã lưu</h3><div id="attemptList" class="scroll-list"></div></div></details>
-<details class="ledger full-profile" id="profilePanel"><summary>06 · Hồ sơ</summary><div class="ledger-body"><button id="refreshProfile" disabled type="button">Xem hồ sơ</button><div id="profileData" aria-live="polite"></div></div></details>
+<details class="ledger full-profile" id="profilePanel"><summary id="profileHeading">06 · Hồ sơ</summary><div class="ledger-body"><button id="refreshProfile" disabled type="button">Xem hồ sơ</button><div id="profileData" aria-live="polite"></div></div></details>
 </main>
 <footer><details><summary>Phiên và dữ liệu</summary><p>Phiên khách lưu ván và hồ sơ của riêng trình duyệt trên Host. Phiên có thời hạn không hoạt động, mặc định 30 ngày; hãy kiểm tra chính sách lưu của bản triển khai. Không gửi dữ liệu huấn luyện engine tự động. Bản thử nghiệm có Host thật; lưu ván và dữ liệu đánh giá riêng, không tự chia sẻ ngoài phiên.</p></details><small>Web Full · Bản thử nghiệm</small></footer>
 <script src="./cino-material/material.js" defer></script><script type="module" src="./full.js"></script>

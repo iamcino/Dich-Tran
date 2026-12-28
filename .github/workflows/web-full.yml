@@ -36,3 +36,4 @@ jobs:
       - run: node web-qa/audio-test.mjs
       - run: node web-full/gateway-test.mjs target/debug/cino-host
       - run: node web-full/ui-test.mjs target/debug/cino-host
+      - run: node web-full/load-test.mjs target/debug/cino-host

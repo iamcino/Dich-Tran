@@ -34,3 +34,10 @@ Kiểm thử hết hạn phiên phải giải phóng slot; không xóa Host đan
 - Active sessions, stored sessions, concurrent Hosts and requests/new sessions per minute are bounded. A database without a valid lease is retained rather than silently deleted. Current default is **retain expired data**, with a separate stored-directory cap. For a public deployment, the owner must approve a retention period, user notice and storage plan; only then may operations enable `DT_WEB_PURGE_EXPIRED=1`. That opt-in removes only known expired, idle guest directories. Do not enable it against an existing data directory without reviewing retention and backup policy.
 - All data stays separate from Web QA's explicit #39 opt-in training upload. No session database is automatically exported to the engine training corpus.
 - This gateway is a single process over a private data root; do not run multiple replicas over the same root. Production reverse proxy must add per-client burst and body limits, TLS, disk quota, process memory/CPU limits and monitoring; this local gateway alone is not a production load certification.
+
+Local load gate: `node web-full/load-test.mjs target/debug/cino-host`.
+Eight guest sessions with a four-Host limit, four concurrent real opening
+moves, 48 polls, idle worker recycling and preserved independent databases
+with the same match id. The local run on Linux returned 4 accepted/4
+capacity refusals, engine calls 85–303 ms, poll p50 16.5 ms/p95 59.9 ms.
+This is a capacity/functional gate, not production VPS sizing or SLA.

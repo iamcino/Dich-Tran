@@ -6,7 +6,12 @@ import {Worker as NodeWorker} from "node:worker_threads";
 import {WASI} from "node:wasi";
 import {setTimeout as sleep} from "node:timers/promises";
 
-const fileFetch = async url => new Response(readFileSync(new URL(url)));
+const uploads=[];
+const fileFetch = async (url,options) => {
+ if(url==="./build.json")return new Response(readFileSync(new URL("./dist/build.json",import.meta.url)));
+ if(url==="/api/v1/submissions"){uploads.push(JSON.parse(options.body));return new Response('{"status":"already_exists"}',{status:200});}
+ return new Response(readFileSync(new URL(url)));
+};
 globalThis.fetch = fileFetch;
 const workers = new Set();
 class BrowserWorker {
@@ -107,5 +112,17 @@ try {
   // Consent chỉ hiện sau ván kết thúc; đang chơi thì ẩn và công tắc tắt.
   assert.equal(el("consent").hidden,true);
   assert.equal(el("consentToggle").checked,false);
+  // The real repetition ends a local game; both players must affirm.
+  start("local","red");for(const m of ["b0c2","b9c7","c2b0","c7b9","b0c2","b9c7","c2b0","c7b9"]){at(square(m.slice(0,2)));at(square(m.slice(2)));}
+  await waitFor(()=>el("consent").hidden===false);assert.equal(el("status").textContent,"Hòa cờ");
+  assert.equal(el("undo").disabled,true);assert.equal(uploads.length,0);
+  el("consentSend").dispatch("click");assert.equal(uploads.length,0);
+  el("consentToggle").checked=true;el("consentToggle").dispatch("change");el("consentRed").checked=true;el("consentRed").dispatch("change");
+  el("consentSend").dispatch("click");assert.equal(uploads.length,0);
+  el("consentBlack").checked=true;el("consentBlack").dispatch("change");assert.equal(el("consentSend").disabled,false);
+  el("consentSend").dispatch("click");await waitFor(()=>el("consentStatus").textContent.includes("không tạo đóng góp mới"));
+  assert.equal(uploads.length,1);assert.equal(uploads[0].moves.length,8);assert.equal(el("consentSend").disabled,true);
+  assert.ok(!el("consentStatus").textContent.includes("biên nhận"));
+  el("consentSend").dispatch("click");assert.equal(uploads.length,1);
   console.log("PASS: app.js + worker.js: Xanh giữ nước mở đầu máy, đi lại cặp nước, Đỏ/hai người/thi đấu");
 } finally {await Promise.all([...workers].map(worker=>worker.terminate()));}
