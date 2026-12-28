@@ -60,13 +60,13 @@ fn think(
 /// Nước mà người hay lơ là đi: phần lớn thì tính kỹ, còn `rush` phần trăm số nước chỉ nhìn một tới
 /// bốn lượt rồi đi luôn.
 ///
-/// Khi ván bắt đầu từ thế gốc (`fresh`) thì mười lượt đầu cứ hai nước lại có một nước đi vội, để
-/// các ván khác nhau.
+/// Khi ván bắt đầu từ thế gốc (`fresh`) thì đầu ván đi vội nhiều hơn, để các ván khác nhau: mười
+/// lượt đầu một nửa số nước, hoặc bốn lượt đầu cả hai nước nếu đối thủ vốn không bao giờ vội.
 fn careless(rush: u64, turn: u64, fresh: bool, pos: &Position) -> Option<Limits> {
-    let rush = if fresh && pos.ply() < 10 {
-        rush.max(50)
-    } else {
-        rush
+    let rush = match (fresh, rush, pos.ply()) {
+        (true, 0, 0..4) => 100,
+        (true, 1.., 0..10) => rush.max(50),
+        _ => rush,
     };
     // Trộn số ván với số lượt để hai bản gặp cùng những lúc lơ là.
     let mut seed = (turn << 20 | pos.ply() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);

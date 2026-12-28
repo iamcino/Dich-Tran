@@ -150,6 +150,10 @@ tune! {
     trap_desperate = 0, 0, 200;
     /// Đối phương mắc bẫy thì mình phải hơn thêm ít nhất chừng này.
     trap_gain = 0, 50, 500;
+    /// Được kém nhiều nhất chừng này để đổi nhịp giữa nước dồn dập và nước khoan thai.
+    vary = 0, 0, 60;
+    /// Số ngẫu nhiên của ván, để hai ván giống nhau không đổi nhịp giống nhau.
+    luck = 0, 0, 1000000;
     /// Bên đang tính coi ván hòa là thua chừng này điểm, nên chịu đánh tiếp để tìm thắng.
     dislike_draw = 0, 0, 300;
 }

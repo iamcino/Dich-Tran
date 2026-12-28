@@ -60,7 +60,15 @@ Giới hạn đã biết:
 
 - Đuổi dai chỉ được xét khi luật thật sự xử, nên máy có thể đuổi vài vòng rồi mới đổi nước. Điều chín hiệp tấn công chỉ xét ở nước sắp đi và nước đáp, vì phân xử tốn cỡ một mili giây.
 - Một lần phân xử CXA có thể mất tới 0,13 giây, và lệnh hủy phải chờ xong lần đó. Chỉ xảy ra khi thế đã lặp nhiều.
-- Chưa có sách khai cuộc và bảng tàn cuộc.
+- Chưa có bảng tàn cuộc.
+
+### Gài bẫy và khai cuộc
+
+Chỉ khi `EngineJob::cunning` bật. Host bật cho ghế máy mức Khó của ván thường. Gợi ý, chấm điểm, phân tích, Giải thế, Dễ và Vừa không bao giờ bật, vì ở đó cần nước đúng nhất hoặc cần giữ nguyên sức đã đo.
+
+- **Gài khi tính nước** (`src/trap.rs`): sau khi đã có nước hay nhất, engine dành một phần thời gian tìm nước mà câu trả lời của người chỉ nhìn một tới sáu lượt làm mình hơn hẳn. Nước gài phải không thua kém nước hay nhất, kể cả khi đối phương trả lời đúng.
+- **Dắt từ khai cuộc** (`src/plan.rs`, `models/plan.bin`): kho nước đầu ván do chính engine dựng, lý lịch ở `models/plan.json`. Không chép sách hay kho ván nào. Mỗi thế có thể có nhiều nước, máy bốc theo mã ván nên các ván không mở giống nhau.
+- Những gì engine để ý về đối phương chỉ nằm trong bộ nhớ của ván đang đánh, không lưu lại.
 
 ## Tự nâng cấp
 

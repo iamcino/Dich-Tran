@@ -15,6 +15,7 @@
 
 use dt_rules::{Move, Position};
 
+use crate::attack::wins;
 use crate::search::{
     CancelToken, Finish, Limits, MATE_BOUND, Options, Report, Run, Searcher, continues,
 };
@@ -104,6 +105,13 @@ impl Foe {
     }
 }
 
+/// Trộn hai số thành một số trông như ngẫu nhiên.
+fn scatter(a: u64, b: u64) -> u64 {
+    let mut mixed = (a ^ b.rotate_left(32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ mixed >> 29).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed ^ mixed >> 32
+}
+
 impl Run<'_> {
     /// Đổi nước trong `report` sang một nước gài, nếu có.
     pub(crate) fn set_trap(&mut self, foe: &mut Option<Box<Foe>>, report: &mut Report) {
@@ -166,7 +174,65 @@ impl Run<'_> {
         if chosen.2 != best {
             report.pv = vec![chosen.2];
             report.value = floor;
+        } else if chosen.1 == 0 && tune.vary > 0 {
+            self.change_pace(report);
         }
+    }
+
+    /// Không có bẫy thì đổi nhịp: có đoạn dồn dập, chọn nước chiếu, bắt hay dọa; có đoạn khoan thai,
+    /// chọn nước yên tĩnh. Chỉ giữa các nước gần ngang nhau, và không theo quy luật nào nhìn ra được.
+    fn change_pace(&mut self, report: &mut Report) {
+        let (best, value, depth) = (report.pv[0], report.value, report.depth as i32);
+        let margin = self.options().tune.vary.min((value - LOSING).max(0));
+        let luck = u64::from(self.options().tune.luck as u32);
+        let mut moves = self.position().legal_moves();
+        let pressing = {
+            // Mỗi đoạn dài năm nước của mình. Đối phương đang có quân bị bỏ rơi thì luôn dồn.
+            let stretch = self.position().ply() as u64 / 10;
+            let board = *self.position().board();
+            let loose = moves.iter().any(|mv| {
+                let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+                board[to] != 0 && wins(&board, from, to, 200)
+            });
+            loose || scatter(luck, stretch).is_multiple_of(2)
+        };
+        if self.forcing(best) == pressing {
+            return;
+        }
+        let ply = self.position().ply() as u64;
+        moves.retain(|&mv| mv != best && self.forcing(mv) == pressing);
+        moves.sort_by_key(|mv| scatter(luck ^ ply, u64::from(mv.from()) << 8 | u64::from(mv.to())));
+        let floor = value - margin;
+        let good = moves
+            .into_iter()
+            .filter(|&mv| self.reaches(&[mv], depth - 5, floor + 1));
+        let good: Vec<Move> = good.take(3).collect();
+        let found = good
+            .into_iter()
+            .find(|&mv| self.reaches(&[mv], depth - 1, floor));
+        if let Some(mv) = found {
+            report.pv = vec![mv];
+            report.value = floor;
+        }
+    }
+
+    /// Nước chiếu, nước bắt, hoặc nước dọa bắt lời ít nhất chừng một quân.
+    fn forcing(&self, mv: Move) -> bool {
+        let pos = self.position();
+        if pos.board()[usize::from(mv.to())] != 0 {
+            return true;
+        }
+        let mut next = pos.clone();
+        next.make(mv);
+        if next.in_check() {
+            return true;
+        }
+        next.pass();
+        let board = *next.board();
+        next.legal_moves().iter().any(|threat| {
+            let (from, to) = (usize::from(threat.from()), usize::from(threat.to()));
+            threat.from() == mv.to() && board[to] != 0 && wins(&board, from, to, 200)
+        })
     }
 
     /// Đối phương đáp như trong `line` thì mình hơn thêm bao nhiêu so với `value`. Dưới `least` thì
