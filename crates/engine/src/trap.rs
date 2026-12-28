@@ -64,7 +64,8 @@ impl Foe {
         if value.abs() >= MATE_BOUND || before.abs() >= MATE_BOUND {
             return;
         }
-        for (alike, mv) in self.alike.iter_mut().zip(self.glances(&back, terms)) {
+        let glances = self.glances(&back, terms);
+        for (alike, mv) in self.alike.iter_mut().zip(glances) {
             *alike += i32::from(mv == Some(played));
         }
         self.moves += 1;
