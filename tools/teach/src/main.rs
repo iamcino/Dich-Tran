@@ -22,7 +22,9 @@ use dt_engine::{
 use dt_rules::{Color, Move, Pace, Position, Ruleset, Terms, Winner};
 
 mod arena;
+mod exam;
 mod lab;
+mod serve;
 mod uci;
 use uci::{Teacher, Uci};
 
@@ -36,20 +38,30 @@ const LONGEST: usize = 240;
 const DECIDED: i32 = 1_200;
 
 const HELP: &str = "cách dùng:
-  dt-teach make <fairy|pikafish> <engine> <giây> <nút> <hạt giống> <thư mục>
+  dt-teach make <fairy|pikafish> <engine> <giây> <nút> <hạt giống> <thư mục> [số thế lạc mỗi lượt]
   dt-teach fit  <mạng ra> <số vòng> <bước học> <hệ số điểm> <tệp dữ liệu...>
   dt-teach duel <mạng> <fairy|pikafish> <engine> <giới hạn, như 100ms hoặc 5000> <cặp ván> <đợt> [tệp ghi ván]
   dt-teach trial <bên mới> <bên cũ> <giới hạn> <số cặp nhiều nhất> <đợt> <Elo mong đợi>
+  dt-teach check <bên> <tệp dữ liệu>    # sai số của mạng số nguyên
+  dt-teach spread <bên> <giới hạn> <tệp dữ liệu>
+  dt-teach look <bên> <giới hạn> <FEN> [nước...]
+  dt-teach exam-new <số thế> <hạt giống> <tệp thế>
+  dt-teach exam <giới hạn> <tệp thế> <fairy|pikafish> <engine> <số nút của thầy> <bên làm mốc> <bên khác...>
   dt-teach speed <bên> <giới hạn>
+  dt-teach serve <bên>                  # cho 'exe=' dưới đây
   dt-teach spsa <số bắt đầu> <tên=bước,...> <giới hạn> <số bước> <hạt giống> <tệp ghi>
-Mỗi bên trong trial: tệp mạng hoặc '-' cho mạng kèm engine, rồi các số cần đổi, như -:probe=150,razor=0";
+Mỗi bên trong trial: tệp mạng hoặc '-' cho mạng kèm engine, rồi các số cần đổi, như -:probe=150,razor=0,
+hoặc exe=<tệp chạy>: một bản dựng khác, được gọi với 'serve -'";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
         ["make", teacher, engine, seconds, nodes, seed, dir] => {
-            make(teacher, engine, seconds, nodes, seed, dir)
+            make(teacher, engine, seconds, nodes, seed, dir, "0")
+        }
+        ["make", teacher, engine, seconds, nodes, seed, dir, strays] => {
+            make(teacher, engine, seconds, nodes, seed, dir, strays)
         }
         ["fit", out, epochs, rate, scale, ref files @ ..] if !files.is_empty() => {
             learn(out, epochs, rate, scale, files)
@@ -58,6 +70,16 @@ fn main() -> ExitCode {
             arena::trial([new, old], limit, pairs, round, high)
         }
         ["lab", ref rest @ ..] => lab::run(rest),
+        ["serve", side] => {
+            arena::Player::parse(side).and_then(|p| serve::serve(p.net.as_ref().clone(), p.options))
+        }
+        ["check", side, file] => arena::check(side, file),
+        ["spread", side, limit, file] => exam::spread(side, limit, file),
+        ["look", side, limit, fen, ref moves @ ..] => exam::look(side, limit, fen, moves),
+        ["exam-new", count, seed, out] => exam::write(count, seed, out),
+        ["exam", limit, fens, teacher, engine, depth, ref sides @ ..] if !sides.is_empty() => {
+            exam::run(sides, limit, fens, teacher, engine, depth)
+        }
         ["speed", side, limit] => arena::speed(side, limit),
         ["spsa", start, names, limit, steps, seed, log] => {
             arena::spsa(start, names, limit, steps, seed, log)
@@ -104,7 +126,19 @@ fn everywhere(job: impl Fn(usize) -> Result<()> + Sync) -> Result<()> {
 
 /// Thầy tự đấu từ khai cuộc ngẫu nhiên và tự chấm từng thế. Mỗi lần chạy dùng hạt giống khác thì
 /// ra ván khác, nên cứ chạy từng chặng ngắn rồi gom tệp lại.
-fn make(name: &str, engine: &str, seconds: &str, nodes: &str, seed: &str, dir: &str) -> Result<()> {
+///
+/// Thế lạc là thế trong ván đi thêm một tới ba lượt bất kỳ, rồi thầy chấm. Khi tìm nước, engine gặp
+/// toàn những thế như vậy, còn ván của thầy thì gần như không có.
+fn make(
+    name: &str,
+    engine: &str,
+    seconds: &str,
+    nodes: &str,
+    seed: &str,
+    dir: &str,
+    strays: &str,
+) -> Result<()> {
+    let strays: usize = strays.parse()?;
     let teacher = teacher(name)?;
     let end = Instant::now() + Duration::from_secs(seconds.parse()?);
     let first: u64 = seed.parse()?;
@@ -117,7 +151,7 @@ fn make(name: &str, engine: &str, seconds: &str, nodes: &str, seed: &str, dir: &
         let mut file = BufWriter::new(File::create_new(path)?);
         while Instant::now() < end {
             let seed = next.fetch_add(1, Ordering::Relaxed);
-            let samples = lesson(&mut uci, seed, &limit)?;
+            let samples = lesson(&mut uci, seed, &limit, strays)?;
             for sample in &samples {
                 file.write_all(&pack(sample))?;
             }
@@ -134,7 +168,7 @@ fn make(name: &str, engine: &str, seconds: &str, nodes: &str, seed: &str, dir: &
 }
 
 /// Một ván của thầy. Bỏ thế đang bị chiếu, thế có nước bắt quân, và thế đã thấy chiếu hết.
-fn lesson(uci: &mut Uci, seed: u64, limit: &str) -> Result<Vec<Sample>> {
+fn lesson(uci: &mut Uci, seed: u64, limit: &str, strays: usize) -> Result<Vec<Sample>> {
     let terms = terms();
     let mut below = random(seed ^ 0x77aa);
     let mut pos = Position::from_fen(&start(seed, terms).fen()).map_err(|e| e.to_string())?;
@@ -155,14 +189,23 @@ fn lesson(uci: &mut Uci, seed: u64, limit: &str) -> Result<Vec<Sample>> {
             r if r < -DECIDED => sure.min(0) - 1,
             _ => 0,
         };
-        let calm = !pos.in_check() && pos.board()[usize::from(answer.mv.to())] == 0;
-        if calm && !answer.mate {
-            samples.push(Sample {
-                board: *pos.board(),
-                red_to_move: pos.turn() == Color::Red,
-                score: answer.score.clamp(-3_000, 3_000) as i16,
-                result: 1,
-            });
+        samples.extend(calm(&pos, &answer));
+        for _ in 0..strays {
+            let mut stray = pos.clone();
+            for _ in 0..=below(3) {
+                let moves = stray.legal_moves();
+                if moves.is_empty() {
+                    break;
+                }
+                stray.make(moves[below(moves.len())]);
+            }
+            if stray.in_check() || stray.outcome_under(terms).is_some() {
+                continue;
+            }
+            let answer = uci
+                .think(&stray.fen(), &[], limit)
+                .map_err(|e| e.to_string())?;
+            samples.extend(calm(&stray, &answer));
         }
         match sure {
             6.. => break Winner::Red,
@@ -186,6 +229,17 @@ fn lesson(uci: &mut Uci, seed: u64, limit: &str) -> Result<Vec<Sample>> {
         };
     }
     Ok(samples)
+}
+
+/// Thế để học, nếu điểm tĩnh của nó nói lên điều gì.
+fn calm(pos: &Position, answer: &uci::Answer) -> Option<Sample> {
+    let calm = !pos.in_check() && pos.board()[usize::from(answer.mv.to())] == 0;
+    (calm && !answer.mate).then(|| Sample {
+        board: *pos.board(),
+        red_to_move: pos.turn() == Color::Red,
+        score: answer.score.clamp(-3_000, 3_000) as i16,
+        result: 1,
+    })
 }
 
 fn pack(sample: &Sample) -> [u8; BYTES] {

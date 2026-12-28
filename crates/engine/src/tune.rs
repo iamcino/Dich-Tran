@@ -101,6 +101,12 @@ tune! {
     praise_most = 0, 600, 4000;
     /// Chỉ kéo dài khi bị chiếu nếu độ sâu còn dưới số này. 0 là luôn kéo dài.
     check_depth = 0, 1, 20;
+    /// Thưởng nước vừa đi khi không nước nào gỡ được, phần 1024 của mức thưởng thường.
+    blame = 0, 0, 2048;
+    /// Cắt cả ở nhánh chính.
+    prune_main = 0, 0, 1;
+    /// Cắt theo độ sâu đã giảm thay vì độ sâu của nút.
+    prune_reduced = 0, 0, 1;
     /// Tìm lại sâu hơn một lượt khi nước giảm hóa ra hơn hẳn.
     deeper = 0, 0, 150;
 }

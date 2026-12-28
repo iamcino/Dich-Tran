@@ -5,7 +5,9 @@
 
 use std::{
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -17,9 +19,9 @@ use dt_engine::{
     CancelToken, Finish, Limits, Net, Options, Searcher, Tune,
     learn::{opening, random},
 };
-use dt_rules::{Color, Position, Winner};
+use dt_rules::{Color, Move, Pace, Position, Ruleset, Terms, Winner};
 
-use crate::{Result, cores, everywhere, limits, terms};
+use crate::{Result, cores, everywhere, limits, terms, uci::Uci};
 
 const BUNDLED: &[u8] = include_bytes!("../../../crates/engine/models/bundled.net");
 /// Khai cuộc ở đây không trùng với kiểm định, tự đấu hay `duel`.
@@ -37,17 +39,90 @@ const LONGEST: usize = 300;
 pub struct Player {
     pub net: Arc<Net>,
     pub options: Options,
+    /// Luật mà bên này nghĩ theo.
+    pub terms: Terms,
+    /// Bản dựng khác, chạy ở tiến trình riêng.
+    other: Option<String>,
+}
+
+/// Một bên đang ngồi vào bàn.
+pub enum Seat {
+    Here(Box<Searcher>, Options, Terms),
+    Other(Child, ChildStdin, BufReader<ChildStdout>),
+    Teacher(Uci),
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        if let Seat::Other(child, ..) = self {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Seat {
+    /// Nước đi và điểm nhìn từ bên đi.
+    pub fn think(&mut self, from: &str, pos: &Position, limits: Limits) -> Result<(Move, i32)> {
+        match self {
+            Seat::Here(searcher, options, terms) => {
+                let cancel = CancelToken::default();
+                // Luật thi đấu xử xong ván sớm hơn, mà bên này vẫn phải có nước.
+                let over = pos.outcome_under(*terms).is_some();
+                let terms = if over { crate::terms() } else { *terms };
+                match searcher.search(pos, terms, limits, *options, &cancel, |_| {}) {
+                    Finish::Best { mv, report } => Ok((mv, report.value)),
+                    _ => Err("engine dừng lạ".into()),
+                }
+            }
+            Seat::Teacher(uci) => {
+                let limit = match limits.time {
+                    Some(time) => format!("movetime {}", time.as_millis()),
+                    None => format!("nodes {}", limits.nodes),
+                };
+                let moves: Vec<Move> = pos.moves().collect();
+                // Ván mới thì quên hết, như bên này.
+                if moves.len() < 2 {
+                    uci.say("ucinewgame")?;
+                }
+                let answer = uci.think(from, &moves, &limit).map_err(|e| e.to_string())?;
+                Ok((answer.mv, answer.score))
+            }
+            Seat::Other(_, input, output) => {
+                let mut line = match limits.time {
+                    Some(time) => format!("{}ms {from}", time.as_millis()),
+                    None => format!("{} {from}", limits.nodes),
+                };
+                pos.moves().for_each(|mv| line += &format!(" {mv}"));
+                writeln!(input, "{line}")?;
+                line.clear();
+                output.read_line(&mut line)?;
+                let mut words = line.split_whitespace();
+                let mv = words.next().and_then(|w| w.parse().ok());
+                let value = words.next().and_then(|w| w.parse().ok());
+                mv.zip(value).ok_or_else(|| "bản kia đã dừng".into())
+            }
+        }
+    }
 }
 
 impl Player {
     /// `<mạng>:<tên>=<số>,...`
     pub fn parse(text: &str) -> Result<Self> {
+        let teacher = ["fairy=", "pikafish="].iter().any(|t| text.starts_with(t));
+        if let Some(path) = text.strip_prefix("exe=").or(teacher.then_some(text)) {
+            return Ok(Self {
+                other: Some(path.to_owned()),
+                ..Self::parse("-")?
+            });
+        }
         let (net, numbers) = text.split_once(':').unwrap_or((text, ""));
         let bytes = match net {
             "-" | "" => BUNDLED.to_vec(),
             path => fs::read(path)?,
         };
         let mut options = Options::default();
+        let mut terms = terms();
         let numbers = match numbers.strip_prefix('@') {
             Some(path) => fs::read_to_string(path)?.replace(['\n', ' '], ""),
             None => numbers.to_owned(),
@@ -55,17 +130,46 @@ impl Player {
         for word in numbers.split(',').filter(|w| !w.is_empty()) {
             let (name, value) = word.split_once('=').ok_or("thiếu dấu =")?;
             match name {
+                "wxf" => terms = Terms::new(Ruleset::Wxf2018, Pace::Standard),
                 "off" => options.tune = Tune::OFF,
+                "futility" => options.futility = value != "0",
+                "check_extension" => options.check_extension = value != "0",
+                "null_move" => options.null_move = value != "0",
+                "reductions" => options.reductions = value != "0",
+                "skip_quiets" => options.skip_quiets = value != "0",
+                "aspiration" => options.aspiration = value != "0",
+                "losing_captures" => options.losing_captures = value != "0",
                 _ => *number(&mut options.tune, name)? = value.parse()?,
             }
         }
         Ok(Self {
             net: Arc::new(Net::from_bytes(&bytes).map_err(|e| e.to_string())?),
             options,
+            terms,
+            other: None,
         })
     }
 
-    fn searcher(&self) -> Searcher {
+    pub fn seat(&self) -> Result<Seat> {
+        if let Some((name, path)) = self.other.as_ref().and_then(|p| p.split_once('=')) {
+            let uci = Uci::start(crate::teacher(name)?, Path::new(path));
+            return Ok(Seat::Teacher(uci.map_err(|e| e.to_string())?));
+        }
+        let Some(path) = &self.other else {
+            let searcher = Box::new(self.searcher());
+            return Ok(Seat::Here(searcher, self.options, self.terms));
+        };
+        let mut child = Command::new(path)
+            .args(["serve", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let input = child.stdin.take().ok_or("không ghi được")?;
+        let output = BufReader::new(child.stdout.take().ok_or("không đọc được")?);
+        Ok(Seat::Other(child, input, output))
+    }
+
+    pub fn searcher(&self) -> Searcher {
         Searcher::with_net(16 << 20, self.net.clone())
     }
 }
@@ -76,15 +180,9 @@ fn number<'a>(tune: &'a mut Tune, name: &str) -> Result<&'a mut i32> {
 }
 
 /// Nửa điểm của người chơi 0 khi cầm `side`.
-fn play(
-    players: &mut [Searcher; 2],
-    options: [Options; 2],
-    limits: Limits,
-    mut pos: Position,
-    side: Color,
-) -> Result<usize> {
+fn play(players: &mut [Seat; 2], limits: Limits, mut pos: Position, side: Color) -> Result<usize> {
+    let from = pos.fen();
     let (mut sure, mut even) = (0i32, 0);
-    let cancel = CancelToken::default();
     let points = |winner| match (winner, side) {
         (Winner::Draw, _) => 1,
         (Winner::Red, Color::Red) | (Winner::Black, Color::Black) => 2,
@@ -95,11 +193,8 @@ fn play(
             return Ok(points(end.winner));
         }
         let who = usize::from(pos.turn() != side);
-        let done = players[who].search(&pos, terms(), limits, options[who], &cancel, |_| {});
-        let Finish::Best { mv, report } = done else {
-            return Err("engine dừng lạ".into());
-        };
-        let red = report.value * i32::from(pos.turn().sign());
+        let (mv, value) = players[who].think(&from, &pos, limits)?;
+        let red = value * i32::from(pos.turn().sign());
         sure = match red {
             r if r > SURE => sure.max(0) + 1,
             r if r < -SURE => sure.min(0) - 1,
@@ -122,16 +217,13 @@ fn play(
 }
 
 /// Số nửa điểm của người chơi 0 trong hai ván đổi màu, từ 0 đến 4.
-fn pair(
-    players: &mut [Searcher; 2],
-    options: [Options; 2],
-    limits: Limits,
-    seed: u64,
-) -> Result<usize> {
+fn pair(players: &mut [Seat; 2], limits: Limits, seed: u64) -> Result<usize> {
     let start = opening(seed, 8, terms());
+    // Hai bên chỉ biết thế này, không biết nước dẫn tới nó.
+    let start = Position::from_fen(&start.fen()).map_err(|e| e.to_string())?;
     let mut points = 0;
     for side in [Color::Red, Color::Black] {
-        points += play(players, options, limits, start.clone(), side)?;
+        points += play(players, limits, start.clone(), side)?;
     }
     Ok(points)
 }
@@ -200,14 +292,14 @@ pub fn trial(sides: [&str; 2], limit: &str, most: &str, round: &str, high: &str)
     let (next, stop) = (AtomicU64::new(0), AtomicBool::new(false));
     let tally = Mutex::new(Tally::default());
     everywhere(|_| {
-        let mut players = [new.searcher(), old.searcher()];
+        let mut players = [new.seat()?, old.seat()?];
         while !stop.load(Ordering::Relaxed) {
             let turn = next.fetch_add(1, Ordering::Relaxed);
             if turn >= most {
                 break;
             }
             let seed = FIRST_SEED + round * 1_000_000 + turn;
-            let points = pair(&mut players, [new.options, old.options], limits, seed)?;
+            let points = pair(&mut players, limits, seed)?;
             let mut tally = tally.lock().map_err(|_| "một luồng bị lỗi")?;
             tally.0[points] += 1;
             let pairs = tally.0.iter().sum::<u64>();
@@ -278,7 +370,7 @@ pub fn spsa(
         parts.collect::<Vec<_>>().join(",")
     };
     everywhere(|_| {
-        let mut players = [player.searcher(), player.searcher()];
+        let mut players = [player.seat()?, player.seat()?];
         loop {
             let step = next.fetch_add(1, Ordering::Relaxed);
             if step >= steps {
@@ -294,8 +386,10 @@ pub fn spsa(
             let reach = (now / steps as f64).powf(-0.101);
             let rate = ((now + settle) / (steps as f64 + settle)).powf(-0.602);
             let at = state.lock().map_err(|_| "một luồng bị lỗi")?.0.clone();
-            let mut options = [player.options; 2];
-            for (side, options) in [1.0, -1.0].into_iter().zip(&mut options) {
+            for (side, seat) in [1.0, -1.0].into_iter().zip(&mut players) {
+                let Seat::Here(_, options, _) = seat else {
+                    return Err("spsa chỉ chỉnh bản đang dựng".into());
+                };
                 for ((knob, value), flip) in knobs.iter().zip(&at).zip(&flips) {
                     let value = value + side * flip * reach * knob.reach;
                     // Làm tròn ngẫu nhiên để số có bước nhỏ vẫn có tác dụng.
@@ -305,7 +399,7 @@ pub fn spsa(
                 }
             }
             let round = FIRST_SEED + (500 + seed) * 1_000_000;
-            let points = pair(&mut players, options, limits, round + step)?;
+            let points = pair(&mut players, limits, round + step)?;
             let gain = points as f64 - 2.0;
             let mut state = state.lock().map_err(|_| "một luồng bị lỗi")?;
             state.1.0[points] += 1;
@@ -324,6 +418,27 @@ pub fn spsa(
     let (at, _) = state.into_inner().map_err(|_| "một luồng bị lỗi")?;
     println!("từ  {}\ntới {}", show(&begin), show(&at));
     println!("{} nhân", cores());
+    Ok(())
+}
+
+/// Sai số của mạng đã đổi sang số nguyên, so với điểm của thầy, cùng thang với `fit`.
+pub fn check(side: &str, file: &str) -> Result<()> {
+    let player = Player::parse(side)?;
+    let bytes = fs::read(file)?;
+    let guess = |score: f64| 1.0 / (1.0 + (-score / 300.0).exp());
+    let (mut total, mut count) = (0.0, 0.0);
+    for sample in bytes.chunks_exact(crate::BYTES).step_by(20) {
+        let sample = crate::unpack(sample, 1.0);
+        let turn = if sample.red_to_move {
+            Color::Red
+        } else {
+            Color::Black
+        };
+        let pos = Position::from_board(sample.board, turn).map_err(|e| e.to_string())?;
+        total += (guess(player.net.evaluate(&pos).into()) - guess(sample.score.into())).powi(2);
+        count += 1.0;
+    }
+    println!("{:.6} trên {count} thế", total / count);
     Ok(())
 }
 

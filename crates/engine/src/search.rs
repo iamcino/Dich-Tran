@@ -1181,13 +1181,25 @@ impl<'a> Run<'a> {
             }
             let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
             let quiet = self.pos.board()[to] == 0;
-            let may_skip = narrow && !check && index > 0 && best > -MATE_BOUND;
+            let may_skip = (narrow || tune.prune_main > 0 && ply > 0)
+                && !check
+                && index > 0
+                && best > -MATE_BOUND;
+            // Độ sâu mà nước này sẽ thật sự được tìm, khi cắt theo độ sâu đã giảm.
+            let left = if tune.prune_reduced > 0 && quiet && may_skip {
+                let logs = log2(depth as usize) * log2(index + 1) / 1024;
+                let less = tune.late_base + logs * tune.late_slope / 1024
+                    - rank.clamp(-50_000, 50_000) * 1024 / tune.late_history.max(1_000);
+                (depth - 1 - less / 1024).clamp(0, depth)
+            } else {
+                depth
+            };
             // Nước mất quân thì ở độ sâu thấp không đáng thử.
             let loses = may_skip
                 && depth <= 8
                 && if quiet {
                     tune.swap_quiet > 0
-                        && !wins(self.pos.board(), from, to, -tune.swap_quiet * depth * depth)
+                        && !wins(self.pos.board(), from, to, -tune.swap_quiet * left * left)
                 } else {
                     tune.swap_take > 0
                         && rank < 0
@@ -1198,14 +1210,19 @@ impl<'a> Run<'a> {
                 self.unmake();
                 continue;
             }
-            if options.skip_quiets && quiet && may_skip && depth <= shallow && rank < 1_000_000 {
+            if options.skip_quiets && quiet && may_skip && left <= shallow && rank < 1_000_000 {
                 let gap = if tune.quiet_slope > 0 {
-                    tune.quiet_base + tune.quiet_slope * depth
+                    tune.quiet_base + tune.quiet_slope * left
                 } else {
                     120 + 100 * depth
                 };
                 let far = guess.is_some_and(|score| score + gap <= alpha);
                 let bad = tune.quiet_bad > 0 && rank < -tune.quiet_bad * depth;
+                let enough = if tune.prune_reduced > 0 && depth > shallow {
+                    usize::MAX
+                } else {
+                    enough
+                };
                 if (far || bad || index >= enough) && !self.check() {
                     self.unmake();
                     // Đã bỏ nước thì điểm thấp nhất có thể nói là cửa sổ.
@@ -1291,6 +1308,11 @@ impl<'a> Run<'a> {
                 score: best,
                 historic,
             };
+        }
+        // Không nước nào gỡ được, nên nước yên tĩnh đối phương vừa đi là nước hay.
+        if tune.blame > 0 && best <= first_alpha && best_move.is_some() && self.top().captured == 0
+        {
+            self.credit_last(self.praise(depth) * tune.blame / 1024);
         }
         if let Some(score) = quiet_score
             && !self.fixes.is_empty()
@@ -1445,6 +1467,28 @@ impl<'a> Run<'a> {
         let bonus = bonus.clamp(-FIX_MOST / 4, FIX_MOST / 4);
         for slot in self.fix_slots() {
             pull(&mut self.fixes[slot], bonus, FIX_MOST);
+        }
+    }
+
+    /// Thưởng nước vừa đi trong các bảng lịch sử, như khi nó gây cắt ở nút trước.
+    fn credit_last(&mut self, bonus: i32) {
+        let frame = self.frames.len() - 1;
+        let (moved, _, to) = self.frames[frame].moved;
+        if moved == 0 {
+            return;
+        }
+        let to = usize::from(to);
+        let score = &mut self.history[(moved + 7) as usize][to];
+        *score += bonus - *score * bonus.abs() / 16_384;
+        for back in [1, 2] {
+            let Some(before) = frame.checked_sub(back) else {
+                break;
+            };
+            let (piece, _, at) = self.frames[before].moved;
+            if piece != 0 {
+                let at = slot(piece, usize::from(at)) * SLOTS + slot(moved, to);
+                pull(&mut self.follow[at], bonus, 16_384);
+            }
         }
     }
 

@@ -128,7 +128,7 @@ impl Uci {
     }
 
     /// Fairy-Stockfish đếm hàng từ 1, dự án và Pikafish đếm từ 0.
-    fn write(&self, mv: Move) -> String {
+    pub fn write(&self, mv: Move) -> String {
         let text = mv.to_string();
         if self.teacher == Teacher::Pikafish {
             return text;
