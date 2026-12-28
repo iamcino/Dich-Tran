@@ -52,7 +52,7 @@ Lệnh in ra hạt giống tiếp theo. Dùng số đó cho chặng sau thì kh�
 **2. Luyện.** 22,8 triệu thế, 6 vòng mất khoảng 6 phút và 4 GB RAM. 37 triệu thế, 8 vòng khoảng 15 phút khi máy rảnh.
 
 ```sh
-$T fit mới.net 6 0.002 1 data/fairy/*
+$T fit mới.net 6 0.002 1 $(ls data/fairy/* | grep -v '\.xz$')
 ```
 
 Luôn học từ đầu một mạch, không dừng giữa chừng được, nên giữ mỗi lần dưới 2 giờ. Số thứ tư là hệ số điểm: hai thầy chấm theo thang khác nhau. Lệnh in độ lệch theo từng thang. Với pikafish, chọn hệ số sao cho thang lệch ít nhất trùng với fairy (khoảng 450 tới 500).
@@ -73,7 +73,14 @@ $T duel mới.net pikafish <đường dẫn Pikafish> 100ms 25 51
 
 ## Dữ liệu đã có
 
-Đã nén lại, sẽ mất nếu máy tạo ra chúng bị xóa. Nằm ở thư mục chung của project, `/mnt/project-files/doi-b/du-lieu-luyen/`. Kiểm bằng `sha256sum -c SHA256SUMS`, giải nén bằng `xz -dk`.
+Bộ chính 22,8 triệu thế (131 MB) ở nhánh riêng, không ghép vào `main`:
+
+```sh
+git clone --depth 1 --single-branch -b cino/du-lieu-luyen-fairy https://github.com/iamcino/Dich-Tran du-lieu
+cd du-lieu && sha256sum -c SHA256SUMS && xz -dk fairy/*.xz
+```
+
+Chỉ đưa tệp đã giải nén cho `fit`, không đưa tệp `.xz`. Hai bộ còn lại không công bố, chỉ có ở thư mục chung của project, `/mnt/project-files/doi-b/du-lieu-luyen/`.
 
 | Thư mục | Tệp | Số thế | Ghi chú |
 |---|---|---:|---|
@@ -81,7 +88,7 @@ $T duel mới.net pikafish <đường dẫn Pikafish> 100ms 25 51
 | `fairy/` | `e-*` | 14,4 triệu | Thêm vào thì không thấy mạnh hơn |
 | `pikafish/` | `p-*` | 7,6 triệu | Chưa luyện. Đủ để so với cùng số thế của fairy |
 
-Không lấy được thì tạo lại bằng bước 1: bộ fairy mất khoảng một tới hai giờ trên 4 nhân. Mỗi thế 94 byte, dạng ghi ở đầu `src/main.rs`.
+Tạo lại được bằng bước 1, bộ fairy mất khoảng một tới hai giờ trên 4 nhân. Mỗi thế 94 byte, dạng ghi ở đầu `src/main.rs`.
 
 ## Đã biết gì
 
