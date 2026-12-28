@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     mem,
     sync::{
-        Arc, LazyLock, Mutex, PoisonError,
+        Arc, LazyLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
@@ -426,10 +426,10 @@ impl Searcher {
         memory.renew(keep, options);
         let table = &self.table;
         let net = self.net.as_deref();
-        let team = &Team::default();
+        let team = Team::default();
         let begin = |memory| {
             let mut run = Run::new(
-                table, net, pos, terms, limits, options, cancel, started, memory, team,
+                table, net, pos, terms, limits, options, cancel, started, memory, &team,
             );
             run.only = only;
             run
@@ -437,9 +437,9 @@ impl Searcher {
         let helpers = limits.threads.saturating_sub(1);
         self.others.resize_with(helpers, Memory::default);
         let others = &mut self.others;
-        let (mut report, mut run) = thread::scope(|scope| {
+        let (report, mut run) = thread::scope(|scope| {
             // Cả khi luồng chính lỗi, luồng phụ vẫn phải dừng.
-            let _done = Done(team);
+            let _done = Done(&team);
             for (index, memory) in others.iter_mut().enumerate() {
                 let begin = &begin;
                 // Nơi không mở được luồng, như trình duyệt, thì chỉ luồng chính tìm.
@@ -450,11 +450,7 @@ impl Searcher {
                         memory.renew(keep, options);
                         let mut run = begin(mem::take(memory));
                         run.helper = Some(index);
-                        if let Some(report) = run.deepen(&mut |_| {}) {
-                            let mut found =
-                                team.found.lock().unwrap_or_else(PoisonError::into_inner);
-                            found.push(report);
-                        }
+                        run.deepen(&mut |_| {});
                         *memory = run.memory();
                     });
             }
@@ -463,21 +459,6 @@ impl Searcher {
         });
         if cancel.is_cancelled() {
             return Finish::Cancelled;
-        }
-        let vote = options.tune.vote;
-        for other in mem::take(&mut *team.found.lock().unwrap_or_else(PoisonError::into_inner)) {
-            if vote > 0
-                && let Some(best) = &mut report
-                && other.depth > best.depth
-                && other.value >= best.value - vote
-            {
-                let (nodes, elapsed) = (best.nodes, best.elapsed);
-                *best = Report {
-                    nodes,
-                    elapsed,
-                    ..other
-                };
-            }
         }
         let finish = match report {
             Some(report) => Finish::Best {
@@ -517,8 +498,6 @@ struct Team {
     done: AtomicBool,
     /// Số nút các luồng phụ đã tìm.
     nodes: AtomicU64,
-    /// Kết quả của các luồng phụ.
-    found: Mutex<Vec<Report>>,
 }
 
 struct Done<'a>(&'a Team);
@@ -534,8 +513,6 @@ struct Run<'a> {
     team: &'a Team,
     /// Số thứ tự của luồng phụ. Trống là luồng chính.
     helper: Option<usize>,
-    /// Đang tìm lại để chắc rằng nhường lượt không đánh lừa, nên không nhường thêm.
-    checking: bool,
     net: Option<&'a Net>,
     /// Lớp ẩn của các thế đầu trong `frames`, tính tới đâu dùng tới đó. Chỗ sau `known` là cũ.
     sums: Vec<Sums>,
@@ -643,7 +620,6 @@ impl<'a> Run<'a> {
             table,
             team,
             helper: None,
-            checking: false,
             net,
             known: sums.len(),
             sums,
@@ -702,16 +678,7 @@ impl<'a> Run<'a> {
         let mut done: Option<Report> = None;
         for depth in 1..=self.limits.depth.min(MAX_PLY as u32) {
             // Nửa số luồng phụ đi trước một lượt, để không cùng làm một việc.
-            let mut ahead = self.helper.map_or(0, |index| index as u32 % 2);
-            if self.options.tune.spread > 0
-                && let Some(index) = self.helper
-            {
-                ahead = 0;
-                if depth > 3 && (depth as usize + index + 1).is_multiple_of(3) {
-                    continue;
-                }
-            }
-            let depth = depth + ahead;
+            let depth = depth + self.helper.map_or(0, |index| index as u32 % 2);
             self.depth = depth;
             self.partial = None;
             let value = self.look(depth as i32, done.as_ref().map(|r| r.value));
@@ -762,9 +729,6 @@ impl<'a> Run<'a> {
         let (mut alpha, mut beta, mut width) = (-INFINITY, INFINITY, 30);
         if tune.window > 0 {
             width = tune.window;
-        }
-        if tune.spread > 0 {
-            width += self.helper.map_or(0, |index| 8 * (index as i32 + 1) % 32);
         }
         let mut less = 0;
         if let Some(last) = last
@@ -1091,20 +1055,13 @@ impl<'a> Run<'a> {
         &mut self,
         mut depth: i32,
         mut alpha: i32,
-        mut beta: i32,
+        beta: i32,
         ply: usize,
         check: bool,
         cut: bool,
     ) -> Value {
         let options = self.options;
         let tune = options.tune;
-        if tune.mate_near > 0 && ply > 0 {
-            alpha = alpha.max(ply as i32 - MATE);
-            beta = beta.min(MATE - ply as i32 - 1);
-            if alpha >= beta {
-                return Value::board(alpha);
-            }
-        }
         let first_alpha = alpha;
         let narrow = beta - alpha == 1;
         let without = self.without[ply];
@@ -1186,7 +1143,6 @@ impl<'a> Run<'a> {
         // Cờ tàn ít quân hay có thế mà bên phải đi lại thiệt, nên phải còn quân mạnh.
         let us = usize::from(self.pos.turn() == Color::Black);
         if options.null_move
-            && !self.checking
             && narrow
             && whole
             && depth
@@ -1218,22 +1174,10 @@ impl<'a> Run<'a> {
             }
             // Thắng thấy được sau khi nhường lượt chưa phải thắng thật.
             if value.score >= beta {
-                let mut sure = true;
-                if tune.pass_check > 0 && depth >= tune.pass_check && !self.checking {
-                    self.checking = true;
-                    let again = (depth - less).max(1);
-                    sure = self.inside(again, beta - 1, beta, ply, false, cut).score >= beta;
-                    self.checking = false;
-                    if self.stopped {
-                        return Value::board(0);
-                    }
-                }
-                if sure {
-                    return Value {
-                        score: beta,
-                        ..value
-                    };
-                }
+                return Value {
+                    score: beta,
+                    ..value
+                };
             }
         }
 
@@ -1355,11 +1299,11 @@ impl<'a> Run<'a> {
                 break;
             }
             if options.ordering {
-                pull_best(&mut moves[index..], tune.order_swap > 0);
+                pull_best(&mut moves[index..]);
             }
             if moves[index].0 == LATER {
                 self.rank_quiets(ply, &mut moves[index..]);
-                pull_best(&mut moves[index..], tune.order_swap > 0);
+                pull_best(&mut moves[index..]);
             }
             let (rank, mv) = moves[index];
             if Some(mv) == without {
@@ -1605,7 +1549,7 @@ impl<'a> Run<'a> {
         let mut moves = mem::take(&mut self.moves[ply]);
         let mut found = None;
         for index in 0..moves.len() {
-            pull_best(&mut moves[index..], self.options.tune.order_swap > 0);
+            pull_best(&mut moves[index..]);
             let (rank, mv) = moves[index];
             if rank < 0 {
                 break;
@@ -1783,7 +1727,7 @@ impl<'a> Run<'a> {
         };
         for index in 0..moves.len() {
             if self.options.ordering {
-                pull_best(&mut moves[index..], tune.order_swap > 0);
+                pull_best(&mut moves[index..]);
             }
             let (rank, mv) = moves[index];
             if skip_losing && rank < 0 {
@@ -2098,18 +2042,14 @@ fn log2(x: usize) -> i32 {
 }
 
 /// Đưa nước có điểm cao nhất lên đầu, giữ thứ tự ổn định khi bằng điểm.
-fn pull_best(moves: &mut [(i32, Move)], swap: bool) {
+fn pull_best(moves: &mut [(i32, Move)]) {
     let mut best = 0;
     for i in 1..moves.len() {
         if moves[i].0 > moves[best].0 {
             best = i;
         }
     }
-    if swap {
-        moves.swap(0, best);
-    } else {
-        moves[..=best].rotate_right(1);
-    }
+    moves[..=best].rotate_right(1);
 }
 
 fn winner(color: Color) -> Winner {
