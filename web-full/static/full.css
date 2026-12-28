@@ -79,3 +79,15 @@
 #puzzleList button,#attemptList button{min-height:58px;height:auto;overflow-wrap:anywhere;text-align:left;line-height:1.4;padding:10px 12px}
 #puzzleList,#attemptList{max-height:min(52vh,440px)}
 #puzzleCount{color:var(--muted)}
+
+.study-controls:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:.5rem;padding:.5rem 0}
+.study-controls output,.study-controls #studyClose{grid-column:1/-1;text-align:center;min-height:44px}
+.study-controls output{grid-row:1;align-content:center;font-weight:bold}
+#studyResult{display:grid;gap:.5rem}
+#studyResult button{text-align:left;white-space:normal;min-height:52px}
+
+#gameAnalysis:not([hidden]){grid-column:1/-1;display:grid;gap:.75rem}
+#gameResult,#puzzleResult,#profileData{display:grid;gap:.6rem;min-width:0}
+.report-moves{margin:0;padding:0 0 0 1.5rem;max-height:28rem;overflow:auto}
+.report-moves li{padding:.55rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.report-moves small{display:block;color:var(--muted)}

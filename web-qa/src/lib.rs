@@ -10,10 +10,12 @@ use dt_rules::{Color, Move as RuleMove, Pace, Position, Ruleset, Terms, Winner};
 use std::cell::RefCell;
 mod odds;
 mod remote;
+mod study;
 use remote::Remote;
 
 struct WebGame {
     remote: Option<Remote>,
+    study: Option<study::StudyBoard>,
     review: Option<usize>,
     setup: Option<odds::Odds>,
     pos: Position,
@@ -34,6 +36,7 @@ impl WebGame {
     fn new() -> Self {
         Self {
             remote: None,
+            study: None,
             review: None,
             setup: None,
             pos: Position::initial(),
@@ -119,6 +122,10 @@ pub extern "C" fn dt_reset(rule: u32) {
     });
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn dt_terms_edition() -> u32 {
+    Terms::EDITION
+}
+#[unsafe(no_mangle)]
 pub extern "C" fn dt_turn() -> u32 {
     GAME.with_borrow(|g| {
         u32::from(g.remote.as_ref().map_or(g.pos.turn() == Color::Black, |r| {
@@ -136,6 +143,9 @@ pub extern "C" fn dt_cell(sq: u32) -> i32 {
         return 0;
     }
     GAME.with_borrow(|g| {
+        if let Some(study) = g.study.as_ref() {
+            return i32::from(study.cells.cells()[sq as usize]);
+        }
         if let Some(setup) = g.setup.as_ref() {
             return i32::from(setup.cells[sq as usize]);
         }
@@ -180,7 +190,9 @@ pub extern "C" fn dt_status() -> u32 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_capture_count(side: u32) -> u32 {
-    GAME.with_borrow(|g| g.captures[(side != 0) as usize].len() as u32)
+    GAME.with_borrow(|g| {
+        g.study.as_ref().map_or(&g.captures, |s| &s.captures)[(side != 0) as usize].len() as u32
+    })
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_history_at(i: u32) -> u32 {
@@ -276,7 +288,9 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
             return std::ptr::null();
         };
         g.geo = Some(geo);
-        if let Some(s) = g.setup.as_ref() {
+        if let Some(study) = g.study.as_ref() {
+            study.paint(&mut c, geo, &mut g.painter);
+        } else if let Some(s) = g.setup.as_ref() {
             s.paint(
                 &mut c,
                 geo,
@@ -380,7 +394,7 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
                 if g.setup.is_some() {
                     &[]
                 } else {
-                    &g.captures[i]
+                    &g.study.as_ref().map_or(&g.captures, |s| &s.captures)[i]
                 },
                 false,
             );

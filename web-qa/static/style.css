@@ -57,3 +57,6 @@ footer details{max-width:850px}footer summary{color:var(--paper);min-height:44px
   .board{grid-area:board;justify-self:center;width:min(100%,calc(100dvh - 75px));aspect-ratio:1/1.015}
   .players{grid-area:players}.status{grid-area:status}.trays{grid-area:trays}.instructions{grid-area:instructions}.action-rail{grid-area:actions;max-width:100%;gap:8px;padding:6px 0}
 }
+
+.consent{width:100%;max-width:760px;border:1px solid var(--line);padding:14px;display:grid;gap:12px;color:var(--paper);background:var(--surface)}.consent[hidden],#consentBoth[hidden]{display:none}.consent label{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--paper)}.consent pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;color:var(--muted)}footer a{color:var(--gold)}
+@media(orientation:landscape) and (max-height:550px) and (min-width:600px){.consent{grid-column:1/-1}}

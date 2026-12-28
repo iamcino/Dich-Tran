@@ -62,6 +62,25 @@ try{
  assert.equal((await post('/api/host',{op:'subscribe',match_id:'W1'},a.cookie)).status,400);
  const puzzles=await host({op:'puzzles'},a.cookie);
  assert.ok(puzzles.length>=1273);console.log('Catalog from real Host:',puzzles.length);
+ // The actual printed one-move excerpt has no terminal outcome. The study
+ // board is separate, validated against the explicit attempt and cannot move.
+ const book=puzzles.find(p=>p.title==='Thu binh bãi chiến');assert.ok(book);
+ const attempt=await host({op:'start_attempt',start:{v:1,puzzle:book.key,profile_id:'ignored',request_id:'study-start'}},a.cookie);
+ assert.ok((await host({op:'study',attempt_id:attempt.attempt_id},a.cookie)).failed);
+ const reveal=await host({op:'command_attempt',command:{v:1,attempt_id:attempt.attempt_id,expected_attempt_rev:attempt.attempt_rev,expected_match_rev:attempt.state.rev,request_id:'reveal',action:{op:'reveal_solution'}}},a.cookie);
+ const study=await host({op:'study',attempt_id:attempt.attempt_id},a.cookie);
+ assert.equal(study.book_lines,1);assert.equal(study.view.lines[0].moves.length,1);
+ assert.equal(show(reveal.attempt.state),1);const rev=e.dt_remote_rev(),snapshot=await host({op:'attempt',attempt_id:attempt.attempt_id},a.cookie);
+ function studyStep(payload,ply){const bytes=new TextEncoder().encode(JSON.stringify(payload)),ptr=e.dt_remote_input(bytes.length);assert.ok(ptr);new Uint8Array(e.memory.buffer,ptr,bytes.length).set(bytes);return e.dt_study_step(0,ply)}
+ const payload={...study,attempt:reveal.attempt};
+ assert.equal(studyStep({...payload,view:{...study.view,attempt_rev:study.view.attempt_rev+1}},0),0);
+ assert.equal(studyStep(payload,0),1);
+ const index=coord=>(9-Number(coord[1]))*9+coord.charCodeAt(0)-97;
+ const m=study.view.lines[0].moves[0],from=index(m.slice(0,2)),to=index(m.slice(2)),moving=e.dt_cell(from);
+ assert.notEqual(moving,0);assert.equal(studyStep(payload,1),1);assert.equal(e.dt_cell(from),0);assert.equal(e.dt_cell(to),moving);
+ assert.equal(e.dt_remote_choose(to),0);assert.equal(e.dt_remote_review(0),0);assert.equal(e.dt_remote_rev(),rev);
+ assert.ok(e.dt_render(390,440)>0);assert.deepEqual(await host({op:'attempt',attempt_id:attempt.attempt_id},a.cookie),snapshot);
+ e.dt_study_clear();assert.equal(e.dt_cell(from),reveal.attempt.state.board[from]);
  const capabilities=await host({op:'capabilities'},a.cookie);assert.ok(!capabilities.failed);
  const profile=await host({op:'profile'},a.cookie);assert.ok(!profile.failed);
  // Server restart, same browser cookie => isolated real database persists.

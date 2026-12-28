@@ -116,6 +116,7 @@ dependencies = [
  "dt-protocol",
  "dt-render",
  "dt-rules",
+ "serde_json",
 ]
 
 [[package]]

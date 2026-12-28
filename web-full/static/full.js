@@ -5,14 +5,14 @@ const $=id=>document.getElementById(id),board=$("board"),wrap=$("boardWrap"),ctx
 const host=new NativeHostClient();
 const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard"];
 const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",beginner:"Đang làm quen"};
-let e,sound,match=null,covered=false,flipped=false,busy=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null;
+let e,sound,match=null,covered=false,flipped=false,busy=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null,studyLine=null,studyPly=0;
 let prefs={side:"red",level:"1",rule:"0",control:"600+5",board:0,piece:0,day:false,cueVolume:70,voiceVolume:70,voiceEnabled:true};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-full-prefs")||"{}")}}catch{}
 const save=()=>{try{localStorage.setItem("dt-full-prefs",JSON.stringify(prefs))}catch{}};
 const snap=()=>match?.snapshot;
 const machine=()=>match?.engine;
 const machineTurn=()=>snap()?.status==="active"&&machine()?.side===snap()?.turn;
-const statusText=()=>editing?"Bày bàn chấp · Chưa tạo ván":review!==null?"Xem lại · "+review+"/"+snap().ply+" nước":!snap()?"Chọn lối chơi":snap().status==="finished"?(snap().winner==="draw"?"Hòa cờ":labels[snap().winner]+" thắng"):snap().status==="paused"?"Đã tạm dừng":busy&&machineTurn()?"Máy đang nghĩ…":labels[snap().turn]+" đến lượt"+(snap().check?" · Chiếu tướng!":"");
+const statusText=()=>studyLine!==null?"Học lời giải · Chỉ xem":editing?"Bày bàn chấp · Chưa tạo ván":review!==null?"Xem lại · "+review+"/"+snap().ply+" nước":!snap()?"Chọn lối chơi":snap().status==="finished"?(snap().winner==="draw"?"Hòa cờ":labels[snap().winner]+" thắng"):snap().status==="paused"?"Đã tạm dừng":busy&&machineTurn()?"Máy đang nghĩ…":labels[snap().turn]+" đến lượt"+(snap().check?" · Chiếu tướng!":"");
 function enable(id,allowed){$(id).disabled=!allowed}
 function clock(ms){if(ms==null)return "—";const s=Math.ceil(Math.max(0,ms)/1000);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}
 function rulesUI(){
@@ -43,11 +43,16 @@ function render(){
  $("blackName").textContent=machine()?.side==="black"?"Máy":machine()?"Bạn":"Người chơi";
  $("redCaptured").textContent="Đỏ bắt · "+(editing?0:e.dt_capture_count(0));$("blackCaptured").textContent="Xanh bắt · "+(editing?0:e.dt_capture_count(1));
  $("plyLabel").textContent=(s?.ply||0)+" nước";
- let hint=editing==="piece_odds"?"Chạm trực tiếp quân của bên chấp để bỏ hoặc đặt lại.":editing==="move_odds"?"Chọn 2–3 nước Đỏ, khác quân, không bắt quân, không qua sông.":review!==null?"Chỉ xem lịch sử. Đồng hồ là thời gian ván thật.":!s?"Bắt đầu ván hoặc mở lại ván đã lưu.":paused?"Tiếp tục để chơi.":busy?"Đang xử lý trên Host…":machineTurn()?"Máy đang tìm nước hợp lệ.":e.dt_selected()>=0?"Chạm ô đích hoặc chọn quân khác.":"Chạm quân rồi chạm ô muốn tới.";
+ let hint=studyLine!==null?"Biến học riêng. Không đổi nước đi, điểm hay đồng hồ của lượt giải.":editing==="piece_odds"?"Chạm trực tiếp quân của bên chấp để bỏ hoặc đặt lại.":editing==="move_odds"?"Chọn 2–3 nước Đỏ, khác quân, không bắt quân, không qua sông.":review!==null?"Chỉ xem lịch sử. Đồng hồ là thời gian ván thật.":!s?"Bắt đầu ván hoặc mở lại ván đã lưu.":paused?"Tiếp tục để chơi.":busy?"Đang xử lý trên Host…":machineTurn()?"Máy đang tìm nước hợp lệ.":e.dt_selected()>=0?"Chạm ô đích hoặc chọn quân khác.":"Chạm quân rồi chạm ô muốn tới.";
  $("hint").textContent=hint;
  const available=ready&&!busy;
- const gameplay=available&&!editing&&review===null;
- for(const id of ["new","quick","refreshSaved","refreshProfile"])enable(id,available);
+ const reviewable=!!s&&s.status==="finished"&&!covered&&!attempt;
+ $("gameAnalysis").hidden=!reviewable;enable("gameReport",available&&reviewable);
+ if(machine()){$("analysisSide").value=machine().side==="red"?"black":"red";enable("analysisSide",false)}else enable("analysisSide",available);
+
+ const gameplay=available&&!editing&&review===null&&studyLine===null&&(!attempt||attempt.mode==="self_solve"&&attempt.phase==="active");
+ $("studyControls").hidden=studyLine===null;enable("studyBack",available&&studyLine!==null&&studyPly>0);enable("studyNext",available&&studyLine!==null&&studyPly<study.view.lines[studyLine].moves.length);enable("studyClose",available&&studyLine!==null);
+ for(const id of ["new","quick","refreshSaved","refreshProfile"])enable(id,available&&studyLine===null);
  if(editing){
   const count=e.dt_setup_count();$("oddsSummary").textContent=(editing==="piece_odds"?"Đã bỏ "+count+" quân":"Đã chọn "+count+" nước (2–3)");
   enable("new",available&&(editing==="piece_odds"?count>0:count>=2));
@@ -60,16 +65,16 @@ function render(){
  const offer=!attempt&&!!match?.draw_offer;for(const id of ["accept","decline"]){$(id).hidden=!offer;enable(id,gameplay&&active&&!machineTurn())}
  if(offer&&review===null&&!editing)$("hint").textContent=labels[match.draw_offer.offered_by]+" đề nghị hòa.";
  $("reviewPosition").textContent=review===null?"Ván thật":"Nước "+review+" / "+s.ply;
- enable("reviewBack",available&&!editing&&!!s&&(review??s.ply)>0&&!machineTurn());
- enable("reviewForward",available&&review!==null&&review<s.ply);
- enable("reviewLive",available&&review!==null);
+ enable("reviewBack",available&&studyLine===null&&!editing&&!!s&&(review??s.ply)>0&&!machineTurn());
+ enable("reviewForward",available&&studyLine===null&&review!==null&&review<s.ply);
+ enable("reviewLive",available&&studyLine===null&&review!==null);
  $("puzzleActions").hidden=!attempt;
  if(attempt){
   $("attemptStatus").textContent=(catalog.find(p=>sameKey(p.key,attempt.puzzle))?.title||attempt.puzzle.puzzle_id)+" · "+(attempt.goal==="draw"?"Mục tiêu hòa":"Mục tiêu Đỏ thắng")+" · "+(attempt.solution_seen?"Đã xem lời giải":attempt.phase==="active"?"Đang tự giải":({submitted:"Đã nộp",finished:"Đã kết thúc",cancelled:"Đã bỏ"}[attempt.phase]||attempt.phase));
-  enable("puzzleSubmit",gameplay&&attempt.mode==="self_solve"&&["active","finished"].includes(attempt.phase));
-  enable("puzzleReveal",gameplay&&attempt.phase!=="cancelled");
-  enable("puzzleRetry",available);enable("puzzleCancel",gameplay&&["active","submitted"].includes(attempt.phase));
-  enable("puzzleReport",available&&attempt.mode==="self_solve"&&["submitted","finished"].includes(attempt.phase));
+  enable("puzzleSubmit",available&&studyLine===null&&review===null&&attempt.mode==="self_solve"&&["active","finished"].includes(attempt.phase));
+  enable("puzzleReveal",available&&studyLine===null&&review===null&&attempt.phase!=="cancelled");
+  enable("puzzleRetry",available&&studyLine===null);enable("puzzleCancel",available&&studyLine===null&&review===null&&["active","submitted"].includes(attempt.phase));
+  enable("puzzleReport",available&&studyLine===null&&attempt.mode==="self_solve"&&["submitted","finished"].includes(attempt.phase));
   $("puzzleSubmit").textContent=attempt.phase==="finished"?"Chấm điểm":"Nộp thế";
  }
  const history=$("history");history.replaceChildren();
@@ -80,7 +85,7 @@ function render(){
 function setMatch(next,cov=covered){
  if(!next?.snapshot)throw new Error("Host chưa trả trạng thái ván");
  const old=snap(),s=next.snapshot;
- if(!old||old.match_id!==s.match_id||cov!==covered){review=null;projectSnapshot(e,s);}
+ if(!old||old.match_id!==s.match_id||cov!==covered){review=null;$("gameResult").replaceChildren();projectSnapshot(e,s);}
  else if(old.rev!==s.rev){
   if(s.rev<old.rev)throw new Error("Trạng thái Host cũ");
   projectSnapshot(e,s);
@@ -130,7 +135,7 @@ async function userMove(from,to){
 function choose(index){
  if(screen!=="game"&&screen!=="setup")return;
  if(editing){if(index>=0&&!busy){const result=e.dt_setup_choose(index);if(result){sound?.cue(1);render()}}return;}
- if(index<0||busy||review!==null||!snap()||snap().status!=="active"||machineTurn())return;
+ if(index<0||busy||studyLine!==null||attempt&&(attempt.mode!=="self_solve"||attempt.phase!=="active")||review!==null||!snap()||snap().status!=="active"||machineTurn())return;
  const from=e.dt_selected(),result=e.dt_remote_choose(index);
  if(result===1){sound?.cue(1);render()}
  else if(result===2&&from>=0)void userMove(from,index)
@@ -141,7 +146,7 @@ board.addEventListener("pointercancel",()=>{pointer=null});
 board.addEventListener("pointerup",ev=>{if(!pointer||pointer.id!==ev.pointerId)return;const p=pointer;pointer=null;const to=hit(ev);if(Math.hypot(ev.clientX-p.x,ev.clientY-p.y)>8&&p.from>=0&&to>=0&&to!==p.from){if(e.dt_selected()!==p.from)choose(p.from);if(e.dt_selected()===p.from)choose(to)}else choose(to)});
 board.addEventListener("keydown",ev=>{
  sound?.unlock();if(!e)return;const ds={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
- if(ds[ev.key]){ev.preventDefault();const [dx,dy]=ds[ev.key],m=flipped?-1:1;focus=Math.max(0,Math.min(9,Math.floor(focus/9)+dy*m))*9+Math.max(0,Math.min(8,focus%9+dx*m));e.dt_focus(focus);$("focusLabel").textContent=coordinate(focus);render();}
+ if(ds[ev.key]){ev.preventDefault();const [dx,dy]=ds[ev.key],m=flipped?-1:1;focus=Math.max(0,Math.min(9,Math.floor(focus/9)+dy*m))*9+Math.max(0,Math.min(8,focus%9+dx*m));e.dt_focus(focus);const v=e.dt_cell(focus),name=["","Tướng","Sĩ","Tượng","Mã","Xe","Pháo","Tốt","Quân úp"][Math.abs(v)];$("focusLabel").textContent=coordinate(focus)+(v?": "+(v>0?"Đỏ ":"Xanh ")+name:" trống");render();}
  else if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();choose(focus)}
 });
 board.addEventListener("blur",()=>{if(e){e.dt_focus(-1);render()}});
@@ -159,7 +164,7 @@ async function newMatch(c){
  let engine=c.mode==="machine"?{side:c.side==="red"?"black":"red",level}:undefined;
  const state=await host.request({op:cov?"create_co_up":"create",match_id:id,setup,...(engine?{engine}:{}),...(start?{start}:{})});
  if(!state.snapshot)throw new Error("Host chưa tạo ván");
- sound?.reset();attempt=null;study=null;screen="game";editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;flipped=engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);match=null;setMatch(state,cov);
+ sound?.reset();attempt=null;clearStudy();screen="game";editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;flipped=engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);match=null;setMatch(state,cov);
  if(c.mode==="machine"){Object.assign(prefs,{side:c.side,level:c.level,rule:c.rule,control:c.control});save()}
  $("setupPanel").open=false;wrap.scrollIntoView?.({block:"center"});await playMachine();
 }
@@ -181,7 +186,7 @@ for(const id of ["mode","startType","side","level","rule","control"])$(id).addEv
  $("oddsReset").addEventListener("click",()=>syncOdds(true));
 $("flip").addEventListener("click",()=>{if(!e)return;flipped=!flipped;e.dt_flip(+flipped);render()});
 function command(op,extra={}){
- if(review!==null||editing)return;
+ if(review!==null||editing||studyLine!==null||attempt&&(attempt.mode!=="self_solve"||attempt.phase!=="active"))return;
  sound?.unlock();void run(async()=>{const r=await host.command(snap(),op,extra);requireReceipt(r);await loadState();if(op==="resume")await playMachine()},{refresh:true});
 }
 $("pause").addEventListener("click",()=>command(snap()?.status==="paused"?"resume":"pause"));
@@ -190,7 +195,7 @@ $("offer").addEventListener("click",()=>command("offer_draw"));
 $("accept").addEventListener("click",()=>command("answer_draw",{accept:true}));
 $("decline").addEventListener("click",()=>command("answer_draw",{accept:false}));
 $("resign").addEventListener("click",()=>{if(confirm("Anh/chị chắc chắn muốn xin thua ván này?"))command("resign")});
-$("requestHint").addEventListener("click",async()=>{if(review!==null||editing)return;let text;await run(async()=>{let reply;
+$("requestHint").addEventListener("click",async()=>{if(review!==null||editing||studyLine!==null||attempt&&(attempt.mode!=="self_solve"||attempt.phase!=="active"))return;let text;await run(async()=>{let reply;
  if(attempt){
   const marked=await host.attemptCommand(attempt,{op:"hint",level:"move"});requireReceipt(marked.receipt);attempt=marked.attempt;
   reply=await host.request({op:"attempt_hint",attempt_id:attempt.attempt_id});
@@ -205,10 +210,19 @@ function makeButton(text,handler){const b=document.createElement("button");b.typ
 const refreshSaved=()=>void run(async()=>{
  const all=await host.request({op:"list"}),co=await host.request({op:"list_co_up"}),puzzles=await host.request({op:"attempts"});
  const ids=new Set(puzzles.map(p=>p.match_id));const rows=all.filter(x=>!ids.has(x.match_id));
- $("savedList").replaceChildren(...[...rows.map(x=>[x,false]),...co.map(x=>[x,true])].map(([x,cov])=>makeButton((cov?"Cờ úp":x.setup.ruleset)+" · "+x.ply+" nước · "+(labels[x.status]||x.status),()=>void run(async()=>{const next=await host.state(x.match_id,cov);sound.reset();attempt=null;study=null;screen="game";editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;match=null;flipped=next.engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);setMatch(next,cov);$("savedPanel").open=false;await playMachine()}))));
+ $("savedList").replaceChildren(...[...rows.map(x=>[x,false]),...co.map(x=>[x,true])].map(([x,cov])=>makeButton((cov?"Cờ úp":x.setup.ruleset)+" · "+x.ply+" nước · "+(labels[x.status]||x.status),()=>void run(async()=>{const next=await host.state(x.match_id,cov);sound.reset();attempt=null;clearStudy();screen="game";editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;match=null;flipped=next.engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);setMatch(next,cov);$("savedPanel").open=false;await playMachine()}))));
  if(!rows.length&&!co.length)$("savedList").textContent="Chưa có ván lưu";
 });$("refreshSaved").addEventListener("click",refreshSaved);
-const refreshProfile=()=>void run(async()=>{profile=await host.request({op:"profile"});const band=profile.estimate?.band;const p=document.createElement("p");p.textContent=(labels[band]||"Đang làm quen")+" · "+(profile.games_assessed||0)+" ván đã chấm · "+(profile.challenge_points||0)+" điểm giải thế";$("profileData").replaceChildren(p);if(profile.quality!=null){const q=document.createElement("p");q.textContent="Chất lượng nước đi · "+profile.quality+" / 100";$("profileData").append(q)}});$("refreshProfile").addEventListener("click",refreshProfile);
+const para=text=>{const p=document.createElement("p");p.textContent=text;return p;};
+const refreshProfile=()=>void run(async()=>{
+ profile=await host.request({op:"profile"});const band=profile.estimate?.band,items=[para((labels[band]||"Đang làm quen")+" · "+profile.games_assessed+" ván đã chấm · "+profile.challenge_points+" điểm cờ thế")];
+ if(profile.scored_moves>0)items.push(para("Chất lượng nước đi · "+profile.quality+" / 100 · "+profile.scored_moves+" nước đã chấm"),para("Cờ thế tự giải · "+profile.independent_puzzles));
+ const facetLabels={opening:"Khai cuộc",middlegame:"Trung cuộc",endgame:"Tàn cuộc",tactics:"Chiến thuật",defence:"Phòng thủ"};
+ for(const f of profile.facets||[])if(f.samples>0)items.push(para(facetLabels[f.facet]+" · "+(f.quality==null?"Chưa đủ dữ liệu":f.quality+"/100")+" · "+f.samples+" mẫu"));
+ for(const t of (profile.trend||[]).slice(-7))items.push(para(new Date(t.utc_day*86400000).toLocaleDateString("vi-VN",{timeZone:"UTC"})+" · "+t.scored_moves+" nước · "+t.challenge_points+" điểm"));
+ if(profile.recommendations?.length){if(!catalog.length)catalog=await host.request({op:"puzzles"});items.push(para("Thế cờ gợi ý"));for(const key of profile.recommendations){const p=catalog.find(p=>sameKey(p.key,key));if(p&&p.verification==="verified")items.push(makeButton(p.title+" · "+labels[p.difficulty],()=>void run(()=>startPuzzle(key))))}}
+ $("profileData").replaceChildren(...items);
+});$("refreshProfile").addEventListener("click",refreshProfile);
 function openSetup(mode){
  if(!ready||busy)return;
  screen="setup";$("mode").value=mode;$("startType").value="normal";$("setupPanel").open=true;rulesUI();syncOdds();render();
@@ -225,7 +239,7 @@ $("homeOpen").addEventListener("click",()=>void run(async()=>{
  if(screen==="game"&&snap()?.status==="active"){
   const r=await host.command(snap(),"pause");requireReceipt(r);await loadState();
  }
- editing=null;e.dt_setup_clear();review=null;e.dt_remote_review(-1);screen="menu";
+ editing=null;e.dt_setup_clear();clearStudy();review=null;e.dt_remote_review(-1);screen="menu";
 },{refresh:true}));
 $("materialsOpen").addEventListener("click",()=>{$("toolsPanel").open=!$("toolsPanel").open;if($("toolsPanel").open)$("toolsPanel").scrollIntoView({block:"nearest"});});
 $("menuSaved").addEventListener("click",()=>{screen="saved";$("savedPanel").open=true;render();refreshSaved();});
@@ -251,7 +265,7 @@ for(const id of ["puzzleSearch","puzzleDifficulty"])$(id).addEventListener(id===
 $("morePuzzles").addEventListener("click",()=>{catalogLimit+=48;renderCatalog();});
 async function installAttempt(next){
  if(!next?.attempt_id||!next?.state)throw new Error("Host chưa có lượt giải");
- attempt=next;editing=null;study=null;review=null;covered=false;e.dt_setup_clear();sound.reset();
+ attempt=next;editing=null;clearStudy();review=null;covered=false;e.dt_setup_clear();sound.reset();
  $("puzzleResult").replaceChildren();$("studyResult").replaceChildren();
  screen="game";flipped=false;focus=85;e.dt_flip(0);match=null;
  setMatch(await host.state(next.state.match_id,false),false);
@@ -265,13 +279,39 @@ async function startPuzzle(key){
 function showReport(report){
  if(!report)return false;
  const source=report.job?.source?.attempt;
- if(!attempt||source?.attempt_id!==attempt.attempt_id||source.attempt_rev!==attempt.attempt_rev||source.state.rev!==attempt.state.rev||!sameKey(source.puzzle,attempt.puzzle))throw new Error("Báo cáo khác lượt giải");
+ if(!attempt||source?.attempt_id!==attempt.attempt_id||source.attempt_rev!==attempt.attempt_rev||source.state.rev!==attempt.state.rev||source.state.match_id!==attempt.state.match_id||!sameKey(source.puzzle,attempt.puzzle))throw new Error("Báo cáo khác lượt giải");
  const a=report.attempt_assessment,items=[];
  const heading=document.createElement("p");heading.textContent=report.status==="complete"?"Kết quả đánh giá":"Đánh giá chưa đầy đủ";items.push(heading);
- if(a){const text=document.createElement("p");text.textContent=({solved_verified:"Đã giải đúng",not_solved:"Chưa đạt mục tiêu",provisional:"Chưa xác minh",cancelled:"Đã hủy"}[a.status]||a.status)+(a.points!=null?" · "+a.points+" / "+a.max_points+" điểm":"");items.push(text);}
+ if(a){const text=document.createElement("p");text.textContent=({solved_verified:"Đã giải đúng",not_solved:"Chưa đạt mục tiêu",provisional:"Chưa xác minh",cancelled:"Đã hủy"}[a.status]||a.status)+(a.points!=null?" · "+a.points+" / "+a.max_points+" điểm":"");items.push(text);
+  const evidence={proven:"Đã chứng minh",observed_terminal:"Kết quả ván thực",estimated:"Ước lượng",unknown:"Chưa đủ chứng cứ"},comparison={matched:"Khớp đáp án",equivalent:"Tương đương",better:"Tốt hơn đáp án",different:"Khác đáp án",unproven:"Chưa chứng minh"};
+  items.push(para((evidence[a.evidence]||"Chưa đủ chứng cứ")+" · "+(comparison[a.comparison]||"Chưa đối chiếu")),para("Bạn đi "+a.actual_solver_moves+" nước"+(a.optimal_solver_moves?" · Tối ưu đã chứng minh: "+a.optimal_solver_moves:"")),para(a.independent_eligible?"Đủ điều kiện tính điểm độc lập":"Không tính vào thành tích độc lập"));
+ }
  const coverage=document.createElement("p");coverage.textContent="Đã đánh giá "+report.assessed_moves+" / "+report.eligible_moves+" nước";items.push(coverage);
- $("puzzleResult").replaceChildren(...items);return true;
+ items.push(...moveReport(report));$("puzzleResult").replaceChildren(...items);return true;
 }
+function moveReport(report){
+ const items=[];
+ if(report.game_quality!=null)items.push(para("Chất lượng · "+report.game_quality+" / 100"));
+ if(report.moves?.length){
+  const list=document.createElement("ol");list.className="report-moves";
+  const classes={best:"Tốt nhất",good:"Tốt",inaccuracy:"Chưa chính xác",mistake:"Sai lầm",blunder:"Sai lầm nặng",forced:"Bắt buộc",unclear:"Chưa đủ căn cứ"};
+  for(const m of report.moves){const li=document.createElement("li");li.value=m.ply;li.textContent=m.played+" · "+(classes[m.class]||"Chưa đủ căn cứ")+(m.quality==null?"":(" · "+m.quality+"/100"));
+   if(m.best?.pv?.length){const small=document.createElement("small");small.textContent="Biến engine: "+m.best.pv.join(" · ");li.append(small)}
+   list.append(li);
+  }items.push(list)
+ }return items;
+}
+async function fetchGameReport(){
+ const s=snap(),subject=$("analysisSide").value;if(!s||s.status!=="finished"||covered||attempt||machine()?.side===subject)return;
+ const request={match_id:s.match_id,subject};
+ let report=await host.request({op:"game_report",...request});
+ if(!report){$("gameResult").textContent="Đang đánh giá bằng engine thật…";report=await host.request({op:"review_game",...request});}
+ const source=report?.job?.source;
+ if(!report||source?.kind!=="game"||source.subject!==subject||source.state.match_id!==s.match_id||source.state.rev!==s.rev)throw new Error("Báo cáo khác ván hoặc bên được chấm");
+ $("gameResult").replaceChildren(para(report.status==="complete"?"Đã đánh giá":"Đánh giá chưa đầy đủ"),para("Đã chấm "+report.assessed_moves+" / "+report.eligible_moves+" nước"),...moveReport(report));
+}
+$("gameReport").addEventListener("click",()=>void run(fetchGameReport));
+$("analysisSide").addEventListener("change",()=> $("gameResult").replaceChildren());
 async function fetchReport(){
  if(!attempt)return;
  const current=await host.request({op:"attempt_report",attempt_id:attempt.attempt_id});
@@ -284,7 +324,7 @@ async function puzzleOp(action){
  if(!attempt)return;
  const result=await host.attemptCommand(attempt,action);requireReceipt(result.receipt);
  if(action.op==="retry"){await installAttempt(result.attempt);return;}
- attempt=result.attempt;await loadState();study=null;
+ attempt=result.attempt;clearStudy();await loadState();
  $("puzzleResult").replaceChildren();$("studyResult").replaceChildren();
 }
 $("puzzleSubmit").addEventListener("click",()=>{if(!attempt||attempt.mode!=="self_solve")return;
@@ -295,14 +335,34 @@ $("puzzleReport").addEventListener("click",()=>void run(fetchReport));
 $("puzzleRetry").addEventListener("click",()=>{if(confirm("Tạo lượt giải mới của thế này?"))void run(()=>puzzleOp({op:"retry"}),{refresh:true});});
 $("puzzleCancel").addEventListener("click",()=>{if(confirm("Bỏ lượt giải hiện tại?"))void run(()=>puzzleOp({op:"cancel"}),{refresh:true});});
 $("puzzleReveal").addEventListener("click",()=>{if(!attempt||!confirm("Xem lời giải sẽ được ghi nhận vĩnh viễn cho thế này, không còn là giải độc lập. Tiếp tục?"))return;
- void run(async()=>{await puzzleOp({op:"reveal_solution"});const solution=await host.request({op:"study",attempt_id:attempt.attempt_id});
+ void run(async()=>{if(attempt.mode!=="study")await puzzleOp({op:"reveal_solution"});const solution=await host.request({op:"study",attempt_id:attempt.attempt_id});
   const view=solution.view;if(!view||view.attempt_id!==attempt.attempt_id||view.attempt_rev!==attempt.attempt_rev||!sameKey(view.puzzle,attempt.puzzle))throw new Error("Lời giải không khớp lượt");
   study=solution;
-  $("studyResult").replaceChildren(...view.lines.map((line,i)=>{const p=document.createElement("p");p.textContent=(i<solution.book_lines?"Biến trong sách":"Biến chứng minh")+" · "+line.moves.join(" – ")+" · "+line.explanation;return p;}));
+  $("studyResult").replaceChildren(...view.lines.map((line,i)=>makeButton((i<solution.book_lines?"Biến trong sách":"Biến chứng minh")+" · "+line.moves.length+" nước · "+line.explanation,()=>studyAt(i,0))));
+  studyAt(0,0);
  },{refresh:true});
 });
+function clearStudy(){
+ study=null;studyLine=null;studyPly=0;e?.dt_study_clear();
+ $("studyResult").replaceChildren();
+}
+function studyAt(line,ply){
+ if(!study||!attempt||!Number.isInteger(line)||!Number.isInteger(ply)||ply<0||!study.view.lines[line]||attempt.mode!=="study")return;
+ const data=new TextEncoder().encode(JSON.stringify({...study,attempt})),ptr=e.dt_remote_input(data.length);
+ if(!ptr)throw new Error("Lời giải quá lớn");
+ new Uint8Array(e.memory.buffer,ptr,data.length).set(data);
+ const outcome=e.dt_study_step(line,ply);
+ if(!outcome){$("hint").textContent="Biến học không khớp luật";return;}
+ studyLine=line;studyPly=ply;
+ const total=study.view.lines[line].moves.length,kind=line<study.book_lines?"Biến sách":"Biến chứng minh";
+ $("studyPosition").textContent=kind+" · "+ply+"/"+total+" nước"+(ply===total&&outcome>1?" · "+({2:"Đỏ thắng",3:"Xanh thắng",4:"Hòa"}[outcome]):"");
+ render();
+}
+$("studyBack").addEventListener("click",()=>studyAt(studyLine,studyPly-1));
+$("studyNext").addEventListener("click",()=>studyAt(studyLine,studyPly+1));
+$("studyClose").addEventListener("click",()=>{e.dt_study_clear();clearStudy();render()});
 function setReview(ply){
- if(busy||editing||!snap()||machineTurn())return;
+ if(busy||editing||studyLine!==null||!snap()||machineTurn())return;
  if(e.dt_remote_review(ply)!==1)return;
  review=ply<0?null:ply;render();
 }

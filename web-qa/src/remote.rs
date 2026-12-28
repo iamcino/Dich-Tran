@@ -266,6 +266,9 @@ impl Remote {
     }
 }
 thread_local! {static INPUT:RefCell<Vec<u8>>=const{RefCell::new(Vec::new())};}
+pub fn read_input<T>(f: impl FnOnce(&[u8]) -> T) -> T {
+    INPUT.with_borrow(|input| f(input))
+}
 /// Allocate one bounded input buffer. JS copies UTF-8 JSON here and commits it.
 /// No arbitrary pointer from JS is dereferenced.
 #[unsafe(no_mangle)]
@@ -290,6 +293,7 @@ pub extern "C" fn dt_remote_commit() -> u32 {
         g.review = None;
         g.captures = remote.captures(None);
         g.remote = Some(remote);
+        g.study = None;
     });
     1
 }
@@ -306,7 +310,11 @@ pub extern "C" fn dt_remote_choose(sq: u32) -> u32 {
     }
     super::GAME.with_borrow_mut(|g| {
         let Some(s) = g.remote.as_ref() else { return 0 };
-        if g.setup.is_some() || g.review.is_some() || s.status() != Status::Active {
+        if g.study.is_some()
+            || g.setup.is_some()
+            || g.review.is_some()
+            || s.status() != Status::Active
+        {
             return 0;
         }
         if g.selected == Some(sq as u8) {
@@ -333,7 +341,7 @@ pub extern "C" fn dt_remote_choose(sq: u32) -> u32 {
 pub extern "C" fn dt_remote_review(ply: i32) -> u32 {
     super::GAME.with_borrow_mut(|g| {
         let Some(r) = g.remote.as_ref() else { return 0 };
-        if ply < -1 || (ply >= 0 && ply as u32 > r.ply()) {
+        if g.study.is_some() || ply < -1 || (ply >= 0 && ply as u32 > r.ply()) {
             return 0;
         }
         g.review = if ply < 0 { None } else { Some(ply as usize) };
