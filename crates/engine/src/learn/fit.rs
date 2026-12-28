@@ -82,11 +82,15 @@ fn row(sample: &Sample, recipe: &Recipe, mirror: bool) -> Row {
         }
     }
     let searched = sigmoid(f32::from(sample.score) / recipe.width);
+    let target = match sample.result {
+        Sample::STOPPED => searched,
+        result => recipe.trust * searched + (1.0 - recipe.trust) * f32::from(result) / 2.0,
+    };
     Row {
         on,
         count: count as u8,
         plain: if sample.red_to_move { red } else { -red } as f32,
-        target: recipe.trust * searched + (1.0 - recipe.trust) * f32::from(sample.result) / 2.0,
+        target,
     }
 }
 

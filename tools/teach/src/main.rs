@@ -98,7 +98,9 @@ fn main() -> ExitCode {
         ["serve", side] => {
             arena::Player::parse(side).and_then(|p| serve::serve(p.net.as_ref().clone(), p.options))
         }
-        ["own", side, seconds, nodes, seed, dir] => own::play(side, seconds, nodes, seed, dir),
+        ["own", side, seconds, nodes, seed, dir, ref files @ ..] => {
+            own::play(side, seconds, nodes, seed, dir, files)
+        }
         ["tune", side, out, epochs, rate, trust, ref files @ ..] if !files.is_empty() => {
             own::tune(side, out, epochs, rate, trust, files)
         }
@@ -434,7 +436,8 @@ fn learn(out: &str, epochs: &str, rate: &str, scale: &str, files: &[&str]) -> Re
             let guess = 1.0 / (1.0 + (-f64::from(s.score) / width).exp());
             (guess - f64::from(s.result) / 2.0).powi(2)
         };
-        let some = || samples.iter().step_by(17);
+        let ended = |s: &&Sample| s.result != Sample::STOPPED;
+        let some = || samples.iter().step_by(17).filter(ended);
         let mean = some().map(miss).sum::<f64>() / some().count().max(1) as f64;
         println!("thang {width}: lệch {mean:.4}");
     }
