@@ -1194,7 +1194,7 @@ impl<'a> Run<'a> {
                 self.scratch.retain(|&mv| mv == only);
             }
             self.moves[ply].clear();
-            let later = tune.hint_first > 0 && options.ordering;
+            let later = tune.quiet_late > 0 && options.ordering;
             self.rank_more(ply, hint, !options.ordering, later);
         }
         let mut moves = mem::take(&mut self.moves[ply]);
@@ -1222,7 +1222,7 @@ impl<'a> Run<'a> {
                 self.pos.legal_moves_given(check, &mut self.scratch);
                 self.scratch.retain(|&mv| Some(mv) != first);
                 self.moves[ply] = moves;
-                self.rank_more(ply, None, false, true);
+                self.rank_more(ply, None, false, tune.quiet_late > 0);
                 moves = mem::take(&mut self.moves[ply]);
             }
             if index >= moves.len() {
