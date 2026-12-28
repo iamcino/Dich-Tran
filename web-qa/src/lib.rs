@@ -4,7 +4,7 @@ use dt_engine::{CancelToken, Finish, Level, Model};
 use dt_protocol::{Board, Move, Square};
 use dt_render::{
     BoardGeometry, BoardMaterial, BoardPainter, BoardView, Canvas, MaterialPair, MaterialResponse,
-    Orientation, PieceMaterial, Rect, han_font,
+    Orientation, PieceMaterial, Rect,
 };
 use dt_rules::{Color, Move as RuleMove, Pace, Position, Ruleset, Terms, Winner};
 use std::cell::RefCell;
@@ -266,7 +266,11 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
         return std::ptr::null();
     }
     GAME.with_borrow_mut(|g| {
-        let mut c = Canvas::new(w, h).unwrap();
+        let mut c = g
+            .frame
+            .take()
+            .filter(|frame| frame.width() == w && frame.height() == h)
+            .unwrap_or_else(|| Canvas::new(w, h).unwrap());
         // Let the room lamp in the responsive CSS show through; only the
         // material object and its real contact shadows are painted here.
         let (w, h) = (w as f32, h as f32);
@@ -372,7 +376,7 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
                 pressed_response: None,
                 checked,
             };
-            g.painter.paint(&mut c, geo, han_font(), &view);
+            g.painter.paint_frame(&mut c, geo, &view);
         }
         for i in 0..2 {
             let tray = Rect {
