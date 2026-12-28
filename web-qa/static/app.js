@@ -3,7 +3,7 @@ import {SoundDesk} from "./audio.js";
 const $=id=>document.getElementById(id), canvas=$("board"), wrap=$("boardWrap"), ctx=canvas.getContext("2d",{alpha:true});
 let e, soundDesk, motion=null, motionGeneration=0, matchSerial=0, worker, generation=0, pending=false, flipped=false, focusSq=85, ptr=null;
 let game={mode:"machine",side:"red",level:1,rule:0}, config={...game};
-let prefs={side:"red",level:1,rule:0,board:0,piece:0,cueVolume:70,voiceVolume:70,voiceEnabled:false,day:false};
+let prefs={side:"red",level:1,rule:0,board:0,piece:0,cueVolume:70,voiceVolume:70,voiceEnabled:true,day:false};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-web-qa-preferences")||"{}")};}catch{}
 function savePrefs(){try{localStorage.setItem("dt-web-qa-preferences",JSON.stringify(prefs));}catch{}}
 const coord=n=>String.fromCharCode(97+n%9)+(9-Math.floor(n/9));

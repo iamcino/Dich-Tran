@@ -8,7 +8,6 @@ mod model;
 mod notation;
 mod sound;
 mod starts;
-mod voice;
 
 use brand::Brand;
 use dt_desktop::co_up_accessibility::RevealCue;
@@ -678,7 +677,6 @@ struct App {
     cue_volume: u8,
     voice_enabled: bool,
     voice_volume: u8,
-    announcer: voice::Announcer,
     show_rules: bool,
     puzzle_catalog_open: bool,
     puzzle_selected: usize,
@@ -770,11 +768,14 @@ impl App {
         sound::play_for(cue, self.board.materials(), self.cue_volume);
     }
     fn finish_cue(&mut self, cue: sound::GameCue) {
-        if self.sound {
-            self.play_material(cue);
-        }
         if cue == sound::GameCue::Check && self.voice_enabled {
-            self.announcer.check(self.voice_volume);
+            sound::play_check_for(
+                self.board.materials(),
+                if self.sound { self.cue_volume } else { 0 },
+                self.voice_volume,
+            );
+        } else if self.sound {
+            self.play_material(cue);
         }
     }
     fn should_finish_cue(&self, cue: sound::GameCue) -> bool {
@@ -1436,7 +1437,6 @@ impl App {
                 Click::AudioOpen => {
                     self.audio_open = true;
                     self.focus_button = None;
-                    self.announcer.prepare();
                 }
                 Click::AudioClose => {
                     self.audio_open = false;
@@ -1448,10 +1448,8 @@ impl App {
                 }
                 Click::VoiceToggle => {
                     self.voice_enabled = !self.voice_enabled;
-                    if self.voice_enabled {
-                        self.announcer.prepare();
-                    } else {
-                        self.announcer.cancel();
+                    if !self.voice_enabled {
+                        sound::stop_cue();
                     }
                 }
                 Click::VoiceVolume(delta) => {
@@ -1545,7 +1543,7 @@ impl App {
             self.co_up_notice = None;
             self.animation = None;
             self.pending_cue = None;
-            self.announcer.cancel();
+            sound::stop_cue();
         }
         self.prune_co_up_feedback();
         self.request();
@@ -3024,7 +3022,7 @@ impl App {
         }
         c.text(
             &self.font,
-            self.announcer.description(),
+            sound::VOICE_STATUS,
             [x, r.y + 252. * s],
             12. * s,
             self.muted_tone(),
@@ -7339,9 +7337,8 @@ impl App {
             sound: true,
             audio_open: false,
             cue_volume: 70,
-            voice_enabled: false,
+            voice_enabled: true,
             voice_volume: 70,
-            announcer: voice::Announcer::default(),
             show_rules: false,
             puzzle_catalog_open: false,
             puzzle_selected: 0,

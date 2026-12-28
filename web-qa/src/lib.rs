@@ -446,3 +446,12 @@ pub extern "C" fn dt_motion_ms(ms: f32) {
         g.motion_ms = (ms.is_finite() && ms >= 0. && ms < (a + b + c) as f32).then_some(ms);
     })
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_voice_check() -> *const u8 {
+    dt_audio::voice::CHECK.as_ptr()
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_voice_bytes() -> u32 {
+    dt_audio::voice::CHECK.len() as u32
+}
