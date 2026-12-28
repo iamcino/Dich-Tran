@@ -14,10 +14,11 @@ use dt_protocol::Score;
 use dt_rules::{Color, Move, Outcome, Position, Ruleset, Terms, Winner};
 
 use crate::{
-    attack::defended,
+    attack::{defended, wins},
     eval::{VALUE, can_attack, cell_score},
     net::{Net, Sums},
-    table::{Bound, Table},
+    table::{Bound, Entry, Table},
+    tune::Tune,
 };
 
 /// Điểm khi ván đã thắng ngay tại nút. Thắng sau `n` lượt có điểm `MATE - n`.
@@ -108,6 +109,8 @@ pub struct Options {
     pub full_budget: bool,
     /// Khi ván đi tiếp thì dùng lại những gì đã tính ở nước trước.
     pub carry_over: bool,
+    /// Các con số của cách tìm.
+    pub tune: Tune,
 }
 
 impl Default for Options {
@@ -130,6 +133,7 @@ impl Default for Options {
             losing_captures: true,
             full_budget: true,
             carry_over: true,
+            tune: Tune::BEST,
         }
     }
 }
@@ -155,6 +159,7 @@ impl Options {
         losing_captures: false,
         full_budget: false,
         carry_over: false,
+        tune: Tune::OFF,
     };
 
     /// Cho đúng điểm của minimax cùng độ sâu: không cắt tỉa chọn lọc, không tìm thêm.
@@ -254,6 +259,18 @@ struct Frame {
     repeated: u64,
     /// Tóm tắt cả đường đi.
     path: u64,
+    /// Tóm tắt chỗ đứng của Tốt hai bên, rồi các quân khác của Đỏ và của Đen.
+    parts: [u64; 3],
+}
+
+/// Khóa của quân `cell` ở `sq` trong `parts`, và phần nó thuộc về.
+fn part(cell: i8, sq: usize) -> (usize, u64) {
+    let which = match cell {
+        7 | -7 => 0,
+        1.. => 1,
+        _ => 2,
+    };
+    (which, mix((slot(cell, sq) + 1) as u64))
 }
 
 enum Entered {
@@ -274,6 +291,27 @@ pub struct Searcher {
 struct Memory {
     history: Vec<[i32; 90]>,
     follow: Vec<i16>,
+    taken: Vec<i16>,
+    fixes: Vec<i16>,
+}
+
+impl Memory {
+    /// Trả mọi bảng về 0, dùng lại chỗ cũ vì `follow` lớn.
+    fn forget(&mut self, options: Options) {
+        let clear = |table: &mut Vec<i16>, size: usize| {
+            table.clear();
+            table.resize(size, 0);
+        };
+        let when = |used: bool, size: usize| if used { size } else { 0 };
+        self.history.clear();
+        self.history.resize(15, [0; 90]);
+        clear(
+            &mut self.follow,
+            when(options.better_history, SLOTS * SLOTS),
+        );
+        clear(&mut self.taken, when(options.tune.taken > 0, SLOTS * 8));
+        clear(&mut self.fixes, when(options.tune.fixing(), 8 * FIXES));
+    }
 }
 
 impl Searcher {
@@ -365,7 +403,16 @@ impl Searcher {
                 same_terms == terms && same == options && continues(pos, &last)
             });
         self.table.start_search(keep);
-        let memory = mem::take(&mut self.memory);
+        let mut memory = mem::take(&mut self.memory);
+        if keep {
+            memory
+                .history
+                .iter_mut()
+                .flatten()
+                .for_each(|score| *score /= 2);
+        } else {
+            memory.forget(options);
+        }
         let mut run = Run::new(
             &mut self.table,
             self.net.as_deref(),
@@ -375,15 +422,9 @@ impl Searcher {
             options,
             cancel,
             started,
+            memory,
         );
         run.only = only;
-        if keep {
-            run.history = memory.history;
-            run.follow = memory.follow;
-            for score in run.history.iter_mut().flatten() {
-                *score /= 2;
-            }
-        }
         let report = run.deepen(&mut on_depth);
         if cancel.is_cancelled() {
             return Finish::Cancelled;
@@ -398,11 +439,13 @@ impl Searcher {
                 (finish, _) => finish,
             },
         };
+        self.memory = Memory {
+            history: run.history,
+            follow: run.follow,
+            taken: run.taken,
+            fixes: run.fixes,
+        };
         if carry {
-            self.memory = Memory {
-                history: run.history,
-                follow: run.follow,
-            };
             self.last = Some((pos.clone(), terms, options));
         }
         finish
@@ -452,6 +495,17 @@ struct Run<'a> {
     history: Vec<[i32; 90]>,
     /// Như `history`, nhưng theo cả nước đi trước đó một và hai lượt.
     follow: Vec<i16>,
+    /// Như `history` cho nước bắt quân, theo cả loại quân bị bắt.
+    taken: Vec<i16>,
+    /// Điểm tĩnh thường sai bao nhiêu ở các thế giống thế này: Tốt, quân Đỏ, quân Đen, nước vừa
+    /// đi. Mỗi phần `FIXES` chỗ cho từng bên đến lượt.
+    fixes: Vec<i16>,
+    /// Nước không được xét ở mỗi lượt, khi đang hỏi các nước khác có kém hẳn không.
+    without: Vec<Option<Move>>,
+    /// Số lần đã kéo dài thêm trong nhánh.
+    doubled: Vec<u8>,
+    /// Số lần bị cắt ở mỗi lượt, tính từ lần cuối nút ông của nó được xét.
+    cuts: Vec<u32>,
     /// Nước tốt nhất ở gốc trong vòng đang tìm dở, kèm điểm và biến chính.
     partial: Option<(i32, Vec<Move>)>,
     /// Nước yên tĩnh vừa bác được một nước, theo mã quân và ô đến của nước bị bác.
@@ -481,6 +535,7 @@ impl<'a> Run<'a> {
         options: Options,
         cancel: &'a CancelToken,
         started: Instant,
+        memory: Memory,
     ) -> Self {
         let played: Vec<Move> = pos.moves().collect();
         let mut start = pos.clone();
@@ -498,6 +553,14 @@ impl<'a> Run<'a> {
             before: None,
             repeated: 0,
             path: mix(start.key()),
+            parts: cells().filter(|&(_, &cell)| cell != 0).fold(
+                [0; 3],
+                |mut parts, (sq, &cell)| {
+                    let (which, key) = part(cell, sq);
+                    parts[which] ^= key;
+                    parts
+                },
+            ),
         };
         let sums: Vec<_> = net
             .map(|net| Sums::new(net, start.board()))
@@ -525,15 +588,13 @@ impl<'a> Run<'a> {
             moves: vec![Vec::new(); MAX_PLY + 2],
             scratch: Vec::new(),
             killers: vec![[None; 2]; MAX_PLY + 2],
-            history: vec![[0; 90]; 15],
-            follow: vec![
-                0;
-                if options.better_history {
-                    SLOTS * SLOTS
-                } else {
-                    0
-                }
-            ],
+            history: memory.history,
+            follow: memory.follow,
+            taken: memory.taken,
+            fixes: memory.fixes,
+            without: vec![None; MAX_PLY + 2],
+            doubled: vec![0; MAX_PLY + 3],
+            cuts: vec![0; MAX_PLY + 4],
             partial: None,
             answers: vec![[None; 90]; 15],
             tried: vec![Vec::new(); MAX_PLY + 2],
@@ -596,7 +657,12 @@ impl<'a> Run<'a> {
 
     /// Một vòng ở gốc. Cửa sổ hẹp trượt ra ngoài thì nới dần cho tới khi điểm nằm trong.
     fn look(&mut self, depth: i32, last: Option<i32>) -> Value {
+        let tune = self.options.tune;
         let (mut alpha, mut beta, mut width) = (-INFINITY, INFINITY, 30);
+        if tune.window > 0 {
+            width = tune.window;
+        }
+        let mut less = 0;
         if let Some(last) = last
             && self.options.aspiration
             && depth >= 4
@@ -605,13 +671,14 @@ impl<'a> Run<'a> {
             (alpha, beta) = (last - width, last + width);
         }
         loop {
-            let value = self.node(depth, alpha, beta, 0);
+            let value = self.node((depth - less).max(1), alpha, beta, 0, false);
             let low = value.score <= alpha && alpha > -INFINITY;
             let high = value.score >= beta && beta < INFINITY;
             if self.stopped || !(low || high) {
                 return value;
             }
-            width *= 4;
+            width *= if tune.window > 0 { 2 } else { 4 };
+            less = if high { less + tune.window_less } else { 0 };
             let wide = width > 1_000 || value.score.abs() >= MATE_BOUND;
             if low {
                 alpha = if wide { -INFINITY } else { value.score - width };
@@ -661,7 +728,9 @@ impl<'a> Run<'a> {
     /// Bên đến lượt có đang bị chiếu không, nhớ lại cho lần hỏi sau.
     fn check(&mut self) -> bool {
         let frame = self.frames.last_mut().expect("luôn có thế gốc của ván");
-        *frame.check.get_or_insert_with(|| self.pos.in_check())
+        *frame
+            .check
+            .get_or_insert_with(|| self.pos.checked_by_last())
     }
 
     fn static_score(&mut self) -> i32 {
@@ -720,7 +789,15 @@ impl<'a> Run<'a> {
         }
         let mut heavy = last.heavy;
         heavy[usize::from(captured < 0)] -= u8::from(is_heavy(captured.abs()));
+        let mut parts = last.parts;
+        for (cell, sq) in [(moved, from), (moved, to), (captured, to)] {
+            if cell != 0 {
+                let (which, key) = part(cell, sq);
+                parts[which] ^= key;
+            }
+        }
         self.frames.push(Frame {
+            parts,
             key,
             heavy,
             red: last.red + cell_score(moved, to)
@@ -882,15 +959,16 @@ impl<'a> Run<'a> {
         frame.key ^ frame.repeated ^ quiet
     }
 
-    fn node(&mut self, depth: i32, alpha: i32, beta: i32, ply: usize) -> Value {
+    fn node(&mut self, depth: i32, alpha: i32, beta: i32, ply: usize, cut: bool) -> Value {
         let check = match self.enter(ply) {
             Entered::Leaf(value) => return value,
             Entered::Inside { check } => check,
         };
-        let extend = check && self.options.check_extension;
+        let until = self.options.tune.check_depth;
+        let extend = check && self.options.check_extension && (until == 0 || depth < until);
         let depth = depth + i32::from(extend);
         if depth > 0 {
-            return self.inside(depth, alpha, beta, ply, check);
+            return self.inside(depth, alpha, beta, ply, check, cut);
         }
         if self.options.quiescence {
             return self.captures(alpha, beta, ply, 0, check);
@@ -902,48 +980,93 @@ impl<'a> Run<'a> {
         })
     }
 
-    fn inside(&mut self, depth: i32, mut alpha: i32, beta: i32, ply: usize, check: bool) -> Value {
+    #[allow(clippy::too_many_arguments)]
+    fn inside(
+        &mut self,
+        mut depth: i32,
+        mut alpha: i32,
+        beta: i32,
+        ply: usize,
+        check: bool,
+        cut: bool,
+    ) -> Value {
         let options = self.options;
+        let tune = options.tune;
         let first_alpha = alpha;
         let narrow = beta - alpha == 1;
+        let without = self.without[ply];
+        let whole = without.is_none();
         let key = self.table_key(depth);
         let known = options.table.then(|| self.table.get(key)).flatten();
         if let Some(known) = known
             && ply > 0
+            && whole
             && (narrow || !options.pvs)
             && (i32::from(known.depth) == depth
                 || i32::from(known.depth) > depth && !options.same_depth_only)
+            && let Some(score) = usable(&known, alpha, beta, ply)
         {
-            let score = from_table(known.score, ply);
-            let usable = match known.bound {
-                Bound::Order => false,
-                Bound::Exact => true,
-                Bound::Lower => score >= beta,
-                Bound::Upper => score <= alpha,
-            };
-            if usable {
-                return Value::board(score);
+            if tune.praise_known > 0
+                && score >= beta
+                && let Some(mv) = known.mv()
+                && self.pos.board()[usize::from(mv.to())] == 0
+                && self.pos.board()[usize::from(mv.from())] * self.pos.turn().sign() > 0
+            {
+                self.nudge(mv, self.praise(depth) * tune.praise_known / 1024);
             }
+            return Value::board(score);
         }
+        self.cuts[ply + 2] = 0;
+        self.doubled[ply + 1] = self.doubled[ply];
 
         let selective = options.null_move || options.deep_reductions || options.skip_quiets;
-        let quiet_score = (selective && !check).then(|| self.static_score());
+        let quiet_score = (selective && !check).then(|| self.fixed_score());
         self.statics[ply] = quiet_score;
+        // Nước yên tĩnh vừa đi làm thế của đối phương khá lên hay kém đi so với lượt trước.
+        if tune.praise_gain > 0
+            && ply >= 1
+            && whole
+            && self.top().captured == 0
+            && let (Some(now), Some(before)) = (quiet_score, self.statics[ply - 1])
+        {
+            self.credit_last((-(now + before) * tune.praise_gain / 16).clamp(-1_500, 1_500));
+        }
         let improving = quiet_score.is_some_and(|now| {
             ply >= 2 && self.statics[ply - 2].is_some_and(|before| now > before)
         });
+        let guess = quiet_score.map(|score| match known {
+            Some(known) if tune.table_score > 0 => closer(&known, score, ply),
+            _ => score,
+        });
 
-        if options.futility && narrow && !check && beta.abs() < MATE_BOUND {
-            let (deepest, step) = if options.skip_quiets {
+        if options.futility && narrow && whole && !check && beta.abs() < MATE_BOUND {
+            let (deepest, step) = if tune.margin > 0 {
+                (tune.margin_depth, tune.margin)
+            } else if options.skip_quiets {
                 (6, 80)
             } else {
                 (3, 110)
             };
+            let less = if improving { tune.margin_better } else { 0 };
             if depth <= deepest {
-                let score = quiet_score.unwrap_or_else(|| self.static_score());
-                if score - step * depth >= beta && self.pos.has_legal_move() {
+                let score = guess.unwrap_or_else(|| self.static_score());
+                if score - step * depth + less >= beta && score >= beta && self.pos.has_legal_move()
+                {
                     return Value::board(score);
                 }
+            }
+        }
+
+        if tune.razor > 0
+            && narrow
+            && whole
+            && depth <= 4
+            && alpha.abs() < MATE_BOUND
+            && guess.is_some_and(|score| score + tune.razor * depth <= alpha)
+        {
+            let value = self.captures(alpha, beta, ply, 0, false);
+            if self.stopped || value.score <= alpha {
+                return value;
             }
         }
 
@@ -951,17 +1074,30 @@ impl<'a> Run<'a> {
         let us = usize::from(self.pos.turn() == Color::Black);
         if options.null_move
             && narrow
-            && depth >= 3
+            && whole
+            && depth
+                >= if tune.pass_depth > 0 {
+                    tune.pass_depth
+                } else {
+                    3
+                }
             && ply > 0
             && beta.abs() < MATE_BOUND
             && self.top().moved.0 != 0
             && self.top().heavy[us] >= 2
-            && quiet_score.is_some_and(|score| score >= beta)
+            && guess.is_some_and(|score| score >= beta)
             && self.pos.has_legal_move()
         {
-            let over = quiet_score.map_or(0, |score| (score - beta) / 200).min(3);
+            let over = guess.map_or(0, |score| score - beta);
+            let less = if tune.pass_base > 0 {
+                tune.pass_base
+                    + depth / tune.pass_slope.max(1)
+                    + (over / tune.pass_score.max(1)).min(3)
+            } else {
+                3 + depth / 4 + (over / 200).min(3)
+            };
             self.pass();
-            let value = self.child(depth - 3 - depth / 4 - over, beta - 1, beta, ply);
+            let value = self.child(depth - less, beta - 1, beta, ply, !cut);
             self.unmake();
             if self.stopped {
                 return Value::board(0);
@@ -975,6 +1111,72 @@ impl<'a> Run<'a> {
             }
         }
 
+        let hint = known.and_then(|e| e.mv());
+        if tune.no_hint > 0 && depth >= tune.no_hint && ply > 0 && whole && hint.is_none() {
+            depth -= 1;
+        }
+
+        if tune.probe > 0
+            && narrow
+            && whole
+            && depth >= 5
+            && beta.abs() < MATE_BOUND
+            && let Some(guess) = guess
+        {
+            let high = beta + tune.probe;
+            let hopeless = known.is_some_and(|known| {
+                i32::from(known.depth) >= depth - 3
+                    && known.bound != Bound::Order
+                    && from_table(known.score, ply) < high
+            });
+            if !hopeless && let Some(value) = self.probe(depth, high, guess, hint, ply, cut) {
+                return value;
+            }
+        }
+
+        // Nước trong bảng hơn hẳn mọi nước khác thì đáng xem kỹ hơn.
+        let mut extra = 0;
+        if tune.single > 0
+            && depth >= tune.single
+            && ply > 0
+            && whole
+            && ply < 2 * self.depth as usize
+            && hint.is_some()
+            && let Some(known) = known
+            && matches!(known.bound, Bound::Lower | Bound::Exact)
+            && i32::from(known.depth) >= depth - 3
+        {
+            let score = from_table(known.score, ply);
+            if score.abs() < MATE_BOUND {
+                let target = score - tune.single_gap * depth / 16;
+                self.without[ply] = hint;
+                let value = self.inside((depth - 1) / 2, target - 1, target, ply, check, cut);
+                self.without[ply] = None;
+                self.pv[ply].clear();
+                if self.stopped {
+                    return Value::board(0);
+                }
+                if value.score < target {
+                    extra = 1;
+                    if tune.single_twice > 0
+                        && narrow
+                        && value.score < target - tune.single_twice
+                        && self.doubled[ply] < 8
+                    {
+                        extra = 2;
+                        self.doubled[ply + 1] = self.doubled[ply] + 1;
+                    }
+                } else if narrow && target >= beta {
+                    return Value {
+                        score: target,
+                        ..value
+                    };
+                } else if score >= beta {
+                    extra = -1;
+                }
+            }
+        }
+
         self.pos.legal_moves_given(check, &mut self.scratch);
         if self.scratch.is_empty() {
             return Value::board(ply as i32 - MATE);
@@ -983,65 +1185,123 @@ impl<'a> Run<'a> {
         if let Some(only) = only {
             self.scratch.retain(|&mv| mv == only);
         }
-        self.rank(ply, known.and_then(|e| e.mv()), !options.ordering);
+        self.rank(ply, hint, !options.ordering);
         let mut moves = mem::take(&mut self.moves[ply]);
 
         let mut best = -INFINITY;
         let mut best_move = None;
         let mut historic = false;
         self.tried[ply].clear();
-        let enough = (4 + depth * depth) as usize / if improving { 1 } else { 2 } + 3;
+        let enough = if tune.quiet_count > 0 {
+            (3 + tune.quiet_count * depth * depth / 16) as usize / if improving { 1 } else { 2 } + 1
+        } else {
+            (4 + depth * depth) as usize / if improving { 1 } else { 2 } + 3
+        };
+        let shallow = if tune.quiet_depth > 0 {
+            tune.quiet_depth
+        } else {
+            6
+        };
+        let hint_takes = hint.is_some_and(|mv| self.pos.board()[usize::from(mv.to())] != 0);
         for index in 0..moves.len() {
             if options.ordering {
                 pull_best(&mut moves[index..]);
             }
             let (rank, mv) = moves[index];
-            self.make(mv);
-            let quiet = self.top().captured == 0;
-            if options.skip_quiets
-                && quiet
-                && narrow
+            if Some(mv) == without {
+                continue;
+            }
+            let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+            let quiet = self.pos.board()[to] == 0;
+            let may_skip = (narrow || tune.prune_main > 0 && ply > 0)
                 && !check
-                && depth <= 6
                 && index > 0
-                && best > -MATE_BOUND
-                && rank < 1_000_000
-            {
-                let far = quiet_score.is_some_and(|score| score + 120 + 100 * depth <= alpha);
-                if (far || index >= enough) && !self.check() {
+                && best > -MATE_BOUND;
+            // Độ sâu mà nước này sẽ thật sự được tìm, khi cắt theo độ sâu đã giảm.
+            let left = if tune.prune_reduced > 0 && quiet && may_skip {
+                let logs = log2(depth as usize) * log2(index + 1) / 1024;
+                let less = tune.late_base + logs * tune.late_slope / 1024
+                    - rank.clamp(-50_000, 50_000) * 1024 / tune.late_history.max(1_000);
+                (depth - 1 - less / 1024).clamp(0, depth)
+            } else {
+                depth
+            };
+            // Nước mất quân thì ở độ sâu thấp không đáng thử.
+            let loses = may_skip
+                && depth <= 8
+                && if quiet {
+                    tune.swap_quiet > 0
+                        && !wins(self.pos.board(), from, to, -tune.swap_quiet * left * left)
+                } else {
+                    tune.swap_take > 0
+                        && rank < 0
+                        && !wins(self.pos.board(), from, to, -tune.swap_take * depth)
+                };
+            self.make(mv);
+            if loses && !self.check() {
+                self.unmake();
+                continue;
+            }
+            if options.skip_quiets && quiet && may_skip && left <= shallow && rank < 1_000_000 {
+                let gap = if tune.quiet_slope > 0 {
+                    tune.quiet_base + tune.quiet_slope * left
+                } else {
+                    120 + 100 * depth
+                };
+                let far = guess.is_some_and(|score| score + gap <= alpha);
+                let bad = tune.quiet_bad > 0 && rank < -tune.quiet_bad * depth;
+                let enough = if tune.prune_reduced > 0 && depth > shallow {
+                    usize::MAX
+                } else {
+                    enough
+                };
+                if (far || bad || index >= enough) && !self.check() {
                     self.unmake();
                     // Đã bỏ nước thì điểm thấp nhất có thể nói là cửa sổ.
                     continue;
                 }
             }
-            let next = depth - 1;
+            let next = depth - 1 + if Some(mv) == hint { extra } else { 0 };
             let mut value;
-            if index == 0 || !options.pvs {
-                value = self.child(next, alpha, beta, ply);
+            if index == 0 || !options.pvs || best == -INFINITY {
+                value = self.child(next, alpha, beta, ply, narrow && !cut);
             } else {
-                let late = options.reductions
-                    && quiet
-                    && !check
-                    && depth >= 3
-                    && index >= 4
-                    && self.killers[ply].iter().all(|&k| k != Some(mv))
-                    && !self.check();
-                let less = if late && options.deep_reductions {
-                    let less = reduction(depth, index) + i32::from(!improving)
-                        - i32::from(!narrow)
-                        - (rank / 14_000).clamp(-1, 2);
-                    less.clamp(0, next - 1)
-                } else if late {
-                    1 + i32::from(index >= 14 && depth >= 5)
+                let less = if tune.late_slope > 0 {
+                    self.lateness(
+                        ply, depth, index, rank, quiet, improving, narrow, cut, hint_takes,
+                    )
+                    .clamp(0, (next - 1).max(0))
                 } else {
-                    0
+                    let late = options.reductions
+                        && quiet
+                        && !check
+                        && depth >= 3
+                        && index >= 4
+                        && self.killers[ply].iter().all(|&k| k != Some(mv))
+                        && !self.check();
+                    if late && options.deep_reductions {
+                        let less = reduction(depth, index) + i32::from(!improving)
+                            - i32::from(!narrow)
+                            - (rank / 14_000).clamp(-1, 2);
+                        less.clamp(0, next - 1)
+                    } else if late {
+                        1 + i32::from(index >= 14 && depth >= 5)
+                    } else {
+                        0
+                    }
                 };
-                value = self.child(next - less, alpha, alpha + 1, ply);
+                value = self.child(next - less, alpha, alpha + 1, ply, less > 0 || !cut);
                 if less > 0 && value.score > alpha {
-                    value = self.child(next, alpha, alpha + 1, ply);
+                    let deeper = tune.deeper > 0 && value.score > best + tune.deeper;
+                    let next = next + i32::from(deeper);
+                    value = self.child(next, alpha, alpha + 1, ply, !cut);
+                    if tune.praise_late > 0 && quiet && !self.stopped {
+                        let bonus = self.praise(depth) * tune.praise_late / 1024;
+                        self.credit_last(if value.score > alpha { bonus } else { -bonus });
+                    }
                 }
                 if value.score > alpha && value.score < beta {
-                    value = self.child(next, alpha, beta, ply);
+                    value = self.child(next, alpha, beta, ply, false);
                 }
             }
             self.unmake();
@@ -1062,8 +1322,12 @@ impl<'a> Run<'a> {
                 if best >= beta {
                     // Cận dưới chỉ dựa vào nước này.
                     historic = value.historic;
+                    self.cuts[ply] += 1;
                     if quiet {
                         self.remember_quiet(mv, depth, ply);
+                    }
+                    if !self.taken.is_empty() {
+                        self.remember_takes(mv, depth, &moves[..index]);
                     }
                     break;
                 }
@@ -1076,9 +1340,30 @@ impl<'a> Run<'a> {
         if self.stopped {
             return Value::board(0);
         }
+        if !whole {
+            return Value {
+                score: best,
+                historic,
+            };
+        }
+        // Không nước nào gỡ được, nên nước yên tĩnh đối phương vừa đi là nước hay.
+        if tune.blame > 0 && best <= first_alpha && best_move.is_some() && self.top().captured == 0
+        {
+            self.credit_last(self.praise(depth) * tune.blame / 1024);
+        }
+        if let Some(score) = quiet_score
+            && !self.fixes.is_empty()
+            && !historic
+            && best.abs() < MATE_BOUND
+            && best_move.is_none_or(|mv| self.pos.board()[usize::from(mv.to())] == 0)
+            && !(best >= beta && best <= score)
+            && !(best <= first_alpha && best >= score)
+        {
+            self.learn_fix((best - score) * depth * 2);
+        }
         // Điểm của riêng một nước không phải điểm của thế gốc.
         if options.table && only.is_none() {
-            let bound = if historic {
+            let bound = if historic && !self.trusts(best) {
                 Bound::Order
             } else if best >= beta {
                 Bound::Lower
@@ -1088,8 +1373,10 @@ impl<'a> Run<'a> {
                 Bound::Upper
             };
             let depth = depth.min(255) as u8;
+            // Khi mọi nước đều kém cửa sổ thì điểm chỉ là cận trên, nên "nước tốt nhất" là ngẫu nhiên.
+            let known_best = best_move.filter(|_| tune.hint_low == 0 || best > first_alpha);
             self.table
-                .put(key, depth, bound, to_table(best, ply), best_move);
+                .put(key, depth, bound, to_table(best, ply), known_best);
         }
         Value {
             score: best,
@@ -1097,8 +1384,185 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn child(&mut self, depth: i32, alpha: i32, beta: i32, ply: usize) -> Value {
-        let value = self.node(depth, -beta, -alpha, ply + 1);
+    /// Số lượt tìm nông đi cho một nước xếp sau. Nước đã được đi, để biết nó có chiếu không.
+    #[allow(clippy::too_many_arguments)]
+    fn lateness(
+        &mut self,
+        ply: usize,
+        depth: i32,
+        index: usize,
+        rank: i32,
+        quiet: bool,
+        improving: bool,
+        narrow: bool,
+        cut: bool,
+        hint_takes: bool,
+    ) -> i32 {
+        let tune = self.options.tune;
+        let early = if tune.late_first > 0 { (2, 1) } else { (3, 2) };
+        if depth < early.0 || index < early.1 || !quiet && tune.late_captures == 0 {
+            return 0;
+        }
+        let logs = log2(depth as usize) * log2(index) / 1024;
+        let mut less = tune.late_base + logs * tune.late_slope / 1024;
+        if !improving {
+            less += tune.late_worse;
+        }
+        if !narrow {
+            less -= tune.late_main;
+        }
+        if cut {
+            less += tune.late_cut;
+        }
+        if hint_takes {
+            less += tune.late_take;
+        }
+        // Đối phương gỡ được hầu hết các nước ở đây, nên nước sau cũng khó khá hơn.
+        if self.cuts[ply + 1] > 2 {
+            less += tune.late_hopeless;
+        }
+        if !quiet {
+            less = less * tune.late_captures / 1024;
+        } else if rank >= 900_000 {
+            less -= 1024;
+        } else {
+            less -= rank.clamp(-50_000, 50_000) * 1024 / tune.late_history.max(1_000);
+        }
+        if self.check() {
+            less -= 1024;
+        }
+        less / 1024
+    }
+
+    /// Nước bắt quân nào đó vượt xa cửa sổ ngay cả khi tìm nông thì nút này gần như chắc bị cắt.
+    fn probe(
+        &mut self,
+        depth: i32,
+        high: i32,
+        guess: i32,
+        hint: Option<Move>,
+        ply: usize,
+        cut: bool,
+    ) -> Option<Value> {
+        self.pos.captures_given(false, &mut self.scratch);
+        self.rank(ply, hint, false);
+        let mut moves = mem::take(&mut self.moves[ply]);
+        let mut found = None;
+        for index in 0..moves.len() {
+            pull_best(&mut moves[index..]);
+            let (rank, mv) = moves[index];
+            if rank < 0 {
+                break;
+            }
+            let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+            if !wins(self.pos.board(), from, to, high - guess) {
+                continue;
+            }
+            self.make(mv);
+            let value = match self.enter(ply + 1) {
+                Entered::Leaf(value) => value,
+                Entered::Inside { check } => self.captures(-high, 1 - high, ply + 1, 0, check),
+            };
+            let mut value = Value {
+                score: -value.score,
+                ..value
+            };
+            if value.score >= high && !self.stopped {
+                value = self.child(depth - 4, high - 1, high, ply, !cut);
+            }
+            self.unmake();
+            if self.stopped {
+                found = Some(Value::board(0));
+                break;
+            }
+            if value.score >= high {
+                found = Some(value);
+                break;
+            }
+        }
+        self.moves[ply] = moves;
+        found
+    }
+
+    /// Điểm tĩnh sau khi bù phần thường sai ở các thế tương tự.
+    fn fixed_score(&mut self) -> i32 {
+        let score = self.static_score();
+        if self.fixes.is_empty() {
+            return score;
+        }
+        let tune = self.options.tune;
+        let [soldiers, red, black, follow] =
+            self.fix_slots().map(|slot| i32::from(self.fixes[slot]));
+        let fix = soldiers * tune.fix_soldiers
+            + (red + black) * tune.fix_sides
+            + follow * tune.fix_follow;
+        (score + fix / (1 << 17)).clamp(1 - MATE_BOUND, MATE_BOUND - 1)
+    }
+
+    fn fix_slots(&self) -> [usize; 4] {
+        let turn = usize::from(self.pos.turn() == Color::Black);
+        let frame = self.top();
+        let (moved, _, to) = frame.moved;
+        let key = |part: usize| frame.parts[part] as usize % FIXES;
+        let parts = [key(0), key(1), key(2), slot(moved, usize::from(to))];
+        std::array::from_fn(|i| (i * 2 + turn) * FIXES + parts[i])
+    }
+
+    fn learn_fix(&mut self, bonus: i32) {
+        let bonus = bonus.clamp(-FIX_MOST / 4, FIX_MOST / 4);
+        for slot in self.fix_slots() {
+            pull(&mut self.fixes[slot], bonus, FIX_MOST);
+        }
+    }
+
+    /// Thưởng nước vừa đi trong các bảng lịch sử, như khi nó gây cắt ở nút trước.
+    fn credit_last(&mut self, bonus: i32) {
+        let frame = self.frames.len() - 1;
+        let (moved, _, to) = self.frames[frame].moved;
+        if moved == 0 {
+            return;
+        }
+        let to = usize::from(to);
+        let score = &mut self.history[(moved + 7) as usize][to];
+        *score += bonus - *score * bonus.abs() / 16_384;
+        for back in [1, 2, 4] {
+            let far = back == 4 && self.options.tune.follow_far == 0;
+            let Some(before) = frame.checked_sub(back).filter(|_| !far) else {
+                break;
+            };
+            let (piece, _, at) = self.frames[before].moved;
+            if piece != 0 {
+                let at = slot(piece, usize::from(at)) * SLOTS + slot(moved, to);
+                pull(&mut self.follow[at], bonus, 16_384);
+            }
+        }
+    }
+
+    fn praise(&self, depth: i32) -> i32 {
+        let tune = self.options.tune;
+        if tune.praise > 0 {
+            (tune.praise * depth).min(tune.praise_most)
+        } else {
+            (depth * depth * 16).min(1_600)
+        }
+    }
+
+    /// `best` vừa gây cắt. Thưởng nó nếu là nước bắt quân, phạt các nước bắt quân đã thử trước.
+    fn remember_takes(&mut self, best: Move, depth: i32, tried: &[(i32, Move)]) {
+        let bonus = self.praise(depth);
+        let tried = tried.iter().map(|&(_, mv)| (mv, -bonus));
+        for (mv, bonus) in tried.chain([(best, bonus)]) {
+            let board = self.pos.board();
+            let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+            if board[to] != 0 {
+                let at = slot(board[from], to) * 8 + usize::from(board[to].unsigned_abs());
+                pull(&mut self.taken[at], bonus, 16_384);
+            }
+        }
+    }
+
+    fn child(&mut self, depth: i32, alpha: i32, beta: i32, ply: usize, cut: bool) -> Value {
+        let value = self.node(depth, -beta, -alpha, ply + 1, cut);
         Value {
             score: -value.score,
             ..value
@@ -1114,6 +1578,16 @@ impl<'a> Run<'a> {
         run: usize,
         check: bool,
     ) -> Value {
+        let tune = self.options.tune;
+        let first_alpha = alpha;
+        let key = (tune.table_deep > 0).then(|| self.table_key(0));
+        let known = key.and_then(|key| self.table.get(key));
+        if let Some(known) = known
+            && beta - alpha == 1
+            && let Some(score) = usable(&known, alpha, beta, ply)
+        {
+            return Value::board(score);
+        }
         let mut best = -INFINITY;
         if check {
             self.pos.legal_moves_given(true, &mut self.scratch);
@@ -1124,7 +1598,12 @@ impl<'a> Run<'a> {
             if !self.pos.has_legal_move() {
                 return Value::board(ply as i32 - MATE);
             }
-            best = self.static_score();
+            best = self.fixed_score();
+            if let Some(known) = known
+                && tune.table_score > 0
+            {
+                best = closer(&known, best, ply);
+            }
             if best >= beta || run >= MAX_CAPTURES {
                 return Value::board(best);
             }
@@ -1133,9 +1612,19 @@ impl<'a> Run<'a> {
         }
         let stand = best;
         let skip_losing = self.options.losing_captures && !check;
-        self.rank(ply, None, !self.options.ordering);
+        let hint = known.and_then(|e| e.mv());
+        self.rank(ply, hint, !self.options.ordering);
         let mut moves = mem::take(&mut self.moves[ply]);
+        if tune.checks > 0 && run == 0 && !check {
+            self.add_checks(&mut moves);
+        }
         let mut historic = false;
+        let mut best_move = None;
+        let margin = if tune.take_margin > 0 {
+            tune.take_margin
+        } else {
+            150
+        };
         for index in 0..moves.len() {
             if self.options.ordering {
                 pull_best(&mut moves[index..]);
@@ -1144,11 +1633,24 @@ impl<'a> Run<'a> {
             if skip_losing && rank < 0 {
                 break;
             }
-            if self.options.futility && !check && alpha.abs() < MATE_BOUND {
+            // Đang bị chiếu mà đã có nước đỡ thì thêm vài nước yên tĩnh là đủ.
+            if check
+                && tune.evade > 0
+                && index >= tune.evade as usize
+                && best > -MATE_BOUND
+                && rank < 2_000_000
+            {
+                break;
+            }
+            if self.options.futility
+                && !check
+                && alpha.abs() < MATE_BOUND
+                && self.pos.board()[usize::from(mv.to())] != 0
+            {
                 let to = usize::from(mv.to());
                 let gain = cell_score(self.pos.board()[to], to).abs();
-                if stand + gain + 150 <= alpha {
-                    best = best.max(stand + gain + 150);
+                if stand + gain + margin <= alpha {
+                    best = best.max(stand + gain + margin);
                     continue;
                 }
             }
@@ -1167,6 +1669,7 @@ impl<'a> Run<'a> {
                 best = score;
                 if best > alpha {
                     alpha = best;
+                    best_move = Some(mv);
                     self.extend_pv(ply, mv);
                 }
                 if best >= beta {
@@ -1176,9 +1679,47 @@ impl<'a> Run<'a> {
             }
         }
         self.moves[ply] = moves;
+        if let Some(key) = key
+            && !self.stopped
+        {
+            let bound = if historic && !self.trusts(best) {
+                Bound::Order
+            } else if best >= beta {
+                Bound::Lower
+            } else if best > first_alpha {
+                Bound::Exact
+            } else {
+                Bound::Upper
+            };
+            self.table
+                .put(key, 0, bound, to_table(best, ply), best_move);
+        }
         Value {
             score: best,
             historic,
+        }
+    }
+
+    /// Điểm có dính thế lặp mà vẫn đáng ghi vào bảng.
+    fn trusts(&self, score: i32) -> bool {
+        self.options.tune.trust > 0 && score != 0 && score.abs() < PERPETUAL - MAX_PLY as i32
+    }
+
+    /// Thêm vào sau các nước bắt quân những nước yên tĩnh có chiếu và không mất quân.
+    fn add_checks(&mut self, moves: &mut Vec<(i32, Move)>) {
+        self.pos.legal_moves_given(false, &mut self.scratch);
+        for i in 0..self.scratch.len() {
+            let mv = self.scratch[i];
+            let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+            if self.pos.board()[to] != 0 {
+                continue;
+            }
+            self.pos.make(mv);
+            let check = self.pos.checked_by_last();
+            self.pos.unmake();
+            if check && wins(self.pos.board(), from, to, 0) {
+                moves.push((500_000 + i as i32, mv));
+            }
         }
     }
 
@@ -1201,7 +1742,7 @@ impl<'a> Run<'a> {
             if moved != 0 {
                 self.answers[(moved + 7) as usize][usize::from(to)] = Some(mv);
             }
-            let bonus = (depth * depth * 16).min(1_600);
+            let bonus = self.praise(depth);
             self.nudge(mv, bonus);
             let tried = mem::take(&mut self.tried[ply]);
             tried.iter().for_each(|&other| self.nudge(other, -bonus));
@@ -1219,8 +1760,11 @@ impl<'a> Run<'a> {
     }
 
     /// Hai nước vừa đi, dạng chỗ trong `follow`. Không có khi là nhường lượt hoặc thế gốc.
-    fn befores(&self) -> [Option<usize>; 2] {
-        [1, 2].map(|back| {
+    fn befores(&self) -> [Option<usize>; 3] {
+        [1, 2, 4].map(|back| {
+            if back == 4 && self.options.tune.follow_far == 0 {
+                return None;
+            }
             let (moved, _, to) = self.frames.get(self.frames.len().checked_sub(back)?)?.moved;
             (moved != 0).then(|| slot(moved, usize::from(to)))
         })
@@ -1249,6 +1793,8 @@ impl<'a> Run<'a> {
         let answer = self.answers[(moved + 7) as usize][usize::from(to)];
         let losing = self.options.losing_captures;
         let follow = self.options.better_history.then(|| self.befores());
+        let tune = self.options.tune;
+        let taken = (!self.taken.is_empty()).then_some(&self.taken);
         ranked.extend(self.scratch.iter().map(|&mv| {
             let piece = board[usize::from(mv.from())];
             let target = board[usize::from(mv.to())];
@@ -1262,7 +1808,20 @@ impl<'a> Run<'a> {
                 let rank = value(target) * 16 - value(piece);
                 let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
                 let lost = || value(piece) - value(target);
-                if losing && lost() > 50 && defended(board, from, to) {
+                let rank = rank
+                    + taken.map_or(0, |table| {
+                        i32::from(table[slot(piece, to) * 8 + usize::from(target.unsigned_abs())])
+                            * tune.taken
+                            / 1024
+                    });
+                let bad = || {
+                    if tune.swaps > 0 {
+                        !wins(board, from, to, -50)
+                    } else {
+                        defended(board, from, to)
+                    }
+                };
+                if losing && lost() > 50 && bad() {
                     rank - 1_000_000
                 } else {
                     2_000_000 + rank
@@ -1276,8 +1835,15 @@ impl<'a> Run<'a> {
             } else {
                 let to = usize::from(mv.to());
                 let mut score = self.history[(piece + 7) as usize][to];
-                for before in follow.into_iter().flatten().flatten() {
-                    score += i32::from(self.follow[before * SLOTS + slot(piece, to)]);
+                for (i, before) in follow.into_iter().flatten().enumerate() {
+                    if let Some(before) = before {
+                        let part = i32::from(self.follow[before * SLOTS + slot(piece, to)]);
+                        score += if i == 2 {
+                            part * tune.follow_far / 1024
+                        } else {
+                            part
+                        };
+                    }
                 }
                 score
             };
@@ -1287,6 +1853,10 @@ impl<'a> Run<'a> {
     }
 }
 
+/// Số chỗ của mỗi phần trong `fixes`.
+const FIXES: usize = 1 << 14;
+/// Giá trị lớn nhất trong `fixes`.
+const FIX_MOST: i32 = 16_384;
 /// Số cặp mã quân và ô.
 const SLOTS: usize = 15 * 90;
 fn slot(cell: i8, to: usize) -> usize {
@@ -1314,6 +1884,28 @@ fn reduction(depth: i32, index: usize) -> i32 {
     i32::from(TABLE[depth.clamp(0, 63) as usize][index.min(63)])
 }
 
+/// Log cơ số 2, phần 1024. Chỉ dùng số nguyên để mọi máy ra cùng số.
+fn log2(x: usize) -> i32 {
+    static TABLE: LazyLock<[i32; 128]> = LazyLock::new(|| {
+        std::array::from_fn(|x| {
+            let mut value = (x.max(1) as u64) << 32;
+            let whole = value.ilog2() - 32;
+            value >>= whole;
+            let mut log = whole as i32;
+            for _ in 0..10 {
+                value = ((u128::from(value) * u128::from(value)) >> 32) as u64;
+                log *= 2;
+                if value >= 2 << 32 {
+                    value >>= 1;
+                    log += 1;
+                }
+            }
+            log
+        })
+    });
+    TABLE[x.min(127)]
+}
+
 /// Đưa nước có điểm cao nhất lên đầu, giữ thứ tự ổn định khi bằng điểm.
 fn pull_best(moves: &mut [(i32, Move)]) {
     let mut best = 0;
@@ -1330,6 +1922,40 @@ fn winner(color: Color) -> Winner {
         Color::Red => Winner::Red,
         Color::Black => Winner::Black,
     }
+}
+
+/// Điểm trong bảng khi nó đủ để kết luận ngay với cửa sổ này.
+fn usable(known: &Entry, alpha: i32, beta: i32, ply: usize) -> Option<i32> {
+    let score = from_table(known.score, ply);
+    let usable = match known.bound {
+        Bound::Order => false,
+        Bound::Exact => true,
+        Bound::Lower => score >= beta,
+        Bound::Upper => score <= alpha,
+    };
+    usable.then_some(score)
+}
+
+/// Điểm trong bảng thay cho điểm tĩnh `score`, khi nó cho biết thêm điều gì.
+fn closer(known: &Entry, score: i32, ply: usize) -> i32 {
+    let found = from_table(known.score, ply);
+    let better = match known.bound {
+        Bound::Order => false,
+        Bound::Exact => true,
+        Bound::Lower => found > score,
+        Bound::Upper => found < score,
+    };
+    if better && found.abs() < MATE_BOUND {
+        found
+    } else {
+        score
+    }
+}
+
+/// Kéo `value` về phía `bonus`, luôn nằm trong `most`.
+fn pull(value: &mut i16, bonus: i32, most: i32) {
+    let old = i32::from(*value);
+    *value = (old + bonus - old * bonus.abs() / most) as i16;
 }
 
 /// Trong bảng, khoảng cách tới hết ván tính từ chính nút đó thay vì từ gốc.
