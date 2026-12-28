@@ -4,7 +4,7 @@ use dt_protocol::{
     Board, Move, Side, Square,
     puzzle::{AttemptView, StudyView},
 };
-use dt_render::{BoardGeometry, BoardPainter, BoardView, Canvas, MaterialResponse, han_font};
+use dt_render::{BoardGeometry, BoardPainter, BoardView, Canvas, MaterialResponse};
 use dt_rules::{Color, Position, Winner};
 
 pub struct StudyBoard {
@@ -86,10 +86,9 @@ impl StudyBoard {
         })
     }
     pub fn paint(&self, c: &mut Canvas, geo: BoardGeometry, p: &mut BoardPainter) {
-        p.paint(
+        p.paint_frame(
             c,
             geo,
-            han_font(),
             &BoardView {
                 board: &self.cells,
                 legal: &[],

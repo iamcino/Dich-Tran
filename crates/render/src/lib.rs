@@ -215,6 +215,15 @@ impl Canvas {
     pub fn rgba(&self) -> &[u8] {
         self.pixmap.data()
     }
+    /// Replace every pixel with an already rendered same-size layer.
+    /// Unlike blit this does not perform source-over alpha composition.
+    pub fn copy_pixels_from(&mut self, other: &Canvas) -> bool {
+        if (self.width(), self.height()) != (other.width(), other.height()) {
+            return false;
+        }
+        self.pixmap.data_mut().copy_from_slice(other.rgba());
+        true
+    }
     pub fn save_png(
         &self,
         path: impl AsRef<std::path::Path>,
@@ -495,6 +504,15 @@ impl Canvas {
     }
     pub fn glyph(&mut self, font: &Font, ch: char, center: [f32; 2], size: f32, color: [u8; 4]) {
         let (m, coverage) = font.rasterize(ch, size);
+        self.glyph_mask(&m, &coverage, center, color);
+    }
+    fn glyph_mask(
+        &mut self,
+        m: &fontdue::Metrics,
+        coverage: &[u8],
+        center: [f32; 2],
+        color: [u8; 4],
+    ) {
         let x = (center[0] - m.width as f32 / 2.).round() as i32;
         let y = (center[1] - m.height as f32 / 2.).round() as i32;
         for row in 0..m.height {
@@ -1113,6 +1131,9 @@ struct StaticBoardKey {
 pub struct BoardPainter {
     cached: Option<(u32, u32, f32, bool, Canvas)>,
     static_board: Option<(StaticBoardKey, Canvas)>,
+    // Cache the expensive board + penumbra on a transparent layer,
+    // independently of which pieces/markers changed.
+    frame_base: Option<(BoardGeometry, Canvas)>,
     materials: MaterialPair,
     pieces: Vec<Canvas>,
     hidden_pieces: Option<[Canvas; 2]>,
@@ -1129,6 +1150,7 @@ impl BoardPainter {
     pub fn set_materials(&mut self, new: MaterialPair) {
         if self.materials.board != new.board {
             self.cached = None;
+            self.frame_base = None;
         }
         if self.materials != new {
             self.static_board = None;
@@ -1331,7 +1353,19 @@ impl BoardPainter {
         _font: &Font,
         view: &BoardView<'_>,
     ) {
-        self.paint_cells(canvas, geometry, view, view.board.cells(), None);
+        self.paint_cells(canvas, geometry, view, view.board.cells(), None, false);
+    }
+
+    /// Paint an independent transparent board frame (e.g. browser canvas).
+    /// Replaces the previous frame, so the cached stationary pixels can be
+    /// copied directly instead of alpha-compositing the entire canvas.
+    pub fn paint_frame(
+        &mut self,
+        canvas: &mut Canvas,
+        geometry: BoardGeometry,
+        view: &BoardView<'_>,
+    ) {
+        self.paint_cells(canvas, geometry, view, view.board.cells(), None, true);
     }
 
     /// A separate v2 entry point; it accepts only viewer-projected board cells.
@@ -1343,6 +1377,28 @@ impl BoardPainter {
         view: &BoardView<'_, CoUpBoard>,
         flip: Option<CoUpFlip>,
     ) {
+        self.paint_co_up_impl(canvas, geometry, view, flip, false);
+    }
+
+    /// Independent transparent frame, only using the public projection.
+    pub fn paint_co_up_frame(
+        &mut self,
+        canvas: &mut Canvas,
+        geometry: BoardGeometry,
+        view: &BoardView<'_, CoUpBoard>,
+        flip: Option<CoUpFlip>,
+    ) {
+        self.paint_co_up_impl(canvas, geometry, view, flip, true);
+    }
+
+    fn paint_co_up_impl(
+        &mut self,
+        canvas: &mut Canvas,
+        geometry: BoardGeometry,
+        view: &BoardView<'_, CoUpBoard>,
+        flip: Option<CoUpFlip>,
+        replace: bool,
+    ) {
         let flip = flip.filter(|f| {
             f.progress.is_finite()
                 // Finished flip is the normal public face; share the exact
@@ -1352,7 +1408,7 @@ impl BoardPainter {
                 && view.board.cells()[f.square.index()] == f.revealed
                 && view.drag.is_none()
         });
-        self.paint_cells(canvas, geometry, view, view.board.cells(), flip);
+        self.paint_cells(canvas, geometry, view, view.board.cells(), flip, replace);
     }
 
     fn paint_cells<B>(
@@ -1362,13 +1418,16 @@ impl BoardPainter {
         view: &BoardView<'_, B>,
         cells: &[i8],
         flip: Option<CoUpFlip>,
+        replace: bool,
     ) {
         let drag_origin = view.drag.map(|(sq, _)| sq);
         let animation_dest = view.animation.map(|(sq, _, _)| sq);
         let stationary = |sq| Some(sq) != drag_origin && Some(sq) != animation_dest;
-        // During a co-up flip the public face changes continuously; bypass
-        // this cache to retain depth ordering and avoid any stale reveal.
-        if flip.is_none() && u64::from(canvas.width()) * u64::from(canvas.height()) <= 8_300_000 {
+        // During a stationary co-up flip the public face changes. In transit
+        // the flipping disc is omitted from the stationary composition, so
+        // the same cache is safe; paint_moving still uses the sealed face.
+        let stationary_flip = flip.is_some_and(|f| Some(f.square) != animation_dest);
+        if !stationary_flip && u64::from(canvas.width()) * u64::from(canvas.height()) <= 8_300_000 {
             let key = StaticBoardKey {
                 geometry,
                 dimensions: (canvas.width(), canvas.height()),
@@ -1405,18 +1464,44 @@ impl BoardPainter {
                     old.or_else(|| Canvas::new(key.dimensions.0, key.dimensions.1))
                 {
                     layer.fill([0, 0, 0, 0]);
-                    self.paint_stationary(&mut layer, geometry, view, cells, None);
+                    // The cache layer is transparent even on the native desk.
+                    self.paint_stationary(&mut layer, geometry, view, cells, flip, true);
                     self.static_board = Some((key, layer));
                 }
             }
             if let Some((_, layer)) = &self.static_board {
-                canvas.blit(layer, 0, 0);
+                if replace {
+                    assert!(canvas.copy_pixels_from(layer));
+                } else {
+                    canvas.blit(layer, 0, 0);
+                }
             } else {
-                self.paint_stationary(canvas, geometry, view, cells, None);
+                if replace {
+                    canvas.fill([0, 0, 0, 0]);
+                }
+                self.paint_stationary(canvas, geometry, view, cells, flip, replace);
             }
         } else {
             self.static_board = None;
-            self.paint_stationary(canvas, geometry, view, cells, flip);
+            if replace {
+                canvas.fill([0, 0, 0, 0]);
+            }
+            self.paint_stationary(canvas, geometry, view, cells, flip, replace);
+        }
+        // A reveal can arrive on a cache hit after the last sealed token
+        // has disappeared from the public cells. Keep its transit sprite
+        // available without putting its committed face in the static layer.
+        if flip.is_some() && self.hidden_pieces.is_none() {
+            self.hidden_pieces = Some([false, true].map(|red| {
+                piece_sprite(
+                    self.piece_size,
+                    red,
+                    8,
+                    self.dark_glaze,
+                    self.materials.piece,
+                    MaterialResponse::default(),
+                )
+            }));
         }
         self.paint_moving(canvas, geometry, view, cells, flip);
     }
@@ -1428,6 +1513,7 @@ impl BoardPainter {
         view: &BoardView<'_, B>,
         cells: &[i8],
         flip: Option<CoUpFlip>,
+        replace: bool,
     ) {
         let bounds = geometry.bounds();
         let w = bounds.width.ceil() as u32;
@@ -1442,10 +1528,38 @@ impl BoardPainter {
             });
         }
         if let Some((_, _, _, _, base)) = &self.cached {
-            // The same projected footprint generates both contact and cast
-            // shadow. Never add a detached ellipse at either corner.
-            paint_board_shadow(canvas, geometry, self.materials.board, base.width() as f32);
-            canvas.blit(base, bounds.x.round() as i32, bounds.y.round() as i32);
+            let paint = |target: &mut Canvas| {
+                // The same projected footprint generates contact and cast
+                // shadow; no detached corner ellipse or second light source.
+                paint_board_shadow(target, geometry, self.materials.board, base.width() as f32);
+                target.blit(base, bounds.x.round() as i32, bounds.y.round() as i32);
+            };
+            if replace {
+                let (w, h) = (canvas.width(), canvas.height());
+                if self
+                    .frame_base
+                    .as_ref()
+                    .is_none_or(|(g, b)| *g != geometry || b.width() != w || b.height() != h)
+                {
+                    let old = self
+                        .frame_base
+                        .take()
+                        .map(|(_, b)| b)
+                        .filter(|b| b.width() == w && b.height() == h);
+                    if let Some(mut background) = old.or_else(|| Canvas::new(w, h)) {
+                        background.fill([0, 0, 0, 0]);
+                        paint(&mut background);
+                        self.frame_base = Some((geometry, background));
+                    }
+                }
+                if let Some((_, background)) = &self.frame_base {
+                    assert!(canvas.copy_pixels_from(background));
+                } else {
+                    paint(canvas);
+                }
+            } else {
+                paint(canvas);
+            }
         }
         let desired = (pitch * 0.94).round() as u32;
         if self.piece_size != desired || self.pieces.len() != 14 {
@@ -2550,31 +2664,64 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
         );
     }
 }
-// Fit the actual inked glyph, including engraved bevel offset, inside the
-// inner ring. CJK metrics differ; using only em size makes 車/馬/兵 touch it.
-fn fitted_piece_glyph(glyph: char, size: f32, r: f32, relief: f32) -> f32 {
-    let font = han_font();
-    let allowed = (r * 0.73 - relief * 2_f32.sqrt() - 0.6).max(2.);
-    let mut em = size * 0.66;
-    for _ in 0..3 {
-        let (m, px) = font.rasterize(glyph, em);
-        let mut extent = 0_f32;
-        for y in 0..m.height {
-            for x in 0..m.width {
-                if px[y * m.width + x] > 0 {
-                    extent = extent.max(
-                        (x as f32 + 0.5 - m.width as f32 / 2.)
-                            .hypot(y as f32 + 0.5 - m.height as f32 / 2.),
-                    );
-                }
-            }
+// Move the ornamental lines towards the shoulder so the carved face can
+// carry a larger character, while preserving a real gap to the inner ring.
+const PIECE_INNER_RING: f32 = 0.865;
+
+fn piece_inner_ring_width(r: f32) -> f32 {
+    (r * 0.022).max(0.5)
+}
+
+// Canvas::glyph rounds the bitmap origin to whole pixels. Measure the
+// furthest painted pixel corner of all three engraving passes, not just
+// the nominal em or glyph bounding box. The sprite center shares the pixel
+// parity of size / 2 because its extra padding is integral.
+fn piece_ink_extent(m: &fontdue::Metrics, px: &[u8], size: f32, relief: f32) -> f32 {
+    let center = size / 2.;
+    let origins = [0., relief, -relief * 0.5].map(|offset| {
+        [
+            (center + offset - m.width as f32 / 2.).round() - center,
+            (center + offset - m.height as f32 / 2.).round() - center,
+        ]
+    });
+    let mut extent_squared = 0_f32;
+    for (y, row) in px.chunks(m.width.max(1)).enumerate() {
+        let Some(first) = row.iter().position(|&a| a != 0) else {
+            continue;
+        };
+        let last = row.iter().rposition(|&a| a != 0).unwrap_or(first);
+        // For a given row the farthest x of any painted pixel is at
+        // one of the two ink extremes. One square root for the mask.
+        for origin in origins {
+            let dx = (origin[0] + first as f32 + 0.5)
+                .abs()
+                .max((origin[0] + last as f32 + 0.5).abs())
+                + 0.5;
+            let dy = (origin[1] + y as f32 + 0.5).abs() + 0.5;
+            extent_squared = extent_squared.max(dx * dx + dy * dy);
         }
-        if extent <= allowed {
-            break;
-        }
-        em *= (allowed / extent).min(0.97);
     }
-    em
+    extent_squared.sqrt()
+}
+
+fn piece_ink_limit(r: f32) -> f32 {
+    (r * PIECE_INNER_RING - piece_inner_ring_width(r) / 2. - (r * 0.025).max(0.7)).max(0.)
+}
+
+fn fitted_piece_glyph(glyph: char, size: f32, r: f32, relief: f32) -> (fontdue::Metrics, Vec<u8>) {
+    let allowed = piece_ink_limit(r);
+    let mut em = size * 0.78;
+    // Hinting and rounded origins can shift individual pixels, so
+    // recheck until the actual painted shape fits. Return that mask for
+    // all three engraving passes rather than rasterizing it again.
+    loop {
+        let (m, px) = han_font().rasterize(glyph, em);
+        let extent = piece_ink_extent(&m, &px, size, relief);
+        if extent <= allowed || em <= 0.5 {
+            return (m, px);
+        }
+        em *= (allowed / extent).clamp(0.5, 0.97);
+    }
 }
 fn piece_sprite(
     size: u32,
@@ -2643,9 +2790,9 @@ fn piece_sprite(
                 // A polished/inlaid edge catches the lamp; the grain remains.
                 c.oval_ring(
                     center,
-                    r * 0.83,
-                    r * 0.83,
-                    (r * 0.045).max(0.6),
+                    r * 0.885,
+                    r * 0.885,
+                    (r * 0.035).max(0.6),
                     [242, 209, 141, (response.on * 240.) as u8],
                 );
             }
@@ -2690,19 +2837,19 @@ fn piece_sprite(
             *value = (*value as f32 + (reflected - *value as f32) * response.hover * 0.24) as u8;
         }
     }
-    c.oval_ring(center, r * 0.93, r * 0.93, (r * 0.13).max(1.), outline);
+    c.oval_ring(center, r * 0.95, r * 0.95, (r * 0.10).max(1.), outline);
     c.oval_ring(
         [center[0] - r * 0.012, center[1] - r * 0.018],
-        r * 0.87,
-        r * 0.87,
-        (r * 0.04).max(0.7),
+        r * 0.92,
+        r * 0.92,
+        (r * 0.028).max(0.7),
         [248, 223, 179, 220],
     );
     c.oval_ring(
         center,
-        r * 0.80,
-        r * 0.80,
-        (r * 0.024).max(0.5),
+        r * PIECE_INNER_RING,
+        r * PIECE_INNER_RING,
+        piece_inner_ring_width(r),
         if !red && dark_glaze {
             [144, 180, 209, 180]
         } else {
@@ -2728,34 +2875,31 @@ fn piece_sprite(
     let dark_surface =
         (u32::from(rgb[0]) * 21 + u32::from(rgb[1]) * 72 + u32::from(rgb[2]) * 7) / 100 < 120;
     let relief = (size as f32 * 0.018).max(0.6);
-    let glyph_size = fitted_piece_glyph(glyph, size as f32, r, relief);
-    c.glyph(
-        han_font(),
-        glyph,
+    let (metrics, ink) = fitted_piece_glyph(glyph, size as f32, r, relief);
+    c.glyph_mask(
+        &metrics,
+        &ink,
         [center[0] + relief, center[1] + relief],
-        glyph_size,
         if dark_surface {
             [3, 13, 23, 220]
         } else {
             [91, 57, 35, 120]
         },
     );
-    c.glyph(
-        han_font(),
-        glyph,
+    c.glyph_mask(
+        &metrics,
+        &ink,
         [center[0] - relief * 0.5, center[1] - relief * 0.5],
-        glyph_size,
         if dark_surface {
             [198, 224, 244, 180]
         } else {
             [255, 249, 220, 230]
         },
     );
-    c.glyph(
-        han_font(),
-        glyph,
+    c.glyph_mask(
+        &metrics,
+        &ink,
         center,
-        glyph_size,
         if dark_surface {
             IVORY
         } else if red {
@@ -2772,28 +2916,26 @@ mod solid_edge_tests {
     use super::*;
     #[test]
     fn engraved_glyphs_leave_clearance_inside_rim() {
-        for size in [32., 48., 80., 128.] {
+        // Both pixel parities, compact mobile boards and high-DPI desktop.
+        for size in [
+            17., 24., 31., 32., 47., 48., 59., 60., 80., 127., 128., 180.,
+        ] {
             let radius = size * 0.46;
             let relief = (size * 0.018_f32).max(0.6);
             for cell in (-7_i8..=-1).chain(1..=7) {
                 let glyph = piece_glyph(cell).unwrap();
-                let em = fitted_piece_glyph(glyph, size, radius, relief);
-                let (m, px) = han_font().rasterize(glyph, em);
-                let mut extent = 0_f32;
-                for y in 0..m.height {
-                    for x in 0..m.width {
-                        if px[y * m.width + x] > 0 {
-                            extent = extent.max(
-                                (x as f32 + 0.5 - m.width as f32 / 2.)
-                                    .hypot(y as f32 + 0.5 - m.height as f32 / 2.),
-                            );
-                        }
-                    }
-                }
+                let (m, ink) = fitted_piece_glyph(glyph, size, radius, relief);
+                let extent = piece_ink_extent(&m, &ink, size, relief);
                 assert!(
-                    extent + relief * 2_f32.sqrt() + 0.5 < radius * 0.79,
+                    extent > 0. && extent <= piece_ink_limit(radius),
                     "glyph {glyph} size {size}, extent {extent}"
                 );
+                if size >= 32. {
+                    assert!(
+                        m.width.min(m.height) as f32 >= size * 0.45,
+                        "glyph {glyph} size {size}: face too small"
+                    );
+                }
             }
         }
     }

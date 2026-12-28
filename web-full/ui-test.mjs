@@ -56,6 +56,15 @@ const storage=new Map();
 globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v))};
 const savedMachine=()=>{const {side,level,rule,control}=JSON.parse(storage.get('dt-full-prefs')||'{}');return {side,level,rule,control}};
 globalThis.devicePixelRatio=1;globalThis.ImageData=class {};globalThis.ResizeObserver=class{observe(){}};globalThis.matchMedia=()=>({matches:false});globalThis.confirm=()=>true;
+// Observe the real WASM render and pose calls without mocking match data.
+const instantiate=WebAssembly.instantiate;let motionTrace=null;
+WebAssembly.instantiate=async(...args)=>{
+ const result=await instantiate(...args),e=result.instance.exports;let pose=-1;
+ const exports={...e,dt_motion_ms(ms){pose=ms;return e.dt_motion_ms(ms)},dt_render(w,h){
+  if(motionTrace)motionTrace.push({ply:e.dt_ply(),pose});return e.dt_render(w,h);
+ }};
+ return {...result,instance:{exports}};
+};
 const intervals=new Set(),realInterval=setInterval;globalThis.setInterval=(fn,delay)=>{const id=realInterval(fn,delay);intervals.add(id);return id};
 const wait=async(fn)=>{const deadline=Date.now()+45000;while(!fn()){assert.ok(Date.now()<deadline,'timeout '+el('status').textContent+' '+el('hint').textContent);await sleep(25)}};
 const history=()=>el("history").children.filter(li=>li.value).map(li=>li.textContent);
@@ -301,5 +310,28 @@ try{
 
 
 
+ // Drive display callbacks explicitly while exercising production handlers
+ // and the real Host. The newly committed ply must first be painted at its
+ // origin, never at the final destination and then jumped backwards.
+ await start('local','red','0','600+5');
+ motionTrace=[];const startPoll=stateRequests;
+ await wait(()=>stateRequests>startPoll);
+ await sleep(100);assert.equal(motionTrace.length,0,'clock-only poll repainted the board');
+ let frameId=0;const frames=new Map();
+ globalThis.requestAnimationFrame=fn=>{const id=++frameId;frames.set(id,fn);return id};
+ globalThis.cancelAnimationFrame=id=>frames.delete(id);
+ const step=t=>{const pending=[...frames.values()];frames.clear();assert.equal(pending.length,1);pending[0](t)};
+ at(70);motionTrace=[];const n=moveRequests;at(67);
+ await wait(()=>frames.size===1);
+ const committedPaints=motionTrace.filter(f=>f.ply===1);
+ assert.deepEqual(committedPaints.map(f=>f.pose),[0],'final-pose flash before origin');
+ step(1000);step(1016);step(1100);step(1400);
+ await wait(()=>!el('new').disabled&&history().length===1);
+ assert.equal(moveRequests,n+1);
+ assert.equal(motionTrace.filter(f=>f.ply===1).at(-1).pose,-1);
+ assert.ok(motionTrace.some(f=>f.ply===1&&f.pose===16));
+ assert.equal(frames.size,0);
+ delete globalThis.requestAnimationFrame;delete globalThis.cancelAnimationFrame;motionTrace=null;
+ console.log('PASS: real committed move starts at origin, display-clock motion, settled end; clock-only polls do not repaint');
  console.log('PASS: saved clock parking and refused replacement, hidden-tab polling, nonblocking queued poll, stale action rejection, old-poll/new-game ordering, 429/503 recovery, authoritative lost-receipt recovery without reissue, explicit main menu, real puzzle catalog/reveal/retry, full browser UI handlers, read-only review and direct handicap, timed native match/pause/resume/undo, WXF gate, Cờ úp, actual machine opening, saved and profile');
-}finally{releaseState?.();for(const id of intervals)clearInterval(id);await g.close();await rm(root,{recursive:true,force:true})}
+}finally{WebAssembly.instantiate=instantiate;releaseState?.();for(const id of intervals)clearInterval(id);await g.close();await rm(root,{recursive:true,force:true})}
