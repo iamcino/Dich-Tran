@@ -16,6 +16,7 @@ mod search;
 mod service;
 mod table;
 mod tactics;
+mod tune;
 
 pub use eval::{EVAL_VERSION, evaluate};
 pub use level::Level;
@@ -25,3 +26,4 @@ pub use search::{
     CancelToken, Finish, Limits, MATE, MAX_PLY, Options, Report, Searcher, mate_distance,
 };
 pub use service::{Engine, EngineJob, JobError, MODEL, Model};
+pub use tune::Tune;

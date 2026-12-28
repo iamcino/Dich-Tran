@@ -120,6 +120,32 @@ pub(crate) fn guarded(board: &Board, general: usize, color: Color) -> u128 {
     mask
 }
 
+/// Các ô mà một nước chạm tới thì mới có thể làm Tướng ở ô đó bị chiếu: cùng hàng, cùng cột, chỗ
+/// Mã chiếu và chân Mã.
+const NEAR: [u128; 90] = {
+    let mut near = [0; 90];
+    let mut general = 0;
+    while general < 90 {
+        let mut sq = 0;
+        while sq < 90 {
+            let rows = (sq / 9) as i8 - (general / 9) as i8;
+            let cols = (sq % 9) as i8 - (general % 9) as i8;
+            if rows == 0 || cols == 0 || rows.abs() + cols.abs() <= 3 {
+                near[general] |= 1 << sq;
+            }
+            sq += 1;
+        }
+        general += 1;
+    }
+    near
+};
+
+/// Nước từ `from` tới `to` có thể vừa làm Tướng ở `general` bị chiếu không, khi trước đó Tướng
+/// này không bị chiếu.
+pub(crate) fn may_check(general: usize, from: usize, to: usize) -> bool {
+    NEAR[general] & (1 << from | 1 << to) != 0
+}
+
 /// Tướng `color` tại `general` có đang bị chiếu không, kể cả lộ mặt Tướng.
 pub(crate) fn general_attacked(board: &Board, general: usize, color: Color) -> bool {
     let enemy = color.opposite();
@@ -186,6 +212,17 @@ pub(crate) fn pseudo_moves(board: &Board, color: Color, mut emit: impl FnMut(Mov
         if let Some((piece, owner)) = Piece::from_cell(board[from])
             && owner == color
         {
+            piece_moves(board, from, piece, color, false, &mut emit);
+        }
+    }
+}
+
+/// Như [`pseudo_moves`], khi đã biết các ô có quân nhà.
+pub(crate) fn moves_from(board: &Board, mut own: u128, color: Color, mut emit: impl FnMut(Move)) {
+    while own != 0 {
+        let from = own.trailing_zeros() as usize;
+        own &= own - 1;
+        if let Some((piece, _)) = Piece::from_cell(board[from]) {
             piece_moves(board, from, piece, color, false, &mut emit);
         }
     }

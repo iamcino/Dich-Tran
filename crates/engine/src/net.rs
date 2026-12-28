@@ -199,11 +199,16 @@ impl Sums {
 
     /// Quân `moved` đi từ `from` tới `to`, bắt `captured` nếu khác 0.
     pub fn play(&mut self, net: &Net, moved: i8, from: usize, to: usize, captured: i8) {
-        self.change(net, moved, from, false);
         if captured != 0 {
             self.change(net, captured, to, false);
         }
-        self.change(net, moved, to, true);
+        let (old, new) = (features(moved, from), features(moved, to));
+        for (side, sums) in self.sides.iter_mut().enumerate() {
+            let (old, new) = (net.row(old[side]), net.row(new[side]));
+            for ((sum, old), new) in sums.iter_mut().zip(old).zip(new) {
+                *sum += new - old;
+            }
+        }
     }
 
     fn change(&mut self, net: &Net, cell: i8, sq: usize, add: bool) {

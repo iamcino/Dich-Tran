@@ -2,7 +2,9 @@ use std::fmt;
 
 use crate::{
     judge::{Ply, plies},
-    movegen::{general_attacked, guarded, in_palace, on_own_side, piece_moves, pseudo_moves},
+    movegen::{
+        general_attacked, guarded, in_palace, may_check, moves_from, on_own_side, piece_moves,
+    },
     types::{Board, Color, Move, Piece, Square},
 };
 
@@ -64,6 +66,8 @@ pub struct Position {
     board: Board,
     turn: Color,
     generals: [Square; 2],
+    /// Các ô có quân Đỏ và các ô có quân Đen.
+    sides: [u128; 2],
     key: u64,
     quiet_plies: u32,
     history: Vec<Undo>,
@@ -87,10 +91,15 @@ impl Position {
         } else {
             0
         };
+        let mut sides = [0; 2];
         for (sq, &cell) in board.iter().enumerate() {
             key ^= cell_key(cell, sq);
+            if cell != 0 {
+                sides[usize::from(cell < 0)] |= 1 << sq;
+            }
         }
         Ok(Self {
+            sides,
             board,
             turn,
             generals,
@@ -195,6 +204,19 @@ impl Position {
         general_attacked(&self.board, self.general(self.turn), self.turn)
     }
 
+    /// Như [`Position::in_check`], nhanh hơn khi đã có nước trước: bên vừa được đi thì trước đó
+    /// không thể đang chiếu, nên chỉ nước chạm vùng quanh Tướng mới có thể chiếu.
+    pub fn checked_by_last(&self) -> bool {
+        let general = self.general(self.turn);
+        let may = self
+            .history
+            .last()
+            .is_none_or(|undo| may_check(general, undo.mv.from().into(), undo.mv.to().into()));
+        let check = may && self.in_check();
+        debug_assert_eq!(check, self.in_check());
+        check
+    }
+
     /// Mọi nước hợp lệ theo cách đi của quân. Thứ tự cố định theo ô đi.
     ///
     /// Không xét ván đã hòa hay tạm dừng, xem [`Position::outcome`].
@@ -212,7 +234,7 @@ impl Position {
     /// Như [`Position::legal_moves_into`] khi đã biết kết quả của [`Position::in_check`].
     pub fn legal_moves_given(&self, check: bool, moves: &mut Vec<Move>) {
         moves.clear();
-        pseudo_moves(&self.board, self.turn, |mv| moves.push(mv));
+        moves_from(&self.board, self.own(), self.turn, |mv| moves.push(mv));
         self.retain_safe(check, moves);
     }
 
@@ -224,7 +246,7 @@ impl Position {
     /// Như [`Position::captures_into`] khi đã biết kết quả của [`Position::in_check`].
     pub fn captures_given(&self, check: bool, moves: &mut Vec<Move>) {
         moves.clear();
-        pseudo_moves(&self.board, self.turn, |mv| {
+        moves_from(&self.board, self.own(), self.turn, |mv| {
             if self.board[usize::from(mv.to())] != 0 {
                 moves.push(mv);
             }
@@ -235,17 +257,21 @@ impl Position {
     /// Bên đến lượt còn nước đi không. Dừng ở nước hợp lệ đầu tiên.
     pub fn has_legal_move(&self) -> bool {
         let mut scratch = self.board;
-        (0..90).any(|from| {
+        let mut own = self.own();
+        while own != 0 {
+            let from = own.trailing_zeros() as usize;
+            own &= own - 1;
             let mut found = false;
-            if let Some((piece, color)) = Piece::from_cell(self.board[from])
-                && color == self.turn
-            {
+            if let Some((piece, color)) = Piece::from_cell(self.board[from]) {
                 piece_moves(&self.board, from, piece, color, false, &mut |mv| {
                     found = found || self.keeps_general_safe(&mut scratch, mv);
                 });
             }
-            found
-        })
+            if found {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn is_legal(&self, mv: Move) -> bool {
@@ -297,6 +323,8 @@ impl Position {
         if moved.unsigned_abs() == Piece::General as u8 {
             self.generals[self.turn as usize] = mv.to();
         }
+        self.sides[self.turn as usize] ^= 1 << from | 1 << to;
+        self.sides[self.turn.opposite() as usize] &= !(1 << to);
         self.turn = self.turn.opposite();
     }
 
@@ -338,6 +366,13 @@ impl Position {
         if moved.unsigned_abs() == Piece::General as u8 {
             self.generals[self.turn as usize] = mv.from();
         }
+        // Nhường lượt được ghi là Tướng đi tại chỗ, không đổi ô nào.
+        if from != to {
+            self.sides[self.turn as usize] ^= 1 << from | 1 << to;
+            if captured != 0 {
+                self.sides[self.turn.opposite() as usize] |= 1 << to;
+            }
+        }
         Some(mv)
     }
 
@@ -355,6 +390,10 @@ impl Position {
             let touched = 1u128 << mv.from() | 1 << mv.to();
             touched & guarded == 0 || self.keeps_general_safe(&mut scratch, mv)
         });
+    }
+
+    fn own(&self) -> u128 {
+        self.sides[self.turn as usize]
     }
 
     fn general(&self, color: Color) -> usize {
