@@ -171,3 +171,34 @@ fn refuses_requests_it_cannot_answer_correctly() {
     }
     assert!(matches!(refuse(unknown), JobError::UnknownModel(_)));
 }
+
+#[test]
+fn several_threads_answer_like_one_and_stop_on_time() {
+    let engine = Engine::start(TABLE).unwrap();
+    for (n, state) in states()
+        .into_iter()
+        .filter(|s| !s.legal.is_empty())
+        .enumerate()
+    {
+        let mut job = job(&format!("s{n}"), state.clone(), 60_000, 20_000);
+        let EngineRequest::Search { limits, .. } = &mut job.request else {
+            unreachable!()
+        };
+        limits.threads = 3.try_into().unwrap();
+        let request = job.request.clone();
+        let last = run(&engine, job).iter().last().unwrap();
+        let mv = last.candidate_for(&state, Some(&request)).unwrap();
+        assert!(state.legal.contains(&mv));
+    }
+    let state = states().remove(0);
+    let mut job = job("lau", state, 600_000, u64::MAX);
+    let EngineRequest::Search { limits, .. } = &mut job.request else {
+        unreachable!()
+    };
+    limits.threads = 3.try_into().unwrap();
+    let cancel = job.cancel.clone();
+    let events = run(&engine, job);
+    events.recv().unwrap();
+    cancel.cancel();
+    assert_eq!(events.iter().last().unwrap(), cancelled("lau"));
+}

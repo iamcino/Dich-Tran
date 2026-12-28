@@ -107,6 +107,7 @@ pub(crate) fn job(
     game: &Game,
     level: Level,
     model: &Model,
+    threads: NonZeroU16,
     now: Instant,
 ) -> Result<EngineJob, HostError> {
     let state = game.snapshot();
@@ -127,7 +128,7 @@ pub(crate) fn job(
             limits: Limits {
                 time_ms: NonZeroU64::new(time_ms).unwrap_or(one),
                 nodes: NonZeroU64::new(limits.nodes).unwrap_or(one),
-                threads: NonZeroU16::MIN,
+                threads,
             },
             model: Id::try_from(model.id().to_owned()).expect("mã model hợp lệ"),
         },
@@ -135,6 +136,26 @@ pub(crate) fn job(
         model: model.clone(),
         cancel: CancelToken::default(),
     })
+}
+
+/// Số luồng cho ghế máy. Khó nghĩ hết giờ nên thêm luồng là mạnh hơn. Dễ và Vừa phải ra cùng
+/// nước trên mọi máy, nên luôn một luồng.
+pub(crate) fn threads(level: Level) -> NonZeroU16 {
+    let cores = match level {
+        Level::Hard if cfg!(windows) => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        _ => 1,
+    };
+    share_of_cores(cores)
+}
+
+/// Luôn chừa ít nhất một nhân cho phần còn lại của máy. Máy nhiều nhân thường đếm gấp đôi số nhân
+/// thật, nên chỉ dùng một nửa.
+fn share_of_cores(cores: usize) -> NonZeroU16 {
+    let used = match cores {
+        0..=4 => cores.saturating_sub(1),
+        _ => (cores / 2).min(8),
+    };
+    NonZeroU16::new(used as u16).unwrap_or(NonZeroU16::MIN)
 }
 
 /// Bản engine ngồi ghế máy. Dễ và Vừa giữ engine gốc: người chơi đã quen sức đó, và mức trong hồ
@@ -213,6 +234,13 @@ impl Searches {
 mod tests {
     use super::*;
     use crate::clock::TimeControl;
+
+    #[test]
+    fn leaves_a_core_for_the_rest_of_the_machine() {
+        let used = [0, 1, 2, 3, 4, 6, 8, 16, 64].map(|n| share_of_cores(n).get());
+        assert_eq!(used, [1, 1, 1, 2, 3, 3, 4, 8, 8]);
+        assert_eq!(threads(Level::Medium).get(), 1);
+    }
 
     #[test]
     fn never_spends_more_than_the_clock_allows() {

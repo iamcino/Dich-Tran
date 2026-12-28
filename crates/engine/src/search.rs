@@ -5,8 +5,9 @@ use std::{
     mem,
     sync::{
         Arc, LazyLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -34,6 +35,8 @@ const PERPETUAL: i32 = 15_000;
 const MAX_CAPTURES: usize = 12;
 /// Xem đồng hồ sau mỗi chừng này nút.
 const CLOCK_PERIOD: u64 = 64;
+/// Luồng phụ báo số nút sau mỗi chừng này nút.
+const TALLY: u64 = 1024;
 /// Số kết luận của luật thi đấu được nhớ trong một lần tìm.
 const MAX_VERDICTS: usize = 1 << 16;
 
@@ -62,6 +65,8 @@ pub struct Limits {
     pub depth: u32,
     pub nodes: u64,
     pub time: Option<Duration>,
+    /// Số luồng cùng tìm. Từ hai luồng trở lên thì cùng đầu vào có thể cho kết quả khác nhau.
+    pub threads: usize,
 }
 
 impl Default for Limits {
@@ -70,6 +75,7 @@ impl Default for Limits {
             depth: MAX_PLY as u32 / 2,
             nodes: u64::MAX,
             time: None,
+            threads: 1,
         }
     }
 }
@@ -284,6 +290,8 @@ pub struct Searcher {
     /// Ván và cách tìm của lần trước, để biết lần này có đi tiếp ván đó không.
     last: Option<(Position, Terms, Options)>,
     memory: Memory,
+    /// Như `memory`, của từng luồng phụ.
+    others: Vec<Memory>,
 }
 
 /// Những gì học được về thứ tự nước đi, dùng tiếp cho nước sau của cùng ván.
@@ -312,6 +320,16 @@ impl Memory {
         clear(&mut self.taken, when(options.tune.taken > 0, SLOTS * 8));
         clear(&mut self.fixes, when(options.tune.fixing(), 8 * FIXES));
     }
+
+    /// Chuẩn bị cho lần tìm mới, `keep` là vẫn trong ván trước.
+    fn renew(&mut self, keep: bool, options: Options) {
+        if keep && !self.history.is_empty() {
+            let scores = self.history.iter_mut().flatten();
+            scores.for_each(|score| *score /= 2);
+        } else {
+            self.forget(options);
+        }
+    }
 }
 
 impl Searcher {
@@ -322,6 +340,7 @@ impl Searcher {
             net: None,
             last: None,
             memory: Memory::default(),
+            others: Vec::new(),
         }
     }
 
@@ -404,28 +423,40 @@ impl Searcher {
             });
         self.table.start_search(keep);
         let mut memory = mem::take(&mut self.memory);
-        if keep {
-            memory
-                .history
-                .iter_mut()
-                .flatten()
-                .for_each(|score| *score /= 2);
-        } else {
-            memory.forget(options);
-        }
-        let mut run = Run::new(
-            &mut self.table,
-            self.net.as_deref(),
-            pos,
-            terms,
-            limits,
-            options,
-            cancel,
-            started,
-            memory,
-        );
-        run.only = only;
-        let report = run.deepen(&mut on_depth);
+        memory.renew(keep, options);
+        let table = &self.table;
+        let net = self.net.as_deref();
+        let team = Team::default();
+        let begin = |memory| {
+            let mut run = Run::new(
+                table, net, pos, terms, limits, options, cancel, started, memory, &team,
+            );
+            run.only = only;
+            run
+        };
+        let helpers = limits.threads.saturating_sub(1);
+        self.others.resize_with(helpers, Memory::default);
+        let others = &mut self.others;
+        let (report, mut run) = thread::scope(|scope| {
+            // Cả khi luồng chính lỗi, luồng phụ vẫn phải dừng.
+            let _done = Done(&team);
+            for (index, memory) in others.iter_mut().enumerate() {
+                let begin = &begin;
+                // Nơi không mở được luồng, như trình duyệt, thì chỉ luồng chính tìm.
+                let _ = thread::Builder::new()
+                    .name("cino-engine-phu".into())
+                    .stack_size(STACK)
+                    .spawn_scoped(scope, move || {
+                        memory.renew(keep, options);
+                        let mut run = begin(mem::take(memory));
+                        run.helper = Some(index);
+                        run.deepen(&mut |_| {});
+                        *memory = run.memory();
+                    });
+            }
+            let mut run = begin(memory);
+            (run.deepen(&mut on_depth), run)
+        });
         if cancel.is_cancelled() {
             return Finish::Cancelled;
         }
@@ -439,12 +470,7 @@ impl Searcher {
                 (finish, _) => finish,
             },
         };
-        self.memory = Memory {
-            history: run.history,
-            follow: run.follow,
-            taken: run.taken,
-            fixes: run.fixes,
-        };
+        self.memory = run.memory();
         if carry {
             self.last = Some((pos.clone(), terms, options));
         }
@@ -462,8 +488,31 @@ fn continues(pos: &Position, last: &Position) -> bool {
     more <= 4 && back == *last
 }
 
+/// Luồng tìm đệ quy sâu tới [`MAX_PLY`], rộng hơn ngăn xếp mặc định cho chắc.
+pub(crate) const STACK: usize = 8 << 20;
+
+/// Cái các luồng của một lần tìm dùng chung, ngoài bảng chuyển vị.
+#[derive(Default)]
+struct Team {
+    /// Luồng chính đã xong.
+    done: AtomicBool,
+    /// Số nút các luồng phụ đã tìm.
+    nodes: AtomicU64,
+}
+
+struct Done<'a>(&'a Team);
+
+impl Drop for Done<'_> {
+    fn drop(&mut self) {
+        self.0.done.store(true, Ordering::Relaxed);
+    }
+}
+
 struct Run<'a> {
-    table: &'a mut Table,
+    table: &'a Table,
+    team: &'a Team,
+    /// Số thứ tự của luồng phụ. Trống là luồng chính.
+    helper: Option<usize>,
     net: Option<&'a Net>,
     /// Lớp ẩn của các thế đầu trong `frames`, tính tới đâu dùng tới đó. Chỗ sau `known` là cũ.
     sums: Vec<Sums>,
@@ -527,7 +576,7 @@ fn mix(x: u64) -> u64 {
 impl<'a> Run<'a> {
     #[allow(clippy::too_many_arguments)]
     fn new(
-        table: &'a mut Table,
+        table: &'a Table,
         net: Option<&'a Net>,
         pos: &Position,
         terms: Terms,
@@ -536,6 +585,7 @@ impl<'a> Run<'a> {
         cancel: &'a CancelToken,
         started: Instant,
         memory: Memory,
+        team: &'a Team,
     ) -> Self {
         let played: Vec<Move> = pos.moves().collect();
         let mut start = pos.clone();
@@ -568,6 +618,8 @@ impl<'a> Run<'a> {
             .collect();
         let mut run = Self {
             table,
+            team,
+            helper: None,
             net,
             known: sums.len(),
             sums,
@@ -607,10 +659,26 @@ impl<'a> Run<'a> {
         run
     }
 
+    fn memory(&mut self) -> Memory {
+        Memory {
+            history: mem::take(&mut self.history),
+            follow: mem::take(&mut self.follow),
+            taken: mem::take(&mut self.taken),
+            fixes: mem::take(&mut self.fixes),
+        }
+    }
+
+    /// Số nút của mọi luồng.
+    fn total(&self) -> u64 {
+        self.nodes + self.team.nodes.load(Ordering::Relaxed)
+    }
+
     fn deepen(&mut self, on_depth: &mut impl FnMut(&Report)) -> Option<Report> {
         let only_move = self.pos.legal_moves().len() == 1;
         let mut done: Option<Report> = None;
         for depth in 1..=self.limits.depth.min(MAX_PLY as u32) {
+            // Nửa số luồng phụ đi trước một lượt, để không cùng làm một việc.
+            let depth = depth + self.helper.map_or(0, |index| index as u32 % 2);
             self.depth = depth;
             self.partial = None;
             let value = self.look(depth as i32, done.as_ref().map(|r| r.value));
@@ -630,7 +698,7 @@ impl<'a> Run<'a> {
                 value: value.score,
                 pv: self.pv[0].clone(),
                 depth,
-                nodes: self.nodes,
+                nodes: self.total(),
                 elapsed: self.started.elapsed(),
             };
             on_depth(&report);
@@ -643,13 +711,13 @@ impl<'a> Run<'a> {
             if self.options.full_budget {
                 continue;
             }
-            if self.nodes > self.limits.nodes / 2 || self.limits.time.is_some_and(late) {
+            if self.total() > self.limits.nodes / 2 || self.limits.time.is_some_and(late) {
                 break;
             }
         }
         // Số nút và thời gian gồm cả vòng bỏ dở.
         if let Some(report) = &mut done {
-            report.nodes = self.nodes;
+            report.nodes = self.total();
             report.elapsed = self.started.elapsed();
         }
         done
@@ -715,7 +783,7 @@ impl<'a> Run<'a> {
                 value,
                 pv: Vec::new(),
                 depth: 0,
-                nodes: self.nodes,
+                nodes: self.total(),
                 elapsed: self.started.elapsed(),
             },
         }
@@ -752,18 +820,12 @@ impl<'a> Run<'a> {
         while self.known < now {
             let frame = &self.frames[self.known];
             let (moved, from, to) = frame.moved;
-            if self.sums.len() == self.known {
-                let last = self.sums[self.known - 1].clone();
-                self.sums.push(last);
-            } else {
-                let (done, rest) = self.sums.split_at_mut(self.known);
-                rest[0].clone_from(&done[self.known - 1]);
-            }
-            let sums = &mut self.sums[self.known];
             let (from, to) = (usize::from(from), usize::from(to));
-            if moved != 0 {
-                sums.play(net, moved, from, to, frame.captured);
+            if self.sums.len() == self.known {
+                self.sums.push(self.sums[self.known - 1].clone());
             }
+            let (done, rest) = self.sums.split_at_mut(self.known);
+            rest[0].follow(&done[self.known - 1], net, moved, from, to, frame.captured);
             self.known += 1;
         }
         &self.sums[now - 1]
@@ -796,6 +858,7 @@ impl<'a> Run<'a> {
                 parts[which] ^= key;
             }
         }
+        self.table.prefetch(key ^ repeated);
         self.frames.push(Frame {
             parts,
             key,
@@ -844,7 +907,14 @@ impl<'a> Run<'a> {
         }
         let late = |limit: Duration| self.started.elapsed() >= limit;
         let look = mem::take(&mut self.clock_due) || self.nodes.is_multiple_of(CLOCK_PERIOD);
-        self.stopped = self.nodes >= self.limits.nodes
+        if self.helper.is_some() {
+            self.stopped = self.team.done.load(Ordering::Relaxed);
+            if !self.stopped && self.nodes > 0 && self.nodes.is_multiple_of(TALLY) {
+                self.team.nodes.fetch_add(TALLY, Ordering::Relaxed);
+            }
+        }
+        self.stopped = self.stopped
+            || self.total() >= self.limits.nodes
             || self.cancel.is_cancelled()
             || look && self.limits.time.is_some_and(late);
         if !self.stopped {
