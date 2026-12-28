@@ -2747,7 +2747,7 @@ mod tests {
         let file = temp.0.join("game.sqlite");
         let mut model = GameModel::open_for_app(&file).unwrap();
         assert!(model._upgrade.is_some(), "{:?}", model.learning_status());
-        assert_eq!(model.puzzles.len(), 1_303);
+        assert_eq!(model.puzzles.len(), 1_304);
         let learning = file.with_extension("learning-v1");
         assert!(learning.join("models").is_dir());
         assert!(learning.join("data").is_dir());
