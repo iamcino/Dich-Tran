@@ -82,6 +82,8 @@ Bản này học từ thầy ngoài trên máy phát triển, không phải trê
 - Kiểm định với bản kèm ứng dụng trước (`net-de93dac08eb959fa`, tìm theo cách cũ), 200 cặp ván, 20.000 nút: thắng 395, hòa 4, thua 1.
 - Đấu Pikafish (bản dựng từ mã nguồn, một luồng), 0,1 giây mỗi nước, 50 ván: thắng 1, hòa 30, thua 19.
 
+Cách luyện lại hay luyện tiếp bản này ở [`tools/teach`](../../tools/teach/README.md).
+
 Chạy tay bằng `cino-trainer`, cách dùng ở đầu `src/bin/trainer.rs`.
 
 ## Chấm điểm

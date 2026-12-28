@@ -62,7 +62,7 @@ try{
  assert.equal(e.dt_cell(67),face);assert.equal(e.dt_remote_rev(),BigInt(after.snapshot.rev));
  assert.equal((await post('/api/host',{op:'subscribe',match_id:'W1'},a.cookie)).status,400);
  const puzzles=await host({op:'puzzles'},a.cookie);
- assert.ok(puzzles.length>=1273);console.log('Catalog from real Host:',puzzles.length);
+ assert.ok(puzzles.length>=1303);console.log('Catalog from real Host:',puzzles.length);
  // The actual printed one-move excerpt has no terminal outcome. The study
  // board is separate, validated against the explicit attempt and cannot move.
  const book=puzzles.find(p=>p.title==='Thu binh bãi chiến');assert.ok(book);
