@@ -21,6 +21,7 @@ use dt_engine::{
 };
 use dt_rules::{Color, Move, Pace, Position, Ruleset, Terms, Winner};
 
+mod arena;
 mod uci;
 use uci::{Teacher, Uci};
 
@@ -36,7 +37,11 @@ const DECIDED: i32 = 1_200;
 const HELP: &str = "cách dùng:
   dt-teach make <fairy|pikafish> <engine> <giây> <nút> <hạt giống> <thư mục>
   dt-teach fit  <mạng ra> <số vòng> <bước học> <hệ số điểm> <tệp dữ liệu...>
-  dt-teach duel <mạng> <fairy|pikafish> <engine> <giới hạn, như 100ms hoặc 5000> <cặp ván> <đợt>";
+  dt-teach duel <mạng> <fairy|pikafish> <engine> <giới hạn, như 100ms hoặc 5000> <cặp ván> <đợt>
+  dt-teach trial <bên mới> <bên cũ> <giới hạn> <số cặp nhiều nhất> <đợt> <Elo mong đợi>
+  dt-teach speed <bên> <giới hạn>
+  dt-teach spsa <số bắt đầu> <tên=bước,...> <giới hạn> <số bước> <hạt giống> <tệp ghi>
+Mỗi bên trong trial: tệp mạng hoặc '-' cho mạng kèm engine, rồi các số cần đổi, như -:probe=150,razor=0";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -47,6 +52,13 @@ fn main() -> ExitCode {
         }
         ["fit", out, epochs, rate, scale, ref files @ ..] if !files.is_empty() => {
             learn(out, epochs, rate, scale, files)
+        }
+        ["trial", new, old, limit, pairs, round, high] => {
+            arena::trial([new, old], limit, pairs, round, high)
+        }
+        ["speed", side, limit] => arena::speed(side, limit),
+        ["spsa", start, names, limit, steps, seed, log] => {
+            arena::spsa(start, names, limit, steps, seed, log)
         }
         ["duel", net, teacher, engine, limit, pairs, round] => {
             duel(net, teacher, engine, limit, pairs, round)
