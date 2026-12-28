@@ -5,6 +5,7 @@ mod a11y;
 mod brand;
 mod gpu;
 mod model;
+mod music;
 mod notation;
 mod sound;
 mod starts;
@@ -106,6 +107,7 @@ enum Click {
     Live,
     Flip,
     Glaze,
+    RoomLight,
     Materials,
     MaterialsClose,
     BoardChoice(BoardMaterial),
@@ -117,6 +119,14 @@ enum Click {
     Coordinates,
     ReducedMotion,
     Sound,
+    AudioOpen,
+    AudioClose,
+    CueVolume(i8),
+    VoiceToggle,
+    VoiceVolume(i8),
+    MusicToggle,
+    MusicVolume(i8),
+    MusicNext,
     Rules,
     StartEditor,
     StartStandard,
@@ -176,6 +186,7 @@ impl Click {
             Self::Live => 23,
             Self::Flip => 24,
             Self::Glaze => 25,
+            Self::RoomLight => 173,
             Self::ConfirmResign => 26,
             Self::Rematch => 27,
             Self::CancelResign => 28,
@@ -183,6 +194,32 @@ impl Click {
             Self::Coordinates => 30,
             Self::ReducedMotion => 31,
             Self::Sound => 32,
+            Self::AudioOpen => 166,
+            Self::AudioClose => 167,
+            Self::CueVolume(delta) => {
+                if delta < 0 {
+                    168
+                } else {
+                    169
+                }
+            }
+            Self::VoiceToggle => 170,
+            Self::VoiceVolume(delta) => {
+                if delta < 0 {
+                    171
+                } else {
+                    172
+                }
+            }
+            Self::MusicToggle => 174,
+            Self::MusicVolume(delta) => {
+                if delta < 0 {
+                    175
+                } else {
+                    176
+                }
+            }
+            Self::MusicNext => 177,
             Self::Rules => 33,
             Self::StartEditor => 34,
             Self::StartStandard => 35,
@@ -302,6 +339,7 @@ impl Layout {
 #[derive(Default)]
 struct Faces {
     cache: Vec<(FaceKey, Canvas)>,
+    daylight: bool,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct FaceKey {
@@ -312,7 +350,12 @@ struct FaceKey {
     on: bool,
 }
 impl Faces {
-    fn style(part: MaterialPart, radius: f32, on: bool) -> MaterialFace {
+    fn style(&self, part: MaterialPart, radius: f32, on: bool) -> MaterialFace {
+        if self.daylight {
+            let mut face = MaterialFace::lacquer(part, false, radius, on);
+            face.accent = [165, 25, 15];
+            return face;
+        }
         if on && part == MaterialPart::Key {
             MaterialFace {
                 kind: dt_render::MaterialKind::Porcelain,
@@ -340,7 +383,7 @@ impl Faces {
         touch: Option<(f32, f32, f32, f32)>,
     ) {
         if let Some((x, y, pressure, gloss)) = touch {
-            let mut style = Self::style(part, radius, on);
+            let mut style = self.style(part, radius, on);
             style.press = pressure;
             style.glow = gloss * 0.85;
             style.touch = Some((x, y));
@@ -372,7 +415,7 @@ impl Faces {
                     width: key.w as f32,
                     height: key.h as f32,
                 },
-                Self::style(part, key.radius as f32, on),
+                self.style(part, key.radius as f32, on),
             );
             self.cache.push((key, pic));
             self.cache.len() - 1
@@ -590,6 +633,7 @@ struct App {
     model: GameModel,
     font: Font,
     heading: Font,
+    brush: Font,
     numbers: Font,
     brand: Brand,
     window: Option<Arc<Window>>,
@@ -612,6 +656,7 @@ struct App {
     faces: Faces,
     orientation: Orientation,
     dark_glaze: bool,
+    daylight: bool,
     pointer: [f32; 2],
     touch_id: Option<u64>,
     layout_snapshot: Option<Layout>,
@@ -642,6 +687,11 @@ struct App {
     coordinates: bool,
     reduced_motion: bool,
     sound: bool,
+    audio_open: bool,
+    cue_volume: u8,
+    voice_enabled: bool,
+    voice_volume: u8,
+    music: music::MusicDesk,
     show_rules: bool,
     puzzle_catalog_open: bool,
     puzzle_selected: usize,
@@ -664,16 +714,119 @@ struct App {
     started: Instant,
 }
 impl App {
+    fn ink(&self, foreground: [u8; 4]) -> dt_render::InkPaint<'static> {
+        if u16::from(foreground[0]) + u16::from(foreground[1]) + u16::from(foreground[2]) < 384 {
+            dt_render::InkPaint {
+                pigment: include_bytes!("../../../assets/brand/fonts/CinoInk-light.r8"),
+                midpoint: 44,
+                foreground,
+            }
+        } else {
+            dt_render::InkPaint {
+                pigment: include_bytes!("../../../assets/brand/fonts/CinoInk-dark.r8"),
+                midpoint: 216,
+                foreground,
+            }
+        }
+    }
+    fn calligraphy(
+        &self,
+        c: &mut Canvas,
+        text: &str,
+        at: [f32; 2],
+        size: f32,
+        foreground: [u8; 4],
+        center: bool,
+    ) {
+        c.ink_text(&self.brush, text, at, size, self.ink(foreground), center)
+    }
+    fn text_tone(&self) -> [u8; 4] {
+        if self.daylight {
+            [43, 24, 15, 255]
+        } else {
+            IVORY
+        }
+    }
+    fn accent_tone(&self) -> [u8; 4] {
+        if self.daylight {
+            [145, 29, 19, 255]
+        } else {
+            GOLD
+        }
+    }
+    fn muted_tone(&self) -> [u8; 4] {
+        if self.daylight {
+            [92, 65, 44, 255]
+        } else {
+            MUTED
+        }
+    }
+    fn primary_tone(&self) -> [u8; 4] {
+        if self.daylight {
+            [255, 241, 216, 255]
+        } else {
+            INK
+        }
+    }
+    fn good_tone(&self) -> [u8; 4] {
+        if self.daylight {
+            [19, 95, 72, 255]
+        } else {
+            JADE
+        }
+    }
+    fn red_tone(&self) -> [u8; 4] {
+        if self.daylight {
+            [153, 33, 25, 255]
+        } else {
+            [242, 98, 75, 255]
+        }
+    }
+    fn blue_tone(&self) -> [u8; 4] {
+        if self.daylight {
+            [24, 74, 106, 255]
+        } else {
+            [177, 214, 238, 255]
+        }
+    }
+    fn disabled_tone(&self) -> [u8; 4] {
+        if self.daylight {
+            [105, 82, 61, 255]
+        } else {
+            [135, 119, 95, 255]
+        }
+    }
+    fn set_room_light(&mut self, daylight: bool) {
+        if self.daylight == daylight {
+            return;
+        }
+        self.daylight = daylight;
+        self.faces.daylight = daylight;
+        self.faces.cache.clear();
+        self.ambient = None;
+    }
     fn play_material(&self, cue: sound::GameCue) {
-        sound::play_for(cue, self.board.materials());
+        sound::play_for(cue, self.board.materials(), self.cue_volume);
+    }
+    fn finish_cue(&mut self, cue: sound::GameCue) {
+        if cue == sound::GameCue::Check && self.voice_enabled {
+            sound::play_check_for(
+                self.board.materials(),
+                if self.sound { self.cue_volume } else { 0 },
+                self.voice_volume,
+            );
+        } else if self.sound {
+            self.play_material(cue);
+        }
+    }
+    fn should_finish_cue(&self, cue: sound::GameCue) -> bool {
+        self.sound || (self.voice_enabled && cue == sound::GameCue::Check)
     }
     fn choose_materials(&mut self, pair: MaterialPair) {
         // Complete any audible contact with the former material before
         // changing the physical pair. Model and Host state do not change.
         if let Some(cue) = self.pending_cue.take() {
-            if self.sound {
-                self.play_material(cue);
-            }
+            self.finish_cue(cue);
         }
         self.animation = None;
         self.capture_fx = None;
@@ -690,6 +843,7 @@ impl App {
         }
         if !self.model.can_play()
             || self.materials_open
+            || self.audio_open
             || self.training_modal.is_some()
             || self.puzzle_confirm.is_some()
             || self.confirm_resign
@@ -757,6 +911,21 @@ impl App {
         }
     }
     fn action(&mut self, action: Click) {
+        if self.audio_open
+            && !matches!(
+                action,
+                Click::AudioClose
+                    | Click::CueVolume(_)
+                    | Click::VoiceToggle
+                    | Click::VoiceVolume(_)
+                    | Click::MusicToggle
+                    | Click::MusicVolume(_)
+                    | Click::MusicNext
+                    | Click::Sound
+            )
+        {
+            return;
+        }
         self.capture_fx = None;
         if self.puzzle_confirm.is_some()
             && !matches!(
@@ -1303,14 +1472,37 @@ impl App {
                         self.co_up_motion_key = None;
                         if interrupted {
                             if let Some(cue) = self.pending_cue.take() {
-                                if self.sound {
-                                    self.play_material(cue);
-                                }
+                                self.finish_cue(cue);
                             }
                         }
                     }
                 }
                 Click::Sound => self.sound = !self.sound,
+                Click::AudioOpen => {
+                    self.audio_open = true;
+                    self.focus_button = None;
+                }
+                Click::AudioClose => {
+                    self.audio_open = false;
+                    self.focus_button = None;
+                }
+                Click::CueVolume(delta) => {
+                    self.cue_volume =
+                        (i16::from(self.cue_volume) + i16::from(delta)).clamp(0, 100) as u8
+                }
+                Click::VoiceToggle => {
+                    self.voice_enabled = !self.voice_enabled;
+                    if !self.voice_enabled {
+                        sound::stop_cue();
+                    }
+                }
+                Click::VoiceVolume(delta) => {
+                    self.voice_volume =
+                        (i16::from(self.voice_volume) + i16::from(delta)).clamp(0, 100) as u8
+                }
+                Click::MusicToggle => self.music.toggle(self.window.is_some()),
+                Click::MusicVolume(delta) => self.music.change_volume(delta),
+                Click::MusicNext => self.music.next(self.window.is_some()),
                 Click::Rules => self.show_rules = !self.show_rules,
                 Click::Materials => {
                     self.materials_open = true;
@@ -1335,6 +1527,7 @@ impl App {
                         self.choose_materials(p);
                     }
                 }
+                Click::RoomLight => self.set_room_light(!self.daylight),
                 Click::Glaze => {
                     self.dark_glaze = !self.dark_glaze;
                     self.board.dark_glaze(self.dark_glaze);
@@ -1397,12 +1590,14 @@ impl App {
             self.co_up_notice = None;
             self.animation = None;
             self.pending_cue = None;
+            sound::stop_cue();
         }
         self.prune_co_up_feedback();
         self.request();
     }
     fn blocks_board(&self, p: [f32; 2]) -> bool {
         self.materials_open
+            || self.audio_open
             || self.training_modal.is_some()
             || self.puzzle_confirm.is_some()
             || self.draw_dialog
@@ -1571,9 +1766,7 @@ impl App {
         self.co_up_motion_key = None;
         if interrupted {
             if let Some(cue) = self.pending_cue.take() {
-                if self.sound {
-                    self.play_material(cue);
-                }
+                self.finish_cue(cue);
             }
         }
         self.pressed = self
@@ -1862,6 +2055,7 @@ impl App {
     /// accepted state transition produces movement/reveal feedback.
     fn board_intent(&mut self, square: Square, drag: Option<(Square, [f32; 2])>) {
         if self.materials_open
+            || self.audio_open
             || self.training_modal.is_some()
             || self.puzzle_confirm.is_some()
             || self.model.home
@@ -1889,7 +2083,7 @@ impl App {
         }
     }
     fn move_feedback(&mut self, before: &Snapshot, drop_point: Option<[f32; 2]>) {
-        let Some(after) = self.model.snapshot() else {
+        let Some(after) = self.model.snapshot().cloned() else {
             return;
         };
         if after.match_id != before.match_id
@@ -1908,12 +2102,12 @@ impl App {
         } else {
             sound::GameCue::Move
         };
-        if self.sound {
+        if self.should_finish_cue(cue) {
             if self.reduced_motion {
-                self.play_material(cue);
+                self.finish_cue(cue);
             } else {
                 self.pending_cue = Some(cue);
-                if drop_point.is_none() {
+                if self.sound && drop_point.is_none() {
                     self.play_material(sound::GameCue::Lift);
                 }
             }
@@ -2002,7 +2196,7 @@ impl App {
             .model
             .take_co_up_reveal()
             .filter(|c| self.valid_co_up_cue(c));
-        let Some(after) = self.model.co_up_state().map(|s| &s.snapshot) else {
+        let Some(after) = self.model.co_up_state().map(|s| s.snapshot.clone()) else {
             return;
         };
         if self.model.review.is_some() || self.model.home {
@@ -2033,7 +2227,7 @@ impl App {
             sound::GameCue::Move
         };
         let mv = ply.mv;
-        let motion_key = CoUpMotionKey::from_state(after);
+        let motion_key = CoUpMotionKey::from_state(&after);
         self.co_up_notice = cue.clone();
         self.capture_fx = None;
         self.co_up_motion_key = None;
@@ -2041,8 +2235,8 @@ impl App {
         self.animation = None;
         self.pending_cue = None;
         if self.reduced_motion {
-            if self.sound {
-                self.play_material(sound_cue);
+            if self.should_finish_cue(sound_cue) {
+                self.finish_cue(sound_cue);
             }
         } else {
             let now = Instant::now();
@@ -2084,9 +2278,9 @@ impl App {
             }
             self.animation = Some(movement);
             self.co_up_motion_key = Some(motion_key);
-            if self.sound {
+            if self.should_finish_cue(sound_cue) {
                 self.pending_cue = Some(sound_cue);
-                if drop_point.is_none() {
+                if self.sound && drop_point.is_none() {
                     self.play_material(sound::GameCue::Lift);
                 }
             }
@@ -2094,7 +2288,11 @@ impl App {
     }
     fn keyboard(&mut self, key: KeyCode) {
         self.hover_fx = None;
-        if self.puzzle_catalog_open && self.training_modal.is_none() && !self.materials_open {
+        if self.puzzle_catalog_open
+            && self.training_modal.is_none()
+            && !self.materials_open
+            && !self.audio_open
+        {
             match key {
                 KeyCode::PageUp => {
                     self.catalog_page_by(-1);
@@ -2126,6 +2324,10 @@ impl App {
         }
         if self.training_modal.is_some() && key == KeyCode::Escape {
             self.action(Click::TrainingClose);
+            return;
+        }
+        if self.audio_open && key == KeyCode::Escape {
+            self.action(Click::AudioClose);
             return;
         }
         if self.materials_open && key == KeyCode::Escape {
@@ -2210,6 +2412,7 @@ impl App {
                 return;
             }
             if self.materials_open
+                || self.audio_open
                 || self.training_modal.is_some()
                 || self.puzzle_confirm.is_some()
                 || self.draw_dialog
@@ -2254,6 +2457,7 @@ impl App {
             return;
         }
         if self.materials_open
+            || self.audio_open
             || self.training_modal.is_some()
             || self.puzzle_confirm.is_some()
             || self.model.home
@@ -2306,40 +2510,40 @@ impl App {
             .is_none_or(|c| c.width() != size.width || c.height() != size.height)
         {
             let mut ambient = Canvas::new(size.width, size.height).ok_or("ambient allocation")?;
-            ambient.table_light();
+            ambient.table_light_mode(self.daylight);
             self.ambient = Some(ambient);
         }
         if let Some(ambient) = self.ambient.as_ref() {
             frame.blit(ambient, 0, 0);
         }
         let s = layout.scale;
-        let brand_icon = &self.brand.small;
+        let brand_icon = &self.brand.large;
         frame.image_rgba(
             &brand_icon.rgba,
             brand_icon.width,
             brand_icon.height,
             Rect {
                 x: 20. * s,
-                y: 12. * s,
-                width: 48. * s,
-                height: 48. * s,
+                y: 6. * s,
+                width: 56. * s,
+                height: 56. * s,
             },
         );
-        frame.text(
-            &self.heading,
+        self.calligraphy(
+            &mut frame,
             "Dịch Trận",
-            [80. * s, 36. * s],
-            27. * s,
-            IVORY,
+            [87. * s, 36. * s],
+            30. * s,
+            self.text_tone(),
             false,
         );
-        if !self.model.home || size.width as f32 / s >= 920. {
+        if size.width as f32 / s >= 980. {
             frame.text(
                 &self.font,
                 "Sở Hà · Hán Giới",
                 [265. * s, 36. * s],
                 14. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
         }
@@ -2380,6 +2584,26 @@ impl App {
                 s,
             );
         }
+        if !self.puzzle_catalog_open {
+            let offset = if self.model.home && self.model.profile_available {
+                400.
+            } else {
+                270.
+            };
+            self.button(
+                &mut frame,
+                Rect {
+                    x: size.width as f32 - offset * s,
+                    y: 10. * s,
+                    width: 120. * s,
+                    height: 48. * s,
+                },
+                "Âm sắc",
+                Click::AudioOpen,
+                false,
+                s,
+            );
+        }
         if !self.model.home {
             let rect = Rect {
                 x: size.width as f32 - 140. * s,
@@ -2408,6 +2632,10 @@ impl App {
         if self.materials_open {
             self.hits.clear();
             self.draw_material_selector(&mut frame, &layout, size);
+        }
+        if self.audio_open {
+            self.hits.clear();
+            self.draw_audio_panel(&mut frame, &layout, size);
         }
         if self.training_modal.is_some() {
             self.hits.clear();
@@ -2458,7 +2686,7 @@ impl App {
             label,
             r.center(),
             14. * s,
-            [135, 119, 95, 255],
+            self.disabled_tone(),
             true,
         );
     }
@@ -2514,7 +2742,13 @@ impl App {
         // The four rules share one row. Fit long names within the material
         // rim at narrow widths rather than clipping or touching neighbours.
         let comfortably_sized = r.height >= 44. * s;
-        let nominal = if comfortably_sized { 17. * s } else { 14. * s };
+        let nominal = if primary && comfortably_sized {
+            21. * s
+        } else if comfortably_sized {
+            17. * s
+        } else {
+            14. * s
+        };
         let minimum = if comfortably_sized { 14. * s } else { 12. * s };
         let available = (r.width - 12. * s).max(1.);
         let measure = |text: &str, size: f32| {
@@ -2522,7 +2756,11 @@ impl App {
                 .map(|ch| self.heading.metrics(ch, size).advance_width)
                 .sum::<f32>()
         };
-        let text_color = if primary { INK } else { IVORY };
+        let text_color = if primary {
+            self.primary_tone()
+        } else {
+            self.text_tone()
+        };
         if measure(label, nominal) <= available {
             c.text(&self.heading, label, r.center(), nominal, text_color, true);
         } else if measure(label, minimum) <= available {
@@ -2583,7 +2821,7 @@ impl App {
                 ([x + w, y + h], [x, y + h]),
                 ([x, y + h], [x, y]),
             ] {
-                c.line(a, b, 2. * s, IVORY);
+                c.line(a, b, 2. * s, self.text_tone());
             }
         }
         self.hits.push(Hit {
@@ -2611,12 +2849,17 @@ impl App {
                 r.y + r.height / 2.
             };
             let d = if compact { 0.72 * s } else { s };
-            c.line([x, y], [x + 4. * d, y + 4. * d], 1.8 * d, GOLD);
+            c.line(
+                [x, y],
+                [x + 4. * d, y + 4. * d],
+                1.8 * d,
+                self.accent_tone(),
+            );
             c.line(
                 [x + 4. * d, y + 4. * d],
                 [x + 10. * d, y - 4. * d],
                 1.8 * d,
-                GOLD,
+                self.accent_tone(),
             );
         }
     }
@@ -2708,6 +2951,171 @@ impl App {
         let (title, lines, _) = confirm.copy();
         format!("{title} {} {}", lines[0], lines[1])
     }
+    fn draw_audio_panel(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
+        let s = l.scale;
+        let w = (size.width as f32 - 40. * s).min(460. * s);
+        let h = 423. * s;
+        let r = Rect {
+            x: (size.width as f32 - w) / 2.,
+            y: (size.height as f32 - h) / 2.,
+            width: w,
+            height: h,
+        };
+        c.rounded(
+            Rect {
+                x: 0.,
+                y: 0.,
+                width: size.width as f32,
+                height: size.height as f32,
+            },
+            0.,
+            [10, 7, 4, 170],
+        );
+        self.faces
+            .draw(c, r, MaterialPart::Card, 8. * s, false, None);
+        let x = r.x + 24. * s;
+        let right = r.x + r.width - 24. * s;
+        let width = right - x;
+        c.text(
+            &self.heading,
+            "Âm sắc",
+            [x, r.y + 34. * s],
+            25. * s,
+            self.text_tone(),
+            false,
+        );
+        c.text(
+            &self.font,
+            "Tiếng quân, lời xướng và nhạc nền độc lập.",
+            [x, r.y + 62. * s],
+            14. * s,
+            self.muted_tone(),
+            false,
+        );
+        let rows = [
+            (
+                "Tiếng quân",
+                self.cue_volume,
+                Click::CueVolume(-10),
+                Click::CueVolume(10),
+                Click::Sound,
+                self.sound,
+            ),
+            (
+                "Lời xướng",
+                self.voice_volume,
+                Click::VoiceVolume(-10),
+                Click::VoiceVolume(10),
+                Click::VoiceToggle,
+                self.voice_enabled,
+            ),
+            (
+                "Nhạc nền",
+                self.music.volume,
+                Click::MusicVolume(-10),
+                Click::MusicVolume(10),
+                Click::MusicToggle,
+                self.music.enabled,
+            ),
+        ];
+        for (i, (label, volume, minus, plus, toggle, on)) in rows.into_iter().enumerate() {
+            let y = r.y + (86. + 80. * i as f32) * s;
+            c.text(
+                &self.heading,
+                label,
+                [x, y + 9. * s],
+                16. * s,
+                self.text_tone(),
+                false,
+            );
+            let bw = 84. * s;
+            let mid = (right + x) / 2.;
+            self.button(
+                c,
+                Rect {
+                    x,
+                    y: y + 20. * s,
+                    width: bw,
+                    height: 44. * s,
+                },
+                "-10%",
+                minus,
+                false,
+                s,
+            );
+            self.button(
+                c,
+                Rect {
+                    x: x + bw + 8. * s,
+                    y: y + 20. * s,
+                    width: bw,
+                    height: 44. * s,
+                },
+                "+10%",
+                plus,
+                false,
+                s,
+            );
+            c.text(
+                &self.font,
+                &format!("{volume}%"),
+                [mid + 20. * s, y + 42. * s],
+                18. * s,
+                self.accent_tone(),
+                true,
+            );
+            self.button(
+                c,
+                Rect {
+                    x: right - 96. * s,
+                    y: y + 20. * s,
+                    width: 96. * s,
+                    height: 44. * s,
+                },
+                if on { "Bật" } else { "Tắt" },
+                toggle,
+                false,
+                s,
+            );
+            if let Some(hit) = self.hits.last_mut() {
+                hit.label = format!("{label}: {}", if on { "Bật" } else { "Tắt" });
+            }
+        }
+        c.text(
+            &self.font,
+            &format!("{} · {}", self.music.title(), self.music.status()),
+            [x, r.y + 328. * s],
+            13. * s,
+            self.muted_tone(),
+            false,
+        );
+        self.button(
+            c,
+            Rect {
+                x,
+                y: r.y + 345. * s,
+                width: width * 0.47,
+                height: 44. * s,
+            },
+            "Bản tiếp",
+            Click::MusicNext,
+            false,
+            s,
+        );
+        self.button(
+            c,
+            Rect {
+                x: x + width * 0.52,
+                y: r.y + 345. * s,
+                width: width * 0.48,
+                height: 44. * s,
+            },
+            "Xong",
+            Click::AudioClose,
+            true,
+            s,
+        );
+    }
     fn draw_puzzle_confirm(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
         let Some(confirm) = self.puzzle_confirm.as_ref() else {
             return;
@@ -2747,7 +3155,7 @@ impl App {
             title,
             [x, r.y + 30. * s],
             23. * s,
-            IVORY,
+            self.text_tone(),
             false,
         );
         let words = if valid {
@@ -2761,7 +3169,7 @@ impl App {
                 line,
                 [x, r.y + (76. + i as f32 * 27.) * s],
                 16. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
         }
@@ -2832,7 +3240,7 @@ impl App {
             title,
             [w / 2., y + 25. * s],
             22. * s,
-            IVORY,
+            self.text_tone(),
             true,
         );
         self.button(
@@ -2849,7 +3257,7 @@ impl App {
                 &self.model.message,
                 [x, r.y + r.height - 58. * s],
                 11. * s,
-                [222, 126, 100, 255],
+                self.red_tone(),
                 false,
             );
         }
@@ -2884,7 +3292,7 @@ impl App {
                 status,
                 [x + 184. * s, y + 68. * s],
                 14. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
             self.button(
@@ -2905,7 +3313,7 @@ impl App {
                     &format!("Tiến độ xét nước: {n}/{all}"),
                     [x, y + 102. * s],
                     14. * s,
-                    JADE,
+                    self.good_tone(),
                     false,
                 );
             }
@@ -2922,7 +3330,7 @@ impl App {
                 &quality,
                 [x, y + 124. * s],
                 18. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
             c.text(
@@ -2930,7 +3338,7 @@ impl App {
                 &coverage,
                 [r.x + r.width * 0.53, y + 124. * s],
                 15. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
             c.text(
@@ -2938,7 +3346,7 @@ impl App {
                 limitation,
                 [x, y + 148. * s],
                 12. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
             let rows = self
@@ -2965,7 +3373,7 @@ impl App {
                 },
                 [x, y + 169. * s],
                 12. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
             if let Some((index, row)) = self.review_detail.and_then(|i| rows.get(i).map(|r| (i, r)))
@@ -2975,7 +3383,7 @@ impl App {
                     &format!("Nước #{} · {}", row.ply, String::from(row.played)),
                     [x, y + 194. * s],
                     17. * s,
-                    IVORY,
+                    self.text_tone(),
                     false,
                 );
                 let tags = row
@@ -2998,7 +3406,7 @@ impl App {
                     },
                     [x, y + 219. * s],
                     13. * s,
-                    GOLD,
+                    self.accent_tone(),
                     false,
                 );
                 for (n, (label, eval)) in [
@@ -3026,7 +3434,7 @@ impl App {
                         &format!("{label}: {desc}"),
                         [x, yy],
                         14. * s,
-                        IVORY,
+                        self.text_tone(),
                         false,
                     );
                     if let Some(e) = eval {
@@ -3041,7 +3449,7 @@ impl App {
                             &format!("Biến máy: {pv}"),
                             [x, yy + 22. * s],
                             13. * s,
-                            MUTED,
+                            self.muted_tone(),
                             false,
                         );
                     }
@@ -3091,7 +3499,7 @@ impl App {
                     &format!("{class} · {points}"),
                     [x + 145. * s, ry + 23. * s],
                     16. * s,
-                    IVORY,
+                    self.text_tone(),
                     false,
                 );
                 c.text(
@@ -3099,7 +3507,7 @@ impl App {
                     &format!("Máy xét: {best} · tin cậy {}", confidence(row.confidence)),
                     [r.x + r.width * 0.57, ry + 23. * s],
                     13. * s,
-                    GOLD,
+                    self.accent_tone(),
                     false,
                 );
             }
@@ -3109,7 +3517,7 @@ impl App {
                     "Không có nước được nhận xét để hiển thị.",
                     [x, y + 220. * s],
                     14. * s,
-                    MUTED,
+                    self.muted_tone(),
                     false,
                 );
             }
@@ -3149,7 +3557,7 @@ impl App {
                 &p.challenge_points,
                 [x, y + 62. * s],
                 22. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
             c.text(
@@ -3157,7 +3565,7 @@ impl App {
                 &p.quality,
                 [x, y + 93. * s],
                 16. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
             c.text(
@@ -3165,7 +3573,7 @@ impl App {
                 &p.estimate,
                 [x, y + 120. * s],
                 14. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
             c.text(
@@ -3173,7 +3581,7 @@ impl App {
                 &p.sample,
                 [x, y + 146. * s],
                 12. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
             c.text(
@@ -3181,7 +3589,7 @@ impl App {
                 "Năng lực theo mẫu",
                 [x, y + 183. * s],
                 17. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
             for (i, facet) in profile.facets.iter().take(5).enumerate() {
@@ -3202,7 +3610,7 @@ impl App {
                     ),
                     [x, y + (212. + 27. * i as f32) * s],
                     13. * s,
-                    IVORY,
+                    self.text_tone(),
                     false,
                 );
             }
@@ -3211,7 +3619,7 @@ impl App {
                 "Tiến trình",
                 [rx, y + 183. * s],
                 17. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
             if let Some(sample) = profile.trend.last() {
@@ -3225,7 +3633,7 @@ impl App {
                     ),
                     [rx, y + 212. * s],
                     16. * s,
-                    IVORY,
+                    self.text_tone(),
                     false,
                 );
                 if let Some(first) = profile
@@ -3243,7 +3651,7 @@ impl App {
                         ),
                         [rx, y + 235. * s],
                         12. * s,
-                        MUTED,
+                        self.muted_tone(),
                         false,
                     );
                 }
@@ -3253,7 +3661,7 @@ impl App {
                     "Chưa có dữ liệu theo ngày.",
                     [rx, y + 212. * s],
                     13. * s,
-                    MUTED,
+                    self.muted_tone(),
                     false,
                 );
             }
@@ -3262,7 +3670,7 @@ impl App {
                 "Gợi ý luyện tập",
                 [rx, y + 250. * s],
                 17. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
             let recs: Vec<_> = profile
@@ -3277,7 +3685,7 @@ impl App {
                     "Chưa có đề xuất phù hợp.",
                     [rx, y + 281. * s],
                     13. * s,
-                    MUTED,
+                    self.muted_tone(),
                     false,
                 );
             }
@@ -3302,7 +3710,7 @@ impl App {
                 "Điểm luyện tập cục bộ, không phải Elo thi đấu.",
                 [x, r.y + r.height - 24. * s],
                 12. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
         }
@@ -3326,7 +3734,7 @@ impl App {
             "Chọn bàn và quân cờ",
             [w / 2., r.y + 26. * s],
             22. * s,
-            IVORY,
+            self.text_tone(),
             true,
         );
         let left = Rect {
@@ -3365,13 +3773,20 @@ impl App {
             &format!("{} · {}", pair.board.label(), pair.piece.label()),
             [left.x + left.width / 2., r.y + r.height - 35. * s],
             14. * s,
-            GOLD,
+            self.accent_tone(),
             true,
         );
         let x = r.x + r.width * 0.53;
         let bw = r.width * 0.44;
         let mut y = r.y + 60. * s;
-        c.text(&self.heading, "Bàn cờ", [x, y], 17. * s, IVORY, false);
+        c.text(
+            &self.heading,
+            "Bàn cờ",
+            [x, y],
+            17. * s,
+            self.text_tone(),
+            false,
+        );
         y += 22. * s;
         let bwidth = (bw - 12. * s) / BoardMaterial::ALL.len() as f32;
         for (i, m) in BoardMaterial::ALL.into_iter().enumerate() {
@@ -3390,7 +3805,14 @@ impl App {
             );
         }
         y += 63. * s;
-        c.text(&self.heading, "Quân cờ", [x, y], 17. * s, IVORY, false);
+        c.text(
+            &self.heading,
+            "Quân cờ",
+            [x, y],
+            17. * s,
+            self.text_tone(),
+            false,
+        );
         y += 22. * s;
         let pwidth = (bw - 5. * s) / 2.;
         for (i, m) in PieceMaterial::ALL.into_iter().enumerate() {
@@ -3409,13 +3831,32 @@ impl App {
             );
         }
         y += 111. * s;
-        if pair.piece == PieceMaterial::Porcelain {
+        let porcelain = pair.piece == PieceMaterial::Porcelain;
+        let room_width = if porcelain { pwidth } else { bw };
+        self.choice(
+            c,
+            Rect {
+                x,
+                y,
+                width: room_width,
+                height: 48. * s,
+            },
+            if self.daylight {
+                "Đèn ngày"
+            } else {
+                "Đèn đêm"
+            },
+            Click::RoomLight,
+            self.daylight,
+            s,
+        );
+        if porcelain {
             self.choice(
                 c,
                 Rect {
-                    x,
+                    x: x + pwidth + 5. * s,
                     y,
-                    width: bw,
+                    width: pwidth,
                     height: 48. * s,
                 },
                 "Men đêm (Đen)",
@@ -3429,7 +3870,7 @@ impl App {
             "Đổi chất liệu, không đổi thế cờ.",
             [x, r.y + r.height - 78. * s],
             14. * s,
-            [218, 201, 171, 255],
+            self.muted_tone(),
             false,
         );
         self.button(
@@ -3579,10 +4020,10 @@ impl App {
         let rw = r.x + r.width - 22. * s - rx;
         c.text(
             &self.heading,
-            "Giải thế cờ",
+            "Cờ thế",
             [x, r.y + 30. * s],
             25. * s,
-            IVORY,
+            self.text_tone(),
             false,
         );
         let filter_width = (lw - 12. * s) / 4.;
@@ -3633,7 +4074,7 @@ impl App {
                 "Không có thế ở mức này",
                 [w / 2., h / 2.],
                 20. * s,
-                IVORY,
+                self.text_tone(),
                 true,
             );
             return;
@@ -3706,7 +4147,7 @@ impl App {
             &format!("{}/{}", selected_position + 1, entries.len()),
             [x + lw / 2., bottom - 39. * s],
             16. * s,
-            IVORY,
+            self.text_tone(),
             true,
         );
         c.line(
@@ -3725,10 +4166,17 @@ impl App {
             &entry.title,
             [rx, r.y + 30. * s],
             23. * s,
-            IVORY,
+            self.text_tone(),
             false,
         );
-        c.text(&self.font, goal, [rx, r.y + 61. * s], 17. * s, GOLD, false);
+        c.text(
+            &self.font,
+            goal,
+            [rx, r.y + 61. * s],
+            17. * s,
+            self.accent_tone(),
+            false,
+        );
         let preview = Rect {
             x: rx,
             y: r.y + 75. * s,
@@ -3760,7 +4208,7 @@ impl App {
             "Tự giải trước; học lời giải khi muốn.",
             [rx, bottom - 76. * s],
             14. * s,
-            [218, 201, 171, 255],
+            self.muted_tone(),
             false,
         );
         let previous = saved.iter().find(|a| a.puzzle == entry.key);
@@ -3823,7 +4271,7 @@ impl App {
             .puzzles
             .iter()
             .find(|entry| entry.key == attempt.puzzle)
-            .map_or("Giải thế".to_owned(), |entry| entry.title.clone());
+            .map_or("Cờ thế".to_owned(), |entry| entry.title.clone());
         let s = l.scale;
         let w = c.width() as f32;
         let h = c.height() as f32;
@@ -3836,14 +4284,14 @@ impl App {
             if study {
                 "Học lời giải"
             } else {
-                "Giải thế cờ"
+                "Cờ thế"
             },
             [left, rail],
             &mut yy,
             s,
-            GOLD,
+            self.accent_tone(),
         );
-        self.rail_text(c, &title, [left, rail], &mut yy, s, IVORY);
+        self.rail_text(c, &title, [left, rail], &mut yy, s, self.text_tone());
         yy += 8. * s;
         self.rail_text(
             c,
@@ -3854,7 +4302,7 @@ impl App {
             [left, rail],
             &mut yy,
             s,
-            GOLD,
+            self.accent_tone(),
         );
         let status = if study {
             "Chỉ xem, không đi quân"
@@ -3871,10 +4319,10 @@ impl App {
         } else {
             "Bạn đến lượt"
         };
-        self.rail_text(c, status, [left, rail], &mut yy, s, IVORY);
+        self.rail_text(c, status, [left, rail], &mut yy, s, self.text_tone());
         if study {
             if let Some(label) = self.model.study_label() {
-                self.rail_text(c, &label, [left, rail], &mut yy, s, IVORY);
+                self.rail_text(c, &label, [left, rail], &mut yy, s, self.text_tone());
             }
         } else {
             let hint = match attempt.highest_hint {
@@ -3882,7 +4330,7 @@ impl App {
                 HintLevel::Idea => "Đã gợi ý quân",
                 HintLevel::Move => "Đã gợi ý nước",
             };
-            self.rail_text(c, hint, [left, rail], &mut yy, s, [218, 201, 171, 255]);
+            self.rail_text(c, hint, [left, rail], &mut yy, s, self.muted_tone());
             if attempt.solution_seen {
                 self.rail_text(
                     c,
@@ -3890,7 +4338,7 @@ impl App {
                     [left, rail],
                     &mut yy,
                     s,
-                    GOLD,
+                    self.accent_tone(),
                 );
             }
         }
@@ -4008,20 +4456,48 @@ impl App {
                     !running,
                     s,
                 );
-                self.rail_text(c, standing, [right, rail], &mut by, s, GOLD);
+                self.rail_text(c, standing, [right, rail], &mut by, s, self.accent_tone());
                 if let Some(report) = report {
-                    self.rail_text(c, &report.coverage, [right, rail], &mut by, s, IVORY);
-                    self.rail_text(c, &report.quality, [right, rail], &mut by, s, IVORY);
+                    self.rail_text(
+                        c,
+                        &report.coverage,
+                        [right, rail],
+                        &mut by,
+                        s,
+                        self.text_tone(),
+                    );
+                    self.rail_text(
+                        c,
+                        &report.quality,
+                        [right, rail],
+                        &mut by,
+                        s,
+                        self.text_tone(),
+                    );
                     if let Some(grade) = report.goal {
-                        self.rail_text(c, grade.outcome, [right, rail], &mut by, s, GOLD);
-                        self.rail_text(c, &grade.points, [right, rail], &mut by, s, IVORY);
+                        self.rail_text(
+                            c,
+                            grade.outcome,
+                            [right, rail],
+                            &mut by,
+                            s,
+                            self.accent_tone(),
+                        );
+                        self.rail_text(
+                            c,
+                            &grade.points,
+                            [right, rail],
+                            &mut by,
+                            s,
+                            self.text_tone(),
+                        );
                         self.rail_text(
                             c,
                             grade.comparison,
                             [right, rail],
                             &mut by,
                             s,
-                            [218, 201, 171, 255],
+                            self.muted_tone(),
                         );
                     }
                 }
@@ -4035,7 +4511,7 @@ impl App {
                 [right, rail],
                 &mut by,
                 s,
-                GOLD,
+                self.accent_tone(),
             );
         } else if let Some(mv) = self.model.hint_move {
             self.rail_text(
@@ -4044,10 +4520,17 @@ impl App {
                 [right, rail],
                 &mut by,
                 s,
-                GOLD,
+                self.accent_tone(),
             );
         } else if self.model.hint_pending() {
-            self.rail_text(c, "Đang tìm gợi ý…", [right, rail], &mut by, s, GOLD);
+            self.rail_text(
+                c,
+                "Đang tìm gợi ý…",
+                [right, rail],
+                &mut by,
+                s,
+                self.accent_tone(),
+            );
         }
         if !attempt.solution_seen && yy < h - 130. * s {
             self.rail_text(
@@ -4056,7 +4539,7 @@ impl App {
                 [left, rail],
                 &mut yy,
                 s,
-                [218, 201, 171, 255],
+                self.muted_tone(),
             );
         }
     }
@@ -4075,14 +4558,14 @@ impl App {
         // action. In-place lacquer press still uses actual material.
         self.faces
             .draw(c, r, MaterialPart::Key, 4. * s, false, pose);
-        let text = IVORY;
-        let detail = [228, 210, 177, 255];
+        let text = self.text_tone();
+        let detail = self.muted_tone();
         let short = r.height < 60. * s;
-        c.text(
-            &self.heading,
+        self.calligraphy(
+            c,
             title,
             [r.x + 18. * s, r.y + if short { 16. * s } else { 24. * s }],
-            if short { 17. * s } else { 21. * s },
+            if short { 19. * s } else { 23. * s },
             text,
             false,
         );
@@ -4102,24 +4585,29 @@ impl App {
                 [r.x + 3. * s, r.y + 3. * s],
                 [r.x + 3. * s, r.y + r.height - 3. * s],
                 2. * s,
-                GOLD,
+                self.accent_tone(),
             );
             let mark = [r.x + r.width - 32. * s, r.y + 22. * s];
-            c.line(mark, [mark[0] + 5. * s, mark[1] + 5. * s], 2.5 * s, GOLD);
+            c.line(
+                mark,
+                [mark[0] + 5. * s, mark[1] + 5. * s],
+                2.5 * s,
+                self.accent_tone(),
+            );
             c.line(
                 [mark[0] + 5. * s, mark[1] + 5. * s],
                 [mark[0] + 14. * s, mark[1] - 5. * s],
                 2.5 * s,
-                GOLD,
+                self.accent_tone(),
             );
         }
         if self.focus_button == Some(self.hits.len()) {
-            c.line([r.x, r.y], [r.x + r.width, r.y], 3. * s, IVORY);
+            c.line([r.x, r.y], [r.x + r.width, r.y], 3. * s, self.text_tone());
             c.line(
                 [r.x, r.y + r.height],
                 [r.x + r.width, r.y + r.height],
                 3. * s,
-                IVORY,
+                self.text_tone(),
             );
         }
         self.hits.push(Hit {
@@ -4144,14 +4632,48 @@ impl App {
             self.faces
                 .draw(c, r, MaterialPart::Key, 3. * s, false, pose);
         }
-        c.text(
-            &self.heading,
-            title,
-            [r.x + 7. * s, r.center()[1]],
-            18. * s,
-            IVORY,
-            false,
-        );
+        if matches!(
+            action,
+            Click::VsEngine | Click::Local | Click::CoUp | Click::PuzzleCatalog
+        ) {
+            let size = 23. * s;
+            let width = title
+                .chars()
+                .map(|ch| self.brush.metrics(ch, size).advance_width)
+                .sum::<f32>();
+            let fitted = size * ((r.width - 14. * s) / width.max(1.)).min(1.);
+            let local = action == Click::Local;
+            self.calligraphy(
+                c,
+                title,
+                [
+                    r.x + 7. * s,
+                    r.center()[1] - if local { 7. * s } else { 0. },
+                ],
+                fitted,
+                self.text_tone(),
+                false,
+            );
+            if local {
+                c.text(
+                    &self.font,
+                    "Chung một thiết bị",
+                    [r.x + 7. * s, r.y + r.height - 10. * s],
+                    12. * s,
+                    self.muted_tone(),
+                    false,
+                );
+            }
+        } else {
+            c.text(
+                &self.heading,
+                title,
+                [r.x + 7. * s, r.center()[1]],
+                18. * s,
+                self.text_tone(),
+                false,
+            );
+        }
         c.line(
             [r.x + 6. * s, r.y + r.height - 3. * s],
             [r.x + r.width - 6. * s, r.y + r.height - 3. * s],
@@ -4159,18 +4681,22 @@ impl App {
             [112, 77, 41, 255],
         );
         if focus {
-            c.line([r.x, r.y], [r.x + r.width, r.y], 2. * s, IVORY);
+            c.line([r.x, r.y], [r.x + r.width, r.y], 2. * s, self.text_tone());
             c.line(
                 [r.x, r.y + r.height],
                 [r.x + r.width, r.y + r.height],
                 2. * s,
-                IVORY,
+                self.text_tone(),
             );
         }
         self.hits.push(Hit {
             rect: r,
             action,
-            label: title.to_owned(),
+            label: if action == Click::Local {
+                format!("{title}. Hai người chơi chung một thiết bị")
+            } else {
+                title.to_owned()
+            },
         });
     }
     fn draw_home(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
@@ -4213,15 +4739,15 @@ impl App {
             "Bàn cờ đang chờ",
             [w / 2., h - 35. * s],
             15. * s,
-            [218, 201, 171, 255],
+            self.muted_tone(),
             true,
         );
-        c.text(
-            &self.heading,
+        self.calligraphy(
+            c,
             "Kỳ đài",
             [left, 92. * s],
-            24. * s,
-            IVORY,
+            27. * s,
+            self.text_tone(),
             false,
         );
         c.text(
@@ -4229,14 +4755,14 @@ impl App {
             "Chọn lối chơi",
             [left, 122. * s],
             15. * s,
-            [218, 201, 171, 255],
+            self.muted_tone(),
             false,
         );
         for (i, (label, action)) in [
             ("Đấu máy", Click::VsEngine),
-            ("Hai người", Click::Local),
+            ("Đấu tại chỗ", Click::Local),
             ("Cờ úp", Click::CoUp),
-            ("Giải thế", Click::PuzzleCatalog),
+            ("Cờ thế", Click::PuzzleCatalog),
         ]
         .into_iter()
         .enumerate()
@@ -4258,7 +4784,14 @@ impl App {
             );
         }
         let mut y = 91. * s;
-        self.rail_text(c, "Một ván với máy", [right, rail], &mut y, s, GOLD);
+        self.rail_text(
+            c,
+            "Một ván với máy",
+            [right, rail],
+            &mut y,
+            s,
+            self.accent_tone(),
+        );
         y += 7. * s;
         self.rail_text(
             c,
@@ -4266,11 +4799,18 @@ impl App {
             [right, rail],
             &mut y,
             s,
-            IVORY,
+            self.text_tone(),
         );
         if self.model.auto_reviewing() {
             y += 8. * s;
-            self.rail_text(c, "Đang chấm ván trước.", [right, rail], &mut y, s, GOLD);
+            self.rail_text(
+                c,
+                "Đang chấm ván trước.",
+                [right, rail],
+                &mut y,
+                s,
+                self.accent_tone(),
+            );
         }
         self.hall_slip(
             c,
@@ -4286,7 +4826,7 @@ impl App {
         );
         if let Some(status) = self.model.learning_status() {
             let mut yy = 292. * s;
-            self.rail_text(c, &status, [right, rail], &mut yy, s, MUTED);
+            self.rail_text(c, &status, [right, rail], &mut yy, s, self.muted_tone());
         }
         let resumable = self
             .model
@@ -4356,7 +4896,7 @@ impl App {
                 "Tùy chọn ván cờ",
                 [x, y + 30. * s],
                 23. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
             c.text(
@@ -4364,7 +4904,7 @@ impl App {
                 "Thời gian mỗi bên",
                 [x, y + 65. * s],
                 17. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
             for (i, (action, label, control)) in [
@@ -4394,7 +4934,7 @@ impl App {
                 "Luật chơi",
                 [rx, y + 65. * s],
                 17. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
             let choices = [
@@ -4408,7 +4948,7 @@ impl App {
                     "Cờ úp dùng luật riêng.",
                     [rx, y + 106. * s],
                     17. * s,
-                    GOLD,
+                    self.accent_tone(),
                     false,
                 );
             } else {
@@ -4436,7 +4976,7 @@ impl App {
                         },
                         [rx, y + 252. * s],
                         15. * s,
-                        GOLD,
+                        self.accent_tone(),
                         false,
                     );
                 }
@@ -4446,7 +4986,7 @@ impl App {
                 "Bạn có thể đổi các tùy chọn trước mỗi ván.",
                 [x, bottom - 85. * s],
                 15. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
             self.button(
@@ -4464,7 +5004,7 @@ impl App {
             "Chơi cờ",
             [x, y + 30. * s],
             25. * s,
-            IVORY,
+            self.text_tone(),
             false,
         );
         c.text(
@@ -4472,13 +5012,13 @@ impl App {
             "Chọn cách bạn muốn chơi",
             [x, y + 61. * s],
             17. * s,
-            [228, 210, 177, 255],
+            self.muted_tone(),
             false,
         );
         let modes = [
             (
-                "Hai người",
-                "Cùng chơi trên một máy",
+                "Đấu tại chỗ",
+                "Hai người chung một thiết bị",
                 Click::Local,
                 seat.is_none() && !self.model.co_up_choice,
             ),
@@ -4490,7 +5030,7 @@ impl App {
             ),
             (
                 "Cờ úp",
-                "Hai người · quân úp",
+                "Chung một thiết bị, quân úp",
                 Click::CoUp,
                 self.model.co_up_choice,
             ),
@@ -4518,14 +5058,14 @@ impl App {
                 "Đỏ thường đi trước.",
                 [x, bottom - 42. * s],
                 15. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
         } else {
             self.hall_slip(
                 c,
                 key(x, bottom - 66. * s, lw, 52.),
-                "Giải thế cờ",
+                "Cờ thế",
                 Click::PuzzleCatalog,
                 s,
             );
@@ -4541,14 +5081,14 @@ impl App {
         } else if seat.is_some() {
             "Đấu máy"
         } else {
-            "Hai người"
+            "Đấu tại chỗ"
         };
         c.text(
             &self.heading,
             title,
             [rx, y + 30. * s],
             25. * s,
-            IVORY,
+            self.text_tone(),
             false,
         );
         let mut yy = y + 56. * s;
@@ -4558,7 +5098,7 @@ impl App {
                 "Bạn cầm bên nào?",
                 [rx, yy + 9. * s],
                 16. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
             yy += 18. * s;
@@ -4580,7 +5120,14 @@ impl App {
                 );
             }
             yy += 67. * s;
-            c.text(&self.font, "Độ khó", [rx, yy], 16. * s, IVORY, false);
+            c.text(
+                &self.font,
+                "Độ khó",
+                [rx, yy],
+                16. * s,
+                self.text_tone(),
+                false,
+            );
             yy += 14. * s;
             let quarter = (rw - 18. * s) / 4.;
             for (i, (action, label, chosen)) in [
@@ -4624,7 +5171,7 @@ impl App {
                 },
                 [rx, yy + 12. * s],
                 16. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
             c.text(
@@ -4636,7 +5183,7 @@ impl App {
                 },
                 [rx, yy + 42. * s],
                 15. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
             yy += 65. * s;
@@ -4699,7 +5246,7 @@ impl App {
                 yy + 61. * s,
             ],
             14. * s,
-            GOLD,
+            self.accent_tone(),
             false,
         );
         if self.model.adaptive_choice && seat.is_some() {
@@ -4709,7 +5256,14 @@ impl App {
                 Some(Level::Hard) => "Tự động: Khó (trần hiện tại)",
                 None => "Tự động: chưa đủ mẫu, dùng mức gần nhất",
             };
-            c.text(&self.font, note, [rx, yy + 76. * s], 12. * s, GOLD, false);
+            c.text(
+                &self.font,
+                note,
+                [rx, yy + 76. * s],
+                12. * s,
+                self.accent_tone(),
+                false,
+            );
         }
         if !self.model.co_up_choice && self.start_draft.mode != Mode::Standard {
             c.text(
@@ -4717,7 +5271,7 @@ impl App {
                 self.start_draft.label(),
                 [rx, yy + 61. * s],
                 14. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
         }
@@ -4743,7 +5297,7 @@ impl App {
                 "Máy đang chấm ván trước…",
                 [rx, bottom - 129. * s],
                 13. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
         }
@@ -4773,7 +5327,7 @@ impl App {
                 [x, lw],
                 &mut (bottom - 88. * s),
                 s,
-                GOLD,
+                self.accent_tone(),
             );
         }
     }
@@ -4813,7 +5367,14 @@ impl App {
             Orientation::RedBelow,
         );
         let mut y = r.y + 17. * s;
-        c.text(&self.heading, "Thế bắt đầu", [x, y], 23. * s, IVORY, false);
+        c.text(
+            &self.heading,
+            "Thế bắt đầu",
+            [x, y],
+            23. * s,
+            self.text_tone(),
+            false,
+        );
         y += 31. * s;
         let cols = if width >= 490. * s { 4 } else { 2 };
         let bw = (width - (cols - 1) as f32 * 6. * s) / cols as f32;
@@ -4843,7 +5404,14 @@ impl App {
         y += 4usize.div_ceil(cols) as f32 * 34. * s + 8. * s;
         let half = (width - 6. * s) / 2.;
         if draft.mode == Mode::Pieces {
-            c.text(&self.font, "Bên chấp", [x, y], 14. * s, MUTED, false);
+            c.text(
+                &self.font,
+                "Bên chấp",
+                [x, y],
+                14. * s,
+                self.muted_tone(),
+                false,
+            );
             y += 15. * s;
             for (i, (side, action, label)) in [
                 (Side::Red, Click::StartGiverRed, "Đỏ"),
@@ -4870,7 +5438,14 @@ impl App {
                 }
             }
             y += 33. * s;
-            c.text(&self.font, "Đi trước", [x, y], 14. * s, MUTED, false);
+            c.text(
+                &self.font,
+                "Đi trước",
+                [x, y],
+                14. * s,
+                self.muted_tone(),
+                false,
+            );
             y += 15. * s;
             let tw = (width - 12. * s) / 3.;
             for (i, (side, action, label)) in [
@@ -4904,7 +5479,7 @@ impl App {
                 "Bấm quân để bỏ; bấm dấu + để khôi phục.",
                 [x, y],
                 13. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
         } else if draft.mode == Mode::Moves {
@@ -4940,7 +5515,7 @@ impl App {
                 "Chọn quân, bấm đích hoặc kéo thả.",
                 [x, y],
                 13. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
             y += 17. * s;
@@ -4949,7 +5524,7 @@ impl App {
                 "Mỗi quân một nước; không bắt, không qua sông.",
                 [x, y],
                 13. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
         } else if draft.mode == Mode::Fen {
@@ -4958,7 +5533,7 @@ impl App {
                 "FEN thế mới: 10 hàng, 9 cột, kèm lượt w/r/b.",
                 [x, y],
                 13. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
             y += 17. * s;
@@ -4967,7 +5542,7 @@ impl App {
                 "Không nhập kỳ phổ hay giờ cũ.",
                 [x, y],
                 13. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
         } else {
@@ -4976,7 +5551,7 @@ impl App {
                 "Khai cuộc chuẩn, Đỏ đi trước.",
                 [x, y],
                 15. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
         }
@@ -5017,7 +5592,11 @@ impl App {
                     line,
                     [x + 10. * s, y + 9. * s + i as f32 * 14. * s],
                     13. * s,
-                    if self.editing_start_text { GOLD } else { IVORY },
+                    if self.editing_start_text {
+                        self.accent_tone()
+                    } else {
+                        self.text_tone()
+                    },
                     false,
                 );
             }
@@ -5069,7 +5648,7 @@ impl App {
                 &short,
                 [x, bottom - 12. * s],
                 12. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
         }
@@ -5117,7 +5696,7 @@ impl App {
                     &label,
                     [area.center()[0], area.y + 20. * s],
                     15. * s,
-                    IVORY,
+                    self.text_tone(),
                     true,
                 );
                 let drag = self
@@ -5171,8 +5750,14 @@ impl App {
                     let p = geo.point(sq);
                     let radius = geo.pitch() * geo.scale_at(p) * 0.36;
                     c.ellipse(p, radius * 0.82, radius * 0.64, [28, 52, 46, 220]);
-                    c.oval_ring(p, radius, radius * 0.78, (radius * 0.10).max(1.), GOLD);
-                    c.text(&self.font, "+", p, radius * 1.10, IVORY, true);
+                    c.oval_ring(
+                        p,
+                        radius,
+                        radius * 0.78,
+                        (radius * 0.10).max(1.),
+                        self.accent_tone(),
+                    );
+                    c.text(&self.font, "+", p, radius * 1.10, self.text_tone(), true);
                 }
             }
             _ => c.text(
@@ -5180,7 +5765,7 @@ impl App {
                 "Thế chưa hợp lệ",
                 area.center(),
                 15. * s,
-                GOLD,
+                self.accent_tone(),
                 true,
             ),
         }
@@ -5288,7 +5873,7 @@ impl App {
             "Đề nghị hòa",
             [x, r.y + 24. * s],
             22. * s,
-            IVORY,
+            self.text_tone(),
             false,
         );
         if self.model.review.is_some() {
@@ -5297,7 +5882,7 @@ impl App {
                 "Đang xem kỳ phổ. Hãy về trực tiếp.",
                 [x, r.y + 62. * s],
                 15. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
             self.button(
@@ -5324,7 +5909,7 @@ impl App {
                 &format!("{from} đã đề nghị hòa."),
                 [x, r.y + 62. * s],
                 16. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
             if self.model.can_answer_draw() {
@@ -5333,7 +5918,7 @@ impl App {
                     &format!("{to} xác nhận riêng; ván chưa kết thúc."),
                     [x, r.y + 85. * s],
                     14. * s,
-                    MUTED,
+                    self.muted_tone(),
                     false,
                 );
                 self.button(
@@ -5368,7 +5953,7 @@ impl App {
                     "Máy từ chối bằng cách đi tiếp.",
                     [x, r.y + 88. * s],
                     14. * s,
-                    MUTED,
+                    self.muted_tone(),
                     false,
                 );
             } else if live.snapshot.status == Status::Paused {
@@ -5377,7 +5962,7 @@ impl App {
                     "Lời đề nghị còn lưu. Tiếp tục ván để trả lời.",
                     [x, r.y + 86. * s],
                     14. * s,
-                    MUTED,
+                    self.muted_tone(),
                     false,
                 );
                 self.button(
@@ -5400,7 +5985,7 @@ impl App {
                 reason,
                 [x, r.y + 64. * s],
                 14. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
         } else {
@@ -5414,7 +5999,7 @@ impl App {
                 &format!("{side} đề nghị. Đồng hồ không dừng."),
                 [x, r.y + 64. * s],
                 14. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
             self.button(
@@ -5437,7 +6022,7 @@ impl App {
                 &self.model.message.chars().take(60).collect::<String>(),
                 [x, r.y + 164. * s],
                 12. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
         }
@@ -5485,7 +6070,7 @@ impl App {
                 "Khay trống",
                 [r.center()[0], r.y + r.height * 0.66],
                 13. * s,
-                [192, 171, 139, 255],
+                [210, 185, 151, 255],
                 true,
             );
         } else {
@@ -5710,9 +6295,9 @@ impl App {
             self.faces
                 .draw(c, rect, MaterialPart::Well, 9. * s, false, None);
             let color = if side == Side::Red {
-                [242, 98, 75, 255]
+                self.red_tone()
             } else {
-                [177, 214, 238, 255]
+                self.blue_tone()
             };
             c.ellipse([rect.x + 15. * s, y + 19. * s], 6. * s, 6. * s, color);
             let label = match (self.model.seat(), side) {
@@ -5728,7 +6313,7 @@ impl App {
                 label,
                 [rect.x + 29. * s, y + 19. * s],
                 17. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
             let time = if side == Side::Red { red } else { black };
@@ -5746,7 +6331,7 @@ impl App {
                 &clock,
                 [rect.center()[0], y + 48. * s],
                 if clocks.is_some() { 28. * s } else { 16. * s },
-                IVORY,
+                self.text_tone(),
                 true,
             );
             let label = if snapshot.status == Status::Finished {
@@ -5770,9 +6355,9 @@ impl App {
                 [rect.center()[0], y + 78. * s],
                 15. * s,
                 if active {
-                    [222, 247, 214, 255]
+                    self.good_tone()
                 } else {
-                    [216, 199, 174, 255]
+                    self.muted_tone()
                 },
                 true,
             );
@@ -5841,7 +6426,7 @@ impl App {
             info,
             [w / 2., h - 43. * s],
             18. * s,
-            GOLD,
+            self.accent_tone(),
             true,
         );
         if self.model.auto_reviewing() {
@@ -5850,7 +6435,7 @@ impl App {
                 "Máy đang đánh giá ván.",
                 [w / 2., h - 20. * s],
                 15. * s,
-                IVORY,
+                self.text_tone(),
                 true,
             );
         } else if snapshot.status == Status::Active
@@ -5862,7 +6447,14 @@ impl App {
             } else {
                 "Chạm quân, rồi chạm ô muốn tới."
             };
-            c.text(&self.font, msg, [w / 2., h - 20. * s], 15. * s, IVORY, true);
+            c.text(
+                &self.font,
+                msg,
+                [w / 2., h - 20. * s],
+                15. * s,
+                self.text_tone(),
+                true,
+            );
         }
         let mut yy = 82. * s;
         let mut button_row =
@@ -5920,7 +6512,14 @@ impl App {
                 }
             }
             if self.model.hint_pending() {
-                self.rail_text(c, "Đang tìm gợi ý…", [right, rail], &mut yy, s, GOLD);
+                self.rail_text(
+                    c,
+                    "Đang tìm gợi ý…",
+                    [right, rail],
+                    &mut yy,
+                    s,
+                    self.accent_tone(),
+                );
             }
             if let Some(mv) = self.model.hint_move {
                 self.rail_text(
@@ -5929,7 +6528,7 @@ impl App {
                     [right, rail],
                     &mut yy,
                     s,
-                    GOLD,
+                    self.accent_tone(),
                 );
             }
         }
@@ -5973,7 +6572,7 @@ impl App {
             ),
             [x, y],
             14. * s,
-            GOLD,
+            self.accent_tone(),
             false,
         );
         y += 32. * s;
@@ -5997,7 +6596,14 @@ impl App {
                 },
             }
         };
-        c.text(&self.heading, &status, [x, y], 23. * s, IVORY, false);
+        c.text(
+            &self.heading,
+            &status,
+            [x, y],
+            23. * s,
+            self.text_tone(),
+            false,
+        );
         y += 25. * s;
         if self.model.review.is_some() {
             c.text(
@@ -6013,7 +6619,7 @@ impl App {
                 ),
                 [x, y + 6. * s],
                 13. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
             y += 18. * s;
@@ -6024,7 +6630,7 @@ impl App {
                 "Đang bị chiếu",
                 [x, y + 9. * s],
                 13. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
             y += 18. * s;
@@ -6044,7 +6650,14 @@ impl App {
                 Some("agreement") => "Hai bên đồng ý hòa",
                 _ => "Ván kết thúc",
             };
-            c.text(&self.font, reason, [x, y + 10. * s], 13. * s, GOLD, false);
+            c.text(
+                &self.font,
+                reason,
+                [x, y + 10. * s],
+                13. * s,
+                self.accent_tone(),
+                false,
+            );
             y += 22. * s;
             let elapsed = self
                 .model
@@ -6056,7 +6669,7 @@ impl App {
                 &format!("{} lượt{}", snapshot.ply, elapsed),
                 [x, y + 9. * s],
                 13. * s,
-                MUTED,
+                self.muted_tone(),
                 false,
             );
             y += 20. * s;
@@ -6067,7 +6680,7 @@ impl App {
                 "Luật và hiển thị",
                 [x, y + 10. * s],
                 16. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
             y += 30. * s;
@@ -6080,7 +6693,7 @@ impl App {
                 Some(Ruleset::Cxa2020) => "CXA 2020: luật cờ tiêu chuẩn.",
                 None => "Cờ úp: góc nhìn công khai, không đi lại.",
             };
-            c.text(&self.font, desc, [x, y], 13. * s, MUTED, false);
+            c.text(&self.font, desc, [x, y], 13. * s, self.muted_tone(), false);
             y += 24. * s;
             if snapshot.ruleset.is_none() && r.y + r.height - y > 170. * s {
                 c.text(
@@ -6088,7 +6701,7 @@ impl App {
                     "Chưa rõ: gồm quân bị ăn úp.",
                     [x, y],
                     12. * s,
-                    MUTED,
+                    self.muted_tone(),
                     false,
                 );
                 y += 20. * s;
@@ -6141,7 +6754,7 @@ impl App {
                 "Kỳ phổ",
                 [x, y + 10. * s],
                 16. * s,
-                IVORY,
+                self.text_tone(),
                 false,
             );
             y += 24. * s;
@@ -6155,7 +6768,7 @@ impl App {
                     "Chưa có nước đi.",
                     [x, y],
                     13. * s,
-                    MUTED,
+                    self.muted_tone(),
                     false,
                 );
                 y += 26. * s;
@@ -6164,7 +6777,7 @@ impl App {
                     "Chọn quân để xem đích hợp lệ.",
                     [x, y],
                     13. * s,
-                    MUTED,
+                    self.muted_tone(),
                     false,
                 );
             }
@@ -6186,7 +6799,7 @@ impl App {
                     &format!("{:02}", i + 1),
                     [x, y],
                     13. * s,
-                    MUTED,
+                    self.muted_tone(),
                     false,
                 );
                 for (j, mv) in row.iter().enumerate() {
@@ -6201,7 +6814,7 @@ impl App {
                             [xx, y + 9. * s],
                             [xx + width * 0.36, y + 9. * s],
                             1.6 * s,
-                            GOLD,
+                            self.accent_tone(),
                         );
                     }
                     c.text(
@@ -6209,7 +6822,11 @@ impl App {
                         mv,
                         [xx, y],
                         13. * s,
-                        if selected { GOLD } else { MUTED },
+                        if selected {
+                            self.accent_tone()
+                        } else {
+                            self.muted_tone()
+                        },
                         false,
                     );
                 }
@@ -6293,7 +6910,14 @@ impl App {
             if a == Click::Flip && self.model.seat().is_some() {
                 self.faces
                     .draw(c, rect, MaterialPart::Key, 7. * s, false, None);
-                c.text(&self.font, label, rect.center(), 14. * s, MUTED, true);
+                c.text(
+                    &self.font,
+                    label,
+                    rect.center(),
+                    14. * s,
+                    self.muted_tone(),
+                    true,
+                );
             } else {
                 self.button(c, rect, label, a, false, s);
             }
@@ -6359,7 +6983,7 @@ impl App {
                         label,
                         rect.center(),
                         14. * s,
-                        [135, 119, 95, 255],
+                        self.disabled_tone(),
                         true,
                     );
                 } else {
@@ -6399,7 +7023,7 @@ impl App {
                 &footer.chars().take(42).collect::<String>(),
                 [x, r.y + r.height - 10. * s],
                 12. * s,
-                GOLD,
+                self.accent_tone(),
                 false,
             );
         }
@@ -6436,6 +7060,7 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                         self.gpu = Some(gpu);
                         window.set_visible(true);
                         self.window = Some(window);
+                        self.music.start();
                         self.request();
                     }
                     Err(e) => {
@@ -6557,6 +7182,9 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         if now >= self.tick {
+            if self.music.tick(now) && self.audio_open {
+                self.request();
+            }
             self.tick = now
                 + Duration::from_millis(
                     if !self.model.home
@@ -6663,9 +7291,7 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
             if !transit && !flip {
                 self.co_up_motion_key = None;
                 if let Some(cue) = self.pending_cue.take() {
-                    if self.sound {
-                        self.play_material(cue);
-                    }
+                    self.finish_cue(cue);
                 }
             }
             self.request();
@@ -6733,6 +7359,12 @@ fn heading_font() -> Result<Font, Box<dyn std::error::Error>> {
         FontSettings::default(),
     )?)
 }
+fn brush_font() -> Result<Font, Box<dyn std::error::Error>> {
+    Ok(Font::from_bytes(
+        include_bytes!("../../../assets/brand/fonts/Charm-Regular.ttf").as_slice(),
+        FontSettings::default(),
+    )?)
+}
 fn number_font() -> Result<Font, Box<dyn std::error::Error>> {
     Ok(Font::from_bytes(
         include_bytes!("../../../assets/brand/fonts/DichTranClock-Medium.ttf").as_slice(),
@@ -6772,6 +7404,7 @@ impl App {
             model,
             font: font()?,
             heading: heading_font()?,
+            brush: brush_font()?,
             numbers: number_font()?,
             brand: Brand::load()?,
             window: None,
@@ -6794,6 +7427,7 @@ impl App {
             faces: Faces::default(),
             orientation,
             dark_glaze: false,
+            daylight: false,
             pointer: [0., 0.],
             touch_id: None,
             layout_snapshot: None,
@@ -6824,6 +7458,11 @@ impl App {
             coordinates: false,
             reduced_motion: false,
             sound: true,
+            audio_open: false,
+            cue_volume: 70,
+            voice_enabled: true,
+            voice_volume: 70,
+            music: music::MusicDesk::default(),
             show_rules: false,
             puzzle_catalog_open: false,
             puzzle_selected: 0,
@@ -6879,6 +7518,120 @@ fn main() {
 #[cfg(test)]
 mod view_tests {
     use super::*;
+    #[test]
+    fn continuous_corner_200_percent_evidence() {
+        // CI already exercises geometry and material pixel masks. Generate
+        // full physical 200% evidence only when an output path is requested.
+        let Some(dir) = std::env::var_os("DT_CORNER_EVIDENCE_DIR") else {
+            return;
+        };
+        let out = PathBuf::from(dir);
+        std::fs::create_dir_all(&out).unwrap();
+        let temp = std::env::temp_dir().join(format!(
+            "dt-corner-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
+            app.sound = false;
+            app.set_room_light(true);
+            for (name, material) in [
+                ("wood", BoardMaterial::Wood),
+                ("lacquer", BoardMaterial::Lacquer),
+                ("paper", BoardMaterial::Paper),
+                ("inlaid", BoardMaterial::Inlaid),
+            ] {
+                let mut pair = app.board.materials();
+                pair.board = material;
+                app.board.set_materials(pair);
+                let frame = app
+                    .render_canvas(PhysicalSize::new(1920, 1440), 2.)
+                    .unwrap();
+                frame.save_png(out.join(format!("{name}-200.png"))).unwrap();
+            }
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn room_light_and_sound_desk_are_independent_and_modal() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-room-audio-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp).unwrap();
+        let mut app = App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
+        app.sound = false;
+        let size = PhysicalSize::new(960, 720);
+        let save = |frame: &Canvas, name: &str| {
+            if let Some(dir) = std::env::var_os("DT_REDESIGN_EVIDENCE_DIR") {
+                frame.save_png(PathBuf::from(dir).join(name)).unwrap();
+            }
+        };
+        let dark = app.render_canvas(size, 1.).unwrap();
+        save(&dark, "home-night.png");
+        assert!(app
+            .hits
+            .iter()
+            .any(|hit| hit.action == Click::Local && hit.label.starts_with("Đấu tại chỗ")));
+        assert!(app
+            .hits
+            .iter()
+            .any(|hit| hit.action == Click::PuzzleCatalog && hit.label == "Cờ thế"));
+        app.set_room_light(true);
+        let light = app.render_canvas(size, 1.).unwrap();
+        save(&light, "home-day.png");
+        assert_ne!(dark.rgba(), light.rgba());
+        app.model.start_from(None).unwrap();
+        let original = app.model.snapshot().unwrap().clone();
+        let game = app.render_canvas(size, 1.).unwrap();
+        save(&game, "game-day.png");
+        app.action(Click::AudioOpen);
+        let modal = app.render_canvas(PhysicalSize::new(760, 520), 1.).unwrap();
+        save(&modal, "sound-desk.png");
+        assert!(app.hits.iter().all(|h| matches!(
+            h.action,
+            Click::AudioClose
+                | Click::CueVolume(_)
+                | Click::VoiceVolume(_)
+                | Click::VoiceToggle
+                | Click::MusicToggle
+                | Click::MusicVolume(_)
+                | Click::MusicNext
+                | Click::Sound
+        )));
+        let voice = app.voice_volume;
+        app.action(Click::CueVolume(-10));
+        assert_eq!(app.voice_volume, voice);
+        app.action(Click::VoiceVolume(-10));
+        assert_eq!(app.voice_volume, voice - 10);
+        let music = app.music.volume;
+        app.action(Click::MusicVolume(10));
+        assert_eq!(app.music.volume, music + 10);
+        assert_eq!(app.voice_volume, voice - 10);
+        app.action(Click::MusicNext);
+        assert_eq!(app.music.title(), "Tĩnh Án");
+        app.action(Click::Home);
+        assert_eq!(app.model.snapshot().unwrap(), &original);
+        app.keyboard(KeyCode::Escape);
+        assert!(!app.audio_open);
+        app.set_room_light(false);
+        let game = app.render_canvas(size, 1.).unwrap();
+        save(&game, "game-night.png");
+        assert_eq!(app.model.snapshot().unwrap(), &original);
+        drop(app);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
     #[test]
     fn captured_discs_have_a_public_material_vessel_and_follow_history() {
         let temp = std::env::temp_dir().join(format!(
@@ -8347,6 +9100,32 @@ mod view_tests {
                 assert_ne!(f.lookup_glyph_index(ch), 0, "missing glyph {ch}");
             }
         }
+        let brush = brush_font().unwrap();
+        for ch in "Dịch Trận Kỳ đài Chơi nhanh Đấu máy Đấu tại chỗ Cờ úp Cờ thế"
+            .chars()
+            .filter(|c| !c.is_whitespace())
+        {
+            assert_ne!(brush.lookup_glyph_index(ch), 0, "missing brush glyph {ch}");
+        }
+        // Actual sampled pigment changes the raster, not simply the font.
+        let mut plain = Canvas::new(300, 100).unwrap();
+        let mut ink = Canvas::new(300, 100).unwrap();
+        plain.text(&brush, "Dịch Trận", [150., 50.], 30., IVORY, true);
+        let pigment = include_bytes!("../../../assets/brand/fonts/CinoInk-dark.r8");
+        assert!(pigment.windows(2).any(|w| w[0] != w[1]));
+        ink.ink_text(
+            &brush,
+            "Dịch Trận",
+            [150., 50.],
+            30.,
+            dt_render::InkPaint {
+                pigment,
+                midpoint: 216,
+                foreground: IVORY,
+            },
+            true,
+        );
+        assert_ne!(ink.rgba(), plain.rgba());
         let digits = number_font().unwrap();
         let width = digits.metrics('0', 22.).advance_width;
         for ch in '0'..='9' {

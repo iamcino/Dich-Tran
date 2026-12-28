@@ -29,9 +29,8 @@ pub struct Brand {
     pub large: IconImage,
 }
 impl Brand {
-    /// Actual owner-delivered icon sizes: minimalist palace for small title/icon,
-    /// full landscape porcelain seal at hero scale. Never shrink the hero as the
-    /// small icon; the Windows EXE embeds the complete multi-size ICO.
+    /// Actual owner-delivered icon sizes: the OS icon remains optimized for
+    /// small sizes; the full landscape porcelain seal is used in the app header.
     pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
             small: decode(include_bytes!("../../../assets/brand/Men-Su-48.png"))?,

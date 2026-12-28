@@ -259,3 +259,30 @@ Mặt gỗ dùng các dải thớ không chu kỳ, vân rộng kiểu cathedral,
 
 ### Phanh trước hành động không thể hoàn tác trong Giải thế
 Lần đầu mở lời giải có xác nhận riêng, nói rõ dấu đã học là sticky theo hồ sơ/thế và không còn được tính tự giải độc lập. Nộp từ ván còn hoạt động có xác nhận riêng và nói không được tính là đã giải; ván đã kết thúc nộp trực tiếp. Nút Vượng và focus mặc định là Quay lại, mở lời giải/nộp sớm là hành động phụ có chủ đích. Điểm bấm bên dưới, bàn, keyboard và trợ năng không thể gửi lệnh qua lớp xác nhận. Chỉ gửi lệnh tới Host khi người chơi chọn xác nhận và attempt ID + revision + state revision còn khớp; nếu ván thay đổi, xem lại rồi mới yêu cầu lại. Không tự bỏ thời gian, không tự xem đáp án, không giải bằng UI, không thay nghiệp vụ Host.
+
+### Cino UI 0.20.4: kỳ án ngày/đêm, thao tác chạm và âm sắc
+Cập nhật theo Cino UI 0.20.4, đối chiếu thiết kế/motion/sound/material và tiêu chí reflow 320–390 ở upstream `8d631007aceb8e23fc2081cd94c7a7ff78220528`; native vẫn dùng pin renderer 0.20.4 `cc66ceff6c6e8f2863aab73064adcd9a29209979`, không nâng dependency giả. Tài sản web Cino UI có hồ sơ nguồn trong `web-qa/static/cino-material/`. Ánh sáng phòng ngày dùng sơn mài son và nền giấy ấm; đêm dùng nền gỗ trầm. Không đổi danh tính quân, luật, lượt hoặc vật liệu bàn vì đổi ánh sáng phòng.
+
+Kỳ án là trung tâm. Web có đầu ghế/lượt trước bàn, dải hành động ngay dưới bàn và các ngăn thiết lập/phổ cờ/chất liệu mở riêng. Trên màn hẹp dùng phép chiếu ít xiên hơn để tăng vùng chạm hàng xa, vẫn cùng hình học cho vân mặt bàn, quân và hit-test. Tư thế ngang giới hạn bàn theo chiều cao và đặt điều khiển bên cạnh. Vượng chỉ nổi ở hành động chính, nút phụ không cạnh tranh. Không bắt kéo quân; chạm quân rồi chạm đích vẫn đủ. Các tương tác bàn chỉ theo nước hợp lệ đã xác nhận; hoạt ảnh nhấc, đi, hạ dùng thời gian từ vật liệu quân và không tạo thêm nước, lịch sử hay điểm. Giảm chuyển động dùng trạng thái tức thì.
+
+Âm sắc dùng cùng PCM vật liệu Rust ở desktop và WASM, với âm lượng tiếng quân riêng. Lời xướng “Chiếu tướng!” tùy chọn theo **nước thật đã xác nhận**, không phát lại khi mở lịch sử, đổi giao diện hay xoay bàn. Ban đầu dùng giọng tiếng Việt của máy; xem cập nhật WAV chung dưới đây. Hai âm lượng độc lập. Nhạc nền cổ phong đang duyệt mỹ thuật với Cino, chưa đưa bản nhạc bị từ chối vào gói. Chưa tuyên bố nghiệm thu hình ảnh/âm thanh trên thiết bị Windows khi chưa kiểm thử thực tế.
+
+Sau góp ý 08:57 VN, lời “Chiếu tướng!” chuyển thành một WAV tiếng Việt tổng hợp offline, nhúng chung trong Rust audio/WASM (ghi nguồn và giấy phép ở `crates/audio/assets/VOICE-CREDITS.md`). Không cần giọng hệ thống, không gọi TTS qua mạng; bật mặc định cho cấu hình mới, giữ quyền tắt và âm lượng riêng. Native trộn cue vật liệu cùng lời xướng, web phát cùng PCM trên hai gain độc lập; lời bắt đầu sau va chạm 50ms. Vẫn chỉ phát theo nước đã xác nhận, không phát lại lúc review, đổi đèn, xoay hay mở ván.
+
+### Bút mực Kỳ đài
+
+Dùng Charm Regular OFL cho tên Dịch Trận, Kỳ đài, các tên lối chơi.
+Mặt nạ nét bút được tô từ biến thiên sắc độ vật liệu Ink của Cino UI
+(cùng mẫu có nguồn trong Web Full), tông chữ chọn theo nền để vẫn dễ
+đọc. Không đổi thư tịch dùng cho hướng dẫn, nút chức năng, báo cáo và
+chữ Hán khắc trên quân; đồng hồ vẫn dùng số tabular. Đặt tên “Đấu tại
+chỗ” (hai người chung thiết bị) và “Cờ thế”, không ngầm chỉ chơi mạng.
+
+Nút Vượng chính ưu tiên khả năng đọc: chữ thư tịch đậm, cỡ lớn hơn,
+không dùng nét thư pháp mảnh. Mặt bàn, thành dưới và bóng tiếp xúc cùng
+một contour bo tròn được chiếu phối cảnh; không có đa giác góc nhọn
+chồng sau mặt bảng. Tọa độ giao điểm và kích thước hit target giữ nguyên.
+
+Phần nhạc nền là kênh riêng (Trúc Vân, Tĩnh Án, Cino đã duyệt dùng tạm).
+Âm lượng mặc định nhỏ; có bật/tắt, âm lượng và chuyển bản. Không làm ngắt
+tiếng quân/lời xướng, không lấy tiếng từ mạng. Bản web chỉ phát sau tương tác.

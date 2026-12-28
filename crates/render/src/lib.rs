@@ -55,19 +55,30 @@ pub struct BoardGeometry {
     pitch: f32,
     origin: [f32; 2],
     orientation: Orientation,
+    touch_view: bool,
 }
+const BOARD_MARGIN: f32 = 0.85;
+const FLAT_BOARD_WIDTH: f32 = 8. + 2. * BOARD_MARGIN;
+const FLAT_BOARD_HEIGHT: f32 = 9. + 2. * BOARD_MARGIN;
+const BOARD_WIDTH: f32 = 10.36;
 impl BoardGeometry {
     // A low table seen from the Red side: row depth recedes, the near edge
     // is wider and the face is foreshortened. Protocol coordinates do not change.
     const VERTICAL: f32 = 0.79;
     pub fn fit(area: Rect, orientation: Orientation) -> Option<Self> {
+        Self::fit_for_touch(area, orientation, false)
+    }
+    /// On a compact touch viewport, reduce the foreshortening so the far
+    /// intersections are easier to target. The same geometry drives hit-testing.
+    pub fn fit_for_touch(area: Rect, orientation: Orientation, touch_view: bool) -> Option<Self> {
         if ![area.x, area.y, area.width, area.height]
             .into_iter()
             .all(f32::is_finite)
         {
             return None;
         }
-        let pitch = (area.width / 9.95).min(area.height / 9.0);
+        let vertical = if touch_view { 0.91 } else { Self::VERTICAL };
+        let pitch = (area.width / 10.4).min(area.height / if touch_view { 10.55 } else { 9.35 });
         if pitch < 4. {
             return None;
         }
@@ -75,15 +86,17 @@ impl BoardGeometry {
         Some(Self {
             area,
             pitch,
-            origin: [
-                center[0],
-                center[1] - pitch * (9. * Self::VERTICAL + 0.65) / 2.,
-            ],
+            origin: [center[0], center[1] - pitch * (9. * vertical + 0.65) / 2.],
             orientation,
+            touch_view,
         })
     }
-    fn row_scale(row: f32) -> f32 {
-        0.76 + (row + 0.67) * 0.025
+    fn row_scale(self, row: f32) -> f32 {
+        if self.touch_view {
+            0.91 + (row + 0.67) * 0.009
+        } else {
+            0.76 + (row + 0.67) * 0.025
+        }
     }
     pub fn pitch(self) -> f32 {
         self.pitch
@@ -92,15 +105,20 @@ impl BoardGeometry {
         self.area
     }
     pub fn vertical_pitch(self) -> f32 {
-        self.pitch * Self::VERTICAL
+        self.pitch
+            * if self.touch_view {
+                0.91
+            } else {
+                Self::VERTICAL
+            }
     }
     pub fn scale_at(self, point: [f32; 2]) -> f32 {
         let row = (point[1] - self.origin[1]) / self.vertical_pitch();
-        Self::row_scale(row.clamp(-0.67, 9.67))
+        self.row_scale(row.clamp(-BOARD_MARGIN, 9. + BOARD_MARGIN))
     }
     pub fn project(self, col: f32, row: f32) -> [f32; 2] {
         [
-            self.origin[0] + (col - 4.) * self.pitch * Self::row_scale(row),
+            self.origin[0] + (col - 4.) * self.pitch * self.row_scale(row),
             self.origin[1] + row * self.vertical_pitch(),
         ]
     }
@@ -138,7 +156,7 @@ impl BoardGeometry {
         if !(-0.48..=9.48).contains(&row) {
             return None;
         }
-        let col = 4. + (point[0] - self.origin[0]) / (self.pitch * Self::row_scale(row));
+        let col = 4. + (point[0] - self.origin[0]) / (self.pitch * self.row_scale(row));
         let (c, r) = (col.round(), row.round());
         if !(0. ..=8.).contains(&c) || !(0. ..=9.).contains(&r) || (col - c).hypot(row - r) > 0.48 {
             return None;
@@ -151,11 +169,31 @@ impl BoardGeometry {
     }
     pub fn bounds(self) -> Rect {
         Rect {
-            x: self.origin[0] - self.pitch * 4.97,
-            y: self.origin[1] - self.vertical_pitch() * 0.67,
-            width: self.pitch * 9.94,
-            height: self.vertical_pitch() * 10.34 + self.pitch * 0.65,
+            x: self.origin[0] - self.pitch * BOARD_WIDTH / 2.,
+            y: self.origin[1] - self.vertical_pitch() * BOARD_MARGIN,
+            width: self.pitch * BOARD_WIDTH,
+            height: self.vertical_pitch() * FLAT_BOARD_HEIGHT + self.pitch * 0.65,
         }
+    }
+}
+
+/// A legible glyph mask tinted by a sampled pigment, independent of the
+/// physical material underneath. Texture coordinates follow the text, not
+/// the window, and its contrast remains anchored to the chosen foreground.
+pub struct InkPaint<'a> {
+    pub pigment: &'a [u8; 104 * 68],
+    pub midpoint: u8,
+    pub foreground: [u8; 4],
+}
+impl InkPaint<'_> {
+    fn color(&self, x: i32, y: i32) -> [u8; 4] {
+        let i = y.rem_euclid(68) as usize * 104 + x.rem_euclid(104) as usize;
+        let variation = (i16::from(self.pigment[i]) - i16::from(self.midpoint)) * 2;
+        let mut color = self.foreground;
+        for channel in &mut color[..3] {
+            *channel = (i16::from(*channel) + variation).clamp(0, 255) as u8;
+        }
+        color
     }
 }
 
@@ -192,6 +230,10 @@ impl Canvas {
     /// Low-key room illumination, cached by the desktop. The brightest
     /// patch is the same upper-left lamp used by lacquer and porcelain.
     pub fn table_light(&mut self) {
+        self.table_light_mode(false);
+    }
+    /// Two lamps on the same warm wood room; no color inversion.
+    pub fn table_light_mode(&mut self, daylight: bool) {
         let w = self.width() as usize;
         let h = self.height() as usize;
         for (y, row) in self.pixmap.data_mut().chunks_exact_mut(w * 4).enumerate() {
@@ -201,10 +243,20 @@ impl Canvas {
                 let light = (1. - (nx * nx * 2.9 + ny * ny * 2.1)).clamp(0., 1.).powi(2);
                 let grain =
                     ((x.wrapping_mul(1103515245) ^ y.wrapping_mul(2654435761)) & 7) as f32 / 7.;
+                let base = if daylight {
+                    [206., 190., 164.]
+                } else {
+                    [16., 12., 8.]
+                };
+                let lamp = if daylight {
+                    [38., 37., 38.]
+                } else {
+                    [15., 10., 5.]
+                };
                 p.copy_from_slice(&[
-                    (16. + 15. * light + grain) as u8,
-                    (12. + 10. * light + grain) as u8,
-                    (8. + 5. * light + grain) as u8,
+                    (base[0] + lamp[0] * light + grain) as u8,
+                    (base[1] + lamp[1] * light + grain) as u8,
+                    (base[2] + lamp[2] * light + grain) as u8,
                     255,
                 ]);
             }
@@ -390,6 +442,34 @@ impl Canvas {
         color: [u8; 4],
         center: bool,
     ) {
+        self.text_color(font, text, at, size, center, |_, _| color);
+    }
+    pub fn ink_text(
+        &mut self,
+        font: &Font,
+        text: &str,
+        at: [f32; 2],
+        size: f32,
+        ink: InkPaint<'_>,
+        center: bool,
+    ) {
+        let ratio = (size / 24.).max(0.75);
+        self.text_color(font, text, at, size, center, |x, y| {
+            ink.color(
+                ((x as f32 - at[0]) / ratio).floor() as i32,
+                ((y as f32 - at[1]) / ratio).floor() as i32,
+            )
+        });
+    }
+    fn text_color(
+        &mut self,
+        font: &Font,
+        text: &str,
+        at: [f32; 2],
+        size: f32,
+        center: bool,
+        color: impl Fn(i32, i32) -> [u8; 4],
+    ) {
         let total = text
             .chars()
             .map(|ch| font.metrics(ch, size).advance_width)
@@ -405,7 +485,8 @@ impl Canvas {
                 for col in 0..m.width {
                     let a = coverage[row * m.width + col];
                     if a > 0 {
-                        self.blend_pixel(dx + col as i32, dy + row as i32, color, a);
+                        let (px, py) = (dx + col as i32, dy + row as i32);
+                        self.blend_pixel(px, py, color(px, py), a);
                     }
                 }
             }
@@ -450,7 +531,34 @@ impl Canvas {
                 let sx = (u64::from(x) * u64::from(width) / u64::from(w)) as usize;
                 let sy = (u64::from(y) * u64::from(height) / u64::from(h)) as usize;
                 let i = (sy * width as usize + sx) * 4;
-                let color = [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
+                let color = if width > w || height > h {
+                    let sx1 = ((u64::from(x + 1) * u64::from(width)).div_ceil(u64::from(w)))
+                        .min(u64::from(width)) as usize;
+                    let sy1 = ((u64::from(y + 1) * u64::from(height)).div_ceil(u64::from(h)))
+                        .min(u64::from(height)) as usize;
+                    let mut sums = [0_u64; 4];
+                    let mut n = 0_u64;
+                    for yy in sy..sy1.max(sy + 1) {
+                        for xx in sx..sx1.max(sx + 1) {
+                            let k = (yy * width as usize + xx) * 4;
+                            let a = u64::from(rgba[k + 3]);
+                            for j in 0..3 {
+                                sums[j] += u64::from(rgba[k + j]) * a;
+                            }
+                            sums[3] += a;
+                            n += 1;
+                        }
+                    }
+                    std::array::from_fn(|j| {
+                        if j == 3 {
+                            (sums[3] / n.max(1)) as u8
+                        } else {
+                            (sums[j] / sums[3].max(1)) as u8
+                        }
+                    })
+                } else {
+                    [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+                };
                 self.blend_pixel(
                     dest.x.round() as i32 + x as i32,
                     dest.y.round() as i32 + y as i32,
@@ -1003,7 +1111,7 @@ struct StaticBoardKey {
 /// moving disc, its contact shadow, and receiving square changing during drag.
 #[derive(Default)]
 pub struct BoardPainter {
-    cached: Option<(u32, u32, f32, Canvas)>,
+    cached: Option<(u32, u32, f32, bool, Canvas)>,
     static_board: Option<(StaticBoardKey, Canvas)>,
     materials: MaterialPair,
     pieces: Vec<Canvas>,
@@ -1325,39 +1433,18 @@ impl BoardPainter {
         let w = bounds.width.ceil() as u32;
         let h = bounds.height.ceil() as u32;
         let pitch = geometry.pitch();
-        if self
-            .cached
-            .as_ref()
-            .is_none_or(|(cw, ch, cp, _)| *cw != w || *ch != h || *cp != pitch)
-        {
+        if self.cached.as_ref().is_none_or(|(cw, ch, cp, ct, _)| {
+            *cw != w || *ch != h || *cp != pitch || *ct != geometry.touch_view
+        }) {
             self.cached = Canvas::new(w, h).map(|mut base| {
-                make_projected_board(&mut base, pitch, self.materials.board);
-                (w, h, pitch, base)
+                make_projected_board(&mut base, geometry, self.materials.board);
+                (w, h, pitch, geometry.touch_view, base)
             });
         }
-        if let Some((_, _, _, base)) = &self.cached {
-            // The physical board rests on the dark tabletop. Broad diffuse
-            // contact shadow extends just outside its footprint; a weak
-            // warm reflected edge grounds the lacquer, not a glow halo.
-            let foot = [
-                bounds.x + bounds.width * 0.51,
-                bounds.y + bounds.height * 0.91,
-            ];
-            for layer in (0..4).rev() {
-                let spread = layer as f32 * pitch * 0.035;
-                canvas.ellipse(
-                    [foot[0] + pitch * 0.09, foot[1] + pitch * 0.12],
-                    bounds.width * 0.49 + spread,
-                    pitch * 0.55 + spread,
-                    [0, 0, 0, 15],
-                );
-            }
-            canvas.ellipse(
-                [foot[0] - pitch * 0.10, foot[1] + pitch * 0.25],
-                bounds.width * 0.46,
-                pitch * 0.22,
-                [149, 87, 38, 15],
-            );
+        if let Some((_, _, _, _, base)) = &self.cached {
+            // The same projected footprint generates both contact and cast
+            // shadow. Never add a detached ellipse at either corner.
+            paint_board_shadow(canvas, geometry, self.materials.board, base.width() as f32);
             canvas.blit(base, bounds.x.round() as i32, bounds.y.round() as i32);
         }
         let desired = (pitch * 0.94).round() as u32;
@@ -1904,38 +1991,115 @@ fn paint_ceramic_wall(
         [255, 232, 190, if dark { 48 } else { 34 }],
     );
 }
+fn rounded_surface_outline(geometry: BoardGeometry, fw: f32, fh: f32, cx: f32) -> Vec<[f32; 2]> {
+    let p = geometry.pitch();
+    let vertical = geometry.vertical_pitch() / p;
+    let radius = (p * 0.26).max(2.);
+    let inset = 2_f32;
+    let mut outline = Vec::with_capacity(100);
+    for (x, y, start) in [
+        (fw - inset - radius, inset + radius, -90_f32),
+        (fw - inset - radius, fh - inset - radius, 0.),
+        (inset + radius, fh - inset - radius, 90.),
+        (inset + radius, inset + radius, 180.),
+    ] {
+        for k in 0..=24 {
+            let a = (start + 90. * k as f32 / 24.).to_radians();
+            let (x, y) = (x + radius * a.cos(), y + radius * a.sin());
+            outline.push([
+                cx + (x - fw / 2.) * geometry.row_scale(y / p - BOARD_MARGIN),
+                y * vertical,
+            ]);
+        }
+    }
+    outline
+}
+fn paint_board_shadow(
+    c: &mut Canvas,
+    geometry: BoardGeometry,
+    material: BoardMaterial,
+    width: f32,
+) {
+    let bounds = geometry.bounds();
+    let p = geometry.pitch();
+    let fw = (FLAT_BOARD_WIDTH * p).ceil();
+    let fh = (FLAT_BOARD_HEIGHT * p).ceil();
+    let outline = rounded_surface_outline(geometry, fw, fh, width / 2.);
+    let center = [width / 2., fh * geometry.vertical_pitch() / p / 2.];
+    let depth = p * material.depth();
+    // One light from upper left, one contact footprint. Outer penumbra
+    // spreads softly to bottom-right, inner shadow stays under the body.
+    for layer in (0..12).rev() {
+        let t = layer as f32 / 11.;
+        let spread = p * (0.018 + 0.13 * t);
+        let dx = p * 0.045 + depth * 0.16 + t * p * 0.045;
+        let dy = depth + p * 0.035 + t * p * 0.035;
+        let points = outline
+            .iter()
+            .map(|point| {
+                let v = [point[0] - center[0], point[1] - center[1]];
+                let length = v[0].hypot(v[1]).max(1.);
+                [
+                    bounds.x.round() + point[0] + dx + spread * v[0] / length,
+                    bounds.y.round() + point[1] + dy + spread * v[1] / length,
+                ]
+            })
+            .collect::<Vec<_>>();
+        let alpha = (4. + (1. - t) * 6.) as u8;
+        c.polygon(&points, [25, 15, 8, alpha]);
+    }
+}
+
+fn near_outline_edge(outline: &[[f32; 2]], x: f32) -> Option<(f32, f32)> {
+    let mut best: Option<(f32, f32)> = None;
+    for i in 0..outline.len() {
+        let a = outline[i];
+        let b = outline[(i + 1) % outline.len()];
+        let dx = b[0] - a[0];
+        if dx.abs() < 0.0001 || x < a[0].min(b[0]) || x > a[0].max(b[0]) {
+            continue;
+        }
+        let dy = b[1] - a[1];
+        let y = a[1] + (x - a[0]) * dy / dx;
+        let front = dx.abs() / dx.hypot(dy).max(0.001);
+        if best.is_none_or(|v| y > v.0) {
+            best = Some((y, front));
+        }
+    }
+    best
+}
 /// Warp a real lacquer/wood material face into the board's trapezoid. The rim
 /// and side wall use the same lamp; no unprojected bitmap grid is left on top.
-fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
+fn make_projected_board(c: &mut Canvas, geometry: BoardGeometry, material: BoardMaterial) {
+    let p = geometry.pitch();
+    let vertical = geometry.vertical_pitch() / p;
     c.fill([0, 0, 0, 0]);
-    let flat_w = (9.34 * p).ceil() as u32;
-    let flat_h = (10.34 * p).ceil() as u32;
+    let flat_w = (FLAT_BOARD_WIDTH * p).ceil() as u32;
+    let flat_h = (FLAT_BOARD_HEIGHT * p).ceil() as u32;
     let mut flat = Canvas::new(flat_w, flat_h).expect("board face");
     make_base(&mut flat, p, material);
     let cx = c.width() as f32 / 2.;
-    let top = 0.;
-    let bottom = flat_h as f32 * BoardGeometry::VERTICAL;
-    let far = flat_w as f32 * BoardGeometry::row_scale(-0.67) / 2.;
-    let near = flat_w as f32 * BoardGeometry::row_scale(9.67) / 2.;
+    let fw = flat_w as f32;
+    let fh = flat_h as f32;
     let depth = p * material.depth();
-    // Layered soft contact shadow below the board. Only one light direction.
-    for i in (0..6).rev() {
-        let spread = i as f32 * p * 0.022;
-        let dy = depth + p * 0.10 + spread;
-        c.polygon(
-            &[
-                [cx - far - spread, top + dy],
-                [cx + far + spread, top + dy],
-                [cx + near + spread, bottom + dy],
-                [cx - near - spread, bottom + dy],
-            ],
-            [14, 8, 4, 12],
-        );
-    }
-    let tl = [cx - far, top];
-    let tr = [cx + far, top];
-    let bl = [cx - near, bottom];
-    let br = [cx + near, bottom];
+    // Use the same rounded contour for the top, thickness and shadow.
+    // Project a real radius through perspective, not a sharp trapezoid
+    // behind a rounded texture (which used to expose black corner spikes).
+    let inset = 2_f32;
+    let radius = (p * 0.26).max(2.);
+    let project = |x: f32, y: f32| {
+        [
+            cx + (x - fw / 2.) * geometry.row_scale(y / p - BOARD_MARGIN),
+            y * vertical,
+        ]
+    };
+    let outline = rounded_surface_outline(geometry, fw, fh, cx);
+    let bottom = (fh - inset) * vertical;
+    let fl = project(inset + radius, fh - inset);
+    let fr = project(fw - inset - radius, fh - inset);
+    let bl = [fl[0], bottom];
+    let br = [fr[0], bottom];
+    let near = (br[0] - bl[0]) / 2.;
     if material == BoardMaterial::Inlaid {
         // The board is a low case on four short carved feet; the two near
         // feet are visible below the apron, far feet hidden by the tabletop.
@@ -1961,96 +2125,69 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
             );
         }
     }
-    c.polygon(
-        &[tr, br, [br[0], br[1] + depth], [tr[0], tr[1] + depth]],
-        [45, 21, 12, 255],
-    );
-    c.polygon(
-        &[tl, bl, [bl[0], bl[1] + depth], [tl[0], tl[1] + depth]],
-        [72, 35, 15, 255],
-    );
-    // Polished layered lacquer front: dark substrate, cinnabar coat
-    // glimpsed at its edge, gold under the clear coat. Use tapered bands
-    // rather than a flat block of orange.
-    for strip in 0..12 {
-        let t0 = strip as f32 / 12.;
-        let t1 = (strip + 1) as f32 / 12.;
-        let edge0 = p * 0.055 * t0;
-        let edge1 = p * 0.055 * t1;
-        let light = (1. - t0).powf(1.4);
-        let (r, g, b) = if material == BoardMaterial::Paper {
-            (187, 170, 139)
-        } else if material == BoardMaterial::Inlaid {
-            (
-                (33. + 31. * light) as u8,
-                (20. + 16. * light) as u8,
-                (13. + 10. * light) as u8,
-            )
-        } else if material == BoardMaterial::Wood {
-            (
-                (107. + 46. * light) as u8,
-                (64. + 25. * light) as u8,
-                (30. + 13. * light) as u8,
-            )
-        } else {
-            (
-                (64. + 58. * light) as u8,
-                (24. + 34. * light) as u8,
-                (12. + 16. * light) as u8,
-            )
-        };
-        c.polygon(
-            &[
-                [bl[0] + edge0, bottom + depth * t0],
-                [br[0] - edge0, bottom + depth * t0],
-                [br[0] - edge1, bottom + depth * t1],
-                [bl[0] + edge1, bottom + depth * t1],
-            ],
-            [r, g, b, 255],
-        );
-    }
-    // The front is a separately joined piece of hardwood, with subdued
-    // longitudinal fibres on its vertical face. Neither the tabletop grid
-    // nor its bright finish wraps onto the apron like a printed sticker.
-    if matches!(material, BoardMaterial::Wood | BoardMaterial::Inlaid) {
-        let dark = material == BoardMaterial::Inlaid;
-        for (row, offset, len, opacity) in [
-            (0.20, 0.04, 0.55, 60),
-            (0.36, 0.29, 0.67, 75),
-            (0.53, 0.09, 0.58, 55),
-            (0.71, 0.43, 0.53, 68),
-            (0.86, 0.02, 0.77, 42),
-        ] {
-            let x0 = bl[0] + p * 0.16;
-            let available = br[0] - bl[0] - p * 0.32;
-            let u = x0 + available * offset;
-            let v = u + available * len;
-            let y = bottom + depth * row;
-            let height = depth * 0.045;
-            let mid = u + (v - u) * 0.43;
-            let shade = if dark {
-                [137, 79, 40, opacity]
-            } else {
-                [53, 28, 11, opacity]
-            };
-            c.line(
-                [u, y - height],
-                [mid, y + height],
-                (p * 0.016).max(0.55),
-                shade,
-            );
-            c.line([mid, y + height], [v, y], (p * 0.014).max(0.5), shade);
+    // Raster the entire visible sidewall as one continuous solid. At a
+    // screen x, the near intersection of the rounded surface is the top
+    // of the extrusion. The curved edge normal controls light continuously.
+    // No mesh of transparent longitudinal strips/arc quads and thus no
+    // pixel cracks at the mitre when the board is magnified.
+    let depth = depth.max(0.5);
+    // Two horizontal subpixel samples plus an analytic vertical coverage.
+    // The antialiased top is then composited over a subpixel overlap so
+    // there is never a dark hairline between the top and the edge.
+    for x in 0..c.width() {
+        let edges = [0.25, 0.75].map(|o| near_outline_edge(&outline, x as f32 + o));
+        if edges.iter().all(Option::is_none) {
+            continue;
         }
-        c.line(
-            [bl[0] + p * 0.10, bottom + depth * 0.14],
-            [br[0] - p * 0.10, bottom + depth * 0.14],
-            (p * 0.022).max(0.7),
-            if dark {
-                [148, 88, 41, 120]
-            } else {
-                [210, 151, 82, 150]
-            },
-        );
+        let y0 = edges
+            .iter()
+            .flatten()
+            .map(|v| v.0)
+            .fold(f32::INFINITY, f32::min)
+            - 1.5;
+        let y1 = edges.iter().flatten().map(|v| v.0).fold(0_f32, f32::max) + depth + 1.;
+        for y in y0.floor().max(0.) as u32..(y1.ceil() as u32).min(c.height()) {
+            let mut rgba = [0_f32; 4];
+            for (sample, edge) in edges.iter().enumerate() {
+                let Some((edge_y, front)) = edge else {
+                    continue;
+                };
+                let py = y as f32 + 0.5;
+                let top = edge_y - 1.0;
+                let base = edge_y + depth;
+                let alpha = (py - top + 0.5).clamp(0., 1.) * (base - py + 0.5).clamp(0., 1.);
+                if alpha <= 0. {
+                    continue;
+                }
+                let t = ((py - edge_y) / depth).clamp(0., 1.);
+                let u = (x as f32 + 0.25 + sample as f32 * 0.5 - cx) / p;
+                let side = 0.76 + 0.10 * (-u.signum()) * (1. - front);
+                let shade = side + (1. - side) * front;
+                // Rounded shoulder and foot catch broad, soft highlights.
+                let shoulder = 0.13 * (-((t - 0.08) / 0.13).powi(2)).exp();
+                let bottom_round = 0.16 * ((t - 0.78) / 0.22).clamp(0., 1.).powf(1.4);
+                let material_color: [f32; 3] = match material {
+                    BoardMaterial::Wood => [139., 83., 42.],
+                    BoardMaterial::Inlaid => [74., 41., 25.],
+                    BoardMaterial::Lacquer => [112., 42., 25.],
+                    BoardMaterial::Paper => [194., 179., 152.],
+                };
+                let grain = if matches!(material, BoardMaterial::Wood | BoardMaterial::Inlaid) {
+                    let fibre = (t * 49. + (u * 0.7).sin() * 0.54 + (u * 1.8).sin() * 0.12).sin();
+                    let irregular = (t * 73. + u * 0.33 + (u * 1.1).cos() * 0.24).sin();
+                    2.8 * fibre + 1.5 * irregular
+                } else {
+                    0.
+                };
+                let exposure = (1.04 - 0.13 * t + shoulder - bottom_round) * shade;
+                for k in 0..3 {
+                    rgba[k] +=
+                        ((material_color[k] * exposure + grain).clamp(0., 255.)) * alpha / 2.;
+                }
+                rgba[3] += 255. * alpha / 2.;
+            }
+            c.premultiplied_pixel(x, y, rgba.map(|v| v.round().clamp(0., 255.) as u8));
+        }
     }
     for (t, color, width) in [
         (0.10, [207, 151, 79, 235], 0.030),
@@ -2098,10 +2235,10 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
             );
         }
     }
-    for y in 0..(bottom.ceil() as u32).min(c.height()) {
-        let sy = (y as f32 / BoardGeometry::VERTICAL).min(flat_h as f32 - 1.);
-        let row = sy / p - 0.67;
-        let scale = BoardGeometry::row_scale(row);
+    for y in 0..((fh * vertical).ceil() as u32).min(c.height()) {
+        let sy = (y as f32 / vertical).min(flat_h as f32 - 1.);
+        let row = sy / p - BOARD_MARGIN;
+        let scale = geometry.row_scale(row);
         let half = flat_w as f32 * scale / 2.;
         let start = (cx - half).ceil().max(0.) as u32;
         let end = (cx + half).floor().min(c.width() as f32) as u32;
@@ -2118,10 +2255,17 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
             let b = (y0 * flat_w as usize + x1) * 4;
             let d = (y1 * flat_w as usize + x0) * 4;
             let e = (y1 * flat_w as usize + x1) * 4;
+            let qx = (sx - fw / 2.).abs() - (fw / 2. - inset - radius);
+            let qy = (sy - fh / 2.).abs() - (fh / 2. - inset - radius);
+            let distance = qx.max(0.).hypot(qy.max(0.)) + qx.max(qy).min(0.) - radius;
+            let coverage = (0.5 - distance).clamp(0., 1.);
+            if coverage == 0. {
+                continue;
+            }
             let color = std::array::from_fn(|k| {
                 let top = rgba[a + k] as f32 * (1. - fx) + rgba[b + k] as f32 * fx;
                 let bottom = rgba[d + k] as f32 * (1. - fx) + rgba[e + k] as f32 * fx;
-                (top * (1. - fy) + bottom * fy).round() as u8
+                ((top * (1. - fy) + bottom * fy) * coverage).round() as u8
             });
             c.premultiplied_pixel(x, y, color);
         }
@@ -2231,8 +2375,8 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
         1.,
         [88, 49, 24, 150],
     );
-    let x = p * 0.67;
-    let y = p * 0.67;
+    let x = p * BOARD_MARGIN;
+    let y = p * BOARD_MARGIN;
     if material == BoardMaterial::Inlaid {
         // Like a carved Vietnamese hardwood board, the river continues
         // the natural grain. Two fine flush shell fillets mark its edges;
@@ -2406,6 +2550,32 @@ fn make_base(c: &mut Canvas, p: f32, material: BoardMaterial) {
         );
     }
 }
+// Fit the actual inked glyph, including engraved bevel offset, inside the
+// inner ring. CJK metrics differ; using only em size makes 車/馬/兵 touch it.
+fn fitted_piece_glyph(glyph: char, size: f32, r: f32, relief: f32) -> f32 {
+    let font = han_font();
+    let allowed = (r * 0.73 - relief * 2_f32.sqrt() - 0.6).max(2.);
+    let mut em = size * 0.66;
+    for _ in 0..3 {
+        let (m, px) = font.rasterize(glyph, em);
+        let mut extent = 0_f32;
+        for y in 0..m.height {
+            for x in 0..m.width {
+                if px[y * m.width + x] > 0 {
+                    extent = extent.max(
+                        (x as f32 + 0.5 - m.width as f32 / 2.)
+                            .hypot(y as f32 + 0.5 - m.height as f32 / 2.),
+                    );
+                }
+            }
+        }
+        if extent <= allowed {
+            break;
+        }
+        em *= (allowed / extent).min(0.97);
+    }
+    em
+}
 fn piece_sprite(
     size: u32,
     red: bool,
@@ -2557,8 +2727,8 @@ fn piece_sprite(
     let rgb = &c.rgba()[i..i + 3];
     let dark_surface =
         (u32::from(rgb[0]) * 21 + u32::from(rgb[1]) * 72 + u32::from(rgb[2]) * 7) / 100 < 120;
-    let glyph_size = size as f32 * 0.69;
     let relief = (size as f32 * 0.018).max(0.6);
+    let glyph_size = fitted_piece_glyph(glyph, size as f32, r, relief);
     c.glyph(
         han_font(),
         glyph,
@@ -2595,4 +2765,114 @@ fn piece_sprite(
         },
     );
     c
+}
+
+#[cfg(test)]
+mod solid_edge_tests {
+    use super::*;
+    #[test]
+    fn engraved_glyphs_leave_clearance_inside_rim() {
+        for size in [32., 48., 80., 128.] {
+            let radius = size * 0.46;
+            let relief = (size * 0.018_f32).max(0.6);
+            for cell in (-7_i8..=-1).chain(1..=7) {
+                let glyph = piece_glyph(cell).unwrap();
+                let em = fitted_piece_glyph(glyph, size, radius, relief);
+                let (m, px) = han_font().rasterize(glyph, em);
+                let mut extent = 0_f32;
+                for y in 0..m.height {
+                    for x in 0..m.width {
+                        if px[y * m.width + x] > 0 {
+                            extent = extent.max(
+                                (x as f32 + 0.5 - m.width as f32 / 2.)
+                                    .hypot(y as f32 + 0.5 - m.height as f32 / 2.),
+                            );
+                        }
+                    }
+                }
+                assert!(
+                    extent + relief * 2_f32.sqrt() + 0.5 < radius * 0.79,
+                    "glyph {glyph} size {size}, extent {extent}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn rounded_sidewall_has_no_internal_alpha_cracks() {
+        for touch in [false, true] {
+            let geometry = BoardGeometry::fit_for_touch(
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    width: 920.,
+                    height: 740.,
+                },
+                Orientation::RedBelow,
+                touch,
+            )
+            .unwrap();
+            let bounds = geometry.bounds();
+            let mut c =
+                Canvas::new(bounds.width.ceil() as u32, bounds.height.ceil() as u32).unwrap();
+            let p = geometry.pitch();
+            let fw = (FLAT_BOARD_WIDTH * p).ceil();
+            let fh = (FLAT_BOARD_HEIGHT * p).ceil();
+            let v = geometry.vertical_pitch() / p;
+            let cx = c.width() as f32 / 2.;
+            let radius = (p * 0.26).max(2.);
+            let mut outline = Vec::new();
+            for (x, y, start) in [
+                (fw - 2. - radius, 2. + radius, -90_f32),
+                (fw - 2. - radius, fh - 2. - radius, 0.),
+                (2. + radius, fh - 2. - radius, 90.),
+                (2. + radius, 2. + radius, 180.),
+            ] {
+                for k in 0..=24 {
+                    let a = (start + 90. * k as f32 / 24.).to_radians();
+                    let (x, y) = (x + radius * a.cos(), y + radius * a.sin());
+                    outline.push([
+                        cx + (x - fw / 2.) * geometry.row_scale(y / p - BOARD_MARGIN),
+                        y * v,
+                    ]);
+                }
+            }
+            let bottom = (fh - 2.) * v;
+            for material in BoardMaterial::ALL {
+                c.fill([0, 0, 0, 0]);
+                make_projected_board(&mut c, geometry, material);
+                let d = p * material.depth();
+                let w = c.width() as usize;
+                let mut curved_cols = 0;
+                for x in 0..w {
+                    let Some((a, _)) = near_outline_edge(&outline, x as f32 + 0.25) else {
+                        continue;
+                    };
+                    let Some((b, _)) = near_outline_edge(&outline, x as f32 + 0.75) else {
+                        continue;
+                    };
+                    let y0 = (a.max(b) + 1.).ceil() as usize;
+                    let y1 = (a.min(b) + d - 1.).floor() as usize;
+                    if y0 > y1 {
+                        continue;
+                    }
+                    if a.min(b) < bottom - 0.8 {
+                        curved_cols += 1;
+                    }
+                    for y in y0..=y1 {
+                        assert_eq!(
+                            c.rgba()[(y * w + x) * 4 + 3],
+                            255,
+                            "sidewall gap at {x},{y}, {material:?}, touch={touch}"
+                        );
+                    }
+                }
+                if d > 3. {
+                    assert!(
+                        curved_cols > 5,
+                        "the curved corner shoulder must actually be sampled"
+                    );
+                }
+            }
+        }
+    }
 }

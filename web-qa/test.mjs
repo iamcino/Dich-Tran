@@ -23,3 +23,21 @@ for(let board=0;board<4;board++)for(let piece=0;piece<4;piece++){
 }
 e.dt_reset(1);assert.equal(e.dt_ply(),0);assert.equal(e.dt_status(),0);
 console.log("PASS: luật thực, nước máy hợp lệ, kỳ phổ/đi lại, 16 tổ hợp renderer");
+e.dt_reset(0);
+e.dt_compact_touch(1);
+assert.equal(e.dt_apply_move(70,67),1);
+const duration=e.dt_motion_duration();
+assert.ok(duration>0 && duration<1000);
+const hash=()=>{const p=e.dt_render(320,400);return createHash("sha256").update(new Uint8Array(e.memory.buffer,p,320*400*4)).digest("hex");};
+e.dt_motion_ms(0);const lift=hash();
+e.dt_motion_ms(duration*.5);const travel=hash();
+e.dt_motion_ms(-1);const rest=hash();
+assert.notEqual(lift,travel);assert.notEqual(travel,rest);
+assert.equal(e.dt_ply(),1);assert.equal(e.dt_history_at(0),70*128+67);
+assert.equal(e.dt_turn(),1);
+for(let k=1;k<=4;k++){
+  const p=e.dt_cue_render(k,0,0), n=e.dt_cue_bytes();
+  assert.ok(p>0&&n>44);
+  assert.equal(new TextDecoder().decode(new Uint8Array(e.memory.buffer,p,4)),"RIFF");
+}
+console.log("PASS: compact touch, physical move interpolation, shared PCM, immutable history");

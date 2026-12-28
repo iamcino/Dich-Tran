@@ -160,3 +160,28 @@ fn perspective_widens_near_edge_and_keyboard_moves_exactly_one_point() {
         }
     }
 }
+
+#[test]
+fn compact_touch_projection_preserves_all_intersections() {
+    for width in [305., 375., 390.] {
+        let area = Rect {
+            x: 4.,
+            y: 4.,
+            width: width - 8.,
+            height: width * 1.12,
+        };
+        for orientation in [Orientation::RedBelow, Orientation::BlackBelow] {
+            let geo = BoardGeometry::fit_for_touch(area, orientation, true).unwrap();
+            for n in 0..90 {
+                let sq = Square::from_index(n).unwrap();
+                let p = geo.point(sq);
+                assert_eq!(geo.square_at(p), Some(sq));
+                assert_eq!(
+                    geo.square_at([p[0] + geo.pitch() * 0.20, p[1] - geo.pitch() * 0.20]),
+                    Some(sq)
+                );
+            }
+            assert!(geo.scale_at(geo.project(4., 0.)) > 0.90);
+        }
+    }
+}

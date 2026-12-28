@@ -7,6 +7,9 @@ on:
       - 'crates/protocol/**'
       - 'crates/engine/**'
       - 'crates/render/**'
+      - 'crates/audio/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'assets/brand/**'
       - '.github/workflows/web-qa.yml'
   push:
@@ -17,6 +20,9 @@ on:
       - 'crates/protocol/**'
       - 'crates/engine/**'
       - 'crates/render/**'
+      - 'crates/audio/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'assets/brand/**'
       - '.github/workflows/web-qa.yml'
 permissions:
@@ -34,6 +40,8 @@ jobs:
       - run: node web-qa/build.mjs
       - run: node web-qa/test.mjs
       - run: node web-qa/ui-test.mjs
+      - run: node web-qa/audio-test.mjs
+      - run: node web-qa/music-test.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: Dich-Tran-web-qa-${{ github.sha }}

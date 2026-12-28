@@ -60,6 +60,16 @@ impl App {
             status.set_label(self.training_status());
             nodes.push((STATUS, status));
             children.push(STATUS);
+        } else if self.audio_open {
+            let mut status = Node::new(Role::Label);
+            status.set_label(format!(
+                "Âm sắc. Tiếng quân {} phần trăm. Lời xướng {} phần trăm. {}",
+                self.cue_volume,
+                self.voice_volume,
+                sound::VOICE_STATUS
+            ));
+            nodes.push((STATUS, status));
+            children.push(STATUS);
         } else if self.materials_open {
             let mut status = Node::new(Role::Label);
             let pair = self.board.materials();
@@ -73,7 +83,7 @@ impl App {
         } else if self.puzzle_catalog_open || (self.model.home && self.model.puzzle.is_some()) {
             let mut status = Node::new(Role::Label);
             status.set_label(if self.puzzle_catalog_open {
-                "Danh mục Giải thế"
+                "Danh mục Cờ thế"
             } else {
                 "Trang chủ"
             });
@@ -86,7 +96,7 @@ impl App {
             let mut text = if let Some(label) = self.model.study_label() {
                 format!("Học lời giải, chỉ đọc; {label}")
             } else {
-                format!("Giải thế; {:?}; {} nước", a.phase, a.state.ply)
+                format!("Cờ thế; {:?}; {} nước", a.phase, a.state.ply)
             };
             if a.solution_seen {
                 text.push_str("; Đã xem lời giải");
@@ -214,6 +224,7 @@ impl App {
         if self.model.home
             && !self.puzzle_catalog_open
             && !self.materials_open
+            && !self.audio_open
             && self.training_modal.is_none()
             && self.puzzle_confirm.is_none()
         {
@@ -226,6 +237,7 @@ impl App {
             }
         }
         if !self.materials_open
+            && !self.audio_open
             && self.training_modal.is_none()
             && self.puzzle_confirm.is_none()
             && !self.model.home
@@ -266,6 +278,7 @@ impl App {
             }
         }
         if !(self.materials_open
+            || self.audio_open
             || self.training_modal.is_some()
             || self.puzzle_confirm.is_some()
             || self.model.home
@@ -361,7 +374,11 @@ impl App {
                 nodes.push((BOARD, group));
             }
         }
-        if !self.materials_open && self.training_modal.is_none() && self.puzzle_confirm.is_none() {
+        if !self.materials_open
+            && !self.audio_open
+            && self.training_modal.is_none()
+            && self.puzzle_confirm.is_none()
+        {
             if let (Some(draft), Some(geo)) = (self.start_edit.as_ref(), self.setup_geo) {
                 if let Ok(board) = draft.board_draft() {
                     let mut group = Node::new(Role::Group);

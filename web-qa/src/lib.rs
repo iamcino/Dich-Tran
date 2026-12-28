@@ -18,6 +18,9 @@ struct WebGame {
     frame: Option<Canvas>,
     geo: Option<BoardGeometry>,
     flip: bool,
+    daylight: bool,
+    compact_touch: bool,
+    motion_ms: Option<f32>,
     captures: [Vec<i8>; 2],
     captured_history: Vec<(usize, i8)>,
 }
@@ -32,6 +35,9 @@ impl WebGame {
             frame: None,
             geo: None,
             flip: false,
+            daylight: false,
+            compact_touch: false,
+            motion_ms: None,
             captures: [vec![], vec![]],
             captured_history: vec![],
         }
@@ -89,6 +95,8 @@ pub extern "C" fn dt_reset(rule: u32) {
     GAME.with_borrow_mut(|g| {
         let materials = g.painter.materials();
         let flip = g.flip;
+        let daylight = g.daylight;
+        let compact_touch = g.compact_touch;
         *g = WebGame::new();
         g.rules = match rule {
             1 => Ruleset::Wxf2018,
@@ -97,6 +105,8 @@ pub extern "C" fn dt_reset(rule: u32) {
         };
         g.painter.set_materials(materials);
         g.flip = flip;
+        g.daylight = daylight;
+        g.compact_touch = compact_touch;
     });
 }
 #[unsafe(no_mangle)]
@@ -188,6 +198,7 @@ pub extern "C" fn dt_undo() -> u32 {
             }
         }
         g.selected = None;
+        g.motion_ms = None;
         1
     })
 }
@@ -212,7 +223,8 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
     }
     GAME.with_borrow_mut(|g| {
         let mut c = Canvas::new(w, h).unwrap();
-        c.table_light();
+        // Let the room lamp in the responsive CSS show through; only the
+        // material object and its real contact shadows are painted here.
         let (w, h) = (w as f32, h as f32);
         let s = (w / 760.).clamp(0.5, 1.5);
         let tray_h = 60. * s;
@@ -228,7 +240,7 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
             width: w - 2. * margin,
             height: h - tray_h - 3. * margin,
         };
-        let Some(geo) = BoardGeometry::fit(area, orientation) else {
+        let Some(geo) = BoardGeometry::fit_for_touch(area, orientation, g.compact_touch) else {
             return std::ptr::null();
         };
         g.geo = Some(geo);
@@ -250,6 +262,32 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
         } else {
             None
         };
+        let animation = g.motion_ms.and_then(|ms| {
+            let mv = g.pos.moves().last()?;
+            let from = geo.point(Square::from_index(mv.from())?);
+            let to = geo.point(Square::from_index(mv.to())?);
+            let (lift, travel, settle, height) = g.painter.materials().piece.motion();
+            let (lift, travel, settle) = (lift as f32, travel as f32, settle as f32);
+            let smooth = |x: f32| {
+                let t = x.clamp(0., 1.);
+                t * t * (3. - 2. * t)
+            };
+            let (u, h) = if ms < lift {
+                (0., height * smooth(ms / lift))
+            } else if ms < lift + travel {
+                (smooth((ms - lift) / travel), height)
+            } else {
+                (1., height * (1. - smooth((ms - lift - travel) / settle)))
+            };
+            Some((
+                Square::from_index(mv.to())?,
+                [
+                    from[0] + (to[0] - from[0]) * u,
+                    from[1] + (to[1] - from[1]) * u,
+                ],
+                h,
+            ))
+        });
         let view = BoardView {
             board: &board,
             legal: &legal,
@@ -257,7 +295,7 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
             focus: g.focus.and_then(Square::from_index),
             last_move: g.pos.moves().last().map(wire),
             drag: None,
-            animation: None,
+            animation,
             drag_lift: 0.,
             selected_response: if selected.is_some() {
                 MaterialResponse::selected()
@@ -306,4 +344,70 @@ pub extern "C" fn dt_engine_move(level: u32) -> u32 {
             _ => 0xffff,
         }
     })
+}
+
+// Shared Cino material cue rendering. No gameplay state is changed.
+thread_local! {static CUE_WAV: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_cue_render(kind: u32, board: u32, piece: u32) -> *const u8 {
+    use dt_audio::material::{GameCue, wave_for};
+    let cue = match kind {
+        0 => GameCue::Touch,
+        1 => GameCue::Lift,
+        2 => GameCue::Move,
+        3 => GameCue::Capture,
+        4 => GameCue::Check,
+        _ => return std::ptr::null(),
+    };
+    let Some(&board) = BoardMaterial::ALL.get(board as usize) else {
+        return std::ptr::null();
+    };
+    let Some(&piece) = PieceMaterial::ALL.get(piece as usize) else {
+        return std::ptr::null();
+    };
+    CUE_WAV.with_borrow_mut(|buf| {
+        *buf = wave_for(cue, MaterialPair { board, piece });
+        buf.as_ptr()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_cue_bytes() -> u32 {
+    CUE_WAV.with_borrow(|buf| buf.len() as u32)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_is_check() -> u32 {
+    GAME.with_borrow(|g| u32::from(g.pos.in_check()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_light(day: u32) {
+    GAME.with_borrow_mut(|g| g.daylight = day != 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_compact_touch(compact: u32) {
+    GAME.with_borrow_mut(|g| g.compact_touch = compact != 0)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_motion_duration() -> u32 {
+    GAME.with_borrow(|g| {
+        let (a, b, c, _) = g.painter.materials().piece.motion();
+        (a + b + c) as u32
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_motion_ms(ms: f32) {
+    GAME.with_borrow_mut(|g| {
+        let (a, b, c, _) = g.painter.materials().piece.motion();
+        g.motion_ms = (ms.is_finite() && ms >= 0. && ms < (a + b + c) as f32).then_some(ms);
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_voice_check() -> *const u8 {
+    dt_audio::voice::CHECK.as_ptr()
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_voice_bytes() -> u32 {
+    dt_audio::voice::CHECK.len() as u32
 }

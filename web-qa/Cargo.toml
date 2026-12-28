@@ -8,6 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 [workspace]
 [dependencies]
+dt-audio = { path = "../crates/audio" }
 dt-rules = { path = "../crates/rules" }
 dt-protocol = { path = "../crates/protocol" }
 dt-render = { path = "../crates/render" }
