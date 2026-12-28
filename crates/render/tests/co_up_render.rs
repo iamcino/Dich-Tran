@@ -70,6 +70,48 @@ fn render(
     canvas
 }
 
+fn render_frame(
+    painter: &mut BoardPainter,
+    snapshot: &CoUpSnapshot,
+    progress: Option<f32>,
+    transit: bool,
+    replace: bool,
+) -> Canvas {
+    let geom = BoardGeometry::fit(
+        Rect {
+            x: 0.,
+            y: 0.,
+            width: 700.,
+            height: 660.,
+        },
+        Orientation::RedBelow,
+    )
+    .unwrap();
+    let mut canvas = Canvas::new(700, 660).unwrap();
+
+    let last = snapshot.plies.last().unwrap();
+    let flip = progress.and_then(|p| CoUpFlip::from_committed_ply(last, p));
+    let view = BoardView {
+        board: &snapshot.board,
+        legal: &snapshot.legal,
+        selected: None,
+        focus: None,
+        last_move: Some(last.mv),
+        drag: None,
+        animation: transit.then_some((last.mv.to(), geom.point(last.mv.from()), 0.12)),
+        drag_lift: 0.,
+        checked: None,
+        selected_response: MaterialResponse::default(),
+        pressed_response: None,
+    };
+    if replace {
+        painter.paint_co_up_frame(&mut canvas, geom, &view, flip);
+    } else {
+        painter.paint_co_up(&mut canvas, geom, &view, flip);
+    }
+    canvas
+}
+
 #[test]
 fn sealed_pieces_never_use_identity_glyph() {
     assert_eq!(dt_render::piece_glyph(8), None);
@@ -142,4 +184,46 @@ fn committed_reveal_only_shows_face_after_flip_midpoint() {
         final_pose.rgba() == render(&mut painter, &a, None, false).rgba(),
         "completed flip must match normal public face"
     );
+}
+
+#[test]
+fn public_transit_frame_cache_matches_normal_blend_without_revealing_face() {
+    let a = sample(7, -5);
+    let b = sample(7, -4);
+    let mut painter = BoardPainter::default();
+    for progress in [0., 0.3, 0.7, 0.9] {
+        let actual = render_frame(&mut painter, &a, Some(progress), true, true);
+        let reference = render_frame(
+            &mut BoardPainter::default(),
+            &a,
+            Some(progress),
+            true,
+            false,
+        );
+        assert!(actual.rgba() == reference.rgba());
+        assert!(actual.rgba() == render_frame(&mut painter, &b, Some(progress), true, true).rgba());
+    }
+}
+
+#[test]
+fn final_sealed_token_stays_visible_in_transit_after_cache_hit() {
+    let mut revealed = sample(7, -5);
+    let last = revealed.plies.last().unwrap().mv;
+    let mut cells = revealed.board.cells().to_vec();
+    for cell in &mut cells {
+        if cell.unsigned_abs() == 8 {
+            *cell = 0;
+        }
+    }
+    revealed.board = CoUpBoard::try_from(cells.clone()).unwrap();
+    let mut sealed = revealed.clone();
+    cells[last.to().index()] = -8;
+    sealed.board = CoUpBoard::try_from(cells).unwrap();
+
+    let mut painter = BoardPainter::default();
+    // Warm the same stationary cache when no hidden sprite was required.
+    render_frame(&mut painter, &revealed, None, true, true);
+    let frame = render_frame(&mut painter, &revealed, Some(0.9), true, true);
+    let expected = render_frame(&mut BoardPainter::default(), &sealed, None, true, true);
+    assert!(frame.rgba() == expected.rgba());
 }

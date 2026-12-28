@@ -653,6 +653,7 @@ struct App {
     profile_data: Option<dt_protocol::analysis::ProfileSummary>,
     learning_status_seen: Option<String>,
     ambient: Option<Canvas>,
+    frame_buffer: Option<Canvas>,
     faces: Faces,
     orientation: Orientation,
     dark_glaze: bool,
@@ -2503,7 +2504,12 @@ impl App {
     ) -> Result<Canvas, String> {
         let layout = Layout::new(size, dpi, self.orientation).ok_or("window too small")?;
         self.layout_snapshot = Some(layout);
-        let mut frame = Canvas::new(size.width, size.height).ok_or("frame allocation")?;
+        let mut frame = self
+            .frame_buffer
+            .take()
+            .filter(|c| c.width() == size.width && c.height() == size.height)
+            .or_else(|| Canvas::new(size.width, size.height))
+            .ok_or("frame allocation")?;
         if self
             .ambient
             .as_ref()
@@ -2514,7 +2520,9 @@ impl App {
             self.ambient = Some(ambient);
         }
         if let Some(ambient) = self.ambient.as_ref() {
-            frame.blit(ambient, 0, 0);
+            // The room is opaque and covers the full frame. Copy pixels
+            // directly; blending over a previous frame is unnecessary.
+            assert!(frame.copy_pixels_from(ambient));
         }
         let s = layout.scale;
         let brand_icon = &self.brand.large;
@@ -2660,6 +2668,7 @@ impl App {
         let gpu = self.gpu.as_mut().ok_or("GPU missing")?;
         gpu.resize(size.width, size.height);
         let presented = gpu.present(&frame)?;
+        self.frame_buffer = Some(frame);
         self.retry_frame = !presented;
         if let Some(metrics) = self.metrics.as_mut() {
             use std::io::Write;
@@ -7424,6 +7433,7 @@ impl App {
             profile_data: None,
             learning_status_seen: None,
             ambient: None,
+            frame_buffer: None,
             faces: Faces::default(),
             orientation,
             dark_glaze: false,
@@ -9083,6 +9093,40 @@ mod view_tests {
                 }
                 let large = app.render_canvas(PhysicalSize::new(1100, 720), 1.).unwrap();
                 save(&large, "04-wide");
+            }
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn recycled_native_frame_matches_fresh_presenter() {
+        let temp = std::env::temp_dir().join(format!(
+            "dt-frame-reuse-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("games.sqlite")).unwrap(), None).unwrap();
+            app.sound = false;
+            app.action(Click::New);
+            for (size, dpi, day) in [
+                (PhysicalSize::new(760, 520), 1., false),
+                (PhysicalSize::new(1100, 720), 1., true),
+                (PhysicalSize::new(1520, 1040), 2., false),
+            ] {
+                app.set_room_light(day);
+                let now = Instant::now();
+                let expected = app.render_canvas_at(size, dpi, now).unwrap();
+                let mut dirty = Canvas::new(size.width, size.height).unwrap();
+                dirty.fill([0, 255, 0, 255]);
+                app.frame_buffer = Some(dirty);
+                let reused = app.render_canvas_at(size, dpi, now).unwrap();
+                assert!(reused.rgba() == expected.rgba(), "size {size:?}, DPI {dpi}");
+                app.frame_buffer = Some(reused);
             }
         }
         std::fs::remove_dir_all(temp).unwrap();
