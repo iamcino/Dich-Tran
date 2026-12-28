@@ -7,7 +7,8 @@ use dt_rules::{Color, Move, Position, Terms, Winner};
 
 use crate::{
     CancelToken, Finish, Limits, Net, Options, Report, Searcher, evaluate, mate_distance,
-    puzzle::sha256_hex, service::position,
+    puzzle::{Packed, sha256_hex},
+    service::position,
 };
 
 /// Ván dài hơn số lượt này thì tính hòa.
@@ -113,7 +114,9 @@ pub fn start(seed: u64, terms: Terms) -> Position {
         return opening(seed, 6 + (seed % 7) as usize, terms);
     }
     let turn = seed / BOOK_EVERY;
-    let mined = MINED.lines().filter_map(|line| line.split(' ').nth(1));
+    let mined = MINED
+        .lines()
+        .filter_map(|line| Some(Packed::parse(line)?.board));
     let boards = BOOK.lines().filter_map(|fen| fen.split(' ').next());
     let boards: Vec<&str> = boards.chain(mined).collect();
     let count = boards.len() as u64;

@@ -96,12 +96,11 @@ pub struct PuzzleSolution {
 #[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub enum Proof {
     Win {
-        /// Số nước của Đỏ khi hai bên đều đi tốt nhất. Xem thêm `checks_only`.
+        /// Số nước của Đỏ khi hai bên đều đi tốt nhất. Xem thêm `claim`.
         shortest: u32,
-        /// Đường thắng chỉ gồm nước chiếu, và `shortest` cùng `lines` chỉ xét các đường như vậy.
-        /// Thắng thì đã chứng minh, còn có nước lặng nào nhanh hơn không thì chưa biết.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        checks_only: bool,
+        /// `shortest` và `lines` đã được chứng minh tới đâu.
+        #[serde(default, skip_serializing_if = "Claim::is_shortest")]
+        claim: Claim,
         /// Mọi nước đầu đạt `shortest`, mỗi nước một cây đủ nước đáp.
         lines: Vec<WinNode>,
         /// Các bộ luật mà cây thắng đã được kiểm.
@@ -113,6 +112,25 @@ pub enum Proof {
         /// Đen không thua, nên hòa là kết quả tốt nhất của Đỏ.
         black: HoldTable,
     },
+}
+
+/// Điều đã chứng minh về số nước của một thế thắng. Cây thắng thì luôn đủ mọi nước đáp.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Claim {
+    /// Đã vét cạn: không có cách nào nhanh hơn, và `lines` kể đủ mọi nước đầu nhanh nhất.
+    #[default]
+    Shortest,
+    /// Như trên, nhưng chỉ xét các đường mà nước nào của Đỏ cũng chiếu.
+    ShortestChecks,
+    /// Chỉ chứng minh là thắng, theo một cách, xem [`super::Guide`].
+    Wins,
+}
+
+impl Claim {
+    pub fn is_shortest(&self) -> bool {
+        *self == Self::Shortest
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -376,12 +394,12 @@ pub fn verify(entry: &Entry, solution: &PuzzleSolution) -> Result<(), CatalogErr
 }
 
 /// Vét cạn lại: không có đường nhanh hơn `shortest`, và `lines` kể đủ mọi nước đầu đạt được nó.
-/// Với bằng chứng `checks_only` thì chỉ vét các đường chiếu liên tục.
-/// `None` khi hết ngân sách. Thế hòa không có gì để kiểm ở đây.
+/// Với [`Claim::ShortestChecks`] thì chỉ vét các đường chiếu liên tục.
+/// `None` khi hết ngân sách. Thế hòa và [`Claim::Wins`] không có gì để kiểm ở đây.
 pub fn verify_shortest(entry: &Entry, solution: &PuzzleSolution, work: &mut Work) -> Option<bool> {
     let Proof::Win {
         shortest,
-        checks_only,
+        claim,
         lines,
         ..
     } = &solution.proof
@@ -389,10 +407,10 @@ pub fn verify_shortest(entry: &Entry, solution: &PuzzleSolution, work: &mut Work
         return Some(true);
     };
     let pos = entry.position().ok()?;
-    let mut forcer = if *checks_only {
-        Forcer::checking(pos.turn(), work)
-    } else {
-        Forcer::new(pos.turn(), work)
+    let mut forcer = match claim {
+        Claim::Shortest => Forcer::new(pos.turn(), work),
+        Claim::ShortestChecks => Forcer::checking(pos.turn(), work),
+        Claim::Wins => return Some(true),
     };
     let mut best = BTreeSet::new();
     for (mv, force) in forcer.moves(&pos, *shortest) {

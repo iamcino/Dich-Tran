@@ -11,10 +11,12 @@ mod assess;
 mod catalog;
 mod digest;
 mod force;
+mod guided;
 mod hold;
 mod library;
 mod pack;
 mod proof;
+mod rate;
 
 pub(crate) use assess::replay;
 pub use assess::*;
@@ -23,10 +25,12 @@ pub use catalog::*;
 pub use digest::digest;
 pub(crate) use digest::sha256_hex;
 pub use force::{Force, Forcer};
+pub use guided::Guide;
 pub use hold::{Graph, Worth};
 pub use library::{Library, Study};
 pub use pack::{BookPuzzle, Packed};
 pub use proof::{HoldTable, ProofError, WinNode, WinSummary, verify_hold, verify_win};
+pub use rate::rate;
 
 use std::time::Instant;
 

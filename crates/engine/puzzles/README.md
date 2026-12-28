@@ -18,7 +18,6 @@ Nội dung của chế độ Giải thế, do đội B giữ. Kiểu dữ liệu
 | Hồng Môn toái đẩu (鴻門碎斗) | Đỏ thắng | Nhanh nhất 4 nước, có hai nước đầu khác nhau cùng đạt |
 
 - Hai thế thắng đúng với cả ba bộ luật. Thế hòa chỉ chứng minh cho `casual-v1`, vì hai bộ luật thi đấu còn xử chiếu dai và đuổi dai.
-- Độ khó là đề xuất, chưa đo trên người chơi.
 
 ## Nguồn và quyền
 
@@ -26,15 +25,38 @@ Cả ba thế ở *Thích Tình Nhã Thú* (適情雅趣), in năm 1570, đã h�
 
 Vị trí quân lấy ở chỗ hai bản chép trên mạng giống hệt nhau. Hai bản này khác nhau ở 37 trong 551 thế, nên thế nào lệch thì không nhận. **Chưa so với ảnh chụp sách gốc**, vì vậy `original_scan_checked` là `false`.
 
+## Độ khó
+
+| Mức | Khi nào | Số thế |
+|---|---|---|
+| Dễ | Engine tự thấy đường thắng trong 600 nút, sức của máy mức Dễ, và thế dài không quá 3 nước | 304 |
+| Vừa | Thấy trong 20.000 nút, sức của máy mức Vừa | 798 |
+| Khó | Chưa thấy trong 20.000 nút | 171 |
+
+- Đo bằng số nút vì số này tăng theo cả độ dài lẫn độ rối của thế: nhiều nước đáp, có nước lặng hay nước bỏ quân thì phải tìm lâu hơn. Hàm đo ở `src/puzzle/rate.rs`, dùng hàm đánh giá gốc.
+- Độ khó ghi sẵn trong tệp. Engine tự nâng cấp không làm độ khó hay điểm của người chơi đổi theo.
+- Ba thế soạn tay đặt là vừa từ trước. Hai thế thắng đo lại cũng ra vừa.
+- Đây là độ khó với máy, chưa đo trên người chơi thật.
+
+```sh
+cargo run --release -p dt-engine --bin cino-puzzle -- rate crates/engine/puzzles/self-play.txt > tệp-mới.txt
+```
+
 ## Thế trong sách, do engine tự giải
 
-`book-solved.txt` có 208 thế của Thích Tình Nhã Thú mà bộ giải của dự án tự chứng minh được là Đỏ thắng, dài từ 3 tới 25 nước. Mỗi dòng có số ván, tên tiếng Việt, tên gốc rồi bằng chứng, dạng tệp ở `src/puzzle/pack.rs`. Lời giải là của bộ giải, không chép biến trong sách.
+`book-solved.txt` có 234 thế của Thích Tình Nhã Thú mà dự án tự chứng minh được là Đỏ thắng, dài từ 3 tới 25 nước. Mỗi dòng có số ván, tên tiếng Việt, tên gốc rồi bằng chứng, dạng tệp ở `src/puzzle/pack.rs`. Lời giải là của bộ giải, không chép biến trong sách.
 
-- Bộ giải thử đường mà nước nào của Đỏ cũng chiếu, Đen được đỡ bằng mọi nước hợp lệ. Cây thắng được kiểm lại theo cả ba bộ luật.
-- 169 thế có dấu `+` sau số nước: thắng thì đã chứng minh, còn có nước lặng nào nhanh hơn không thì chưa biết. Khi chấm, số nước đó chỉ là mốc tính điểm, `optimal_solver_moves` để trống. 39 thế còn lại đã vét cạn, chắc chắn là nhanh nhất.
-- Khoảng 220 thế sách ghi Đỏ thắng vẫn chưa giải được, phần lớn vì không có đường chiếu liên tục nên phải có nước lặng ở giữa.
+Thế nào cũng có cây thắng đủ mọi nước đáp của Đen, đã kiểm lại theo cả ba bộ luật. Khác nhau ở chỗ số nước có chắc là ít nhất không:
+
+| Dấu sau số nước | Cách tìm | Số nước | Số thế |
+|---|---|---|---|
+| không có | Vét cạn | Chắc chắn ít nhất | 50 |
+| `+` | Đỏ chiếu liên tục | Ít nhất nếu chỉ chiếu. Có thể còn cách nhanh hơn bằng nước lặng | 169 |
+| `*` | Engine chọn nước cho Đỏ, có nước lặng | Chỉ biết là thắng | 15 |
+
+- Với hai loại sau, số nước chỉ là mốc tính điểm, và `optimal_solver_moves` để trống trừ khi lần chấm tự vét cạn được.
+- Còn 191 thế sách ghi Đỏ thắng mà chưa chứng minh được.
 - Tên tiếng Việt là âm Hán Việt do Claude phiên từ tên chữ Hán, chưa có người đọc lại. Chữ phồn thể chuyển bằng máy từ bản chép giản thể.
-- Độ khó chỉ theo số nước, như các thế tự đấu.
 - Mã thế theo số ván của sách, dạng `thich-tinh-137`.
 
 ```sh
@@ -48,7 +70,6 @@ cargo run --release -p dt-engine --bin cino-puzzle -- book thế.tsv > thế-gi�
 - Đỏ đi trước, thắng bắt buộc trong ít nhất hai nước, và có đúng một nước đầu nhanh nhất.
 - Đỏ chưa hơn hẳn: điểm tĩnh dưới 400, khoảng một Pháo.
 - Mỗi ván lấy nhiều nhất một thế. Thế trùng hoặc soi gương bị bỏ.
-- Độ khó chỉ theo số nước: 2 là dễ, 3 là vừa, từ 4 là khó. Chưa có người chơi thật thử.
 - Bằng chứng được đọc và kiểm khi có người mở thế đó. Test và `cino-puzzle check` kiểm cả tệp.
 - Mã thế tính từ bàn cờ, tên thế tính theo số dòng. Vì vậy chỉ thêm dòng ở cuối tệp.
 
@@ -76,7 +97,7 @@ cargo run --release -p dt-engine --bin cino-puzzle -- mine 1 1000 > thế-mới.
 |---|---|
 | `matched` | Mọi nước của Đỏ đều nằm trong lời giải của kho |
 | `equivalent` | Nằm ngoài, nhưng nước nào cũng được chứng minh là tốt ngang |
-| `better` | Bộ giải chứng minh được đường ngắn hơn số ghi trong kho. Khi đó kho cần sửa, trừ thế có dấu `+` |
+| `better` | Bộ giải chứng minh được đường ngắn hơn số ghi trong kho. Khi đó kho cần sửa, trừ thế có dấu `+` hoặc `*` |
 | `different` | Vẫn thắng chắc nhưng chậm hơn, hoặc đã đi nước thua |
 | `unproven` | Chưa đủ căn cứ |
 
