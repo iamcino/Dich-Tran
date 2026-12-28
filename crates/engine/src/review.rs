@@ -120,6 +120,7 @@ pub fn review(
         depth: DEPTH,
         nodes: job.limits.nodes.get(),
         time: Some(Duration::from_millis(job.limits.time_ms.get())),
+        ..Limits::default()
     };
     let mut searcher = Searcher::new(TABLE_BYTES);
     let mut moves = Vec::with_capacity(own.len());

@@ -21,7 +21,9 @@ use std::{
 
 use dt_engine::{
     CancelToken, EVAL_VERSION, Engine, EngineJob, Finish, Level, Limits, MODEL, Model, Options,
-    REVIEW_VERSION, Searcher, evaluate, review,
+    REVIEW_VERSION, Searcher, Tune, evaluate,
+    learn::{Match, compare},
+    review,
     scoring::{SCORING_VERSION, loss},
 };
 use dt_protocol::{
@@ -54,9 +56,16 @@ fn main() -> ExitCode {
         ["review", a, b, n @ ..] if n.len() <= 2 => {
             numbers(n).and_then(|n| review_match(a, b, n[0], n.get(1).copied().unwrap_or(100_000)))
         }
+        ["tune", spec] => tune_match(spec, 200, 30_000),
+        ["tune", spec, pairs] => {
+            numbers(&[pairs]).and_then(|n| tune_match(spec, n[0] as usize, 30_000))
+        }
+        ["tune", spec, pairs, nodes] => {
+            numbers(&[pairs, nodes]).and_then(|n| tune_match(spec, n[0] as usize, n[1]))
+        }
         _ => {
             eprintln!(
-                "cách dùng: cino-engine-bench speed|cancel|ablate|levels|match|review, xem README"
+                "cách dùng: cino-engine-bench speed|cancel|ablate|levels|match|review|tune, xem README"
             );
             return ExitCode::from(2);
         }
@@ -681,4 +690,58 @@ fn random(seed: u64) -> impl FnMut(usize) -> usize {
         state ^= state << 17;
         (state % n as u64) as usize
     }
+}
+
+/// Đấu thử một bộ tham số `Tune` mới với `Tune::BEST` bằng mạng kèm ứng dụng trên mọi nhân CPU.
+fn tune_match(spec: &str, pairs: usize, nodes: u64) -> Result<Value> {
+    let mut tune = Tune::BEST;
+    for item in spec.split(',').filter(|s| !s.is_empty()) {
+        let (k, v) = item
+            .split_once('=')
+            .ok_or_else(|| format!("sai cú pháp {item:?}, cần ten=so"))?;
+        let val: i32 = v
+            .parse()
+            .map_err(|_| format!("giá trị không hợp lệ cho {k}: {v:?}"))?;
+        let slot = tune
+            .named(k.trim())
+            .ok_or_else(|| format!("không có tham số {k:?} trong Tune"))?;
+        *slot = val;
+    }
+    let model = Model::bundled();
+    let net = model.net();
+    let threads = thread::available_parallelism().map_or(1, usize::from);
+    let started = Instant::now();
+    let rules = Match {
+        pairs,
+        round: 77,
+        limits: Limits {
+            nodes,
+            ..Limits::default()
+        },
+        options: [
+            Options {
+                tune,
+                ..Options::default()
+            },
+            Options::default(),
+        ],
+        threads,
+        terms: terms(),
+    };
+    let verdict =
+        compare(net, net, rules, &CancelToken::default(), |_| {}).ok_or("trận đấu bị hủy")?;
+    let elo = if verdict.score > 0.0 && verdict.score < 1.0 {
+        -400.0 * (1.0 / verdict.score - 1.0).log10()
+    } else {
+        0.0
+    };
+    Ok(json!({
+        "spec": spec,
+        "pairs": pairs,
+        "nodes": nodes,
+        "threads": threads,
+        "elapsed_s": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+        "elo": (elo * 10.0).round() / 10.0,
+        "verdict": verdict,
+    }))
 }

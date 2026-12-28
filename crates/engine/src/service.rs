@@ -168,6 +168,7 @@ impl Task {
             limits: Limits {
                 nodes: limits.nodes.get(),
                 time: Some(Duration::from_millis(limits.time_ms.get())),
+                threads: usize::from(limits.threads.get()),
                 ..Limits::default()
             },
             cancel: job.cancel,

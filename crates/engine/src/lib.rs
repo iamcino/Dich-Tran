@@ -2,7 +2,7 @@
 //!
 //! Luật lấy hoàn toàn từ `dt-rules`. [`Searcher`] là phần tìm kiếm thuần Rust,
 //! [`Engine`] chạy nó trên luồng riêng và nói bằng kiểu của giao ước v1.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod attack;
 mod eval;

@@ -133,11 +133,34 @@ impl Net {
     }
 
     /// Phần chênh, nhìn từ bên đến lượt.
+    #[allow(unsafe_code)]
     pub(crate) fn correction(&self, sums: &Sums, turn: Color) -> i32 {
         let us = usize::from(turn == Color::Black);
         let stage = stage(sums.count);
         let (mine, yours) = self.output[stage * 2 * HIDDEN..][..2 * HIDDEN].split_at(HIDDEN);
-        let total = dot(&sums.sides[us], mine) + dot(&sums.sides[1 - us], yours);
+        let total = {
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            {
+                if std::arch::is_x86_feature_detected!("avx2") {
+                    // SAFETY: CPU hỗ trợ AVX2; `mine` và `yours` đều có đúng `HIDDEN` phần tử.
+                    unsafe { dot_pair_avx2(&sums.sides[us], mine, &sums.sides[1 - us], yours) }
+                } else {
+                    dot_scalar(&sums.sides[us], mine) + dot_scalar(&sums.sides[1 - us], yours)
+                }
+            }
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+            {
+                dot_pair_wasm128(&sums.sides[us], mine, &sums.sides[1 - us], yours)
+            }
+            #[cfg(not(any(
+                target_arch = "x86",
+                target_arch = "x86_64",
+                all(target_arch = "wasm32", target_feature = "simd128")
+            )))]
+            {
+                dot_scalar(&sums.sides[us], mine) + dot_scalar(&sums.sides[1 - us], yours)
+            }
+        };
         let total = total / i64::from(QA) + i64::from(self.output_bias[stage]);
         (total * i64::from(SCALE) / i64::from(QA * QB)).clamp(-i64::from(MOST), i64::from(MOST))
             as i32
@@ -151,9 +174,9 @@ impl Net {
 
 /// Đầu ra của nút ẩn là bình phương của phần nằm trong 0 đến `QA`.
 ///
-/// Trọng số lớn nhất mà tệp mạng được phép có đủ làm tràn số 32 bit khi cộng cả 512 nút, nên cộng
-/// từng 256 nút, phần này luôn vừa.
-fn dot(sums: &[i16; HIDDEN], weights: &[i16]) -> i64 {
+/// Trọng số lớn nhất mà tệp mạng được phép có đủ làm tràn số 32 bit khi cộng cả 512 nút ở nhánh
+/// vô hướng, nên cộng từng 256 nút.
+fn dot_scalar(sums: &[i16; HIDDEN], weights: &[i16]) -> i64 {
     const PART: usize = 256;
     const _: () = assert!(PART as i64 * (QA * QA * OUTPUT_MOST as i32) as i64 <= i32::MAX as i64);
     let part = |(sums, weights): (&[i16], &[i16])| -> i64 {
@@ -164,6 +187,225 @@ fn dot(sums: &[i16; HIDDEN], weights: &[i16]) -> i64 {
         i64::from(each.sum::<i32>())
     };
     sums.chunks(PART).zip(weights.chunks(PART)).map(part).sum()
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[allow(unsafe_code)]
+#[target_feature(enable = "avx2")]
+unsafe fn dot_pair_avx2(
+    s_us: &[i16; HIDDEN],
+    w_us: &[i16],
+    s_them: &[i16; HIDDEN],
+    w_them: &[i16],
+) -> i64 {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    assert!(w_us.len() >= HIDDEN && w_them.len() >= HIDDEN);
+    let zero = _mm256_setzero_si256();
+    let qa = _mm256_set1_epi16(QA as i16);
+    let mut acc_us = _mm256_setzero_si256();
+    let mut acc_them = _mm256_setzero_si256();
+    let mut i = 0;
+    while i < HIDDEN {
+        // SAFETY: `i + 16 <= HIDDEN` vì `HIDDEN == 512` là bội của 16.
+        unsafe {
+            let su = _mm256_loadu_si256(s_us.as_ptr().add(i).cast());
+            let wu = _mm256_loadu_si256(w_us.as_ptr().add(i).cast());
+            let vu = _mm256_min_epi16(_mm256_max_epi16(su, zero), qa);
+            acc_us = _mm256_add_epi32(acc_us, _mm256_madd_epi16(_mm256_mullo_epi16(vu, wu), vu));
+
+            let st = _mm256_loadu_si256(s_them.as_ptr().add(i).cast());
+            let wt = _mm256_loadu_si256(w_them.as_ptr().add(i).cast());
+            let vt = _mm256_min_epi16(_mm256_max_epi16(st, zero), qa);
+            acc_them =
+                _mm256_add_epi32(acc_them, _mm256_madd_epi16(_mm256_mullo_epi16(vt, wt), vt));
+        }
+        i += 16;
+    }
+    let acc = _mm256_add_epi32(acc_us, acc_them);
+    let mut lanes = [0i32; 8];
+    // SAFETY: `lanes` đủ 8 phần tử `i32` (32 byte).
+    unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast(), acc) };
+    lanes.iter().map(|&x| i64::from(x)).sum()
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[allow(unsafe_code)]
+#[target_feature(enable = "avx2")]
+unsafe fn copy_move_both_avx2(
+    dst: &mut [[i16; HIDDEN]; 2],
+    src: &[[i16; HIDDEN]; 2],
+    old0: &[i16; HIDDEN],
+    new0: &[i16; HIDDEN],
+    old1: &[i16; HIDDEN],
+    new1: &[i16; HIDDEN],
+) {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    let [d0, d1] = dst;
+    for (d, s, o, n) in [(d0, &src[0], old0, new0), (d1, &src[1], old1, new1)] {
+        let mut i = 0;
+        while i < HIDDEN {
+            // SAFETY: `i + 16 <= HIDDEN` vì `HIDDEN == 512` là bội của 16.
+            unsafe {
+                let sv = _mm256_loadu_si256(s.as_ptr().add(i).cast());
+                let ov = _mm256_loadu_si256(o.as_ptr().add(i).cast());
+                let nv = _mm256_loadu_si256(n.as_ptr().add(i).cast());
+                let r = _mm256_sub_epi16(_mm256_add_epi16(sv, nv), ov);
+                _mm256_storeu_si256(d.as_mut_ptr().add(i).cast(), r);
+            }
+            i += 16;
+        }
+    }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[allow(unsafe_code)]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn copy_capture_both_avx2(
+    dst: &mut [[i16; HIDDEN]; 2],
+    src: &[[i16; HIDDEN]; 2],
+    old0: &[i16; HIDDEN],
+    new0: &[i16; HIDDEN],
+    cap0: &[i16; HIDDEN],
+    old1: &[i16; HIDDEN],
+    new1: &[i16; HIDDEN],
+    cap1: &[i16; HIDDEN],
+) {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    let [d0, d1] = dst;
+    for (d, s, o, n, c) in [
+        (d0, &src[0], old0, new0, cap0),
+        (d1, &src[1], old1, new1, cap1),
+    ] {
+        let mut i = 0;
+        while i < HIDDEN {
+            // SAFETY: `i + 16 <= HIDDEN` vì `HIDDEN == 512` là bội của 16.
+            unsafe {
+                let sv = _mm256_loadu_si256(s.as_ptr().add(i).cast());
+                let ov = _mm256_loadu_si256(o.as_ptr().add(i).cast());
+                let nv = _mm256_loadu_si256(n.as_ptr().add(i).cast());
+                let cv = _mm256_loadu_si256(c.as_ptr().add(i).cast());
+                let r = _mm256_sub_epi16(_mm256_sub_epi16(_mm256_add_epi16(sv, nv), ov), cv);
+                _mm256_storeu_si256(d.as_mut_ptr().add(i).cast(), r);
+            }
+            i += 16;
+        }
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[allow(unsafe_code)]
+fn dot_pair_wasm128(
+    s_us: &[i16; HIDDEN],
+    w_us: &[i16],
+    s_them: &[i16; HIDDEN],
+    w_them: &[i16],
+) -> i64 {
+    use core::arch::wasm32::*;
+
+    assert!(w_us.len() >= HIDDEN && w_them.len() >= HIDDEN);
+    let zero = i16x8_splat(0);
+    let qa = i16x8_splat(QA as i16);
+    let mut acc_us = i32x4_splat(0);
+    let mut acc_them = i32x4_splat(0);
+    let mut i = 0;
+    while i < HIDDEN {
+        // SAFETY: `i + 8 <= HIDDEN` vì `HIDDEN == 512` là bội của 8.
+        unsafe {
+            let su = v128_load(s_us.as_ptr().add(i).cast());
+            let wu = v128_load(w_us.as_ptr().add(i).cast());
+            let vu = i16x8_min(i16x8_max(su, zero), qa);
+            acc_us = i32x4_add(acc_us, i32x4_dot_i16x8(i16x8_mul(vu, wu), vu));
+
+            let st = v128_load(s_them.as_ptr().add(i).cast());
+            let wt = v128_load(w_them.as_ptr().add(i).cast());
+            let vt = i16x8_min(i16x8_max(st, zero), qa);
+            acc_them = i32x4_add(acc_them, i32x4_dot_i16x8(i16x8_mul(vt, wt), vt));
+        }
+        i += 8;
+    }
+    let acc = i32x4_add(acc_us, acc_them);
+    i64::from(i32x4_extract_lane::<0>(acc))
+        + i64::from(i32x4_extract_lane::<1>(acc))
+        + i64::from(i32x4_extract_lane::<2>(acc))
+        + i64::from(i32x4_extract_lane::<3>(acc))
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[allow(unsafe_code)]
+fn copy_move_both_wasm128(
+    dst: &mut [[i16; HIDDEN]; 2],
+    src: &[[i16; HIDDEN]; 2],
+    old0: &[i16; HIDDEN],
+    new0: &[i16; HIDDEN],
+    old1: &[i16; HIDDEN],
+    new1: &[i16; HIDDEN],
+) {
+    use core::arch::wasm32::*;
+
+    let [d0, d1] = dst;
+    for (d, s, o, n) in [(d0, &src[0], old0, new0), (d1, &src[1], old1, new1)] {
+        let mut i = 0;
+        while i < HIDDEN {
+            // SAFETY: `i + 8 <= HIDDEN` vì `HIDDEN == 512` là bội của 8.
+            unsafe {
+                let sv = v128_load(s.as_ptr().add(i).cast());
+                let ov = v128_load(o.as_ptr().add(i).cast());
+                let nv = v128_load(n.as_ptr().add(i).cast());
+                let r = i16x8_sub(i16x8_add(sv, nv), ov);
+                v128_store(d.as_mut_ptr().add(i).cast(), r);
+            }
+            i += 8;
+        }
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[allow(unsafe_code)]
+#[allow(clippy::too_many_arguments)]
+fn copy_capture_both_wasm128(
+    dst: &mut [[i16; HIDDEN]; 2],
+    src: &[[i16; HIDDEN]; 2],
+    old0: &[i16; HIDDEN],
+    new0: &[i16; HIDDEN],
+    cap0: &[i16; HIDDEN],
+    old1: &[i16; HIDDEN],
+    new1: &[i16; HIDDEN],
+    cap1: &[i16; HIDDEN],
+) {
+    use core::arch::wasm32::*;
+
+    let [d0, d1] = dst;
+    for (d, s, o, n, c) in [
+        (d0, &src[0], old0, new0, cap0),
+        (d1, &src[1], old1, new1, cap1),
+    ] {
+        let mut i = 0;
+        while i < HIDDEN {
+            // SAFETY: `i + 8 <= HIDDEN` vì `HIDDEN == 512` là bội của 8.
+            unsafe {
+                let sv = v128_load(s.as_ptr().add(i).cast());
+                let ov = v128_load(o.as_ptr().add(i).cast());
+                let nv = v128_load(n.as_ptr().add(i).cast());
+                let cv = v128_load(c.as_ptr().add(i).cast());
+                let r = i16x8_sub(i16x8_sub(i16x8_add(sv, nv), ov), cv);
+                v128_store(d.as_mut_ptr().add(i).cast(), r);
+            }
+            i += 8;
+        }
+    }
 }
 
 /// Giai đoạn của ván khi trên bàn còn `count` quân.
@@ -189,6 +431,13 @@ pub(crate) struct Sums {
 }
 
 impl Sums {
+    pub fn empty() -> Self {
+        Self {
+            sides: [[0; HIDDEN]; 2],
+            count: 0,
+        }
+    }
+
     pub fn new(net: &Net, board: &[i8; 90]) -> Self {
         let mut sums = Self {
             sides: [net.bias; 2],
@@ -202,18 +451,106 @@ impl Sums {
         sums
     }
 
-    /// Quân `moved` đi từ `from` tới `to`, bắt `captured` nếu khác 0.
-    pub fn play(&mut self, net: &Net, moved: i8, from: usize, to: usize, captured: i8) {
-        if captured != 0 {
-            self.change(net, captured, to, false);
+    /// Chép từ `prev` và áp dụng nước đi trong một lượt quét SIMD duy nhất.
+    #[allow(unsafe_code)]
+    pub fn copy_and_play(
+        &mut self,
+        prev: &Self,
+        net: &Net,
+        moved: i8,
+        from: usize,
+        to: usize,
+        captured: i8,
+    ) {
+        if moved == 0 {
+            self.sides = prev.sides;
+            self.count = prev.count;
+            return;
         }
         let (old, new) = (features(moved, from), features(moved, to));
-        for (side, sums) in self.sides.iter_mut().enumerate() {
-            let (old, new) = (net.row(old[side]), net.row(new[side]));
-            for ((sum, old), new) in sums.iter_mut().zip(old).zip(new) {
-                *sum += new - old;
+        if captured != 0 {
+            self.count = prev.count - 1;
+            let cap = features(captured, to);
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            if std::arch::is_x86_feature_detected!("avx2") {
+                // SAFETY: CPU hỗ trợ AVX2; mọi hàng có đúng `HIDDEN` phần tử.
+                unsafe {
+                    copy_capture_both_avx2(
+                        &mut self.sides,
+                        &prev.sides,
+                        net.row(old[0]),
+                        net.row(new[0]),
+                        net.row(cap[0]),
+                        net.row(old[1]),
+                        net.row(new[1]),
+                        net.row(cap[1]),
+                    );
+                }
+                return;
+            }
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+            {
+                copy_capture_both_wasm128(
+                    &mut self.sides,
+                    &prev.sides,
+                    net.row(old[0]),
+                    net.row(new[0]),
+                    net.row(cap[0]),
+                    net.row(old[1]),
+                    net.row(new[1]),
+                    net.row(cap[1]),
+                );
+                return;
+            }
+            for side in 0..2 {
+                let (o, n, c) = (net.row(old[side]), net.row(new[side]), net.row(cap[side]));
+                for i in 0..HIDDEN {
+                    self.sides[side][i] = prev.sides[side][i] + n[i] - o[i] - c[i];
+                }
+            }
+        } else {
+            self.count = prev.count;
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            if std::arch::is_x86_feature_detected!("avx2") {
+                // SAFETY: CPU hỗ trợ AVX2; mọi hàng có đúng `HIDDEN` phần tử.
+                unsafe {
+                    copy_move_both_avx2(
+                        &mut self.sides,
+                        &prev.sides,
+                        net.row(old[0]),
+                        net.row(new[0]),
+                        net.row(old[1]),
+                        net.row(new[1]),
+                    );
+                }
+                return;
+            }
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+            {
+                copy_move_both_wasm128(
+                    &mut self.sides,
+                    &prev.sides,
+                    net.row(old[0]),
+                    net.row(new[0]),
+                    net.row(old[1]),
+                    net.row(new[1]),
+                );
+                return;
+            }
+            for side in 0..2 {
+                let (o, n) = (net.row(old[side]), net.row(new[side]));
+                for i in 0..HIDDEN {
+                    self.sides[side][i] = prev.sides[side][i] + n[i] - o[i];
+                }
             }
         }
+    }
+
+    /// Quân `moved` đi từ `from` tới `to`, bắt `captured` nếu khác 0.
+    #[cfg(test)]
+    pub fn play(&mut self, net: &Net, moved: i8, from: usize, to: usize, captured: i8) {
+        let prev = self.clone();
+        self.copy_and_play(&prev, net, moved, from, to, captured);
     }
 
     fn change(&mut self, net: &Net, cell: i8, sq: usize, add: bool) {

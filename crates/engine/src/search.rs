@@ -62,6 +62,7 @@ pub struct Limits {
     pub depth: u32,
     pub nodes: u64,
     pub time: Option<Duration>,
+    pub threads: usize,
 }
 
 impl Default for Limits {
@@ -70,6 +71,7 @@ impl Default for Limits {
             depth: MAX_PLY as u32 / 2,
             nodes: u64::MAX,
             time: None,
+            threads: 1,
         }
     }
 }
@@ -287,7 +289,7 @@ pub struct Searcher {
 }
 
 /// Những gì học được về thứ tự nước đi, dùng tiếp cho nước sau của cùng ván.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Memory {
     history: Vec<[i32; 90]>,
     follow: Vec<i16>,
@@ -413,19 +415,112 @@ impl Searcher {
         } else {
             memory.forget(options);
         }
-        let mut run = Run::new(
-            &mut self.table,
-            self.net.as_deref(),
-            pos,
-            terms,
-            limits,
-            options,
-            cancel,
-            started,
-            memory,
-        );
-        run.only = only;
-        let report = run.deepen(&mut on_depth);
+        #[cfg(not(target_arch = "wasm32"))]
+        let threads = if only.is_none() && options.full_budget {
+            limits.threads.clamp(1, 64)
+        } else {
+            1
+        };
+        #[cfg(target_arch = "wasm32")]
+        let threads = 1usize;
+
+        let stop_signal = AtomicBool::new(false);
+        let (mut run, report) = if threads <= 1 {
+            let mut run = Run::new(
+                &self.table,
+                self.net.as_deref(),
+                pos,
+                terms,
+                limits,
+                options,
+                cancel,
+                None,
+                0,
+                started,
+                memory,
+            );
+            run.only = only;
+            let report = run.deepen(&mut on_depth);
+            (run, report)
+        } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let table = &self.table;
+                let net = self.net.as_deref();
+                let helper_memory = memory.clone();
+                let mut main_run = Run::new(
+                    table,
+                    net,
+                    pos,
+                    terms,
+                    limits,
+                    options,
+                    cancel,
+                    Some(&stop_signal),
+                    0,
+                    started,
+                    memory,
+                );
+                let mut total_nodes = 0u64;
+                let mut best_report = None;
+                std::thread::scope(|scope| {
+                    let mut handles = Vec::with_capacity(threads - 1);
+                    for tid in 1..threads {
+                        let mem_clone = helper_memory.clone();
+                        let stop_ref = &stop_signal;
+                        let builder = std::thread::Builder::new()
+                            .name(format!("cino-smp-{tid}"))
+                            .stack_size(8 << 20);
+                        if let Ok(handle) = builder.spawn_scoped(scope, move || {
+                            let mut helper = Run::new(
+                                table,
+                                net,
+                                pos,
+                                terms,
+                                limits,
+                                options,
+                                cancel,
+                                Some(stop_ref),
+                                tid,
+                                started,
+                                mem_clone,
+                            );
+                            let rep = helper.deepen(&mut |_| {});
+                            (rep, helper.nodes)
+                        }) {
+                            handles.push(handle);
+                        }
+                    }
+                    best_report = main_run.deepen(&mut on_depth);
+                    stop_signal.store(true, Ordering::Relaxed);
+                    total_nodes = main_run.nodes;
+                    for handle in handles {
+                        if let Ok((helper_rep, helper_nodes)) = handle.join() {
+                            total_nodes = total_nodes.saturating_add(helper_nodes);
+                            if let Some(h) = helper_rep
+                                && !h.pv.is_empty()
+                            {
+                                let take = match &best_report {
+                                    None => true,
+                                    Some(cur) => h.depth > cur.depth && h.value >= cur.value - 20,
+                                };
+                                if take {
+                                    best_report = Some(h);
+                                }
+                            }
+                        }
+                    }
+                });
+                if let Some(rep) = &mut best_report {
+                    rep.nodes = total_nodes;
+                    rep.elapsed = started.elapsed();
+                }
+                main_run.nodes = total_nodes;
+                (main_run, best_report)
+            }
+            #[cfg(target_arch = "wasm32")]
+            unreachable!()
+        };
         if cancel.is_cancelled() {
             return Finish::Cancelled;
         }
@@ -463,7 +558,7 @@ fn continues(pos: &Position, last: &Position) -> bool {
 }
 
 struct Run<'a> {
-    table: &'a mut Table,
+    table: &'a Table,
     net: Option<&'a Net>,
     /// Lớp ẩn của các thế đầu trong `frames`, tính tới đâu dùng tới đó. Chỗ sau `known` là cũ.
     sums: Vec<Sums>,
@@ -475,6 +570,9 @@ struct Run<'a> {
     /// Nước duy nhất được xét ở gốc.
     only: Option<Move>,
     cancel: &'a CancelToken,
+    stop_signal: Option<&'a AtomicBool>,
+    thread_id: usize,
+    verifying: bool,
     started: Instant,
     nodes: u64,
     stopped: bool,
@@ -527,13 +625,15 @@ fn mix(x: u64) -> u64 {
 impl<'a> Run<'a> {
     #[allow(clippy::too_many_arguments)]
     fn new(
-        table: &'a mut Table,
+        table: &'a Table,
         net: Option<&'a Net>,
         pos: &Position,
         terms: Terms,
         limits: Limits,
         options: Options,
         cancel: &'a CancelToken,
+        stop_signal: Option<&'a AtomicBool>,
+        thread_id: usize,
         started: Instant,
         memory: Memory,
     ) -> Self {
@@ -577,6 +677,9 @@ impl<'a> Run<'a> {
             options,
             only: None,
             cancel,
+            stop_signal,
+            thread_id,
+            verifying: false,
             started,
             nodes: 0,
             stopped: false,
@@ -611,6 +714,12 @@ impl<'a> Run<'a> {
         let only_move = self.pos.legal_moves().len() == 1;
         let mut done: Option<Report> = None;
         for depth in 1..=self.limits.depth.min(MAX_PLY as u32) {
+            if self.thread_id > 0
+                && depth > 1
+                && (depth as usize + self.thread_id).is_multiple_of(3)
+            {
+                continue;
+            }
             self.depth = depth;
             self.partial = None;
             let value = self.look(depth as i32, done.as_ref().map(|r| r.value));
@@ -661,6 +770,9 @@ impl<'a> Run<'a> {
         let (mut alpha, mut beta, mut width) = (-INFINITY, INFINITY, 30);
         if tune.window > 0 {
             width = tune.window;
+        }
+        if self.thread_id > 0 {
+            width += (self.thread_id as i32 % 4) * 8;
         }
         let mut less = 0;
         if let Some(last) = last
@@ -753,17 +865,17 @@ impl<'a> Run<'a> {
             let frame = &self.frames[self.known];
             let (moved, from, to) = frame.moved;
             if self.sums.len() == self.known {
-                let last = self.sums[self.known - 1].clone();
-                self.sums.push(last);
-            } else {
-                let (done, rest) = self.sums.split_at_mut(self.known);
-                rest[0].clone_from(&done[self.known - 1]);
+                self.sums.push(Sums::empty());
             }
-            let sums = &mut self.sums[self.known];
-            let (from, to) = (usize::from(from), usize::from(to));
-            if moved != 0 {
-                sums.play(net, moved, from, to, frame.captured);
-            }
+            let (done, rest) = self.sums.split_at_mut(self.known);
+            rest[0].copy_and_play(
+                &done[self.known - 1],
+                net,
+                moved,
+                usize::from(from),
+                usize::from(to),
+                frame.captured,
+            );
             self.known += 1;
         }
         &self.sums[now - 1]
@@ -846,6 +958,7 @@ impl<'a> Run<'a> {
         let look = mem::take(&mut self.clock_due) || self.nodes.is_multiple_of(CLOCK_PERIOD);
         self.stopped = self.nodes >= self.limits.nodes
             || self.cancel.is_cancelled()
+            || self.stop_signal.is_some_and(|s| s.load(Ordering::Relaxed))
             || look && self.limits.time.is_some_and(late);
         if !self.stopped {
             self.nodes += 1;
@@ -992,6 +1105,14 @@ impl<'a> Run<'a> {
     ) -> Value {
         let options = self.options;
         let tune = options.tune;
+        let mut beta = beta;
+        if options.full_budget && ply > 0 {
+            alpha = alpha.max(ply as i32 - MATE);
+            beta = beta.min(MATE - ply as i32 - 1);
+            if alpha >= beta {
+                return Value::board(alpha);
+            }
+        }
         let first_alpha = alpha;
         let narrow = beta - alpha == 1;
         let without = self.without[ply];
@@ -1104,10 +1225,27 @@ impl<'a> Run<'a> {
             }
             // Thắng thấy được sau khi nhường lượt chưa phải thắng thật.
             if value.score >= beta {
-                return Value {
-                    score: beta,
-                    ..value
+                let verified = if options.full_budget
+                    && depth >= 12
+                    && value.score < MATE_BOUND
+                    && !self.verifying
+                {
+                    self.verifying = true;
+                    let v = self.inside((depth - less).max(1), beta - 1, beta, ply, false, cut);
+                    self.verifying = false;
+                    if self.stopped {
+                        return Value::board(0);
+                    }
+                    v.score >= beta
+                } else {
+                    true
                 };
+                if verified {
+                    return Value {
+                        score: beta,
+                        ..value
+                    };
+                }
             }
         }
 
@@ -1229,11 +1367,19 @@ impl<'a> Run<'a> {
                 break;
             }
             if options.ordering {
-                pull_best(&mut moves[index..]);
+                if options.full_budget {
+                    swap_best(&mut moves[index..]);
+                } else {
+                    pull_best(&mut moves[index..]);
+                }
             }
             if moves[index].0 == LATER {
                 self.rank_quiets(ply, &mut moves[index..]);
-                pull_best(&mut moves[index..]);
+                if options.full_budget {
+                    swap_best(&mut moves[index..]);
+                } else {
+                    pull_best(&mut moves[index..]);
+                }
             }
             let (rank, mv) = moves[index];
             if Some(mv) == without {
@@ -1287,6 +1433,9 @@ impl<'a> Run<'a> {
                 continue;
             }
             self.make(mv);
+            if options.table {
+                self.table.prefetch(self.table_key(depth - 1));
+            }
             if (loses || hopeless) && !self.check() {
                 self.unmake();
                 continue;
@@ -1657,7 +1806,11 @@ impl<'a> Run<'a> {
         };
         for index in 0..moves.len() {
             if self.options.ordering {
-                pull_best(&mut moves[index..]);
+                if self.options.full_budget {
+                    swap_best(&mut moves[index..]);
+                } else {
+                    pull_best(&mut moves[index..]);
+                }
             }
             let (rank, mv) = moves[index];
             if skip_losing && rank < 0 {
@@ -1980,6 +2133,17 @@ fn pull_best(moves: &mut [(i32, Move)]) {
         }
     }
     moves[..=best].rotate_right(1);
+}
+
+/// Đưa nước có điểm cao nhất lên đầu trong O(1).
+fn swap_best(moves: &mut [(i32, Move)]) {
+    let mut best = 0;
+    for i in 1..moves.len() {
+        if moves[i].0 > moves[best].0 {
+            best = i;
+        }
+    }
+    moves.swap(0, best);
 }
 
 fn winner(color: Color) -> Winner {
