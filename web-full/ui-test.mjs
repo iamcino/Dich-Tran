@@ -121,7 +121,16 @@ try{
  assert.equal(createRequests,createsBefore);assert.equal(el('blackName').textContent,'Người chơi');
  releaseState();await wait(()=>el('blackName').textContent==='Máy'&&!el('new').disabled);
  assert.equal(createRequests,createsBefore+1);
+ const parked=await raw({op:'get_state',match_id:oldId});
+ assert.equal(parked.snapshot.status,'paused');assert.equal(parked.snapshot.ply,1);
  await sleep(1100);assert.equal(el('blackName').textContent,'Máy');
+ const stillParked=await raw({op:'get_state',match_id:oldId});
+ assert.equal(stillParked.snapshot.status,'paused');
+ assert.equal(stillParked.clock.black_ms,parked.clock.black_ms);assert.equal(stillParked.clock.red_ms,parked.clock.red_ms);
+ // Refusing a replacement must preserve the current match, already paused.
+ refuseCreate=true;click('quick');await wait(()=>/đang bận/.test(el('connectionStatus').textContent));
+ click('connectionRetry');await wait(()=>!el('new').disabled);
+ assert.equal(el('status').textContent,'Đã tạm dừng');assert.equal(el('blackName').textContent,'Máy');
  // Tournament forbids undo.
  await start('local','red','1');at(70);at(67);await wait(()=>history().length===1&&!el('new').disabled);assert.equal(el('undo').disabled,true);
  // Public Cờ úp true move.
@@ -216,5 +225,5 @@ try{
 
 
 
- console.log('PASS: hidden-tab polling, nonblocking queued poll, stale action rejection, old-poll/new-game ordering, 429/503 recovery, authoritative lost-receipt recovery without reissue, explicit main menu, real puzzle catalog/reveal/retry, full browser UI handlers, read-only review and direct handicap, timed native match/pause/resume/undo, WXF gate, Cờ úp, actual machine opening, saved and profile');
+ console.log('PASS: saved clock parking and refused replacement, hidden-tab polling, nonblocking queued poll, stale action rejection, old-poll/new-game ordering, 429/503 recovery, authoritative lost-receipt recovery without reissue, explicit main menu, real puzzle catalog/reveal/retry, full browser UI handlers, read-only review and direct handicap, timed native match/pause/resume/undo, WXF gate, Cờ úp, actual machine opening, saved and profile');
 }finally{releaseState?.();for(const id of intervals)clearInterval(id);await g.close();await rm(root,{recursive:true,force:true})}

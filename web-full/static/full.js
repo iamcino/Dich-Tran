@@ -274,12 +274,21 @@ function startSpec() {
 }
 function config(){return {start:startSpec(),mode:$("mode").value,side:$("side").value,level:$("level").value,rule:$("rule").value,control:$("control").value,startType:$("startType").value,fen:$("fen").value.trim()}}
 function applySetup(p){for(const k of ["side","level","rule","control"])$(k).value=String(p[k]);rulesUI()}
+// A guest may keep several saved matches, but only the displayed game
+// should keep its clock running. Park first; never discard the old snapshot
+// on a rejected or ambiguous create.
+async function parkCurrentMatch(){
+ if(snap()?.status!=="active")return;
+ const r=await host.command(snap(),"pause");requireReceipt(r);await loadState();
+ if(snap()?.status==="active")throw new Error("Chưa tạm dừng được ván hiện tại.");
+}
 async function newMatch(c){
  let control;if(c.control!=="none"){const [base_s,increment_s]=c.control.split("+").map(Number);control={base_s,increment_s}}
  const id="web-"+crypto.randomUUID(),cov=c.mode==="covered",setup={ruleset:cov?"co-up-v1":RULES[+c.rule],...(control?{control}:{}),allow_undo:!cov&&c.rule==="0"};
  let level=LEVELS[+c.level];if(c.mode==="machine"&&c.level==="auto"){profile=await host.request({op:"profile"});const band=profile.estimate?.band;level=LEVELS.includes(band)?band:"easy"}
  let start=c.start;if(c.startType==="fen"&&!cov){if(!c.fen)throw new Error("Nhập FEN");start={kind:"fen",fen:c.fen}}
  let engine=c.mode==="machine"?{side:c.side==="red"?"black":"red",level}:undefined;
+ await parkCurrentMatch();
  const state=await host.request({op:cov?"create_co_up":"create",match_id:id,setup,...(engine?{engine}:{}),...(start?{start}:{})});
  if(!state.snapshot)throw new Error("Host chưa tạo ván");
  sound?.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;flipped=engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);match=null;setMatch(state,cov);
@@ -331,7 +340,7 @@ function makeButton(text,handler){const b=document.createElement("button");b.typ
 const refreshSaved=()=>void run(async()=>{
  const all=await host.request({op:"list"}),co=await host.request({op:"list_co_up"}),puzzles=await host.request({op:"attempts"});
  const ids=new Set(puzzles.map(p=>p.match_id));const rows=all.filter(x=>!ids.has(x.match_id));
- $("savedList").replaceChildren(...[...rows.map(x=>[x,false]),...co.map(x=>[x,true])].map(([x,cov])=>makeButton((cov?"Cờ úp":x.setup.ruleset)+" · "+x.ply+" nước · "+(labels[x.status]||x.status),()=>void run(async()=>{const next=await host.state(x.match_id,cov);sound.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;match=null;flipped=next.engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);setMatch(next,cov);$("savedPanel").open=false;await playMachine()}))));
+ $("savedList").replaceChildren(...[...rows.map(x=>[x,false]),...co.map(x=>[x,true])].map(([x,cov])=>makeButton((cov?"Cờ úp":x.setup.ruleset)+" · "+x.ply+" nước · "+(labels[x.status]||x.status),()=>void run(async()=>{if(snap()?.match_id!==x.match_id)await parkCurrentMatch();const next=await host.state(x.match_id,cov);sound.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;match=null;flipped=next.engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);setMatch(next,cov);$("savedPanel").open=false;await playMachine()}))));
  if(!rows.length&&!co.length)$("savedList").textContent="Chưa có ván lưu";
 });$("refreshSaved").addEventListener("click",refreshSaved);
 const para=text=>{const p=document.createElement("p");p.textContent=text;return p;};
@@ -357,9 +366,7 @@ $("menuContinue").addEventListener("click",()=>{if(busy||!snap())return;if(snap(
  }else{screen="game";render();}
 });
 $("homeOpen").addEventListener("click",()=>void run(async()=>{
- if(screen==="game"&&snap()?.status==="active"){
-  const r=await host.command(snap(),"pause");requireReceipt(r);await loadState();
- }
+ if(screen==="game")await parkCurrentMatch();
  editing=null;e.dt_setup_clear();clearStudy();review=null;e.dt_remote_review(-1);screen="menu";
 },{refresh:true}));
 $("materialsOpen").addEventListener("click",()=>{$("toolsPanel").open=!$("toolsPanel").open;if($("toolsPanel").open)$("toolsPanel").scrollIntoView({block:"nearest"});});
@@ -394,6 +401,7 @@ async function installAttempt(next){
  if(next.phase==="active"&&next.mode==="self_solve"&&snap().status==="active")await playMachine();
 }
 async function startPuzzle(key){
+ await parkCurrentMatch();
  const next=await host.request({op:"start_attempt",start:{v:1,puzzle:key,profile_id:"web-player",request_id:crypto.randomUUID()}});
  await installAttempt(next);
 }
