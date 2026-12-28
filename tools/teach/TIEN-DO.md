@@ -58,6 +58,22 @@ sửa. Bộ 22,8 triệu thế được chấm qua đường cũ nên có thể 
 Năm số mới trong `tune.rs`, đều đang tắt và chưa đo bằng ván: `hint_low`, `praise_known`,
 `late_first`, `late_hopeless`, `evade`.
 
+## Chặng 3: nhớ điểm của nhánh có thế lặp, rồi chỉnh 32 số cùng lúc
+
+`trust=1`: ghi điểm vào bảng cả khi nhánh có thế lặp. Trước đây một thế lặp ở rất sâu làm mọi nút
+phía trên mất quyền dùng lại điểm. 10.000 nút, 596 ván: **+22,2 ± 15,4 Elo**.
+
+`check_extension=0`, 532 ván: -17,6 ± 19,2, bỏ.
+
+SPSA 6.000 bước (12.000 ván, 8.000 nút) từ bộ số có mọi ý mới ở mức nhẹ. So với `trust=1`, 8.000 nút,
+264 ván: +45,0 ± 29,2. So với gói đầu ở **0,1 giây mỗi nước, 400 ván: +65,0 ± 18,7 Elo**. Đã nhận.
+
+Điểm chấm dở trong dữ liệu cũ: 53% số thế có dòng cuối là cận, nhưng chỉ lệch 0,019 phần thắng (căn
+trung bình bình phương), nhỏ so với sai số của mạng. Không cần tạo lại dữ liệu.
+
+Khi cho chính engine này nhìn sâu làm giám khảo, ở 3.000 nút nó vẫn mất 3,31%, nên chỗ yếu là cách
+tìm chứ không chỉ do hai bên đánh giá khác nhau.
+
 ## Đang làm
 
 - Mục tiêu gần, Cino đồng ý 2026-12-28: hơn bản đang có trong ứng dụng càng nhiều càng tốt, đo ở
