@@ -7,13 +7,13 @@ Dành cho người làm tiếp mà chưa đọc gì trước đó. `dt-teach` l�
 **Việc cần làm, theo thứ tự:**
 
 1. Tìm nước tốt hơn. Đây là chỗ thua nhiều nhất, xem "Đã biết gì".
-2. Giải 161 thế sách còn lại.
+2. Giải 160 thế sách còn lại.
 3. Thử nhánh học Pikafish. Cino dặn: không hơn nhiều thì cứ dùng như cũ.
 
 ## Quy tắc
 
 - Ứng dụng không chứa và không gọi engine ngoài. Engine ngoài chỉ để luyện và đo.
-- Hai nguồn dữ liệu tách hẳn nhau, không trộn tệp, điểm chấm hay mạng. `dt-teach fit` từ chối nếu các tệp đến từ hai thầy.
+- Hai nguồn dữ liệu tách hẳn nhau, không trộn tệp, điểm chấm hay mạng. `dt-teach` chỉ nhận tệp có bản kê đúng, xem "Khóa nguồn". `make` và `fit` nay chỉ dùng thầy fairy.
   - **fairy**, nhánh đang dùng. Mạng do nhóm Pikafish luyện, họ ghi là CC0. Dùng được cả khi ứng dụng thu tiền.
   - **pikafish**, nhánh thử. [Giấy phép](https://github.com/official-pikafish/Networks): chỉ dùng hợp pháp, và "No commercial use without permission", áp cho cả mạng "further derived". Giấy phép không nói rõ về mạng chỉ học điểm chấm, dự án coi như có áp. Ứng dụng hiện chưa thu tiền, tương lai chưa biết. Nếu đưa mạng này vào repo thì ghi nguồn và điều kiện ngay cạnh tệp mạng.
 - Fairy-Stockfish và Pikafish theo GPLv3. Không chép mã của họ, chỉ dùng kỹ thuật đã công bố rộng rãi.
@@ -37,6 +37,21 @@ cargo +1.95.0 build --release -p dt-engine      # có cino-trainer
 
 Lệnh dựng xem `make help` trong `src` của từng repo. Fairy-Stockfish phải có `largeboards=yes`, thiếu thì nó không biết cờ tướng. Máy khác loại CPU thì Pikafish nhanh chậm khác nhau, nên đo lại mốc trước khi so.
 
+## Khóa nguồn
+
+Tên thư mục không nói lên nguồn của dữ liệu, nên mỗi tệp dữ liệu có một bản kê cạnh nó, tên tệp cộng `.nguon`: loại nguồn, mã SHA-256 của tệp, tên và mã SHA-256 đủ 64 chữ số của mạng chấm điểm, commit của engine chấm, số nút, hạt giống và ngày. `make`, `own` và `relabel` tự ghi bản kê. Mạng luyện xong cũng có bản kê, ghi mã các tệp dữ liệu và mạng cha.
+
+Lệnh luyện dừng ngay khi thiếu bản kê, tệp không khớp mã, mạng thầy không phải `c07e94a5…52e11`, hoặc hai loại nguồn nằm chung một lần luyện. `fit` chỉ nhận dữ liệu của thầy, `tune` chỉ nhận dữ liệu tự đấu.
+
+Dữ liệu có từ trước khi có bản kê thì ghi tay một lần, sau khi đối chiếu mã với `SHA256SUMS` ở nhánh dữ liệu:
+
+```sh
+$T source fairy <tệp mạng thầy> <commit engine> <nút> <hạt giống> <ngày> <tệp…>
+$T source own <tệp mạng của mình> <commit repo> <nút> <hạt giống> <ngày> <tệp…>
+```
+
+Bản kê ghi tay chỉ là lời khai về số nút, hạt giống và ngày. Mã của tệp và của mạng thầy thì do công cụ tự tính. Chuỗi nguồn của mạng kèm ứng dụng, phần nào chứng minh được và phần nào chưa, ở [NGUON.md](NGUON.md).
+
 ## Luyện, chia chặng dưới 2 giờ
 
 Dưới đây `T=tools/teach/target/release/dt-teach`. Mọi lệnh dùng hết các nhân CPU.
@@ -44,7 +59,7 @@ Dưới đây `T=tools/teach/target/release/dt-teach`. Mọi lệnh dùng hết 
 **1. Tạo thế.** Thầy tự đấu và tự chấm. Trên 4 nhân được khoảng 5.000 thế mỗi giây.
 
 ```sh
-$T make fairy <đường dẫn Fairy-Stockfish> 6000 100 <hạt giống> data/fairy
+$T make <đường dẫn Fairy-Stockfish> 6000 100 <hạt giống> data/fairy
 ```
 
 Lệnh in ra hạt giống tiếp theo. Dùng số đó cho chặng sau thì không trùng ván. Tệp mang hạt giống trong tên và không bao giờ bị ghi đè. Đã dùng tới 60.300.000 cho fairy và 201.000.000 cho pikafish, nên bắt đầu từ 100.000.000 và 300.000.000. Dừng giữa chừng thì các ván đã ghi vẫn đọc được, vì phần dở ở cuối tệp nằm sau mọi thế trọn vẹn.
@@ -52,7 +67,7 @@ Lệnh in ra hạt giống tiếp theo. Dùng số đó cho chặng sau thì kh�
 **2. Luyện.** 22,8 triệu thế, 6 vòng mất khoảng 6 phút và 4 GB RAM. 37 triệu thế, 8 vòng khoảng 15 phút khi máy rảnh.
 
 ```sh
-$T fit mới.net 6 0.002 1 $(ls data/fairy/* | grep -v '\.xz$')
+$T fit mới.net 6 0.002 1 $(ls data/fairy/* | grep -v -e '\.xz$' -e '\.nguon$')
 ```
 
 Luôn học từ đầu một mạch, không dừng giữa chừng được, nên giữ mỗi lần dưới 2 giờ. Số thứ tư là hệ số điểm: hai thầy chấm theo thang khác nhau. Lệnh in độ lệch theo từng thang. Với pikafish, chọn hệ số sao cho thang lệch ít nhất trùng với fairy (khoảng 450 tới 500).
@@ -121,7 +136,7 @@ Hai bên cùng 0,1 giây mỗi nước, 50 ván:
 
 **Vòng tự học trong ứng dụng:** sau khi sửa, bản tự học thêm một đợt được 48,4% trước bản kèm, nên không được nhận. Muốn vòng này có ích phải có nhiều ván hoặc điểm chấm sâu hơn 3.000 nút.
 
-## Giải 161 thế sách còn lại
+## Giải 160 thế sách còn lại
 
 Danh sách ở `open-puzzles.tsv`: số thế trong sách, tên, Pikafish nhìn thấy gì trong 1,5 triệu nút, thế cờ. Có 47 thế nó thấy chiếu hết, 101 thế nó cho Đỏ hơn, 13 thế nó không thấy Đỏ hơn và có thể bị chép sai. Cột này chỉ để chọn thế làm trước.
 
@@ -133,7 +148,7 @@ target/release/cino-trainer solved giai     # in các thế đã giải kèm b�
 - Phần giải mất khoảng 15 phút trên 4 nhân. Khi hiện "tự đấu" là giải xong, dừng được. Dừng lúc nào cũng được, chạy lại thì đi tiếp.
 - Bản engine hoặc số nút đổi thì nó thử lại mọi thế. Muốn tìm sâu hơn thì tăng `puzzle_nodes` trong `src/bin/trainer.rs`.
 - Đưa vào kho: thêm dòng `số thế<tab>tên Việt<tab>tên gốc<tab>dòng của lệnh solved` vào `crates/engine/puzzles/book-solved.txt` theo thứ tự số, rồi xóa thế đó khỏi `book-open.txt` và `open-puzzles.tsv`. Sửa các con số trong `crates/engine/puzzles/README.md`.
-- Số thế trong kho được ghi cứng ở vài test của desktop và `web-full`. Tìm `1_303` và `1303`.
+- Số thế trong kho được ghi cứng ở vài test của desktop và `web-full`. Tìm `1_304` và `1304`.
 - Lần trước bộ giải bỏ cuộc khi Đỏ chỉ có một nước đi. Sửa xong thì từ 6 lên 30 thế, nên khi kẹt hãy xem bộ giải (`src/puzzle/guided.rs`) trước khi đổ cho sức engine.
 
 ## Trước khi mở PR

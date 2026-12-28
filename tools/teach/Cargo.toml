@@ -11,3 +11,7 @@ publish = false
 [dependencies]
 dt-engine = { path = "../../crates/engine" }
 dt-rules = { path = "../../crates/rules" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
