@@ -137,7 +137,7 @@ impl Net {
         let us = usize::from(turn == Color::Black);
         let stage = stage(sums.count);
         let (mine, yours) = self.output[stage * 2 * HIDDEN..][..2 * HIDDEN].split_at(HIDDEN);
-        let total = dot(&sums.sides[us], mine) + dot(&sums.sides[1 - us], yours);
+        let total = output(&sums.sides[us], mine) + output(&sums.sides[1 - us], yours);
         let total = total / i64::from(QA) + i64::from(self.output_bias[stage]);
         (total * i64::from(SCALE) / i64::from(QA * QB)).clamp(-i64::from(MOST), i64::from(MOST))
             as i32
@@ -164,6 +164,93 @@ fn dot(sums: &[i16; HIDDEN], weights: &[i16]) -> i64 {
         i64::from(each.sum::<i32>())
     };
     sums.chunks(PART).zip(weights.chunks(PART)).map(part).sum()
+}
+
+/// Như [`dot`], bằng lệnh AVX2 khi máy có. Hai đường luôn ra cùng một số.
+#[allow(unsafe_code)]
+fn output(sums: &[i16; HIDDEN], weights: &[i16]) -> i64 {
+    let weights: &[i16; HIDDEN] = weights.try_into().expect("đúng một hàng");
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") {
+        // SAFETY: vừa kiểm tra máy có AVX2.
+        return unsafe { wide::dot(sums, weights) };
+    }
+    dot(sums, weights)
+}
+
+/// Chép `last` sang `sums` rồi cộng các hàng trọng số của nước đi, làm một lượt.
+#[inline(always)]
+fn blend(
+    sums: &mut [i16; HIDDEN],
+    last: &[i16; HIDDEN],
+    [new, old]: [&[i16; HIDDEN]; 2],
+    taken: Option<&[i16; HIDDEN]>,
+) {
+    match taken {
+        None => {
+            for i in 0..HIDDEN {
+                sums[i] = last[i] + (new[i] - old[i]);
+            }
+        }
+        Some(taken) => {
+            for i in 0..HIDDEN {
+                sums[i] = last[i] - taken[i] + (new[i] - old[i]);
+            }
+        }
+    }
+}
+
+/// Bản dùng lệnh AVX2 của hai vòng lặp nóng nhất. Chỗ duy nhất trong engine, cùng lệnh nạp trước
+/// của bảng chuyển vị, dùng `unsafe`.
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+mod wide {
+    use std::arch::x86_64::{
+        __m256i, _mm256_add_epi32, _mm256_loadu_si256, _mm256_madd_epi16, _mm256_max_epi16,
+        _mm256_min_epi16, _mm256_mullo_epi16, _mm256_set1_epi16, _mm256_setzero_si256,
+        _mm256_storeu_si256,
+    };
+
+    use super::{HIDDEN, OUTPUT_MOST, QA};
+
+    /// Mỗi làn 32 bit cộng `HIDDEN / 8` tích, trọng số lớn nhất tệp cho phép cũng không tràn.
+    const _: () = assert!(
+        (HIDDEN / 8) as i64 * (QA * QA * OUTPUT_MOST as i32) as i64 <= i32::MAX as i64
+            && QA * OUTPUT_MOST as i32 <= i16::MAX as i32
+    );
+
+    #[target_feature(enable = "avx2")]
+    pub fn dot(sums: &[i16; HIDDEN], weights: &[i16; HIDDEN]) -> i64 {
+        let (zero, most) = (_mm256_setzero_si256(), _mm256_set1_epi16(QA as i16));
+        let mut total = zero;
+        let (sums, weights) = (sums.as_chunks::<16>().0, weights.as_chunks::<16>().0);
+        for (sums, weights) in sums.iter().zip(weights) {
+            let on = _mm256_min_epi16(_mm256_max_epi16(load(sums), zero), most);
+            let part = _mm256_madd_epi16(_mm256_mullo_epi16(on, load(weights)), on);
+            total = _mm256_add_epi32(total, part);
+        }
+        let mut lanes = [0i32; 8];
+        // SAFETY: `lanes` rộng đúng 32 byte, và lệnh này không cần căn lề.
+        unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast(), total) };
+        lanes.iter().map(|&lane| i64::from(lane)).sum()
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn load(part: &[i16; 16]) -> __m256i {
+        // SAFETY: `part` rộng đúng 32 byte, và lệnh này không cần căn lề.
+        unsafe { _mm256_loadu_si256(part.as_ptr().cast()) }
+    }
+
+    /// Cùng mã với [`super::blend`], để trình biên dịch tự ghép thành lệnh AVX2.
+    #[target_feature(enable = "avx2")]
+    pub fn blend(
+        sums: &mut [i16; HIDDEN],
+        last: &[i16; HIDDEN],
+        rows: [&[i16; HIDDEN]; 2],
+        taken: Option<&[i16; HIDDEN]>,
+    ) {
+        super::blend(sums, last, rows, taken);
+    }
 }
 
 /// Giai đoạn của ván khi trên bàn còn `count` quân.
@@ -202,17 +289,38 @@ impl Sums {
         sums
     }
 
-    /// Quân `moved` đi từ `from` tới `to`, bắt `captured` nếu khác 0.
-    pub fn play(&mut self, net: &Net, moved: i8, from: usize, to: usize, captured: i8) {
-        if captured != 0 {
-            self.change(net, captured, to, false);
+    /// Thành thế sau khi quân `moved` đi từ `from` tới `to` ở thế `last`, bắt `captured` nếu khác
+    /// 0. `moved` là 0 khi nhường lượt.
+    #[allow(unsafe_code)]
+    pub fn follow(
+        &mut self,
+        last: &Self,
+        net: &Net,
+        moved: i8,
+        from: usize,
+        to: usize,
+        captured: i8,
+    ) {
+        if moved == 0 {
+            self.clone_from(last);
+            return;
         }
         let (old, new) = (features(moved, from), features(moved, to));
-        for (side, sums) in self.sides.iter_mut().enumerate() {
-            let (old, new) = (net.row(old[side]), net.row(new[side]));
-            for ((sum, old), new) in sums.iter_mut().zip(old).zip(new) {
-                *sum += new - old;
+        let taken = (captured != 0).then(|| features(captured, to));
+        self.count = last.count - u8::from(captured != 0);
+        #[cfg(target_arch = "x86_64")]
+        let wide = is_x86_feature_detected!("avx2");
+        for side in 0..2 {
+            let rows = [net.row(new[side]), net.row(old[side])];
+            let taken = taken.map(|taken| net.row(taken[side]));
+            let (sums, last) = (&mut self.sides[side], &last.sides[side]);
+            #[cfg(target_arch = "x86_64")]
+            if wide {
+                // SAFETY: vừa kiểm tra máy có AVX2.
+                unsafe { wide::blend(sums, last, rows, taken) };
+                continue;
             }
+            blend(sums, last, rows, taken);
         }
     }
 
@@ -272,10 +380,51 @@ mod tests {
                 }
                 let mv = moves[below(moves.len())];
                 let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
-                sums.play(&net, pos.board()[from], from, to, pos.board()[to]);
+                let last = sums.clone();
+                sums.follow(&last, &net, pos.board()[from], from, to, pos.board()[to]);
                 pos.make(mv);
                 assert_eq!(sums, Sums::new(&net, pos.board()));
             }
+        }
+    }
+
+    #[test]
+    fn both_ways_of_summing_agree() {
+        let mut below = random(5);
+        for most in [40, 300, 3_000, i16::MAX as usize] {
+            for _ in 0..200 {
+                let mut any = |most: usize| (below(2 * most + 1) as i32 - most as i32) as i16;
+                let sums: [i16; HIDDEN] = std::array::from_fn(|_| any(most));
+                let weights: [i16; HIDDEN] = std::array::from_fn(|_| any(OUTPUT_MOST as usize));
+                assert_eq!(output(&sums, &weights), dot(&sums, &weights));
+            }
+        }
+        for weight in [OUTPUT_MOST, -OUTPUT_MOST] {
+            let (sums, weights) = ([i16::MAX; HIDDEN], [weight; HIDDEN]);
+            let whole = HIDDEN as i64 * i64::from(QA * QA) * i64::from(weight);
+            assert_eq!(output(&sums, &weights), whole);
+            assert_eq!(dot(&sums, &weights), whole);
+        }
+    }
+
+    /// Máy không có AVX2 phải đi cùng nước với máy có.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[allow(unsafe_code)]
+    fn both_ways_of_moving_agree() {
+        if !is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let mut below = random(6);
+        for turn in 0..200 {
+            let [last, new, old, taken]: [[i16; HIDDEN]; 4] =
+                std::array::from_fn(|_| std::array::from_fn(|_| below(8_001) as i16 - 4_000));
+            let taken = (turn % 2 == 0).then_some(&taken);
+            let (mut wide, mut plain) = ([0; HIDDEN], [0; HIDDEN]);
+            // SAFETY: vừa kiểm tra máy có AVX2.
+            unsafe { super::wide::blend(&mut wide, &last, [&new, &old], taken) };
+            blend(&mut plain, &last, [&new, &old], taken);
+            assert_eq!(wide, plain);
         }
     }
 }

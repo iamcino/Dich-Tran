@@ -23,21 +23,28 @@ function theme(){document.documentElement?.setAttribute("data-theme",prefs.day?"
   $("light").textContent=prefs.day?"Đèn · Ngày":"Đèn · Đêm";$("light").setAttribute?.("aria-pressed",String(!!prefs.day));e?.dt_light?.(+prefs.day);}
 function closeSetup(){if(typeof matchMedia!=="undefined"&&matchMedia("(max-width:900px)").matches){$("setupPanel").open=false;wrap.scrollIntoView?.({block:"center",behavior:"instant"});}}
 function committed(priorCapture){const captures=e.dt_capture_count(0)+e.dt_capture_count(1);soundDesk?.committed({check:!!(e.dt_is_check?.()??e.dt_status()===1),captured:captures>priorCapture,identity:matchSerial+":"+e.dt_ply()});}
-function clearMotion(){motionGeneration++;motion=null;e?.dt_motion_ms?.(-1);}
+function clearMotion(){motionGeneration++;motion?.cancel?.();motion=null;e?.dt_motion_ms?.(-1);}
 function presentMove(priorCapture,done){
   // The board has already committed a legal move. Animation is presentation
   // only; no extra request or clock mutation. It ends immediately in reduced motion.
-  if(typeof requestAnimationFrame==="undefined"||typeof matchMedia==="undefined"||matchMedia("(prefers-reduced-motion: reduce)").matches||!e.dt_motion_duration){
+  if(typeof requestAnimationFrame==="undefined"||typeof matchMedia==="undefined"||document.hidden||matchMedia("(prefers-reduced-motion: reduce)").matches||!e.dt_motion_duration){
     committed(priorCapture);render();done?.();return;
   }
-  const id=++motionGeneration,started=performance.now(),duration=e.dt_motion_duration();
-  motion={id};soundDesk?.cue(1);e.dt_motion_ms(0);render();
+  const id=++motionGeneration,duration=e.dt_motion_duration();let started,timer,raf;
+  const cancel=()=>{clearTimeout(timer);if(typeof cancelAnimationFrame==="function"&&raf!=null)cancelAnimationFrame(raf)};
+  const finish=()=>{
+    if(id!==motionGeneration||motion?.id!==id)return;
+    cancel();motion=null;e.dt_motion_ms(-1);committed(priorCapture);render();done?.();
+  };
+  motion={id,cancel};soundDesk?.cue(1);e.dt_motion_ms(0);render();
   const tick=now=>{
-    if(id!==motionGeneration)return;
+    if(id!==motionGeneration||motion?.id!==id)return;
+    if(started===undefined){started=now;raf=requestAnimationFrame(tick);return;}
     const elapsed=now-started;
-    if(elapsed>=duration){motion=null;e.dt_motion_ms(-1);committed(priorCapture);render();done?.();return;}
-    e.dt_motion_ms(Math.max(0,elapsed));render();requestAnimationFrame(tick);
-  };requestAnimationFrame(tick);
+    if(elapsed>=duration||document.hidden){finish();return;}
+    e.dt_motion_ms(Math.max(0,elapsed));paintBoard();raf=requestAnimationFrame(tick);
+  };
+  timer=setTimeout(finish,duration+160);raf=requestAnimationFrame(tick);
 }
 
 function applyPrefs(){ $("side").value=prefs.side;$("level").value=String(prefs.level);$("rule").value=String(prefs.rule);$("boardMaterial").value=String(prefs.board);$("pieceMaterial").value=String(prefs.piece);updateSetup();materialSummary();applySoundControls();theme(); }
@@ -45,14 +52,17 @@ function machineTurn(){return game.mode==="machine" && e.dt_status()<2 && e.dt_t
 // The machine-only Red opening is not a human move to undo.
 function canUndo(){return !!e&&e.dt_status()<2&&!pending&&!motion&&game.rule===0&&e.dt_ply()>(game.mode==="machine"&&game.side==="black"?1:0);}
 function stopWorker(){ generation++; if(worker)worker.terminate();worker=null;pending=false;}
-function render(){
+function paintBoard(){
   if(!e)return;
   const rect=wrap.getBoundingClientRect(), dpr=Math.min(devicePixelRatio||1,1.7), w=Math.max(160,Math.min(1440,Math.round(rect.width*dpr))),h=Math.max(160,Math.min(1440,Math.round(rect.height*dpr)));
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
   e.dt_compact_touch?.(+(rect.width<420));
   const p=e.dt_render(w,h);if(!p)return;
   const bytes=new Uint8ClampedArray(e.memory.buffer,p,w*h*4);
-  ctx.putImageData(new ImageData(new Uint8ClampedArray(bytes),w,h),0,0);
+  ctx.putImageData(new ImageData(bytes,w,h),0,0);
+}
+function render(){
+  if(!e)return;paintBoard();
   const turn=e.dt_turn(),status=e.dt_status(),ply=e.dt_ply(),captR=e.dt_capture_count(0),captB=e.dt_capture_count(1);
   $("redCaptured").textContent="Đỏ bắt · "+captR;$("blackCaptured").textContent="Xanh bắt · "+captB;
   $("redPlayer").classList.toggle("active",turn===0&&status<2);$("blackPlayer").classList.toggle("active",turn===1&&status<2);

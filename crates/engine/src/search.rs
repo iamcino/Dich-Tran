@@ -820,18 +820,12 @@ impl<'a> Run<'a> {
         while self.known < now {
             let frame = &self.frames[self.known];
             let (moved, from, to) = frame.moved;
-            if self.sums.len() == self.known {
-                let last = self.sums[self.known - 1].clone();
-                self.sums.push(last);
-            } else {
-                let (done, rest) = self.sums.split_at_mut(self.known);
-                rest[0].clone_from(&done[self.known - 1]);
-            }
-            let sums = &mut self.sums[self.known];
             let (from, to) = (usize::from(from), usize::from(to));
-            if moved != 0 {
-                sums.play(net, moved, from, to, frame.captured);
+            if self.sums.len() == self.known {
+                self.sums.push(self.sums[self.known - 1].clone());
             }
+            let (done, rest) = self.sums.split_at_mut(self.known);
+            rest[0].follow(&done[self.known - 1], net, moved, from, to, frame.captured);
             self.known += 1;
         }
         &self.sums[now - 1]
@@ -864,6 +858,7 @@ impl<'a> Run<'a> {
                 parts[which] ^= key;
             }
         }
+        self.table.prefetch(key ^ repeated);
         self.frames.push(Frame {
             parts,
             key,

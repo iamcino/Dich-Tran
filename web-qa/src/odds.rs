@@ -1,7 +1,7 @@
 //! Local setup editor. This is not a match; it cannot issue moves or create
 //! a revision. Native Host independently validates the submitted Start.
 use dt_protocol::{Board, Move, Square};
-use dt_render::{BoardGeometry, BoardPainter, BoardView, Canvas, MaterialResponse, han_font};
+use dt_render::{BoardGeometry, BoardPainter, BoardView, Canvas, MaterialResponse};
 use dt_rules::{Color, Move as RuleMove, Position};
 
 pub struct Odds {
@@ -115,10 +115,9 @@ impl Odds {
             .into_iter()
             .map(super::wire)
             .collect::<Vec<Move>>();
-        painter.paint(
+        painter.paint_frame(
             c,
             geo,
-            han_font(),
             &BoardView {
                 board: &board,
                 legal: &legal,

@@ -2,7 +2,8 @@
 //!
 //! Luật lấy hoàn toàn từ `dt-rules`. [`Searcher`] là phần tìm kiếm thuần Rust,
 //! [`Engine`] chạy nó trên luồng riêng và nói bằng kiểu của giao ước v1.
-#![forbid(unsafe_code)]
+// Chỉ `net::wide` và lệnh nạp trước của bảng chuyển vị được phép, mỗi chỗ tự ghi lý do an toàn.
+#![deny(unsafe_code)]
 
 mod attack;
 pub mod co_up;

@@ -52,9 +52,9 @@ function paintBoard(){
  const r=wrap.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,1.7),w=Math.max(160,Math.min(1440,Math.round(r.width*dpr))),h=Math.max(160,Math.min(1440,Math.round(r.height*dpr)));
  if(board.width!==w||board.height!==h){board.width=w;board.height=h}
  e.dt_compact_touch(+(r.width<420));const p=e.dt_render(w,h);if(!p)return;
- ctx.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer.slice(p,p+w*h*4)),w,h),0,0)
+ ctx.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer,p,w*h*4),w,h),0,0)
 }
-function render(){
+function render(paint=true){
  if(!e)return;
  $("mainMenu").hidden=screen!=="menu";$("gameShell").hidden=screen==="menu";$("gameShell").dataset.screen=screen;$("gameShell").dataset.editing=String(!!editing);
  $("homeOpen").hidden=screen==="menu";$("materialsOpen").hidden=screen!=="game";$("audioOpen").hidden=screen!=="game";
@@ -62,7 +62,7 @@ function render(){
  $("menuContinue").hidden=!snap();enable("menuContinue",ready&&!busy&&!!snap());
  $("menuContinue").textContent=attempt?(attempt.mode==="self_solve"&&attempt.phase==="active"?"Tiếp tục giải thế":"Xem lượt giải"):snap()?.status==="finished"?"Xem ván vừa chơi":"Tiếp tục ván đang chơi";
  if(screen==="menu")$("menuStatus").textContent=ready?"":notice?"Chưa kết nối được kỳ đài.":"Đang mở kỳ đài…";
- paintBoard();
+ if(paint)paintBoard();
  const s=snap(),active=s?.status==="active",paused=s?.status==="paused",inplay=active||paused;
  $("status").textContent=statusText();$("redClock").textContent=clock(match?.clock?.red_ms);$("blackClock").textContent=clock(match?.clock?.black_ms);
  $("redPlayer").classList.toggle("active",active&&s.turn==="red");$("blackPlayer").classList.toggle("active",active&&s.turn==="black");
@@ -171,20 +171,25 @@ $("contributionSend").addEventListener("click",()=>void run(async()=>{
   const result=await contributionResult(response,rec.receipt);rec.done=result.done;rec.message=result.message;
  }catch{rec.message="Chưa xác nhận được kết quả gửi. Thử lại cùng mã nếu ván đã được lưu.";}
 }));
-function setMatch(next,cov=covered){
+function setMatch(next,cov=covered,before=null,clockOnly=false){
  if(!next?.snapshot)throw new Error("Host chưa trả trạng thái ván");
  const old=snap(),s=next.snapshot;
+ const changed=!old||old.match_id!==s.match_id||cov!==covered||old.rev!==s.rev;
  if(!old||old.match_id!==s.match_id||cov!==covered){review=null;$("gameResult").replaceChildren();projectSnapshot(e,s);}
  else if(old.rev!==s.rev){
   if(s.rev<old.rev)throw new Error("Trạng thái Host cũ");
   projectSnapshot(e,s);
   if(review!==null){review=Math.min(review,s.ply);e.dt_remote_review(review);}
  }
- match=next;covered=cov;render();
+ match=next;covered=cov;
+ // After an acknowledged move the first paint is the origin pose, never
+ // the final position followed by a visible jump back to the origin.
+ if(changed&&canAnimate(before,s))e.dt_motion_ms(0);
+ render(!clockOnly||changed);
 }
-async function loadState(){
+async function loadState(before=null,clockOnly=false){
  if(attempt){const fresh=await host.request({op:"attempt",attempt_id:attempt.attempt_id});if(fresh.attempt_rev<attempt.attempt_rev)throw new Error("Lượt giải cũ");attempt=fresh;}
- if(snap())setMatch(await host.state(snap().match_id,covered),covered);
+ if(snap())setMatch(await host.state(snap().match_id,covered),covered,before,clockOnly);
 }
 // A poll never owns the UI busy flag. The one outstanding read must finish
 // before a player action uses Host, because the native worker is single-flight.
@@ -193,7 +198,7 @@ async function loadState(){
 function pollState(){
  if(pollTask||busy||!ready||document.hidden||snap()?.status!=="active"||!match.clock)return;
  pollTask=(async()=>{
-  try{await loadState();pollFailures=0;}
+  try{await loadState(null,true);pollFailures=0;}
   catch(err){
    // A transient idle poll does not steal selection or flash the hint.
    // Report a persistent outage, but let an already queued player action
@@ -226,16 +231,29 @@ async function run(fn,{refresh=false,stable=refresh}={}){
   }
  }finally{busy=false;render();}
 }
+function canAnimate(before,s=snap()){
+ return !!before&&!!s&&s.ply===before.ply+1&&s.match_id===before.match_id&&review===null&&
+  typeof requestAnimationFrame==="function"&&!document.hidden&&!matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 async function motion(before){
- const s=snap();if(!s||s.ply!==before.ply+1||s.match_id!==before.match_id||review!==null)return;
- if(typeof requestAnimationFrame!=="function"||document.hidden||matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+ if(!canAnimate(before)){e.dt_motion_ms(-1);return;}
  const duration=e.dt_motion_duration();
+ // setMatch has already prepared/painted the origin pose. Start the
+ // visual clock on the first display callback, not during preparation.
  await new Promise(resolve=>{
   let start,done=false,raf;
   const finish=()=>{if(done)return;done=true;clearTimeout(timer);if(typeof cancelAnimationFrame==="function"&&raf!=null)cancelAnimationFrame(raf);resolve()};
-  const timer=setTimeout(finish,duration+120);const frame=t=>{if(done)return;start??=t;const elapsed=t-start;e.dt_motion_ms(Math.min(elapsed,duration));paintBoard();if(elapsed<duration&&!document.hidden)raf=requestAnimationFrame(frame);else finish()};raf=requestAnimationFrame(frame);
+  const timer=setTimeout(finish,duration+160);
+  const frame=t=>{
+   if(done)return;
+   if(start===undefined){start=t;raf=requestAnimationFrame(frame);return;}
+   const elapsed=t-start;
+   if(elapsed>=duration||document.hidden){finish();return;}
+   e.dt_motion_ms(elapsed);paintBoard();raf=requestAnimationFrame(frame);
+  };
+  raf=requestAnimationFrame(frame);
  });
- e.dt_motion_ms(-1);
+ e.dt_motion_ms(-1);paintBoard();
 }
 function commitCue(before){
  const s=snap();if(!s||s.ply<=before.ply||s.match_id!==before.match_id)return;
@@ -246,13 +264,13 @@ function requireReceipt(value){if(value?.error)throw new Error(value.error);if(v
 async function playMachine(){
  if(!machineTurn())return;
  const before=previous(),r=await host.request({op:"engine_move",match_id:snap().match_id});if(!r.receipt)throw new Error("Máy chưa có nước được xác nhận");
- requireReceipt(r.receipt);await loadState();await motion(before);commitCue(before);
+ requireReceipt(r.receipt);await loadState(before);await motion(before);commitCue(before);
 }
 async function userMove(from,to){
  await run(async()=>{
   if(!snap()||snap().status!=="active"||machineTurn())return;
   const before=previous(),r=await host.command(snap(),"move",{move:coordinate(from)+coordinate(to)});
-  requireReceipt(r);await loadState();await motion(before);commitCue(before);await playMachine();
+  requireReceipt(r);await loadState(before);await motion(before);commitCue(before);await playMachine();
  },{refresh:true});
 }
 function choose(index){

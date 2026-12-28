@@ -44,7 +44,7 @@ pub struct Knobs {
 impl Default for Knobs {
     fn default() -> Self {
         Self {
-            blur: 2,
+            blur: 0,
             chance_less: 1,
             null_move: true,
             reductions: true,

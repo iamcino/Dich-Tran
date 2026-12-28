@@ -5,9 +5,7 @@ use dt_protocol::{
     Board, Move, Side, Snapshot, Square, Status, Winner,
     co_up::{CoUpBoard, CoUpSnapshot, Viewer},
 };
-use dt_render::{
-    BoardGeometry, BoardPainter, BoardView, Canvas, CoUpFlip, MaterialResponse, han_font,
-};
+use dt_render::{BoardGeometry, BoardPainter, BoardView, Canvas, CoUpFlip, MaterialResponse};
 use std::cell::RefCell;
 
 pub struct PaintState {
@@ -254,12 +252,12 @@ impl Remote {
         match self {
             Self::Ordinary(_) => {
                 if let Ok(board) = Board::try_from(cells) {
-                    painter.paint(c, geo, han_font(), &view!(&board));
+                    painter.paint_frame(c, geo, &view!(&board));
                 }
             }
             Self::CoUp(_) => {
                 if let Ok(board) = CoUpBoard::try_from(cells) {
-                    painter.paint_co_up(c, geo, &view!(&board), flip);
+                    painter.paint_co_up_frame(c, geo, &view!(&board), flip);
                 }
             }
         }
