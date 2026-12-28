@@ -46,7 +46,8 @@ pub fn play(side: &str, seconds: &str, nodes: &str, seed: &str, dir: &str) -> Re
     Ok(())
 }
 
-/// Học tiếp từ mạng `side`. `rate` là bước học thật, `trust` là phần học theo điểm.
+/// Học tiếp từ mạng `side`, hoặc từ đầu khi `side` là `0`. `rate` là bước học thật, `trust` là phần
+/// học theo điểm, còn lại theo kết quả ván. Phần cuối của tệp cuối cùng để đo sai số.
 pub fn tune(
     side: &str,
     out: &str,
@@ -55,8 +56,10 @@ pub fn tune(
     trust: &str,
     files: &[&str],
 ) -> Result<()> {
-    let player = Player::parse(side)?;
-    let mut samples: Vec<Sample> = Vec::new();
+    let player = (side != "0").then(|| Player::parse(side)).transpose()?;
+    let bytes = files.iter().map(|f| Ok(fs::metadata(f)?.len() as usize));
+    let bytes = bytes.sum::<std::io::Result<usize>>()?;
+    let mut samples: Vec<Sample> = Vec::with_capacity(bytes / BYTES);
     for file in files {
         let bytes = fs::read(file)?;
         samples.extend(bytes.chunks_exact(BYTES).map(|b| unpack(b, 1.0)));
@@ -66,13 +69,14 @@ pub fn tune(
         epochs: epochs.parse()?,
         batch: 4_096,
         // `fit` tự giảm mười lần khi học tiếp.
-        rate: rate.parse::<f32>()? * 10.0,
+        rate: rate.parse::<f32>()? * if player.is_some() { 10.0 } else { 1.0 },
         trust: trust.parse()?,
         threads: cores(),
         ..Recipe::default()
     };
     let started = Instant::now();
-    let done = fit(Some(&player.net), &samples, recipe, |epoch, miss| {
+    let from = player.as_ref().map(|p| &*p.net);
+    let done = fit(from, &samples, recipe, |epoch, miss| {
         println!("vòng {}: {miss:.6}, {:.0?}", epoch + 1, started.elapsed());
         true
     });

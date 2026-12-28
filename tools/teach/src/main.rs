@@ -2,6 +2,7 @@
 //! Cách dùng từng bước ở `README.md`.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs::{self, File},
     io::{BufWriter, Write},
@@ -35,6 +36,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 /// lượt, kết quả ván của bên đó (0 thua, 1 hòa, 2 thắng).
 const BYTES: usize = 94;
 const LONGEST: usize = 240;
+/// Bảng nhớ của mỗi bên trong `duel`, MiB. Hai bên bằng nhau.
+const DUEL_MB: usize = 32;
 /// Hai bên cách nhau chừng này điểm trong sáu lượt liền thì coi như xong ván.
 const DECIDED: i32 = 1_200;
 
@@ -350,10 +353,11 @@ fn duel(
     };
     let (theirs, ours) = limits(limit)?;
     let (games, round): (u64, u64) = (pairs.parse::<u64>()? * 2, round.parse()?);
-    let (next, results) = (AtomicU64::new(0), Mutex::new([0u32; 3]));
+    let (next, results) = (AtomicU64::new(0), Mutex::new(([0u32; 3], BTreeMap::new())));
     everywhere(|_| {
-        let mut uci = Uci::start(teacher, Path::new(engine)).map_err(|e| e.to_string())?;
-        let mut searcher = Searcher::with_net(32 << 20, player.net.clone());
+        let mut uci =
+            Uci::start_with(teacher, Path::new(engine), DUEL_MB).map_err(|e| e.to_string())?;
+        let mut searcher = Searcher::with_net(DUEL_MB << 20, player.net.clone());
         loop {
             let game = next.fetch_add(1, Ordering::Relaxed);
             if game >= games {
@@ -365,7 +369,7 @@ fn duel(
             } else {
                 Color::Black
             };
-            uci.say("ucinewgame")?;
+            uci.new_game().map_err(|e| e.to_string())?;
             let fen = from.fen();
             let options = player.options;
             let (points, story) = play(
@@ -382,15 +386,25 @@ fn duel(
                 let mut log = log.lock().map_err(|_| "một luồng bị lỗi")?;
                 writeln!(log, "{game}\t{side:?}\t{points}\t{fen}\t{story}")?;
             }
-            results.lock().map_err(|_| "một luồng bị lỗi")?[points] += 1;
+            let mut results = results.lock().map_err(|_| "một luồng bị lỗi")?;
+            results.0[points] += 1;
+            let reason = story.split('\t').next().unwrap_or_default().to_owned();
+            *results.1.entry((points, reason)).or_insert(0u32) += 1;
         }
     })?;
-    let [losses, draws, wins] = results.into_inner().map_err(|_| "một luồng bị lỗi")?;
+    let ([losses, draws, wins], ends) = results.into_inner().map_err(|_| "một luồng bị lỗi")?;
     let score = (f64::from(wins) + f64::from(draws) / 2.0) / f64::from(losses + draws + wins);
     println!(
         "thắng {wins}, hòa {draws}, thua {losses}, được {:.1}%",
         score * 100.0
     );
+    // `TooLong` là hết số lượt cho phép, không phải hòa theo luật.
+    for ((points, reason), count) in ends {
+        println!(
+            "  {} vì {reason}: {count}",
+            ["thua", "hòa", "thắng"][points]
+        );
+    }
     Ok(())
 }
 

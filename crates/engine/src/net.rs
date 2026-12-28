@@ -137,8 +137,7 @@ impl Net {
         let us = usize::from(turn == Color::Black);
         let stage = stage(sums.count);
         let (mine, yours) = self.output[stage * 2 * HIDDEN..][..2 * HIDDEN].split_at(HIDDEN);
-        let total =
-            i64::from(dot(&sums.sides[us], mine)) + i64::from(dot(&sums.sides[1 - us], yours));
+        let total = dot(&sums.sides[us], mine) + dot(&sums.sides[1 - us], yours);
         let total = total / i64::from(QA) + i64::from(self.output_bias[stage]);
         (total * i64::from(SCALE) / i64::from(QA * QB)).clamp(-i64::from(MOST), i64::from(MOST))
             as i32
@@ -151,14 +150,20 @@ impl Net {
 }
 
 /// Đầu ra của nút ẩn là bình phương của phần nằm trong 0 đến `QA`.
-fn dot(sums: &[i16; HIDDEN], weights: &[i16]) -> i32 {
-    sums.iter()
-        .zip(weights)
-        .map(|(&sum, &weight)| {
+///
+/// Trọng số lớn nhất mà tệp mạng được phép có đủ làm tràn số 32 bit khi cộng cả 512 nút, nên cộng
+/// từng 256 nút, phần này luôn vừa.
+fn dot(sums: &[i16; HIDDEN], weights: &[i16]) -> i64 {
+    const PART: usize = 256;
+    const _: () = assert!(PART as i64 * (QA * QA * OUTPUT_MOST as i32) as i64 <= i32::MAX as i64);
+    let part = |(sums, weights): (&[i16], &[i16])| -> i64 {
+        let each = sums.iter().zip(weights).map(|(&sum, &weight)| {
             let on = sum.clamp(0, QA as i16);
             i32::from(on * weight) * i32::from(on)
-        })
-        .sum()
+        });
+        i64::from(each.sum::<i32>())
+    };
+    sums.chunks(PART).zip(weights.chunks(PART)).map(part).sum()
 }
 
 /// Giai đoạn của ván khi trên bàn còn `count` quân.
@@ -239,6 +244,18 @@ mod tests {
         net.input.iter_mut().for_each(|w| *w = any(60));
         net.output.iter_mut().for_each(|w| *w = any(60));
         net
+    }
+
+    #[test]
+    fn the_largest_weights_a_file_may_hold_do_not_overflow() {
+        for (weight, expected) in [(OUTPUT_MOST, 2_000), (-OUTPUT_MOST, -2_000)] {
+            let mut net = Net::zero();
+            net.bias.fill(QA as i16);
+            net.output.fill(weight);
+            let net = Net::from_bytes(&net.to_bytes()).expect("tệp này được nhận");
+            let pos = Position::initial();
+            assert_eq!(net.evaluate(&pos) - crate::evaluate(&pos), expected);
+        }
     }
 
     #[test]

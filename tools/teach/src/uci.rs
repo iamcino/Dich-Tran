@@ -49,6 +49,11 @@ pub struct Uci {
 impl Uci {
     /// Mạng của engine phải nằm cùng thư mục với tệp chạy.
     pub fn start(teacher: Teacher, path: &Path) -> Result<Self, Box<dyn Error>> {
+        Self::start_with(teacher, path, 8)
+    }
+
+    /// Như [`Uci::start`], với bảng nhớ `hash` MiB.
+    pub fn start_with(teacher: Teacher, path: &Path, hash: usize) -> Result<Self, Box<dyn Error>> {
         let path = path.canonicalize()?;
         let dir = path.parent().ok_or("thiếu thư mục engine")?;
         // Thiếu mạng thì Fairy-Stockfish lặng lẽ dùng cách chấm cũ, yếu hơn nhiều.
@@ -75,11 +80,18 @@ impl Uci {
             uci.say(&format!("setoption name EvalFile value {net}"))?;
             uci.say("setoption name UCI_Variant value xiangqi")?;
         }
-        uci.say("setoption name Hash value 8")?;
+        uci.say(&format!("setoption name Hash value {hash}"))?;
         uci.say("setoption name Threads value 1")?;
         uci.say("isready")?;
         uci.wait("readyok")?;
         Ok(uci)
+    }
+
+    /// Quên ván cũ, và đợi xong hẳn để việc dọn bảng không ăn vào giờ của nước đầu.
+    pub fn new_game(&mut self) -> Result<(), Box<dyn Error>> {
+        self.say("ucinewgame")?;
+        self.say("isready")?;
+        self.wait("readyok")
     }
 
     pub fn say(&mut self, line: &str) -> std::io::Result<()> {

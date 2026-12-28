@@ -133,6 +133,8 @@ tune! {
     praise_late = 1542, 0, 2048;
     /// Thưởng nước yên tĩnh vừa đi theo mức điểm tĩnh khá lên, phần 16.
     praise_gain = 51, 0, 200;
+    /// Thử nước trong bảng trước khi sinh các nước còn lại.
+    hint_first = 1, 0, 1;
     /// Tìm lại sâu hơn một lượt khi nước giảm hóa ra hơn hẳn.
     deeper = 0, 0, 150;
 }
