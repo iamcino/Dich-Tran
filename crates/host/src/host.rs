@@ -740,13 +740,14 @@ impl Worker {
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
         engine::ready(&entry.game, seat.side)?;
         let model = engine::opponent(seat.level, &entry.model);
-        let job = engine::job(
+        let mut job = engine::job(
             &entry.game,
             seat.level,
             &model,
             engine::threads(seat.level),
             now,
         )?;
+        job.cunning = seat.level == Level::Hard && !entry.puzzle;
         entry.searches.play(&job);
         Ok(job)
     }

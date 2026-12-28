@@ -139,6 +139,29 @@ tune! {
     quiet_late = 0, 0, 1;
     /// Tìm lại sâu hơn một lượt khi nước giảm hóa ra hơn hẳn.
     deeper = 0, 0, 150;
+    /// Gài: phần trăm thời gian dành để tìm nước gài, sau khi đã tìm xong nước hay nhất. 0 là không
+    /// gài. Xem `trap.rs`.
+    trap = 0, 0, 40;
+    /// Nước gài được kém nước hay nhất nhiều nhất chừng này, kể cả khi đối phương trả lời đúng.
+    trap_margin = 0, 0, 60;
+    /// Được kém thêm nhiều nhất chừng này khi đối phương trong ván này hay mất điểm.
+    trap_bold = 0, 0, 100;
+    /// Đối phương mắc bẫy thì mình phải hơn thêm ít nhất chừng này.
+    trap_gain = 0, 50, 500;
+    /// Bên đang tính coi ván hòa là thua chừng này điểm, nên chịu đánh tiếp để tìm thắng.
+    dislike_draw = 0, 0, 300;
+}
+
+impl Tune {
+    /// Thêm phần gài bẫy, cho lúc ngồi đánh với người.
+    pub(crate) const fn cunning(self) -> Self {
+        Self {
+            trap: 10,
+            trap_margin: 0,
+            trap_gain: 80,
+            ..self
+        }
+    }
 }
 
 impl Tune {

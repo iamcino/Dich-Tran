@@ -203,6 +203,7 @@ fn cancel(count: u64) -> Result<Value> {
             model: Model::default(),
             request: request(pos, search_id.clone())?,
             terms: terms(),
+            cunning: false,
             cancel: CancelToken::default(),
         };
         let (events, inbox) = mpsc::channel();

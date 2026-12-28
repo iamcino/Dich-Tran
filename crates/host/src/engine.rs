@@ -135,6 +135,7 @@ pub(crate) fn job(
         },
         terms: game.terms(),
         model: model.clone(),
+        cunning: false,
         cancel: CancelToken::default(),
     })
 }

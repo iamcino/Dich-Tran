@@ -11,6 +11,7 @@ mod eval;
 pub mod learn;
 mod level;
 mod net;
+pub mod plan;
 pub mod puzzle;
 mod review;
 pub mod scoring;
@@ -18,6 +19,7 @@ mod search;
 mod service;
 mod table;
 mod tactics;
+mod trap;
 mod tune;
 
 pub use eval::{EVAL_VERSION, evaluate};

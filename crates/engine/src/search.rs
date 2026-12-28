@@ -19,6 +19,7 @@ use crate::{
     eval::{VALUE, can_attack, cell_score},
     net::{Net, Sums},
     table::{Bound, Entry, Table},
+    trap::Foe,
     tune::Tune,
 };
 
@@ -26,7 +27,7 @@ use crate::{
 pub const MATE: i32 = 30_000;
 /// Số lượt xa nhất tính từ gốc.
 pub const MAX_PLY: usize = 96;
-const MATE_BOUND: i32 = MATE - 1_000;
+pub(crate) const MATE_BOUND: i32 = MATE - 1_000;
 const INFINITY: i32 = MATE + 1;
 /// Điểm của bên không phải đổi nước khi đối phương chiếu dai trong luật thi đấu.
 /// Dưới ngưỡng chiếu hết, vì bên kia còn được đổi nước.
@@ -193,6 +194,9 @@ pub struct Report {
     pub depth: u32,
     pub nodes: u64,
     pub elapsed: Duration,
+    /// Nước này là một cái bẫy: trong sáu cách nhìn nông, chừng này cách sẽ trả lời bằng nước
+    /// thua. 0 là nước thường.
+    pub trap: u32,
 }
 
 impl Report {
@@ -292,6 +296,8 @@ pub struct Searcher {
     memory: Memory,
     /// Như `memory`, của từng luồng phụ.
     others: Vec<Memory>,
+    /// Đối phương trong ván này, khi gài.
+    foe: Option<Box<Foe>>,
 }
 
 /// Những gì học được về thứ tự nước đi, dùng tiếp cho nước sau của cùng ván.
@@ -341,6 +347,7 @@ impl Searcher {
             last: None,
             memory: Memory::default(),
             others: Vec::new(),
+            foe: None,
         }
     }
 
@@ -437,6 +444,7 @@ impl Searcher {
         let helpers = limits.threads.saturating_sub(1);
         self.others.resize_with(helpers, Memory::default);
         let others = &mut self.others;
+        let foe = &mut self.foe;
         let (report, mut run) = thread::scope(|scope| {
             // Cả khi luồng chính lỗi, luồng phụ vẫn phải dừng.
             let _done = Done(&team);
@@ -455,7 +463,19 @@ impl Searcher {
                     });
             }
             let mut run = begin(memory);
-            (run.deepen(&mut on_depth), run)
+            let share = options.tune.trap.clamp(0, 90) as u32;
+            if share == 0 || only.is_some() {
+                return (run.deepen(&mut on_depth), run);
+            }
+            run.limits.time = limits.time.map(|time| time * (100 - share) / 100);
+            run.limits.nodes = limits.nodes / 100 * u64::from(100 - share);
+            let mut report = run.deepen(&mut on_depth);
+            run.limits = limits;
+            if let Some(report) = &mut report {
+                run.stopped = false;
+                run.set_trap(foe, report);
+            }
+            (report, run)
         });
         if cancel.is_cancelled() {
             return Finish::Cancelled;
@@ -479,7 +499,7 @@ impl Searcher {
 }
 
 /// `pos` có phải là `last` đi thêm vài nước không.
-fn continues(pos: &Position, last: &Position) -> bool {
+pub(crate) fn continues(pos: &Position, last: &Position) -> bool {
     let more = pos.ply().saturating_sub(last.ply());
     let mut back = pos.clone();
     (0..more).for_each(|_| {
@@ -508,7 +528,7 @@ impl Drop for Done<'_> {
     }
 }
 
-struct Run<'a> {
+pub(crate) struct Run<'a> {
     table: &'a Table,
     team: &'a Team,
     /// Số thứ tự của luồng phụ. Trống là luồng chính.
@@ -700,6 +720,7 @@ impl<'a> Run<'a> {
                 depth,
                 nodes: self.total(),
                 elapsed: self.started.elapsed(),
+                trap: 0,
             };
             on_depth(&report);
             done = Some(report);
@@ -785,8 +806,40 @@ impl<'a> Run<'a> {
                 depth: 0,
                 nodes: self.total(),
                 elapsed: self.started.elapsed(),
+                trap: 0,
             },
         }
+    }
+
+    // Những chỗ mà `trap.rs` cần.
+
+    pub(crate) fn options(&self) -> Options {
+        self.options
+    }
+
+    pub(crate) fn terms(&self) -> Terms {
+        self.terms
+    }
+
+    pub(crate) fn position(&self) -> &Position {
+        &self.pos
+    }
+
+    pub(crate) fn play(&mut self, mv: Move) {
+        self.make(mv);
+    }
+
+    pub(crate) fn undo(&mut self) {
+        self.unmake();
+    }
+
+    pub(crate) fn out_of_time(&self) -> bool {
+        self.stopped
+    }
+
+    /// Điểm của bên đến lượt ở thế hiện tại, cách gốc `ply` lượt.
+    pub(crate) fn worth(&mut self, depth: i32, alpha: i32, beta: i32, ply: usize) -> i32 {
+        self.node(depth, alpha, beta, ply, false).score
     }
 
     fn top(&self) -> &Frame {
@@ -967,7 +1020,7 @@ impl<'a> Run<'a> {
         let back = frame
             .before
             .filter(|&i| self.options.cycles && i >= self.root)?;
-        Some(Value::historic(self.cycle_score(back)))
+        Some(Value::historic(self.cycle_score(back, ply)))
     }
 
     fn verdict(&mut self, path: u64) -> Option<Outcome> {
@@ -994,7 +1047,7 @@ impl<'a> Run<'a> {
     fn ended(&self, end: Outcome, ply: usize) -> i32 {
         let us = self.pos.turn();
         if end.winner == Winner::Draw {
-            0
+            self.drawn(ply)
         } else if end.winner == winner(us) {
             MATE - ply as i32
         } else {
@@ -1002,10 +1055,21 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Điểm của ván hòa, nhìn từ bên đang đến lượt ở nút cách gốc `ply` lượt. Bên ở gốc có thể
+    /// chê hòa để đi tìm thắng.
+    fn drawn(&self, ply: usize) -> i32 {
+        let dislike = self.options.tune.dislike_draw;
+        if ply.is_multiple_of(2) {
+            -dislike
+        } else {
+            dislike
+        }
+    }
+
     /// Điểm khi hai bên cứ đi mãi vòng lặp từ `back` đến nút này.
-    fn cycle_score(&self, back: usize) -> i32 {
+    fn cycle_score(&self, back: usize, ply: usize) -> i32 {
         if self.terms.ruleset == Ruleset::CasualV1 {
-            return 0;
+            return self.drawn(ply);
         }
         // Thế có cùng lượt với nút này cách nhau số chẵn. `check` ở đó nghĩa là đối
         // phương vừa chiếu.
@@ -1016,7 +1080,7 @@ impl<'a> Run<'a> {
         match (they, we) {
             (true, false) => PERPETUAL,
             (false, true) => -PERPETUAL,
-            _ => 0,
+            _ => self.drawn(ply),
         }
     }
 

@@ -26,8 +26,10 @@ mod arena;
 mod exam;
 mod lab;
 mod own;
+mod plan;
 mod serve;
 mod source;
+mod trap;
 mod uci;
 use source::{Kind, Label};
 use uci::{Teacher, Uci};
@@ -89,6 +91,10 @@ fn main() -> ExitCode {
             arena::trial([new, old], limit, pairs, round, high)
         }
         ["lab", ref rest @ ..] => lab::run(rest),
+        ["plan", side, nodes, seconds, sound, out] => plan::run(side, nodes, seconds, sound, out),
+        ["traps", side, plain, foe, limit, theirs, pairs, round] => {
+            trap::run([side, plain, foe], limit, theirs, pairs, round)
+        }
         ["serve", side] => {
             arena::Player::parse(side).and_then(|p| serve::serve(p.net.as_ref().clone(), p.options))
         }
