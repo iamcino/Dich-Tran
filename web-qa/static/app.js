@@ -12,6 +12,8 @@ function updateSetup(){
 }
 function applyPrefs(){ $("side").value=prefs.side;$("level").value=String(prefs.level);$("rule").value=String(prefs.rule);$("boardMaterial").value=String(prefs.board);$("pieceMaterial").value=String(prefs.piece);updateSetup(); }
 function machineTurn(){return game.mode==="machine" && e.dt_status()<2 && e.dt_turn()!==(game.side==="black"?1:0);}
+// The machine-only Red opening is not a human move to undo.
+function canUndo(){return !!e&&!pending&&game.rule===0&&e.dt_ply()>(game.mode==="machine"&&game.side==="black"?1:0);}
 function stopWorker(){ generation++; if(worker)worker.terminate();worker=null;pending=false;}
 function render(){
   if(!e)return;
@@ -27,7 +29,7 @@ function render(){
   $("blackName").textContent=game.mode==="local"?"Người chơi":game.side==="black"?"Bạn":"Máy";
   $("status").textContent=status>=2?["","","Đỏ thắng","Xanh thắng","Hòa cờ"][status]:pending?"Máy đang nghĩ…":(turn===0?"Đỏ":"Xanh")+" đến lượt"+(status===1?" · Bị chiếu":"");
   $("hint").textContent=status>=2?"Bắt đầu ván mới để chơi tiếp.":pending?"Máy đang tìm nước hợp lệ.":e.dt_selected()>=0?"Chạm ô đích hoặc chọn quân khác.":"Chạm quân rồi chạm ô muốn tới.";
-  $("undo").disabled=pending||ply===0||game.rule!==0;
+  $("undo").disabled=!canUndo();
   const list=$("history");list.replaceChildren();
   if(ply===0){const li=document.createElement("li");li.textContent="Chưa có nước đi";list.append(li);}else{
     for(let n=Math.max(0,ply-16);n<ply;n++){const m=e.dt_history_at(n);const li=document.createElement("li");li.value=n+1;li.textContent=coord(m>>>7)+" → "+coord(m&127);list.append(li);}
@@ -71,7 +73,7 @@ for(const id of ["mode","side","level","rule"])$(id).addEventListener("change",u
 $("new").addEventListener("click",()=>start(configFromUI()));
 $("quick").addEventListener("click",()=>{$("mode").value="machine";applyPrefs();start({mode:"machine",side:prefs.side,rule:prefs.rule,level:prefs.level});});
 $("flip").addEventListener("click",()=>{flipped=!flipped;e.dt_flip(+flipped);render();});
-$("undo").addEventListener("click",()=>{if(pending||game.rule!==0)return;stopWorker();e.dt_undo();if(game.mode==="machine"&&machineTurn()&&e.dt_ply()>0)e.dt_undo();render();});
+$("undo").addEventListener("click",()=>{if(!canUndo())return;stopWorker();e.dt_undo();if(game.mode==="machine"&&machineTurn()&&e.dt_ply()>0)e.dt_undo();render();});
 for(const id of ["boardMaterial","pieceMaterial"])$(id).addEventListener("change",()=>{prefs.board=+$("boardMaterial").value;prefs.piece=+$("pieceMaterial").value;savePrefs();e.dt_materials(prefs.board,prefs.piece);render();});
 new ResizeObserver(()=>render()).observe(wrap);
 for(const id of ["new","quick","undo","flip","boardMaterial","pieceMaterial"])$(id).disabled=true;
