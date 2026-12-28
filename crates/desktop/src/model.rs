@@ -217,6 +217,7 @@ impl DesktopUpgrade {
             use dt_engine::learn::{Outcome, Step};
             let label = match event {
                 UpgradeEvent::Step(Step::Reviewing { .. }) => "Đang học từ ván cũ".into(),
+                UpgradeEvent::Step(Step::Solving { .. }) => "Đang giải thế khó".into(),
                 UpgradeEvent::Step(Step::Playing { .. }) => "Đang tự đấu".into(),
                 UpgradeEvent::Step(Step::Fitting { .. }) => "Đang luyện bộ đánh giá".into(),
                 UpgradeEvent::Step(Step::Gating { .. }) => "Đang kiểm định bản mới".into(),
@@ -2601,7 +2602,7 @@ mod tests {
         let file = temp.0.join("game.sqlite");
         let mut model = GameModel::open_for_app(&file).unwrap();
         assert!(model._upgrade.is_some(), "{:?}", model.learning_status());
-        assert_eq!(model.puzzles.len(), 1_273);
+        assert_eq!(model.puzzles.len(), 1_303);
         let learning = file.with_extension("learning-v1");
         assert!(learning.join("models").is_dir());
         assert!(learning.join("data").is_dir());
@@ -2610,7 +2611,7 @@ mod tests {
         );
         model.engine_choice = Some(EngineSeat {
             side: Side::Red,
-            level: Level::Easy,
+            level: Level::Hard,
         });
         model.untimed_choice = true;
         model.start_new().unwrap();

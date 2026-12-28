@@ -29,7 +29,7 @@ impl Level {
         let (nodes, ms) = match self {
             Level::Easy => (600, 1_000),
             Level::Medium => (20_000, 2_000),
-            Level::Hard => (4_000_000, 5_000),
+            Level::Hard => (2_000_000, 5_000),
         };
         Limits {
             nodes,

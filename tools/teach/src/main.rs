@@ -1,0 +1,324 @@
+//! Luyện bộ đánh giá theo điểm của một engine ngoài, và đo sức với engine đó.
+//! Cách dùng từng bước ở `README.md`.
+
+use std::{
+    error::Error,
+    fs::{self, File},
+    io::{BufWriter, Write},
+    path::Path,
+    process::ExitCode,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use dt_engine::{
+    CancelToken, Finish, Limits, Net, Options, Searcher,
+    learn::{Recipe, Sample, fit, opening, random, start},
+};
+use dt_rules::{Color, Move, Pace, Position, Ruleset, Terms, Winner};
+
+mod uci;
+use uci::{Teacher, Uci};
+
+type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+/// Dạng một thế trong tệp: 90 ô, 1 nếu Đỏ đến lượt, điểm 16 bit little-endian nhìn từ bên đến
+/// lượt, kết quả ván của bên đó (0 thua, 1 hòa, 2 thắng).
+const BYTES: usize = 94;
+const LONGEST: usize = 240;
+/// Hai bên cách nhau chừng này điểm trong sáu lượt liền thì coi như xong ván.
+const DECIDED: i32 = 1_200;
+
+const HELP: &str = "cách dùng:
+  dt-teach make <fairy|pikafish> <engine> <giây> <nút> <hạt giống> <thư mục>
+  dt-teach fit  <mạng ra> <số vòng> <bước học> <hệ số điểm> <tệp dữ liệu...>
+  dt-teach duel <mạng> <fairy|pikafish> <engine> <giới hạn, như 100ms hoặc 5000> <cặp ván> <đợt>";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let done = match args[..] {
+        ["make", teacher, engine, seconds, nodes, seed, dir] => {
+            make(teacher, engine, seconds, nodes, seed, dir)
+        }
+        ["fit", out, epochs, rate, scale, ref files @ ..] if !files.is_empty() => {
+            learn(out, epochs, rate, scale, files)
+        }
+        ["duel", net, teacher, engine, limit, pairs, round] => {
+            duel(net, teacher, engine, limit, pairs, round)
+        }
+        _ => Err(HELP.into()),
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn terms() -> Terms {
+    Terms::new(Ruleset::CasualV1, Pace::Standard)
+}
+
+fn cores() -> usize {
+    thread::available_parallelism().map_or(1, usize::from)
+}
+
+fn teacher(word: &str) -> Result<Teacher> {
+    Teacher::parse(word).ok_or_else(|| format!("không biết thầy {word}").into())
+}
+
+/// Chạy `job` trên mọi nhân, trả về lỗi đầu tiên nếu có.
+fn everywhere(job: impl Fn(usize) -> Result<()> + Sync) -> Result<()> {
+    thread::scope(|scope| {
+        let job = &job;
+        let workers: Vec<_> = (0..cores()).map(|i| scope.spawn(move || job(i))).collect();
+        workers
+            .into_iter()
+            .try_for_each(|w| w.join().map_err(|_| "một luồng bị lỗi")?)
+    })
+}
+
+/// Thầy tự đấu từ khai cuộc ngẫu nhiên và tự chấm từng thế. Mỗi lần chạy dùng hạt giống khác thì
+/// ra ván khác, nên cứ chạy từng chặng ngắn rồi gom tệp lại.
+fn make(name: &str, engine: &str, seconds: &str, nodes: &str, seed: &str, dir: &str) -> Result<()> {
+    let teacher = teacher(name)?;
+    let end = Instant::now() + Duration::from_secs(seconds.parse()?);
+    let first: u64 = seed.parse()?;
+    let limit = format!("nodes {}", nodes.parse::<u64>()?);
+    fs::create_dir_all(dir)?;
+    let (next, total) = (AtomicU64::new(first), AtomicU64::new(0));
+    everywhere(|worker| {
+        let mut uci = Uci::start(teacher, Path::new(engine)).map_err(|e| e.to_string())?;
+        let path = Path::new(dir).join(format!("{name}-{first}-{worker}"));
+        let mut file = BufWriter::new(File::create_new(path)?);
+        while Instant::now() < end {
+            let seed = next.fetch_add(1, Ordering::Relaxed);
+            let samples = lesson(&mut uci, seed, &limit)?;
+            for sample in &samples {
+                file.write_all(&pack(sample))?;
+            }
+            total.fetch_add(samples.len() as u64, Ordering::Relaxed);
+        }
+        Ok(file.flush()?)
+    })?;
+    println!(
+        "{} thế. Hạt giống tiếp theo: {}",
+        total.into_inner(),
+        next.into_inner()
+    );
+    Ok(())
+}
+
+/// Một ván của thầy. Bỏ thế đang bị chiếu, thế có nước bắt quân, và thế đã thấy chiếu hết.
+fn lesson(uci: &mut Uci, seed: u64, limit: &str) -> Result<Vec<Sample>> {
+    let terms = terms();
+    let mut below = random(seed ^ 0x77aa);
+    let mut pos = Position::from_fen(&start(seed, terms).fen()).map_err(|e| e.to_string())?;
+    let (mut samples, mut sure) = (Vec::new(), 0i32);
+    let winner = loop {
+        if let Some(end) = pos.outcome_under(terms) {
+            break end.winner;
+        }
+        if pos.ply() > LONGEST {
+            break Winner::Draw;
+        }
+        let answer = uci
+            .think(&pos.fen(), &[], limit)
+            .map_err(|e| e.to_string())?;
+        let red = answer.score * i32::from(pos.turn().sign());
+        sure = match red {
+            r if r > DECIDED => sure.max(0) + 1,
+            r if r < -DECIDED => sure.min(0) - 1,
+            _ => 0,
+        };
+        let calm = !pos.in_check() && pos.board()[usize::from(answer.mv.to())] == 0;
+        if calm && !answer.mate {
+            samples.push(Sample {
+                board: *pos.board(),
+                red_to_move: pos.turn() == Color::Red,
+                score: answer.score.clamp(-3_000, 3_000) as i16,
+                result: 1,
+            });
+        }
+        match sure {
+            6.. => break Winner::Red,
+            ..=-6 => break Winner::Black,
+            _ => {}
+        }
+        // Thỉnh thoảng đi bừa ở khai cuộc, để ván đa dạng.
+        let mv = if pos.ply() < 30 && below(14) == 0 {
+            let moves = pos.legal_moves();
+            moves[below(moves.len())]
+        } else {
+            answer.mv
+        };
+        pos.try_make(mv).map_err(|e| e.to_string())?;
+    };
+    for sample in &mut samples {
+        sample.result = match winner {
+            Winner::Draw => 1,
+            Winner::Red => 2 * u8::from(sample.red_to_move),
+            Winner::Black => 2 * u8::from(!sample.red_to_move),
+        };
+    }
+    Ok(samples)
+}
+
+fn pack(sample: &Sample) -> [u8; BYTES] {
+    let mut bytes = [0; BYTES];
+    for (byte, &cell) in bytes.iter_mut().zip(&sample.board) {
+        *byte = cell as u8;
+    }
+    bytes[90] = u8::from(sample.red_to_move);
+    bytes[91..93].copy_from_slice(&sample.score.to_le_bytes());
+    bytes[93] = sample.result;
+    bytes
+}
+
+fn unpack(bytes: &[u8], scale: f32) -> Sample {
+    let score = f32::from(i16::from_le_bytes([bytes[91], bytes[92]])) * scale;
+    Sample {
+        board: std::array::from_fn(|i| bytes[i] as i8),
+        red_to_move: bytes[90] == 1,
+        score: score.clamp(-3_000.0, 3_000.0) as i16,
+        result: bytes[93],
+    }
+}
+
+/// Luyện từ đầu, chỉ theo điểm của thầy. Phần cuối của tệp cuối cùng để đo sai số.
+fn learn(out: &str, epochs: &str, rate: &str, scale: &str, files: &[&str]) -> Result<()> {
+    let from = |t: Teacher| files.iter().any(|f| f.contains(t.name()));
+    if from(Teacher::Fairy) == from(Teacher::Pikafish) {
+        return Err(
+            "đường dẫn mỗi tệp phải có chữ fairy hoặc pikafish, và chỉ học một thầy mỗi lần".into(),
+        );
+    }
+    let scale: f32 = scale.parse()?;
+    let mut samples = Vec::new();
+    for file in files {
+        let bytes = fs::read(file)?;
+        samples.extend(bytes.chunks_exact(BYTES).map(|b| unpack(b, scale)));
+    }
+    println!("{} thế", samples.len());
+    // Thang điểm khớp kết quả ván nhất. Hai thầy lệch nhau ở đây thì chỉnh bằng hệ số điểm.
+    for width in [200.0, 300.0, 400.0, 500.0, 650.0, 800.0] {
+        let miss = |s: &Sample| {
+            let guess = 1.0 / (1.0 + (-f64::from(s.score) / width).exp());
+            (guess - f64::from(s.result) / 2.0).powi(2)
+        };
+        let some = || samples.iter().step_by(17);
+        let mean = some().map(miss).sum::<f64>() / some().count().max(1) as f64;
+        println!("thang {width}: lệch {mean:.4}");
+    }
+    let recipe = Recipe {
+        epochs: epochs.parse()?,
+        batch: 4_096,
+        rate: rate.parse()?,
+        threads: cores(),
+        ..Recipe::default()
+    };
+    let started = Instant::now();
+    let done = fit(None, &samples, recipe, |epoch, miss| {
+        println!("vòng {}: {miss:.6}, {:.0?}", epoch + 1, started.elapsed());
+        true
+    });
+    println!(
+        "chưa luyện: {:.6}. Mạng {}",
+        done.held_out[0],
+        done.net.id()
+    );
+    Ok(fs::write(out, done.net.to_bytes())?)
+}
+
+fn limits(text: &str) -> Result<(String, Limits)> {
+    let mut limits = Limits::default();
+    let theirs = match text.strip_suffix("ms") {
+        Some(ms) => {
+            limits.time = Some(Duration::from_millis(ms.parse()?));
+            format!("movetime {ms}")
+        }
+        None => {
+            limits.nodes = text.parse()?;
+            format!("nodes {text}")
+        }
+    };
+    Ok((theirs, limits))
+}
+
+/// Mỗi khai cuộc đánh hai ván đổi màu, hai bên cùng giới hạn, mỗi bên một luồng.
+fn duel(net: &str, name: &str, engine: &str, limit: &str, pairs: &str, round: &str) -> Result<()> {
+    let teacher = teacher(name)?;
+    let net = Arc::new(Net::from_bytes(&fs::read(net)?).map_err(|e| format!("{e:?}"))?);
+    let (theirs, ours) = limits(limit)?;
+    let (games, round): (u64, u64) = (pairs.parse::<u64>()? * 2, round.parse()?);
+    let (next, results) = (AtomicU64::new(0), Mutex::new([0u32; 3]));
+    everywhere(|_| {
+        let mut uci = Uci::start(teacher, Path::new(engine)).map_err(|e| e.to_string())?;
+        let mut searcher = Searcher::with_net(32 << 20, net.clone());
+        loop {
+            let game = next.fetch_add(1, Ordering::Relaxed);
+            if game >= games {
+                return Ok(());
+            }
+            let from = opening((1 << 41) + round * 1_000_000 + game / 2, 8, terms());
+            let side = if game % 2 == 0 {
+                Color::Red
+            } else {
+                Color::Black
+            };
+            uci.say("ucinewgame")?;
+            let points = play(&mut uci, &mut searcher, &from.fen(), side, &theirs, ours)?;
+            results.lock().map_err(|_| "một luồng bị lỗi")?[points] += 1;
+        }
+    })?;
+    let [losses, draws, wins] = results.into_inner().map_err(|_| "một luồng bị lỗi")?;
+    let score = (f64::from(wins) + f64::from(draws) / 2.0) / f64::from(losses + draws + wins);
+    println!(
+        "thắng {wins}, hòa {draws}, thua {losses}, được {:.1}%",
+        score * 100.0
+    );
+    Ok(())
+}
+
+/// 0 là mình thua, 1 là hòa, 2 là mình thắng.
+fn play(
+    uci: &mut Uci,
+    searcher: &mut Searcher,
+    fen: &str,
+    side: Color,
+    theirs: &str,
+    ours: Limits,
+) -> Result<usize> {
+    let terms = terms();
+    let mut pos = Position::from_fen(fen).map_err(|e| e.to_string())?;
+    while pos.ply() <= 300 {
+        if let Some(end) = pos.outcome_under(terms) {
+            return Ok(match (end.winner, side) {
+                (Winner::Draw, _) => 1,
+                (Winner::Red, Color::Red) | (Winner::Black, Color::Black) => 2,
+                _ => 0,
+            });
+        }
+        let mv = if pos.turn() == side {
+            let cancel = CancelToken::default();
+            match searcher.search(&pos, terms, ours, Options::default(), &cancel, |_| {}) {
+                Finish::Best { mv, .. } => mv,
+                other => return Err(format!("engine dừng lạ: {other:?}").into()),
+            }
+        } else {
+            let moves: Vec<Move> = pos.moves().collect();
+            uci.think(fen, &moves, theirs)
+                .map_err(|e| e.to_string())?
+                .mv
+        };
+        pos.try_make(mv).map_err(|e| e.to_string())?;
+    }
+    Ok(1)
+}

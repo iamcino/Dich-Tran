@@ -1,6 +1,6 @@
 # dt-engine
 
-Engine Cờ tướng của Dịch Trận, do đội B phụ trách. Viết bằng Rust, chạy offline bằng CPU, một luồng, không bắt buộc có tệp trọng số. Luật lấy hoàn toàn từ `dt-rules`. Chỉ chơi cờ tướng thường, chưa có cờ úp.
+Engine Cờ tướng của Dịch Trận, do đội B phụ trách. Viết bằng Rust, chạy offline bằng CPU, một luồng. Luật lấy hoàn toàn từ `dt-rules`. Chỉ chơi cờ tướng thường, chưa có cờ úp.
 
 ## Dùng từ desktop
 
@@ -21,29 +21,33 @@ engine.cancel(&search_id);                  // gọi nhiều lần cũng đượ
 
 ## Mức chơi
 
-| Mức | Số nút | Thời gian tối đa |
-|---|---:|---:|
-| `easy` | 600 | 1 giây |
-| `medium` | 20.000 | 2 giây |
-| `hard` | 4.000.000 | 5 giây |
+| Mức | Số nút | Thời gian tối đa | Bản dùng |
+|---|---:|---:|---|
+| `easy` | 600 | 1 giây | Engine gốc |
+| `medium` | 20.000 | 2 giây | Engine gốc |
+| `hard` | 2.000.000 | 5 giây | Bản đã học mới nhất |
 
-Cách chọn mốc: Dễ nhìn trước khoảng một đến hai lượt, ngang engine chỉ tìm sâu 1 (54% điểm sau 120 ván) và kém tìm sâu 2 (28%). Khó dừng dưới 2 giây trên máy đo. Đây là số tự đấu, chưa có người chơi thật thử.
+- Dễ nhìn trước khoảng một đến hai lượt, ngang engine chỉ tìm sâu 1 (54% điểm sau 120 ván) và kém tìm sâu 2 (28%).
+- Dễ và Vừa giữ engine gốc vì người chơi đã quen sức đó, và mức trong hồ sơ đo bằng nó. Chỉ Khó mạnh lên theo từng lần nâng cấp.
+- Khó nghĩ khoảng 2,5 giây trên máy đo. Đây là số tự đấu, chưa có người chơi thật thử.
 
 Số nút quyết định sức chơi, nên cùng thế cờ thì máy nào cũng ra cùng nước, trừ khi hết thời gian trước. Hệ quả là máy đi lại đúng nước cũ nếu người chơi lặp lại đúng ván cũ.
 
 ## Cách tìm
 
-- Negamax alpha-beta tìm sâu dần, chỉ dùng kết quả của vòng đã tìm xong. PVS, giảm độ sâu cho nước xếp cuối, bỏ nhánh có điểm tĩnh quá xa, tìm thêm khi bị chiếu.
+- Negamax alpha-beta tìm sâu dần. PVS, giảm độ sâu cho nước xếp cuối, bỏ nhánh có điểm tĩnh quá xa, tìm thêm khi bị chiếu.
+- Có hai cách tìm, chọn bằng `Options`. `Options::FIRST` là cách của bản đầu tiên, đi cùng engine gốc: mức Dễ, mức Vừa, chấm điểm, nhận xét nước đi và độ khó của kho thế đều đo bằng nó nên phải giữ nguyên. Bản đã học dùng cách mặc định, thêm: nhường thử một lượt, giảm độ sâu theo cả độ sâu lẫn thứ tự nước, bỏ nước yên tĩnh xếp cuối, bỏ nước bắt lỗ khi hết độ sâu, cửa sổ hẹp ở gốc, nhớ nước hay theo hai nước vừa đi, nghĩ hết ngân sách, và dùng lại kết quả của nước trước trong cùng ván.
+- Dùng lại kết quả của nước trước nghĩa là nước đi còn tùy các nước engine đã nghĩ trong ván đó. Cùng ván, cùng thứ tự hỏi thì vẫn ra cùng nước.
 - Hết độ sâu thì xét tiếp các nước bắt quân, tối đa 12 lượt. Bị chiếu thì thử mọi nước đỡ.
 - Bảng chuyển vị cỡ cố định. Điểm dựa trên lặp thế hoặc đếm lượt không được ghi vào bảng. Khóa gồm cả các thế đã lặp, và số lượt không bắt quân khi gần giới hạn hòa.
-- Đánh giá là vật chất cộng vị trí. `EVAL_VERSION` tăng khi đổi số.
+- Đánh giá gốc là vật chất cộng vị trí. `EVAL_VERSION` tăng khi đổi số. Bản đã học cộng thêm một mạng NNUE, xem mục "Tự nâng cấp".
 - Kết quả ván hỏi thẳng `Position::outcome_under`. Trong nhánh tìm, thế quay lại lần đầu đã được coi là lặp mãi: hòa, hoặc bên chiếu dai chịu thiệt nếu là luật thi đấu.
 
 Giới hạn đã biết:
 
 - Đuổi dai chỉ được xét khi luật thật sự xử, nên máy có thể đuổi vài vòng rồi mới đổi nước. Điều chín hiệp tấn công chỉ xét ở nước sắp đi và nước đáp, vì phân xử tốn cỡ một mili giây.
 - Một lần phân xử CXA có thể mất tới 0,13 giây, và lệnh hủy phải chờ xong lần đó. Chỉ xảy ra khi thế đã lặp nhiều.
-- Chưa có sách khai cuộc, bảng tàn cuộc, NNUE. Chưa đo Elo.
+- Chưa có sách khai cuộc và bảng tàn cuộc.
 
 ## Tự nâng cấp
 
@@ -56,14 +60,29 @@ let upgrade = AutoUpgrade::start(&host, &dir, |event| { /* UpgradeEvent, có th�
 
 - Học từ ván thật: `Host::played` đưa 2.000 ván gần nhất, gồm người với người, người với máy và lượt giải thế. Engine tự chấm từng thế rồi ghép với kết quả ván. Cứ năm ván tự đấu có một ván đi tiếp từ giữa một ván thật. Ván hết giờ chỉ lấy thế cờ, không lấy kết quả. Tệp học không mang tên người hay mã ván. Cờ úp chưa có, vì engine chưa chơi cờ úp.
 - Dùng một luồng ở nền. Một đợt không hơn được bản cũ thì nghỉ 10 phút, rồi gấp đôi dần tới 6 giờ.
-- Ứng dụng kèm sẵn một bản đã học (`models/bundled.net`, lý lịch ở `bundled.json`). Kho trống hay hỏng thì dùng bản này.
-- Mạng nhỏ (`net.rs`, 64 nút ẩn mỗi bên, tệp 162 KB) chỉ học phần chênh so với `eval.rs`. Mạng toàn số 0 chơi đúng như engine gốc. Tính bằng số nguyên, nên máy nào cũng ra cùng điểm.
+- Ứng dụng kèm sẵn một bản đã học (`models/bundled.net`, lý lịch ở `bundled.json`), xem mục "Bản kèm ứng dụng". Kho trống hay hỏng thì dùng bản này. Mạng theo dạng tệp cũ không đọc được nữa, nên máy đã tự học bằng bản trước cũng chuyển sang bản này.
+- Mỗi đợt, bản đang dùng thử giải 16 thế trong `puzzles/book-open.txt`, là các thế sách mà engine của dự án chưa giải được. Chỉ thế có cây thắng đủ mọi nước đáp, kiểm lại bằng luật, mới tính là giải được. Thế đã giải, cả ở đợt này lẫn trong kho, thành dữ liệu học. Bản mạnh hơn thì thử lại từ đầu các thế còn mở.
+- Mạng (`net.rs`, 512 nút ẩn mỗi bên, 8 lớp ra theo số quân còn lại, tệp 1,3 MB) chỉ học phần chênh so với `eval.rs`. Mạng toàn số 0 chơi đúng như engine gốc. Tính bằng số nguyên, nên máy nào cũng ra cùng điểm.
+- Học theo điểm tìm được của từng thế, không trộn kết quả ván. Học tiếp một bản có sẵn thì bước học bằng một phần mười khi học từ đầu, và thế trong các cây thắng chỉ bằng một phần hai mươi số thế của ván đấu: nhiều hơn thì bản mới đánh ván thường kém đi và không lần nào được nhận.
 - Một đợt gồm 4.000 ván tự đấu, luyện, rồi kiểm định. Cứ năm ván có một ván bắt đầu từ thế trong sách (`puzzles/book.txt`) hoặc thế engine từng tự đấu ra (`puzzles/self-play.txt`): engine chỉ nhận thế cờ, không có lời giải, và tự tìm cách thắng.
 - Dữ liệu của 16.000 ván gần nhất được giữ cho các đợt sau. Mỗi ván làm lại được từ hạt giống của nó. Thế trùng bị bỏ. Sai số đo trên các ván để riêng.
 - Kiểm định: tìm ra chiếu hết không ít hơn bản cũ trong `puzzles/tactics.txt`, rồi đấu 200 cặp ván đổi màu từ khai cuộc chưa từng dùng để học, 20.000 nút mỗi nước. Chỉ thay khi cận dưới của khoảng tin cậy 95%, lấy mẫu lại 10.000 lần theo cặp, lớn hơn 50%.
 - Dừng hay mất điện lúc nào cũng được: chạy lại thì tiếp từ chỗ dở, và bản đang dùng luôn nguyên vẹn. Tệp mạng hỏng thì tự lấy bản trước, rồi tới bản kèm ứng dụng. Quay về bản trước bằng tay: `ModelStore::roll_back`.
-- Ván đang mở giữ bản của nó. Bản mới chỉ dùng cho ván mở sau đó. Giải thế, phân tích ván và chấm điểm luôn dùng engine gốc, để điểm các lần so được với nhau.
+- Ván đang mở giữ bản của nó. Bản mới chỉ dùng cho ván mở sau đó. Phân tích ván và chấm điểm luôn dùng engine gốc, để điểm các lần so được với nhau.
 - Tỉ lệ thắng chỉ so hai bản với nhau ở cùng số nút, không phải Elo.
+
+### Bản kèm ứng dụng
+
+Bản này học từ thầy ngoài trên máy phát triển, không phải trên máy người chơi. Ứng dụng không chứa và không gọi engine ngoài nào.
+
+- Học 22,8 triệu thế. Fairy-Stockfish tự đấu từ các khai cuộc ngẫu nhiên và tự chấm điểm từng thế, 100 tới 500 nút mỗi nước. Chỉ học điểm, không học kết quả ván.
+- Mạng cờ tướng của Fairy-Stockfish (`xiangqi-c07e94a5c7cb.nnue`) do nhóm Pikafish luyện, và README kho Networks của họ ghi các mạng luyện cho Fairy-Stockfish là CC0. Trang mạng của Fairy-Stockfish chỉ ghi rõ CC0 cho mạng từ năm 2026, còn mạng này đề ngày 2025-10-31.
+- Mã của Fairy-Stockfish và Pikafish theo GPLv3. Dự án không chép mã, chỉ dùng các kỹ thuật tìm nước đã công bố rộng rãi.
+- Pikafish chỉ làm đối thủ để đo sức. Giấy phép mạng của Pikafish cấm dùng thương mại, kể cả mạng luyện tiếp từ nó, nên không có điểm nào của Pikafish trong dữ liệu học.
+- Kiểm định với bản kèm ứng dụng trước (`net-de93dac08eb959fa`, tìm theo cách cũ), 200 cặp ván, 20.000 nút: thắng 395, hòa 4, thua 1.
+- Đấu Pikafish (bản dựng từ mã nguồn, một luồng), 0,1 giây mỗi nước, 50 ván: thắng 1, hòa 30, thua 19.
+
+Cách luyện lại hay luyện tiếp bản này ở [`tools/teach`](../../tools/teach/README.md).
 
 Chạy tay bằng `cino-trainer`, cách dùng ở đầu `src/bin/trainer.rs`.
 
@@ -114,7 +133,7 @@ cargo run --release -p dt-engine --bin cino-engine-bench -- match easy medium 40
 cargo run --release -p dt-engine --bin cino-engine-bench -- review easy medium 8
 ```
 
-Bộ thế ở `fixtures/positions.json`. Kết quả gốc ở [`bench/`](bench/).
+Bộ thế ở `fixtures/positions.json`. Kết quả gốc ở [`bench/`](bench/). Các số dưới đây đo engine gốc, trước khi mức Khó đổi sang bản đã học.
 
 Windows x64, máy CI của GitHub (Intel Xeon Platinum 8573C), một luồng, bảng 64 MiB, 10 thế. Chưa đo trên máy của người chơi.
 

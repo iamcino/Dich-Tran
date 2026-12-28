@@ -1,4 +1,4 @@
-//! Một đợt tự nâng cấp: tự đấu, luyện, kiểm định, rồi thay bản hoặc giữ nguyên.
+//! Một đợt tự nâng cấp: giải thế, tự đấu, luyện, kiểm định, rồi thay bản hoặc giữ nguyên.
 
 use std::{
     collections::HashSet,
@@ -15,20 +15,37 @@ use dt_rules::{Position, Terms};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Manifest, Match, ModelStore, Played, Recipe, Sample, Verdict, compare, fit, games::start_among,
-    self_play, store::write_whole,
+    Manifest, Match, ModelStore, Played, Recipe, Sample, Verdict, compare, fit,
+    games::start_among,
+    puzzles::{OPEN, bundled_samples, proof_samples},
+    self_play,
+    store::write_whole,
 };
-use crate::{CancelToken, EVAL_VERSION, Limits, Net, puzzle::sha256_hex, tactics};
+use crate::{
+    CancelToken, EVAL_VERSION, Limits, Model, Net, Options,
+    puzzle::{Claim, Guide, Packed, rate, sha256_hex, verify_win},
+    tactics,
+};
 
 /// Mỗi tệp dữ liệu chừng này ván. Dừng giữa chừng chỉ mất nhiều nhất một tệp mỗi luồng.
 const GAMES_PER_FILE: usize = 10;
 const HASH: usize = 64;
 /// Đầu tên tệp dữ liệu của một ván thật.
 const PLAYED: &str = "played-";
+/// Đầu tên tệp của một thế đã giải được: một dòng theo dạng của [`Packed`].
+const SOLVED: &str = "solved-";
+/// Thế trong các cây thắng chỉ được bằng một phần chừng này số thế của ván đấu.
+const LESSON_SHARE: usize = 20;
+/// Bỏ thế nào có cây thắng nhiều nước của Đỏ hơn chừng này.
+const MAX_PROOF: usize = 20_000;
 
 /// Khối lượng của một đợt. Phải giữ nguyên trong suốt một đợt.
 #[derive(Clone, Copy, Debug)]
 pub struct Plan {
+    /// Số thế chưa giải được mà bản đang dùng thử giải trong đợt này.
+    pub puzzles: usize,
+    /// Số nút để tìm đường thắng ở thế gốc.
+    pub puzzle_nodes: u64,
     /// Số ván tự đấu thêm trong đợt này.
     pub games: usize,
     pub nodes: u64,
@@ -47,6 +64,8 @@ pub struct Plan {
 impl Plan {
     pub fn new(terms: Terms, threads: usize) -> Self {
         Self {
+            puzzles: 16,
+            puzzle_nodes: 4_000_000,
             games: 4_000,
             nodes: 3_000,
             keep_games: 16_000,
@@ -67,6 +86,11 @@ impl Plan {
 pub enum Step {
     /// Xem lại các ván đã xong mà chưa học.
     Reviewing {
+        done: usize,
+        of: usize,
+    },
+    /// Giải các thế mà các bản trước chưa giải được.
+    Solving {
         done: usize,
         of: usize,
     },
@@ -125,17 +149,43 @@ struct Progress {
     base: String,
 }
 
+/// Các thế mà một bản đã thử giải với chừng này nút.
+#[derive(Serialize, Deserialize)]
+struct Tried {
+    model: String,
+    nodes: u64,
+    boards: HashSet<String>,
+}
+
 /// Nơi tự học: `dir` giữ dữ liệu tự đấu và chỗ đang làm dở.
 pub struct Learner {
     dir: PathBuf,
     store: ModelStore,
+    /// Thế cần giải, mỗi dòng một FEN.
+    open: &'static str,
+    /// Học cả từ các thế đã giải trong chương trình.
+    lessons: bool,
 }
 
 impl Learner {
     pub fn open(dir: impl Into<PathBuf>, store: ModelStore) -> io::Result<Self> {
         let dir = dir.into();
         fs::create_dir_all(&dir)?;
-        Ok(Self { dir, store })
+        Ok(Self {
+            dir,
+            store,
+            open: OPEN,
+            lessons: true,
+        })
+    }
+
+    /// Chỉ giải và chỉ học các thế này, mỗi dòng một FEN, thay cho các thế trong chương trình.
+    pub fn with_puzzles(self, open: &'static str) -> Self {
+        Self {
+            open,
+            lessons: false,
+            ..self
+        }
     }
 
     pub fn store(&self) -> &ModelStore {
@@ -156,6 +206,7 @@ impl Learner {
         let base = self.store.load();
         let round = self.round(base.id())?;
         self.review(base.net(), played, plan, cancel, &on_step)?;
+        self.solve(&base, round.number, plan, cancel, &on_step)?;
         let start = |seed| start_among(seed, played, plan.terms);
         self.play(base.net(), round.number, &start, plan, cancel, &on_step)?;
         let samples = self.samples(plan)?;
@@ -176,6 +227,7 @@ impl Learner {
                 nodes: plan.gate_nodes,
                 ..Limits::default()
             },
+            options: [Options::default(); 2],
             threads: plan.threads,
             terms: plan.terms,
         };
@@ -285,10 +337,100 @@ impl Learner {
         Ok(())
     }
 
+    /// Cho bản đang dùng thử các thế chưa giải được. Thế giải được thì ghi cùng cây thắng, để
+    /// đợt này và các đợt sau học. Mỗi bản chỉ thử mỗi thế một lần, vì thử lại cũng ra như cũ.
+    fn solve(
+        &self,
+        model: &Model,
+        round: u64,
+        plan: Plan,
+        cancel: &CancelToken,
+        on_step: &(impl Fn(Step) + Sync),
+    ) -> Result<(), LearnError> {
+        let solved: HashSet<String> = self.solved()?.iter().map(|line| board(line)).collect();
+        let path = self.dir.join("tried.json");
+        let tried: Tried = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .filter(|tried: &Tried| {
+                (tried.model.as_str(), tried.nodes) == (model.id(), plan.puzzle_nodes)
+            })
+            .unwrap_or_else(|| Tried {
+                model: model.id().to_owned(),
+                nodes: plan.puzzle_nodes,
+                boards: HashSet::new(),
+            });
+        let all: Vec<&str> = self.open.lines().collect();
+        // Mỗi đợt bắt đầu ở một chỗ khác, để bản nào cũng có lúc tới các thế cuối danh sách.
+        let first = (round as usize).wrapping_mul(plan.puzzles) % all.len().max(1);
+        let turn = || all.iter().cycle().skip(first).take(all.len());
+        let new =
+            |fen: &&&str| !solved.contains(&board(fen)) && !tried.boards.contains(&board(fen));
+        let list: Vec<&str> = turn().filter(new).take(plan.puzzles).copied().collect();
+        let of = list.len();
+        let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let tried = Mutex::new(tried);
+        let work = || -> io::Result<()> {
+            let mut searcher = model.searcher(32 << 20);
+            loop {
+                let Some(fen) = list.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                    return Ok(());
+                };
+                let pos = Position::from_fen(fen).map_err(io::Error::other)?;
+                let mut guide =
+                    Guide::new(&mut searcher, plan.terms, plan.puzzle_nodes / 40, MAX_PROOF);
+                guide.cancel = cancel.clone();
+                let found = guide.prove(&pos, plan.puzzle_nodes);
+                if cancel.is_cancelled() {
+                    return Ok(());
+                }
+                if let Some((moves, tree)) = found
+                    && verify_win(&pos, plan.terms, &tree).is_ok()
+                {
+                    let level = rate(&pos, moves);
+                    let line = Packed::line(moves, Claim::Wins, level, &board(fen), &[tree]);
+                    let name = format!("{SOLVED}{}", &sha256_hex(board(fen).as_bytes())[..32]);
+                    write_checked(&self.dir.join(name), line.as_bytes())?;
+                }
+                let mut tried = tried.lock().unwrap_or_else(PoisonError::into_inner);
+                tried.boards.insert(board(fen));
+                write_whole(&path, &serde_json::to_vec(&*tried)?)?;
+                drop(tried);
+                let done = done.fetch_add(1, Ordering::Relaxed) + 1;
+                on_step(Step::Solving { done, of });
+            }
+        };
+        thread::scope(|scope| {
+            let workers: Vec<_> = (0..plan.threads.clamp(1, of.max(1)))
+                .map(|_| scope.spawn(work))
+                .collect();
+            workers
+                .into_iter()
+                .try_for_each(|worker| worker.join().expect("luồng giải thế không được lỗi"))
+        })?;
+        if cancel.is_cancelled() {
+            return Err(LearnError::Cancelled);
+        }
+        Ok(())
+    }
+
+    /// Các thế mà việc tự học trên máy này đã giải được, mỗi thế một dòng của [`Packed`].
+    pub fn solved(&self) -> io::Result<Vec<String>> {
+        let lines = self.named(SOLVED)?.into_iter();
+        Ok(lines
+            .filter_map(|name| String::from_utf8(read_checked(&self.dir.join(name))?).ok())
+            .collect())
+    }
+
     fn played_files(&self) -> io::Result<Vec<String>> {
+        self.named(PLAYED)
+    }
+
+    /// Tên các tệp bắt đầu bằng `start`, theo thứ tự.
+    fn named(&self, start: &str) -> io::Result<Vec<String>> {
         let mut names: Vec<_> = fs::read_dir(&self.dir)?
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|name| name.starts_with(PLAYED))
+            .filter(|name| name.starts_with(start))
             .collect();
         names.sort_unstable();
         Ok(names)
@@ -356,21 +498,34 @@ impl Learner {
             fs::remove_file(self.file(round, part))?;
         }
         let mut seen = HashSet::new();
-        let mut samples = Vec::new();
+        let mut new = |sample: &Sample| seen.insert((sample.board, sample.red_to_move));
+        let mut lessons = Vec::new();
+        // Thế đã chứng minh đứng đầu: kết quả của nó là chắc chắn, ván đấu chỉ là một lần thử.
+        if self.lessons {
+            lessons.extend(bundled_samples().into_iter().filter(&mut new));
+        }
+        for line in self.solved()? {
+            lessons.extend(proof_samples(&line).into_iter().filter(&mut new));
+        }
         let played = self.played_files()?.into_iter().map(|n| self.dir.join(n));
         let kept = kept.iter().map(|&(round, part)| self.file(round, part));
         // Ván thật đứng trước, nên thế nào trùng với ván tự đấu thì lấy kết quả của ván thật.
+        let mut games = Vec::new();
         for path in played.chain(kept) {
             let bytes = read_checked(&path).unwrap_or_default();
             for bytes in bytes.chunks_exact(Sample::BYTES) {
                 let bytes = bytes.try_into().expect("đúng độ dài một thế");
-                if let Some(sample) = Sample::from_bytes(bytes)
-                    && seen.insert((sample.board, sample.red_to_move))
-                {
-                    samples.push(sample);
-                }
+                games.extend(Sample::from_bytes(bytes).filter(&mut new));
             }
         }
+        // Lấy đều khắp các thế. Nhiều hơn chừng này thì bản mới đánh ván thường kém đi.
+        let most = match games.len() {
+            0 => lessons.len(),
+            games => games / LESSON_SHARE,
+        };
+        let step = lessons.len().div_ceil(most.max(1)).max(1);
+        let mut samples: Vec<_> = lessons.into_iter().step_by(step).collect();
+        samples.append(&mut games);
         Ok(samples)
     }
 
@@ -405,6 +560,14 @@ impl Learner {
         let bytes = [&round.to_le_bytes()[..], &result.net.to_bytes()].concat();
         write_checked(&path, &bytes)?;
         Ok(Arc::new(result.net))
+    }
+}
+
+/// Phần bàn cờ của một FEN hay một dòng của [`Packed`].
+fn board(line: &str) -> String {
+    match Packed::parse(line) {
+        Some(packed) => packed.board.to_owned(),
+        None => line.split(' ').next().unwrap_or_default().to_owned(),
     }
 }
 

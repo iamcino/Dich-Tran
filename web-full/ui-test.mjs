@@ -155,7 +155,9 @@ try{
  // Menu returns to a separate destination, pauses the active game first.
  click('homeOpen');await wait(()=>!el('mainMenu').hidden);
  click('menuPuzzles');await wait(()=>el('puzzleList').children.length>0&&!el('menuPuzzles').disabled);
- assert.match(el('puzzleCount').textContent,/1273/);assert.equal(document.activeElement,el('puzzlesHeading'));
+ const nativeCatalog=await raw({op:'puzzles'});
+ assert.ok(nativeCatalog.length>=1303,'Engine catalog shall include the new verified puzzles');
+ assert.equal(el('puzzleCount').textContent,nativeCatalog.length+' thế cờ');assert.equal(document.activeElement,el('puzzlesHeading'));
  el('puzzleDifficulty').value='easy';el('puzzleDifficulty').dispatch('change');assert.ok(el('puzzleList').children.length>0);
  const first=el('puzzleList').children[0];first.dispatch('click');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);
  assert.equal(el('puzzleActions').hidden,false);assert.equal(document.activeElement,el('board'));

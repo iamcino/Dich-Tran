@@ -21,6 +21,14 @@ assert.equal(e.dt_undo(),1);assert.equal(e.dt_ply(),1);
 for(let board=0;board<4;board++)for(let piece=0;piece<4;piece++){
  e.dt_materials(board,piece);const p=e.dt_render(380,420);assert.ok(p>0);assert.ok(e.memory.buffer.byteLength>=p+380*420*4);
 }
+// Exercise all three real search paths: original Medium and learned Hard
+// must both return a legal move without mutating the browser position.
+for(const level of [1,2]){
+ e.dt_reset(0);assert.equal(e.dt_apply_move(70,67),1);
+ const candidate=e.dt_engine_move(level);assert.notEqual(candidate,65535);
+ assert.equal(e.dt_ply(),1);
+ assert.equal(e.dt_apply_move(candidate>>>7,candidate&127),1);assert.equal(e.dt_ply(),2);
+}
 e.dt_reset(1);assert.equal(e.dt_ply(),0);assert.equal(e.dt_status(),0);
 console.log("PASS: luật thực, nước máy hợp lệ, kỳ phổ/đi lại, 16 tổ hợp renderer");
 e.dt_reset(0);

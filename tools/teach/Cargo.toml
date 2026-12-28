@@ -1,0 +1,13 @@
+[package]
+name = "dt-teach"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+# Công cụ của người phát triển, tách khỏi workspace để ứng dụng không bao giờ kèm nó.
+[workspace]
+
+[dependencies]
+dt-engine = { path = "../../crates/engine" }
+dt-rules = { path = "../../crates/rules" }

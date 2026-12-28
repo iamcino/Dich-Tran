@@ -1,0 +1,153 @@
+//! Nói chuyện với một engine ngoài qua UCI.
+
+use std::{
+    error::Error,
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+};
+
+use dt_rules::Move;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Teacher {
+    Fairy,
+    Pikafish,
+}
+
+impl Teacher {
+    /// Tên này đứng đầu mọi tệp dữ liệu, để hai nguồn không bao giờ lẫn vào nhau.
+    pub fn name(self) -> &'static str {
+        match self {
+            Teacher::Fairy => "fairy",
+            Teacher::Pikafish => "pikafish",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Self> {
+        [Teacher::Fairy, Teacher::Pikafish]
+            .into_iter()
+            .find(|t| t.name() == word)
+    }
+}
+
+pub struct Answer {
+    pub mv: Move,
+    /// Điểm nhìn từ bên đến lượt.
+    pub score: i32,
+    pub mate: bool,
+}
+
+pub struct Uci {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+    teacher: Teacher,
+}
+
+impl Uci {
+    /// Mạng của engine phải nằm cùng thư mục với tệp chạy.
+    pub fn start(teacher: Teacher, path: &Path) -> Result<Self, Box<dyn Error>> {
+        let path = path.canonicalize()?;
+        let mut child = Command::new(&path)
+            .current_dir(path.parent().ok_or("thiếu thư mục engine")?)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let input = child.stdin.take().ok_or("không ghi được vào engine")?;
+        let output = BufReader::new(child.stdout.take().ok_or("không đọc được engine")?);
+        let mut uci = Self {
+            child,
+            input,
+            output,
+            teacher,
+        };
+        uci.say("uci")?;
+        uci.wait("uciok")?;
+        if teacher == Teacher::Fairy {
+            uci.say("setoption name UCI_Variant value xiangqi")?;
+        }
+        uci.say("setoption name Hash value 8")?;
+        uci.say("setoption name Threads value 1")?;
+        uci.say("isready")?;
+        uci.wait("readyok")?;
+        Ok(uci)
+    }
+
+    pub fn say(&mut self, line: &str) -> std::io::Result<()> {
+        writeln!(self.input, "{line}")
+    }
+
+    fn line(&mut self) -> Result<String, Box<dyn Error>> {
+        let mut line = String::new();
+        if self.output.read_line(&mut line)? == 0 {
+            return Err("engine ngoài đã dừng".into());
+        }
+        Ok(line)
+    }
+
+    fn wait(&mut self, word: &str) -> Result<(), Box<dyn Error>> {
+        while !self.line()?.starts_with(word) {}
+        Ok(())
+    }
+
+    /// `limit` là phần sau chữ `go`, như `nodes 100`.
+    pub fn think(
+        &mut self,
+        fen: &str,
+        moves: &[Move],
+        limit: &str,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let moves: Vec<String> = moves.iter().map(|mv| self.write(*mv)).collect();
+        self.say(&format!("position fen {fen} moves {}", moves.join(" ")))?;
+        self.say(&format!("go {limit}"))?;
+        let (mut score, mut mate) = (0, false);
+        loop {
+            let line = self.line()?;
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if let ["bestmove", mv, ..] = words[..] {
+                let mv = self.read(mv)?;
+                return Ok(Answer { mv, score, mate });
+            }
+            if let Some(at) = words.iter().position(|&w| w == "score")
+                && let [kind, value, ..] = words[at + 1..]
+            {
+                let value: i32 = value.parse()?;
+                mate = kind == "mate";
+                score = if mate { 3_000 * value.signum() } else { value };
+            }
+        }
+    }
+
+    /// Fairy-Stockfish đếm hàng từ 1, dự án và Pikafish đếm từ 0.
+    fn write(&self, mv: Move) -> String {
+        let text = mv.to_string();
+        if self.teacher == Teacher::Pikafish {
+            return text;
+        }
+        let square = |s: &str| format!("{}{}", &s[..1], s[1..].parse::<u8>().unwrap_or(0) + 1);
+        square(&text[..2]) + &square(&text[2..])
+    }
+
+    fn read(&self, text: &str) -> Result<Move, Box<dyn Error>> {
+        if self.teacher == Teacher::Pikafish {
+            return text.parse().map_err(|_| format!("nước lạ: {text}").into());
+        }
+        let split = text[1..]
+            .find(|c: char| c.is_ascii_alphabetic())
+            .ok_or_else(|| format!("nước lạ: {text}"))?;
+        let mut plain = String::new();
+        for square in [&text[..=split], &text[split + 1..]] {
+            let rank: u8 = square[1..].parse()?;
+            plain += &format!("{}{}", &square[..1], rank - 1);
+        }
+        plain.parse().map_err(|_| format!("nước lạ: {text}").into())
+    }
+}
+
+impl Drop for Uci {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}

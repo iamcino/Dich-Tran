@@ -50,6 +50,8 @@ impl Entry {
 pub(crate) struct Table {
     pairs: Vec<[Entry; 2]>,
     search: u16,
+    /// Lần tìm đầu tiên còn được dùng lại. Bằng `search` là quên hết các lần trước.
+    since: u16,
 }
 
 impl Table {
@@ -60,6 +62,7 @@ impl Table {
         Self {
             pairs: vec![[Entry::EMPTY; 2]; count],
             search: 0,
+            since: 0,
         }
     }
 
@@ -67,11 +70,16 @@ impl Table {
         self.pairs.len() * size_of::<[Entry; 2]>()
     }
 
-    pub fn start_search(&mut self) {
+    /// `keep` là dùng tiếp kết quả của các lần tìm trước trong cùng ván.
+    pub fn start_search(&mut self, keep: bool) {
         self.search = self.search.wrapping_add(1);
         if self.search == 0 {
             self.pairs.fill([Entry::EMPTY; 2]);
             self.search = 1;
+            self.since = 1;
+        }
+        if !keep {
+            self.since = self.search;
         }
     }
 
@@ -83,7 +91,7 @@ impl Table {
         let pair = &self.pairs[self.slot(key)?];
         pair.iter()
             .copied()
-            .find(|e| e.key == key && e.search == self.search)
+            .find(|e| e.key == key && e.search >= self.since && e.search != 0)
     }
 
     pub fn put(&mut self, key: u64, depth: u8, bound: Bound, score: i16, mv: Option<Move>) {
@@ -92,7 +100,8 @@ impl Table {
         };
         let search = self.search;
         let pair = &mut self.pairs[slot];
-        let same = |e: &Entry| e.key == key && e.search == search;
+        let since = self.since;
+        let same = |e: &Entry| e.key == key && e.search >= since && e.search != 0;
         // Nước gợi ý không được xóa một điểm còn dùng được của chính thế này.
         if bound == Bound::Order && pair.iter().any(|e| same(e) && e.bound != Bound::Order) {
             return;
@@ -128,7 +137,7 @@ mod tests {
             assert!(bytes < 1024 || table.bytes() > bytes / 2);
         }
         let mut off = Table::new(0);
-        off.start_search();
+        off.start_search(false);
         off.put(1, 1, Bound::Exact, 5, None);
         assert!(off.get(1).is_none());
     }
@@ -136,7 +145,7 @@ mod tests {
     #[test]
     fn keeps_the_deepest_and_forgets_the_previous_search() {
         let mut table = Table::new(size_of::<[Entry; 2]>());
-        table.start_search();
+        table.start_search(false);
         let mv = "h2e2".parse().ok();
         table.put(1, 9, Bound::Exact, 50, mv);
         table.put(2, 3, Bound::Lower, 20, None);
@@ -147,7 +156,7 @@ mod tests {
         assert_eq!(table.get(3).unwrap().bound, Bound::Upper);
         table.put(1, 0, Bound::Order, 0, None);
         assert_eq!(table.get(1).unwrap().score, 50);
-        table.start_search();
+        table.start_search(false);
         assert!(table.get(1).is_none());
     }
 }

@@ -61,8 +61,21 @@ impl Model {
         self.net.as_ref()
     }
 
+    /// Engine gốc tìm theo cách đầu tiên, để hai mức chơi và thang điểm đã đo bằng nó không đổi.
+    /// Bản đã học tìm theo cách mạnh nhất.
+    pub fn options(&self) -> Options {
+        search_options(self.net.as_ref())
+    }
+
     pub fn searcher(&self, table_bytes: usize) -> Searcher {
         Searcher::maybe_with_net(table_bytes, self.net.as_ref())
+    }
+}
+
+pub(crate) fn search_options(net: Option<&Arc<Net>>) -> Options {
+    match net {
+        None => Options::FIRST,
+        Some(_) => Options::default(),
     }
 }
 
@@ -179,7 +192,7 @@ impl Task {
             &self.pos,
             self.terms,
             self.limits,
-            Options::default(),
+            self.player.options(),
             &self.cancel,
             |report| emit(info(report)),
         );

@@ -137,6 +137,15 @@ pub(crate) fn job(
     })
 }
 
+/// Bản engine ngồi ghế máy. Dễ và Vừa giữ engine gốc: người chơi đã quen sức đó, và mức trong hồ
+/// sơ đo bằng nó. Gợi ý không qua đây, nên luôn dùng bản của ván.
+pub(crate) fn opponent(level: Level, model: &Model) -> Model {
+    match level {
+        Level::Easy | Level::Medium => Model::default(),
+        Level::Hard => model.clone(),
+    }
+}
+
 /// Phần giờ dùng cho một nước, chừa lại đủ cho khoảng ba mươi nước nữa.
 fn share_of_clock(clock: SavedClock) -> Duration {
     let left = match clock.turn {

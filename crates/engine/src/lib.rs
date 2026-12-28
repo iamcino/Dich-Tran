@@ -4,6 +4,7 @@
 //! [`Engine`] chạy nó trên luồng riêng và nói bằng kiểu của giao ước v1.
 #![forbid(unsafe_code)]
 
+mod attack;
 mod eval;
 pub mod learn;
 mod level;

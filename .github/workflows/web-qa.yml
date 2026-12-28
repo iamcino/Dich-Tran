@@ -37,6 +37,7 @@ jobs:
           node-version: '24'
       - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt --target wasm32-wasip1
       - run: cargo +1.95.0 fmt --manifest-path web-qa/Cargo.toml --check
+      - run: cargo +1.95.0 test --locked --manifest-path web-qa/Cargo.toml --lib
       - run: node web-qa/build.mjs
       - run: node web-qa/test.mjs
       - run: node web-qa/ui-test.mjs
