@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     fmt,
+    num::NonZeroU16,
     path::Path,
     sync::{
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
@@ -707,7 +708,13 @@ impl Worker {
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
         engine::ready(&entry.game, seat.side)?;
         let model = engine::opponent(seat.level, &entry.model);
-        let job = engine::job(&entry.game, seat.level, &model, now)?;
+        let job = engine::job(
+            &entry.game,
+            seat.level,
+            &model,
+            engine::threads(seat.level),
+            now,
+        )?;
         entry.searches.play(&job);
         Ok(job)
     }
@@ -722,7 +729,7 @@ impl Worker {
         let own = engine::own_side(game, who, entry.engine)
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
         engine::ready(game, own)?;
-        let job = engine::job(game, level, &entry.model, now)?;
+        let job = engine::job(game, level, &entry.model, NonZeroU16::MIN, now)?;
         entry.searches.hint(&job);
         Ok(job)
     }

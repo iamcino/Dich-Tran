@@ -16,7 +16,7 @@ use dt_rules::{Color, Position, Terms};
 
 use crate::{
     Net,
-    search::{CancelToken, Finish, Limits, Options, Report, Searcher},
+    search::{CancelToken, Finish, Limits, Options, Report, STACK, Searcher},
 };
 
 /// Mã `model` của engine gốc: đánh giá viết tay, không cần tệp trọng số.
@@ -78,9 +78,6 @@ pub(crate) fn search_options(net: Option<&Arc<Net>>) -> Options {
         Some(_) => Options::default(),
     }
 }
-
-/// Luồng tìm đệ quy sâu tới [`crate::MAX_PLY`], rộng hơn ngăn xếp mặc định cho chắc.
-const STACK: usize = 8 << 20;
 
 /// Một yêu cầu tìm kèm bối cảnh luật mà Snapshot v1 chưa mang.
 #[derive(Clone, Debug)]
@@ -168,6 +165,9 @@ impl Task {
             limits: Limits {
                 nodes: limits.nodes.get(),
                 time: Some(Duration::from_millis(limits.time_ms.get())),
+                // Nhiều luồng hơn số nhân chỉ làm chậm.
+                threads: usize::from(limits.threads.get())
+                    .min(thread::available_parallelism().map_or(1, usize::from)),
                 ..Limits::default()
             },
             cancel: job.cancel,
