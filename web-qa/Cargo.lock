@@ -68,6 +68,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dt-audio"
+version = "0.1.0"
+dependencies = [
+ "cino-ui",
+ "dt-render",
+]
+
+[[package]]
 name = "dt-engine"
 version = "0.1.0"
 dependencies = [
@@ -103,6 +111,7 @@ version = "0.1.0"
 name = "dt-web-qa"
 version = "0.1.0"
 dependencies = [
+ "dt-audio",
  "dt-engine",
  "dt-protocol",
  "dt-render",

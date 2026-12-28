@@ -1,0 +1,12 @@
+[package]
+name = "dt-audio"
+description = "Original Dịch Trận score, material sound and playback data"
+license-file = "../../LICENSE"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dt-render = { path = "../render" }
+cino-ui = { git = "https://github.com/iamcino/Cino-UI", rev = "cc66ceff6c6e8f2863aab73064adcd9a29209979", default-features = false, features = ["draw"] }

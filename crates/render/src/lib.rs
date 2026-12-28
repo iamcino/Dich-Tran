@@ -55,19 +55,26 @@ pub struct BoardGeometry {
     pitch: f32,
     origin: [f32; 2],
     orientation: Orientation,
+    touch_view: bool,
 }
 impl BoardGeometry {
     // A low table seen from the Red side: row depth recedes, the near edge
     // is wider and the face is foreshortened. Protocol coordinates do not change.
     const VERTICAL: f32 = 0.79;
     pub fn fit(area: Rect, orientation: Orientation) -> Option<Self> {
+        Self::fit_for_touch(area, orientation, false)
+    }
+    /// On a compact touch viewport, reduce the foreshortening so the far
+    /// intersections are easier to target. The same geometry drives hit-testing.
+    pub fn fit_for_touch(area: Rect, orientation: Orientation, touch_view: bool) -> Option<Self> {
         if ![area.x, area.y, area.width, area.height]
             .into_iter()
             .all(f32::is_finite)
         {
             return None;
         }
-        let pitch = (area.width / 9.95).min(area.height / 9.0);
+        let vertical = if touch_view { 0.91 } else { Self::VERTICAL };
+        let pitch = (area.width / 9.95).min(area.height / if touch_view { 10.1 } else { 9.0 });
         if pitch < 4. {
             return None;
         }
@@ -75,15 +82,17 @@ impl BoardGeometry {
         Some(Self {
             area,
             pitch,
-            origin: [
-                center[0],
-                center[1] - pitch * (9. * Self::VERTICAL + 0.65) / 2.,
-            ],
+            origin: [center[0], center[1] - pitch * (9. * vertical + 0.65) / 2.],
             orientation,
+            touch_view,
         })
     }
-    fn row_scale(row: f32) -> f32 {
-        0.76 + (row + 0.67) * 0.025
+    fn row_scale(self, row: f32) -> f32 {
+        if self.touch_view {
+            0.91 + (row + 0.67) * 0.009
+        } else {
+            0.76 + (row + 0.67) * 0.025
+        }
     }
     pub fn pitch(self) -> f32 {
         self.pitch
@@ -92,15 +101,20 @@ impl BoardGeometry {
         self.area
     }
     pub fn vertical_pitch(self) -> f32 {
-        self.pitch * Self::VERTICAL
+        self.pitch
+            * if self.touch_view {
+                0.91
+            } else {
+                Self::VERTICAL
+            }
     }
     pub fn scale_at(self, point: [f32; 2]) -> f32 {
         let row = (point[1] - self.origin[1]) / self.vertical_pitch();
-        Self::row_scale(row.clamp(-0.67, 9.67))
+        self.row_scale(row.clamp(-0.67, 9.67))
     }
     pub fn project(self, col: f32, row: f32) -> [f32; 2] {
         [
-            self.origin[0] + (col - 4.) * self.pitch * Self::row_scale(row),
+            self.origin[0] + (col - 4.) * self.pitch * self.row_scale(row),
             self.origin[1] + row * self.vertical_pitch(),
         ]
     }
@@ -138,7 +152,7 @@ impl BoardGeometry {
         if !(-0.48..=9.48).contains(&row) {
             return None;
         }
-        let col = 4. + (point[0] - self.origin[0]) / (self.pitch * Self::row_scale(row));
+        let col = 4. + (point[0] - self.origin[0]) / (self.pitch * self.row_scale(row));
         let (c, r) = (col.round(), row.round());
         if !(0. ..=8.).contains(&c) || !(0. ..=9.).contains(&r) || (col - c).hypot(row - r) > 0.48 {
             return None;
@@ -192,6 +206,10 @@ impl Canvas {
     /// Low-key room illumination, cached by the desktop. The brightest
     /// patch is the same upper-left lamp used by lacquer and porcelain.
     pub fn table_light(&mut self) {
+        self.table_light_mode(false);
+    }
+    /// Two lamps on the same warm wood room; no color inversion.
+    pub fn table_light_mode(&mut self, daylight: bool) {
         let w = self.width() as usize;
         let h = self.height() as usize;
         for (y, row) in self.pixmap.data_mut().chunks_exact_mut(w * 4).enumerate() {
@@ -201,10 +219,20 @@ impl Canvas {
                 let light = (1. - (nx * nx * 2.9 + ny * ny * 2.1)).clamp(0., 1.).powi(2);
                 let grain =
                     ((x.wrapping_mul(1103515245) ^ y.wrapping_mul(2654435761)) & 7) as f32 / 7.;
+                let base = if daylight {
+                    [206., 190., 164.]
+                } else {
+                    [16., 12., 8.]
+                };
+                let lamp = if daylight {
+                    [38., 37., 38.]
+                } else {
+                    [15., 10., 5.]
+                };
                 p.copy_from_slice(&[
-                    (16. + 15. * light + grain) as u8,
-                    (12. + 10. * light + grain) as u8,
-                    (8. + 5. * light + grain) as u8,
+                    (base[0] + lamp[0] * light + grain) as u8,
+                    (base[1] + lamp[1] * light + grain) as u8,
+                    (base[2] + lamp[2] * light + grain) as u8,
                     255,
                 ]);
             }
@@ -1003,7 +1031,7 @@ struct StaticBoardKey {
 /// moving disc, its contact shadow, and receiving square changing during drag.
 #[derive(Default)]
 pub struct BoardPainter {
-    cached: Option<(u32, u32, f32, Canvas)>,
+    cached: Option<(u32, u32, f32, bool, Canvas)>,
     static_board: Option<(StaticBoardKey, Canvas)>,
     materials: MaterialPair,
     pieces: Vec<Canvas>,
@@ -1325,17 +1353,15 @@ impl BoardPainter {
         let w = bounds.width.ceil() as u32;
         let h = bounds.height.ceil() as u32;
         let pitch = geometry.pitch();
-        if self
-            .cached
-            .as_ref()
-            .is_none_or(|(cw, ch, cp, _)| *cw != w || *ch != h || *cp != pitch)
-        {
+        if self.cached.as_ref().is_none_or(|(cw, ch, cp, ct, _)| {
+            *cw != w || *ch != h || *cp != pitch || *ct != geometry.touch_view
+        }) {
             self.cached = Canvas::new(w, h).map(|mut base| {
-                make_projected_board(&mut base, pitch, self.materials.board);
-                (w, h, pitch, base)
+                make_projected_board(&mut base, geometry, self.materials.board);
+                (w, h, pitch, geometry.touch_view, base)
             });
         }
-        if let Some((_, _, _, base)) = &self.cached {
+        if let Some((_, _, _, _, base)) = &self.cached {
             // The physical board rests on the dark tabletop. Broad diffuse
             // contact shadow extends just outside its footprint; a weak
             // warm reflected edge grounds the lacquer, not a glow halo.
@@ -1906,7 +1932,9 @@ fn paint_ceramic_wall(
 }
 /// Warp a real lacquer/wood material face into the board's trapezoid. The rim
 /// and side wall use the same lamp; no unprojected bitmap grid is left on top.
-fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
+fn make_projected_board(c: &mut Canvas, geometry: BoardGeometry, material: BoardMaterial) {
+    let p = geometry.pitch();
+    let vertical = geometry.vertical_pitch() / p;
     c.fill([0, 0, 0, 0]);
     let flat_w = (9.34 * p).ceil() as u32;
     let flat_h = (10.34 * p).ceil() as u32;
@@ -1914,9 +1942,9 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
     make_base(&mut flat, p, material);
     let cx = c.width() as f32 / 2.;
     let top = 0.;
-    let bottom = flat_h as f32 * BoardGeometry::VERTICAL;
-    let far = flat_w as f32 * BoardGeometry::row_scale(-0.67) / 2.;
-    let near = flat_w as f32 * BoardGeometry::row_scale(9.67) / 2.;
+    let bottom = flat_h as f32 * vertical;
+    let far = flat_w as f32 * geometry.row_scale(-0.67) / 2.;
+    let near = flat_w as f32 * geometry.row_scale(9.67) / 2.;
     let depth = p * material.depth();
     // Layered soft contact shadow below the board. Only one light direction.
     for i in (0..6).rev() {
@@ -2099,9 +2127,9 @@ fn make_projected_board(c: &mut Canvas, p: f32, material: BoardMaterial) {
         }
     }
     for y in 0..(bottom.ceil() as u32).min(c.height()) {
-        let sy = (y as f32 / BoardGeometry::VERTICAL).min(flat_h as f32 - 1.);
+        let sy = (y as f32 / vertical).min(flat_h as f32 - 1.);
         let row = sy / p - 0.67;
-        let scale = BoardGeometry::row_scale(row);
+        let scale = geometry.row_scale(row);
         let half = flat_w as f32 * scale / 2.;
         let start = (cx - half).ceil().max(0.) as u32;
         let end = (cx + half).floor().min(c.width() as f32) as u32;

@@ -4,6 +4,7 @@ on:
     paths:
       - 'crates/desktop/**'
       - 'crates/render/**'
+      - 'crates/audio/**'
       - 'crates/host/**'
       - 'crates/storage/**'
       - 'crates/protocol/**'

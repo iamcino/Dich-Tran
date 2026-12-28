@@ -1,24 +1,53 @@
 import {openEngine} from "./wasi.js";
-const $=id=>document.getElementById(id), canvas=$("board"), wrap=$("boardWrap"), ctx=canvas.getContext("2d",{alpha:false});
-let e, worker, generation=0, pending=false, flipped=false, focusSq=85, ptr=null;
+import {SoundDesk} from "./audio.js";
+const $=id=>document.getElementById(id), canvas=$("board"), wrap=$("boardWrap"), ctx=canvas.getContext("2d",{alpha:true});
+let e, soundDesk, motion=null, motionGeneration=0, matchSerial=0, worker, generation=0, pending=false, flipped=false, focusSq=85, ptr=null;
 let game={mode:"machine",side:"red",level:1,rule:0}, config={...game};
-let prefs={side:"red",level:1,rule:0,board:0,piece:0};
+let prefs={side:"red",level:1,rule:0,board:0,piece:0,cueVolume:70,voiceVolume:70,voiceEnabled:false,day:false};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-web-qa-preferences")||"{}")};}catch{}
 function savePrefs(){try{localStorage.setItem("dt-web-qa-preferences",JSON.stringify(prefs));}catch{}}
 const coord=n=>String.fromCharCode(97+n%9)+(9-Math.floor(n/9));
 function configFromUI(){return {mode:$("mode").value,side:$("side").value,level:+$("level").value,rule:+$("rule").value};}
 function updateSetup(){
   config=configFromUI();const machine=config.mode==="machine";$("side").disabled=!machine;$("level").disabled=!machine;
+  $("setupSummary").textContent=(machine?"Đấu máy":"Hai người")+" · "+["Phổ thông","WXF 2018","CXA 2020"][config.rule];
 }
-function applyPrefs(){ $("side").value=prefs.side;$("level").value=String(prefs.level);$("rule").value=String(prefs.rule);$("boardMaterial").value=String(prefs.board);$("pieceMaterial").value=String(prefs.piece);updateSetup(); }
+function materialSummary(){ $("materialSummary").textContent=["Gỗ mật","Sơn mài","Giấy mực","Khảm trai"][prefs.board]+" · "+["Sứ","Gỗ khắc","Ngọc","Đồng"][prefs.piece];}
+function applySoundControls(){
+  $("cueVolume").value=String(prefs.cueVolume);$("cueLevel").textContent=prefs.cueVolume+"%";
+  $("voiceVolume").value=String(prefs.voiceVolume);$("voiceLevel").textContent=prefs.voiceVolume+"%";$("voiceEnabled").checked=!!prefs.voiceEnabled;
+}
+function theme(){document.documentElement?.setAttribute("data-theme",prefs.day?"light":"dark");
+  $("light").textContent=prefs.day?"Đèn · Ngày":"Đèn · Đêm";$("light").setAttribute?.("aria-pressed",String(!!prefs.day));e?.dt_light?.(+prefs.day);}
+function closeSetup(){if(typeof matchMedia!=="undefined"&&matchMedia("(max-width:900px)").matches){$("setupPanel").open=false;wrap.scrollIntoView?.({block:"center",behavior:"instant"});}}
+function committed(priorCapture){const captures=e.dt_capture_count(0)+e.dt_capture_count(1);soundDesk?.committed({check:!!(e.dt_is_check?.()??e.dt_status()===1),captured:captures>priorCapture,identity:matchSerial+":"+e.dt_ply()});}
+function clearMotion(){motionGeneration++;motion=null;e?.dt_motion_ms?.(-1);}
+function presentMove(priorCapture,done){
+  // The board has already committed a legal move. Animation is presentation
+  // only; no extra request or clock mutation. It ends immediately in reduced motion.
+  if(typeof requestAnimationFrame==="undefined"||typeof matchMedia==="undefined"||matchMedia("(prefers-reduced-motion: reduce)").matches||!e.dt_motion_duration){
+    committed(priorCapture);render();done?.();return;
+  }
+  const id=++motionGeneration,started=performance.now(),duration=e.dt_motion_duration();
+  motion={id};soundDesk?.cue(1);e.dt_motion_ms(0);render();
+  const tick=now=>{
+    if(id!==motionGeneration)return;
+    const elapsed=now-started;
+    if(elapsed>=duration){motion=null;e.dt_motion_ms(-1);committed(priorCapture);render();done?.();return;}
+    e.dt_motion_ms(Math.max(0,elapsed));render();requestAnimationFrame(tick);
+  };requestAnimationFrame(tick);
+}
+
+function applyPrefs(){ $("side").value=prefs.side;$("level").value=String(prefs.level);$("rule").value=String(prefs.rule);$("boardMaterial").value=String(prefs.board);$("pieceMaterial").value=String(prefs.piece);updateSetup();materialSummary();applySoundControls();theme(); }
 function machineTurn(){return game.mode==="machine" && e.dt_status()<2 && e.dt_turn()!==(game.side==="black"?1:0);}
 // The machine-only Red opening is not a human move to undo.
-function canUndo(){return !!e&&!pending&&game.rule===0&&e.dt_ply()>(game.mode==="machine"&&game.side==="black"?1:0);}
+function canUndo(){return !!e&&!pending&&!motion&&game.rule===0&&e.dt_ply()>(game.mode==="machine"&&game.side==="black"?1:0);}
 function stopWorker(){ generation++; if(worker)worker.terminate();worker=null;pending=false;}
 function render(){
   if(!e)return;
   const rect=wrap.getBoundingClientRect(), dpr=Math.min(devicePixelRatio||1,1.7), w=Math.max(160,Math.min(1440,Math.round(rect.width*dpr))),h=Math.max(160,Math.min(1440,Math.round(rect.height*dpr)));
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  e.dt_compact_touch?.(+(rect.width<420));
   const p=e.dt_render(w,h);if(!p)return;
   const bytes=new Uint8ClampedArray(e.memory.buffer,p,w*h*4);
   ctx.putImageData(new ImageData(new Uint8ClampedArray(bytes),w,h),0,0);
@@ -30,6 +59,9 @@ function render(){
   $("status").textContent=status>=2?["","","Đỏ thắng","Xanh thắng","Hòa cờ"][status]:pending?"Máy đang nghĩ…":(turn===0?"Đỏ":"Xanh")+" đến lượt"+(status===1?" · Bị chiếu":"");
   $("hint").textContent=status>=2?"Bắt đầu ván mới để chơi tiếp.":pending?"Máy đang tìm nước hợp lệ.":e.dt_selected()>=0?"Chạm ô đích hoặc chọn quân khác.":"Chạm quân rồi chạm ô muốn tới.";
   $("undo").disabled=!canUndo();
+  $("plyLabel").textContent=ply+" nước";
+  $("quick").classList.toggle("cino-piece-key",!$("setupPanel").open&&(ply===0||status>=2));
+  $("quick").classList.toggle("cino-piece-off",$("setupPanel").open||!(ply===0||status>=2));
   const list=$("history");list.replaceChildren();
   if(ply===0){const li=document.createElement("li");li.textContent="Chưa có nước đi";list.append(li);}else{
     for(let n=Math.max(0,ply-16);n<ply;n++){const m=e.dt_history_at(n);const li=document.createElement("li");li.value=n+1;li.textContent=coord(m>>>7)+" → "+coord(m&127);list.append(li);}
@@ -42,43 +74,53 @@ function requestMachine(){
   worker.onmessage=({data:m})=>{
     if(m.id!==generation||m.id!==id)return;
     pending=false;
+    const priorCapture=e.dt_capture_count(0)+e.dt_capture_count(1);
     if(m.error||m.ply!==e.dt_ply()||!machineTurn()||m.move===65535||!e.dt_apply_move(m.move>>>7,m.move&127)){
       render();$("status").textContent="Máy chưa đi được";$("hint").textContent=m.error?"Lỗi engine trong trình duyệt. Thử bắt đầu ván mới.":"Không có nước máy được xác nhận.";return;
     }
-    render();
+    presentMove(priorCapture);
   };
   worker.onerror=()=>{if(id!==generation)return;pending=false;render();$("status").textContent="Máy chưa đi được";};
   worker.postMessage({id,moves,rule:game.rule,level:game.level});
   render();
 }
-function start(next){stopWorker();game={...next};flipped=game.mode==="machine"&&game.side==="black";focusSq=flipped?4:85;
+function start(next){clearMotion();stopWorker();matchSerial++;soundDesk?.reset();game={...next};flipped=game.mode==="machine"&&game.side==="black";focusSq=flipped?4:85;
   e.dt_reset(game.rule);e.dt_flip(+flipped);e.dt_focus(-1);
-  if(game.mode==="machine"){prefs={...prefs,side:game.side,level:game.level,rule:game.rule};savePrefs();}
+  if(game.mode==="machine"){Object.assign(prefs,{side:game.side,level:game.level,rule:game.rule});savePrefs();}
   render();requestMachine();
 }
-function choose(sq){if(sq<0||pending||machineTurn()||e.dt_status()>=2)return;const result=e.dt_choose(sq);render();if(result===2)requestMachine();}
+function choose(sq){if(sq<0||pending||motion||machineTurn()||e.dt_status()>=2)return;
+  const priorCapture=e.dt_capture_count(0)+e.dt_capture_count(1);const result=e.dt_choose(sq);
+  if(result===1)soundDesk?.cue(1);if(result===2){presentMove(priorCapture,requestMachine);}else render();}
 function hit(event){const r=canvas.getBoundingClientRect();return e.dt_hit((event.clientX-r.left)*canvas.width/r.width,(event.clientY-r.top)*canvas.height/r.height);}
 function sayFocus(){const n=["","Tướng","Sĩ","Tượng","Mã","Xe","Pháo","Tốt"],v=e.dt_cell(focusSq);$("focusLabel").textContent=coord(focusSq)+(v?": "+(v>0?"Đỏ ":"Xanh ")+n[Math.abs(v)]:" trống");}
-canvas.addEventListener("pointerdown",event=>{if(!e||pending||machineTurn())return;ptr={x:event.clientX,y:event.clientY,sq:hit(event),id:event.pointerId};canvas.setPointerCapture(event.pointerId);});
+canvas.addEventListener("pointerdown",event=>{soundDesk?.unlock();if(!e||pending||motion||machineTurn())return;ptr={x:event.clientX,y:event.clientY,sq:hit(event),id:event.pointerId};canvas.setPointerCapture(event.pointerId);});
 canvas.addEventListener("pointercancel",()=>{ptr=null;});
 canvas.addEventListener("pointerup",event=>{if(!ptr||ptr.id!==event.pointerId)return;const from=ptr;ptr=null;const to=hit(event);if(Math.hypot(event.clientX-from.x,event.clientY-from.y)>10&&from.sq>=0&&to>=0&&from.sq!==to){
   if(e.dt_selected()!==from.sq)choose(from.sq);if(e.dt_selected()===from.sq)choose(to);
 }else if(to>=0)choose(to);});
-canvas.addEventListener("keydown",event=>{if(!e)return;const deltas={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+canvas.addEventListener("keydown",event=>{soundDesk?.unlock();if(!e)return;const deltas={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
   if(deltas[event.key]){event.preventDefault();const [dx,dy]=deltas[event.key],mul=flipped?-1:1;const col=Math.max(0,Math.min(8,focusSq%9+dx*mul)),row=Math.max(0,Math.min(9,Math.floor(focusSq/9)+dy*mul));focusSq=row*9+col;e.dt_focus(focusSq);sayFocus();render();}
   else if(event.key==="Enter"||event.key===" "){event.preventDefault();choose(focusSq);}
 });
 canvas.addEventListener("blur",()=>{if(e){e.dt_focus(-1);render();}});
 for(const id of ["mode","side","level","rule"])$(id).addEventListener("change",updateSetup);
-$("new").addEventListener("click",()=>start(configFromUI()));
-$("quick").addEventListener("click",()=>{$("mode").value="machine";applyPrefs();start({mode:"machine",side:prefs.side,rule:prefs.rule,level:prefs.level});});
+$("new").addEventListener("click",()=>{soundDesk?.unlock();start(configFromUI());closeSetup();render();});
+$("quick").addEventListener("click",()=>{soundDesk?.unlock();$("mode").value="machine";applyPrefs();start({mode:"machine",side:prefs.side,rule:prefs.rule,level:prefs.level});closeSetup();render();});
 $("flip").addEventListener("click",()=>{flipped=!flipped;e.dt_flip(+flipped);render();});
 $("undo").addEventListener("click",()=>{if(!canUndo())return;stopWorker();e.dt_undo();if(game.mode==="machine"&&machineTurn()&&e.dt_ply()>0)e.dt_undo();render();});
-for(const id of ["boardMaterial","pieceMaterial"])$(id).addEventListener("change",()=>{prefs.board=+$("boardMaterial").value;prefs.piece=+$("pieceMaterial").value;savePrefs();e.dt_materials(prefs.board,prefs.piece);render();});
+for(const id of ["boardMaterial","pieceMaterial"])$(id).addEventListener("change",()=>{prefs.board=+$("boardMaterial").value;prefs.piece=+$("pieceMaterial").value;savePrefs();e.dt_materials(prefs.board,prefs.piece);materialSummary();render();});
+$("light").addEventListener("click",()=>{prefs.day=!prefs.day;savePrefs();theme();render();});
+$("audioOpen").addEventListener("click",()=>{soundDesk?.unlock();$("audioPanel").open=!$("audioPanel").open;$("audioOpen").setAttribute?.("aria-expanded",String($("audioPanel").open));if($("audioPanel").open)$("audioPanel").scrollIntoView?.({block:"nearest"});});
+$("audioPanel").addEventListener("toggle",()=>$("audioOpen").setAttribute?.("aria-expanded",String($("audioPanel").open)));
+$("setupPanel").addEventListener("toggle",render);
+for(const [key,id,label] of [["cueVolume","cueVolume","cueLevel"],["voiceVolume","voiceVolume","voiceLevel"]])$(id).addEventListener("input",()=>{soundDesk?.unlock();prefs[key]=+$(id).value;$(label).textContent=prefs[key]+"%";savePrefs();});
+$("voiceEnabled").addEventListener("change",()=>{soundDesk?.unlock();prefs.voiceEnabled=$("voiceEnabled").checked;if(!prefs.voiceEnabled)soundDesk?.reset();savePrefs();});
+if(typeof matchMedia!=="undefined"&&matchMedia("(max-width:900px)").matches)for(const id of ["setupPanel","toolsPanel","journalPanel"])$(id).open=false;
 new ResizeObserver(()=>render()).observe(wrap);
 for(const id of ["new","quick","undo","flip","boardMaterial","pieceMaterial"])$(id).disabled=true;
 try{
-  e=await openEngine();applyPrefs();e.dt_materials(prefs.board,prefs.piece);$("loading").hidden=true;
+  e=await openEngine();soundDesk=new SoundDesk(e,prefs,savePrefs,$("voiceStatus"));applyPrefs();e.dt_materials(prefs.board,prefs.piece);$("loading").hidden=true;
   for(const id of ["new","quick","flip","boardMaterial","pieceMaterial"])$(id).disabled=false;
   start(configFromUI());
 }catch(error){$("loading").textContent="Không mở được bản web";$("status").textContent="Lỗi tải WebAssembly";$("hint").textContent=String(error.message||error);}
