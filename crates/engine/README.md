@@ -37,9 +37,11 @@ Số nút quyết định sức chơi, nên cùng thế cờ thì máy nào cũn
 
 - Negamax alpha-beta tìm sâu dần. PVS, giảm độ sâu cho nước xếp cuối, bỏ nhánh có điểm tĩnh quá xa, tìm thêm khi bị chiếu.
 - Có hai cách tìm, chọn bằng `Options`. `Options::FIRST` là cách của bản đầu tiên, đi cùng engine gốc: mức Dễ, mức Vừa, chấm điểm, nhận xét nước đi và độ khó của kho thế đều đo bằng nó nên phải giữ nguyên. Bản đã học dùng cách mặc định, thêm: nhường thử một lượt, giảm độ sâu theo cả độ sâu lẫn thứ tự nước, bỏ nước yên tĩnh xếp cuối, bỏ nước bắt lỗ khi hết độ sâu, cửa sổ hẹp ở gốc, nhớ nước hay theo hai nước vừa đi, nghĩ hết ngân sách, và dùng lại kết quả của nước trước trong cùng ván.
+- Cách mặc định còn có các con số trong `tune.rs`, `Options::FIRST` thì tắt hết. Đang bật: bỏ sớm nước mất quân theo cả chuỗi đổi quân, bù điểm tĩnh theo phần thường sai ở các thế giống nhau, nhớ nước bắt quân hay, giảm độ sâu theo log của độ sâu và thứ tự nước, và thưởng phạt lịch sử nước đi mạnh hơn. Số 0 là phần đang tắt, mới có mã để thử.
+- Các con số đó được chỉnh cùng lúc qua 12.000 ván tự đấu. Bản này hơn bản trước 93,7 ± 20,0 Elo khi mỗi nước 0,1 giây, một luồng, 300 ván từ khai cuộc ngẫu nhiên, hai bên đổi màu.
 - Dùng lại kết quả của nước trước nghĩa là nước đi còn tùy các nước engine đã nghĩ trong ván đó. Cùng ván, cùng thứ tự hỏi thì vẫn ra cùng nước.
 - Hết độ sâu thì xét tiếp các nước bắt quân, tối đa 12 lượt. Bị chiếu thì thử mọi nước đỡ.
-- Bảng chuyển vị cỡ cố định. Điểm dựa trên lặp thế hoặc đếm lượt không được ghi vào bảng. Khóa gồm cả các thế đã lặp, và số lượt không bắt quân khi gần giới hạn hòa.
+- Bảng chuyển vị cỡ cố định. Với `Options::FIRST`, điểm dựa trên lặp thế hoặc đếm lượt không được ghi vào bảng. Cách mặc định vẫn ghi khi điểm không phải chính điểm hòa hay thua vì lặp, vì nếu không thì một thế lặp ở rất sâu làm mọi nút phía trên mất điểm đã tính. Khóa gồm cả các thế đã lặp, và số lượt không bắt quân khi gần giới hạn hòa.
 - Đánh giá gốc là vật chất cộng vị trí. `EVAL_VERSION` tăng khi đổi số. Bản đã học cộng thêm một mạng NNUE, xem mục "Tự nâng cấp".
 - Kết quả ván hỏi thẳng `Position::outcome_under`. Trong nhánh tìm, thế quay lại lần đầu đã được coi là lặp mãi: hòa, hoặc bên chiếu dai chịu thiệt nếu là luật thi đấu.
 

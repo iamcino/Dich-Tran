@@ -128,5 +128,10 @@ không tôn trọng tombstone game_hash; không bật nhận hay export bằng
 binary cũ sau v2 migration (nó từng xuất receipt hash). Nếu phải rollback,
 tắt ingestion/export, giữ DB để khôi phục bằng binary v2 đã kiểm thử.
 Rollback web tĩnh về bản cũ vẫn nhận v1 bằng binary mới.
-Muốn dừng nhận đóng góp ngay: gỡ route `/api/v1/*` khỏi Caddy hoặc
-dừng service; trang web vẫn chơi bình thường, nút gửi báo lỗi chung.
+Tạm dừng nhận đóng góp thông thường: tắt `DT_WEB_PUBLIC_INTAKE` ở Full
+và chặn riêng `/api/v1/submissions` tại reverse proxy. Cờ trên Full chỉ
+ẩn chức năng gửi, không chặn API riêng. Giữ `/api/v1/withdraw` và validator
+v2 khỏe mạnh trên cùng DB, để người đã đóng góp vẫn rút được kỳ phổ.
+Nếu validator lỗi, dừng submissions/export, giữ nguyên DB và khôi phục
+validator v2 đã kiểm thử để mở lại quyền rút; không hạ xuống v1 hoặc
+khôi phục bản DB cũ bỏ mất tombstone. Ván cờ vẫn chơi bình thường.

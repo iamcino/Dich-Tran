@@ -9,7 +9,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {createGateway} from './gateway.mjs';
 const root=await mkdtemp(join(tmpdir(),'dt-web-ui-'));
 const g=await createGateway({exe:resolve(process.argv[2]||'target/debug/cino-host'),dataRoot:join(root,'db'),dist:resolve('web-full/dist'),publicIntake:true});
-const nativeFetch=globalThis.fetch;let cookie,sessionRequests=0,createRequests=0,moveRequests=0,refuseCreate=true,loseMoveReply=true,expireSession=false,holdNextState=false,holdBeforeState=false,heldState=false,releaseState,stateRequests=0;const donations=[];
+const nativeFetch=globalThis.fetch;let cookie,sessionRequests=0,createRequests=0,moveRequests=0,pauseRequests=0,resignRequests=0,refuseCreate=true,loseMoveReply=true,expireSession=false,holdNextState=false,holdBeforeState=false,heldState=false,releaseState,stateRequests=0;const donations=[],creates=[];
 globalThis.fetch=async(url,options)=>{
  if(url==='/api/v1/submissions'){assert.equal(options.credentials,'omit');donations.push(JSON.parse(options.body));return new Response(JSON.stringify({status:'accepted'}),{status:201});}
  // Test HTTP proxy refusal and gateway refusal before accepting the real session.
@@ -19,8 +19,8 @@ globalThis.fetch=async(url,options)=>{
   if(sessionRequests===2)return new Response(JSON.stringify({gateway_error:'session_capacity'}),{status:503});
  }
  const command=url==='/api/host'?JSON.parse(options.body):null;
- if(command?.op==='create'){createRequests++;if(refuseCreate){refuseCreate=false;return new Response(JSON.stringify({gateway_error:'capacity_busy'}),{status:503})}}
- if(command?.op==='move')moveRequests++;
+ if(command?.op==='create'){createRequests++;creates.push(command);if(refuseCreate){refuseCreate=false;return new Response(JSON.stringify({gateway_error:'capacity_busy'}),{status:503})}}
+ if(command?.op==='move')moveRequests++;if(command?.op==='pause')pauseRequests++;if(command?.op==='resign')resignRequests++;
  if(command?.op==='get_state'){
   stateRequests++;
   if(holdBeforeState){holdBeforeState=false;heldState=true;await new Promise(resolve=>releaseState=resolve);heldState=false;}
@@ -50,9 +50,11 @@ class Element{
  focus(){globalThis.document.activeElement=this}
 }
 const elements=new Map(),el=id=>elements.get(id)||elements.set(id,new Element()).get(id);
-el("mode").value="machine";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";
+el("mode").value="machine";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";el("pauseRestriction").hidden=true;
 globalThis.document={getElementById:el,createElement:()=>new Element(),documentElement:{dataset:{}}};
-globalThis.localStorage={getItem:()=>null,setItem(){}};
+const storage=new Map();
+globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v))};
+const savedMachine=()=>{const {side,level,rule,control}=JSON.parse(storage.get('dt-full-prefs')||'{}');return {side,level,rule,control}};
 globalThis.devicePixelRatio=1;globalThis.ImageData=class {};globalThis.ResizeObserver=class{observe(){}};globalThis.matchMedia=()=>({matches:false});globalThis.confirm=()=>true;
 const intervals=new Set(),realInterval=setInterval;globalThis.setInterval=(fn,delay)=>{const id=realInterval(fn,delay);intervals.add(id);return id};
 const wait=async(fn)=>{const deadline=Date.now()+45000;while(!fn()){assert.ok(Date.now()<deadline,'timeout '+el('status').textContent+' '+el('hint').textContent);await sleep(25)}};
@@ -78,7 +80,7 @@ try{
  click('connectionRetry');await wait(()=>!el('menuQuick').disabled);assert.equal(sessionRequests,3);assert.ok(el('connectionNotice').hidden);
  // Guest session exists, but the first Host worker request can still be refused.
  click('menuQuick');await wait(()=>/đang bận/.test(el('connectionStatus').textContent));
- assert.ok(el('menuQuick').disabled);assert.equal(createRequests,1);
+ assert.ok(el('menuQuick').disabled);assert.equal(createRequests,1);assert.equal(creates.at(-1).engine.level,'easy');assert.equal(storage.has('dt-full-prefs'),false);
  click('connectionRetry');await wait(()=>!el('menuQuick').disabled);
  assert.equal(sessionRequests,3);assert.equal(createRequests,1);assert.match(el('connectionStatus').textContent,/Đã kết nối lại/);
  assert.ok(el('loading').hidden);
@@ -121,6 +123,9 @@ try{
  assert.equal(createRequests,createsBefore);assert.equal(el('blackName').textContent,'Người chơi');
  releaseState();await wait(()=>el('blackName').textContent==='Máy'&&!el('new').disabled);
  assert.equal(createRequests,createsBefore+1);
+ const firstQuick=await raw({op:'get_state',match_id:creates.at(-1).match_id});
+ assert.equal(firstQuick.engine.side,'black');assert.equal(firstQuick.engine.level,'easy');
+ assert.deepEqual(savedMachine(),{side:'red',level:'0',rule:'0',control:'600+5'});
  const parked=await raw({op:'get_state',match_id:oldId});
  assert.equal(parked.snapshot.status,'paused');assert.equal(parked.snapshot.ply,1);
  await sleep(1100);assert.equal(el('blackName').textContent,'Máy');
@@ -132,7 +137,10 @@ try{
  click('connectionRetry');await wait(()=>!el('new').disabled);
  assert.equal(el('status').textContent,'Đã tạm dừng');assert.equal(el('blackName').textContent,'Máy');
  // Tournament forbids undo.
- await start('local','red','1');at(70);at(67);await wait(()=>history().length===1&&!el('new').disabled);assert.equal(el('undo').disabled,true);
+ await start('local','red','1','300+3');
+ assert.equal(el('pause').disabled,false);assert.equal(el('pauseRestriction').hidden,true);click('pause');await wait(()=>el('status').textContent==='Đã tạm dừng'&&!el('new').disabled);
+ click('pause');await wait(()=>el('status').textContent.startsWith('Đỏ')&&!el('new').disabled);
+ at(70);at(67);await wait(()=>history().length===1&&!el('new').disabled);assert.equal(el('undo').disabled,true);
  // Public Cờ úp true move.
  await start('covered');at(64);at(67);await wait(()=>history().length===1&&!el('new').disabled);assert.deepEqual(history(),['b2 → e2']);
  assert.equal(el('offer').disabled,true);click('reviewBack');assert.match(el('status').textContent,/Xem lại · 0/);click('reviewLive');
@@ -148,7 +156,45 @@ try{
  data=await (await fetch('/api/host',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'list'})})).json();
  assert.ok(data.some(x=>x.setup.initial_board?.[70]===0&&x.setup.initial_board?.[67]!==0&&x.setup.initial_board?.[82]===0));
 
- await start('machine','black');assert.equal(el('undo').disabled,true);assert.ok(el('status').textContent.startsWith('Xanh'));
+ // Successful explicit machine setup is the Quick Play preference, even
+ // after a local game or a refused different machine create.
+ el('mode').value='machine';el('side').value='black';el('rule').value='1';el('level').value='1';el('control').value='300+3';
+ click('new');flipped=true;focus=4;
+ await wait(()=>!el('new').disabled&&history().length===1&&el('status').textContent.startsWith('Xanh'));
+ assert.equal(el('undo').disabled,true);
+ const lastConfig={side:'black',level:'1',rule:'1',control:'300+3'};
+ assert.deepEqual(savedMachine(),lastConfig);
+ const successful=await raw({op:'get_state',match_id:creates.at(-1).match_id});
+ assert.equal(successful.engine.level,'medium');assert.equal(successful.engine.side,'red');assert.equal(successful.snapshot.ruleset,'wxf-2018');
+ async function assertTournamentLock(current){
+  assert.equal(el('pause').disabled,true);assert.equal(el('pauseRestriction').hidden,false);
+  const pauses=pauseRequests,created=createRequests,resigns=resignRequests;
+  click('pause');click('homeOpen');await wait(()=>/Luật thi đấu không cho tự tạm dừng/.test(el('connectionStatus').textContent)&&!el('new').disabled);
+  assert.equal(el('gameShell').dataset.screen,'game');assert.ok(el('mainMenu').hidden);
+  click('quick');await wait(()=>/Luật thi đấu không cho tự tạm dừng/.test(el('connectionStatus').textContent)&&!el('new').disabled);
+  assert.equal(pauseRequests,pauses);assert.equal(createRequests,created);assert.equal(resignRequests,resigns);
+  globalThis.confirm=()=>false;click('resign');globalThis.confirm=()=>true;
+  assert.equal(resignRequests,resigns);
+  await sleep(1100);
+  const same=await raw({op:'get_state',match_id:current.snapshot.match_id});
+  assert.equal(same.snapshot.status,'active');assert.equal(same.snapshot.rev,current.snapshot.rev);assert.equal(same.snapshot.ply,current.snapshot.ply);
+  const running=current.snapshot.turn==='red'?'red_ms':'black_ms';
+  assert.ok(same.clock[running]<current.clock[running]);assert.equal(el('resign').disabled,false);
+ }
+ await assertTournamentLock(successful);
+ // Timed WXF against a separate engine identity may not be paused.
+ // End explicitly before starting a local game; no silent forfeiture.
+ click('resign');await wait(()=>!el('gameAnalysis').hidden&&!el('new').disabled);
+ await start('local');assert.deepEqual(savedMachine(),lastConfig);
+ el('mode').value='machine';el('side').value='red';el('rule').value='0';el('level').value='2';el('control').value='none';refuseCreate=true;
+ click('new');await wait(()=>/đang bận/.test(el('connectionStatus').textContent));
+ click('connectionRetry');await wait(()=>!el('new').disabled);assert.deepEqual(savedMachine(),lastConfig);
+ click('quick');flipped=true;focus=4;
+ await wait(()=>!el('new').disabled&&history().length===1&&el('status').textContent.startsWith('Xanh'));
+ const remembered=await raw({op:'get_state',match_id:creates.at(-1).match_id});
+ assert.equal(remembered.engine.level,'medium');assert.equal(remembered.engine.side,'red');assert.equal(remembered.snapshot.ruleset,'wxf-2018');assert.deepEqual(creates.at(-1).setup.control,{base_s:300,increment_s:3});
+ assert.deepEqual(savedMachine(),lastConfig);
+ click('resign');await wait(()=>!el('gameAnalysis').hidden&&!el('new').disabled);
  click('refreshSaved');await wait(()=>el('savedList').children.length>=4&&!el('new').disabled);
  click('refreshProfile');await wait(()=>el('profileData').children.length>=1&&!el('new').disabled);
  assert.match(el('profileData').children[0].textContent,/Đang làm quen/);
@@ -224,6 +270,34 @@ try{
  await wait(()=>/Phiên khách đã hết hạn/.test(el('connectionStatus').textContent));
  assert.equal(el('connectionRetry').textContent,'Tải lại trang');
  assert.equal(history().length,8);assert.equal(sessionRequests,3);assert.equal(intervals.size,1);
+ // Reload the production module as a new document with the same storage.
+ // No preferences are injected manually, and the new Quick action creates a
+ // genuine native Host game with the saved setup.
+ for(const id of intervals)clearInterval(id);intervals.clear();elements.clear();expireSession=false;
+ el("mode").value="machine";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";el("pauseRestriction").hidden=true;
+ await import('./dist/full.js?reload');
+ await wait(()=>!el('menuQuick').disabled);
+ click('menuQuick');await wait(()=>!el('new').disabled&&history().length===1&&el('status').textContent.startsWith('Xanh'));
+ const afterReload=await raw({op:'get_state',match_id:creates.at(-1).match_id});
+ assert.equal(afterReload.engine.level,'medium');assert.equal(afterReload.engine.side,'red');assert.equal(afterReload.snapshot.ruleset,'wxf-2018');
+ assert.deepEqual(creates.at(-1).setup.control,{base_s:300,increment_s:3});assert.deepEqual(savedMachine(),lastConfig);
+ console.log('PASS: first-run Quick Easy, last successful machine configuration survives local/failed create and reload');
+ // CXA same lock, and two machine-game exceptions. UI never creates an
+ // implicit resignation or sends a forbidden pause.
+ click('resign');await wait(()=>!el('gameAnalysis').hidden&&!el('new').disabled);
+ await start('machine','red','2','300+3');
+ const cxa=await raw({op:'get_state',match_id:creates.at(-1).match_id});
+ assert.equal(cxa.snapshot.ruleset,'cxa-2020');await assertTournamentLock(cxa);
+ click('resign');await wait(()=>!el('gameAnalysis').hidden&&!el('new').disabled);
+ for(const [rule,control] of [['0','300+3'],['1','none']]){
+  if(!el('mainMenu').hidden)click('menuMachine');
+  await start('machine','red',rule,control);assert.equal(el('pause').disabled,false);assert.equal(el('pauseRestriction').hidden,true);
+  click('pause');await wait(()=>el('status').textContent==='Đã tạm dừng'&&!el('new').disabled);
+  click('pause');await wait(()=>el('status').textContent.startsWith('Đỏ')&&!el('new').disabled);
+  click('homeOpen');await wait(()=>!el('mainMenu').hidden);
+  assert.equal((await raw({op:'get_state',match_id:creates.at(-1).match_id})).snapshot.status,'paused');
+ }
+ console.log('PASS: WXF/CXA timed machine lock, clock continues, no forbidden pause/navigation mutation; local/Casual/untimed exceptions');
 
 
 
