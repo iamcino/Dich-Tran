@@ -1,13 +1,16 @@
 import {openEngine} from "./wasi.js";
 import {SoundDesk} from "./audio.js";
 import {NativeHostClient,projectSnapshot,coordinate} from "./client.mjs";
+import {eligibleContribution,contributionPayload} from "./contribution.mjs";
+import {contributionResult,declaredActors,withConsentV2} from "./consent.mjs";
 const $=id=>document.getElementById(id),board=$("board"),wrap=$("boardWrap"),ctx=board.getContext("2d",{alpha:true});
 const host=new NativeHostClient();
 const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard"];
 const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",beginner:"Đang làm quen"};
 let e,sound,match=null,covered=false,flipped=false,busy=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null,studyLine=null,studyPly=0;
-let lastFocusedScreen=null;
-let prefs={side:"red",level:"1",rule:"0",control:"600+5",board:0,piece:0,day:false,cueVolume:70,voiceVolume:70,voiceEnabled:true};
+let lastFocusedScreen=null,publicIntake=false;
+const contributions=new Map();let contributionKey=null;
+let prefs={side:"red",level:"1",rule:"0",control:"600+5",board:0,piece:0,day:false,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35,musicTrack:0};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-full-prefs")||"{}")}}catch{}
 const save=()=>{try{localStorage.setItem("dt-full-prefs",JSON.stringify(prefs))}catch{}};
 const snap=()=>match?.snapshot;
@@ -48,6 +51,7 @@ function render(){
  $("hint").textContent=hint;
  const available=ready&&!busy;
  const reviewable=!!s&&s.status==="finished"&&!covered&&!attempt;
+ renderContribution(available);
  $("gameAnalysis").hidden=!reviewable;enable("gameReport",available&&reviewable);
  if(machine()){$("analysisSide").value=machine().side==="red"?"black":"red";enable("analysisSide",false)}else enable("analysisSide",available);
 
@@ -90,6 +94,59 @@ function render(){
  }
 
 }
+function contributorActors(){return declaredActors(machine()?"machine":"local",machine()?(machine().side==="red"?"black":"red"):null,$("contributionRedActor").value,$("contributionBlackActor").value)}
+function renderContribution(available){
+ const s=snap(),eligible=publicIntake&&screen==="game"&&!editing&&studyLine===null&&eligibleContribution(match,{covered,puzzle:!!attempt});
+ $("contributionPanel").hidden=!eligible;
+ if(!eligible)return;
+ const key=s.match_id+":"+s.rev;
+ if(contributionKey!==key){
+  contributionKey=key;
+  for(const id of ["contributionToggle","contributionRed","contributionBlack"])$(id).checked=false;
+  $("contributionRedActor").value="";$("contributionBlackActor").value="";
+ }
+ const rec=contributions.get(key);
+ $("contributionForm").hidden=!rec?.payload||rec?.done;
+ $("contributionPrepare").hidden=!!rec?.payload||!!rec?.done;
+ $("contributionPrepare").disabled=!available;
+ $("contributionBoth").hidden=!!machine();
+ $("contributionRedActorLabel").hidden=machine()?.side==="red";$("contributionBlackActorLabel").hidden=machine()?.side==="black";
+ for(const id of ["contributionRedActor","contributionBlackActor"])$(id).disabled=!available||!!rec?.final;
+ const actors=contributorActors();
+ if(rec?.payload)$("contributionPreview").textContent=rec.final?JSON.stringify(rec.final,null,2):actors?JSON.stringify(withConsentV2(rec.payload,actors),null,2):"Chọn nguồn nước đi để xem đúng dữ liệu sẽ gửi.";
+ $("contributionStatus").textContent=rec?.message||"";
+ $("contributionSend").disabled=!available||!rec?.payload||!!rec?.done||!(rec?.final||contributorActors())||!$("contributionToggle").checked||(!machine()&&(!$("contributionRed").checked||!$("contributionBlack").checked));
+ $("contributionDecline").disabled=!available;
+}
+for(const id of ["contributionToggle","contributionRed","contributionBlack","contributionRedActor","contributionBlackActor"])$(id).addEventListener("change",()=>renderContribution(ready&&!busy));
+$("contributionPrepare").addEventListener("click",()=>void run(async()=>{
+ if(!publicIntake||!eligibleContribution(match,{covered,puzzle:!!attempt}))return;
+ const state=match, key=contributionKey;
+ try{
+  const events=await host.request({op:"history",match_id:state.snapshot.match_id});
+  const build=await(await fetch("./build.json")).json();
+  const payload=contributionPayload(state,events,build,{covered,puzzle:!!attempt});
+  if(contributionKey!==key||snap()?.rev!==state.snapshot.rev)return;
+  contributions.set(key,{payload,done:false});
+ }catch{contributions.set(key,{message:"Chưa tạo được kỳ phổ hợp lệ. Không có dữ liệu gửi đi.",done:false})}
+}));
+$("contributionDecline").addEventListener("click",()=>{
+ if(busy||!contributionKey)return;
+ contributions.set(contributionKey,{done:true,message:"Không đóng góp ván này."});render();
+});
+$("contributionSend").addEventListener("click",()=>void run(async()=>{
+ const key=contributionKey,rec=contributions.get(key);
+ if(!publicIntake||!eligibleContribution(match,{covered,puzzle:!!attempt})||key!==snap().match_id+":"+snap().rev||!rec?.payload||rec.done||!(rec.final||contributorActors())||
+  !$("contributionToggle").checked||(!machine()&&(!$("contributionRed").checked||!$("contributionBlack").checked)))return;
+ rec.final??=withConsentV2(rec.payload,contributorActors());
+ rec.receipt??=[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join("");
+ try {
+  // Cookie explicitly omitted: #39 receives only the previewed projection
+  // and the voluntary receipt key, not the native Host guest token.
+  const response=await fetch("/api/v1/submissions",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json","Idempotency-Key":rec.receipt},body:JSON.stringify(rec.final),signal:AbortSignal.timeout(15000)});
+  const result=await contributionResult(response,rec.receipt);rec.done=result.done;rec.message=result.message;
+ }catch{rec.message="Chưa xác nhận được kết quả gửi. Thử lại cùng mã nếu ván đã được lưu.";}
+}));
 function setMatch(next,cov=covered){
  if(!next?.snapshot)throw new Error("Host chưa trả trạng thái ván");
  const old=snap(),s=next.snapshot;
@@ -213,6 +270,9 @@ function theme(){document.documentElement.dataset.theme=prefs.day?"light":"dark"
 $("light").addEventListener("click",()=>{prefs.day=!prefs.day;save();theme();render()});
 $("audioOpen").addEventListener("click",()=>{sound?.unlock();$("audioPanel").open=!$("audioPanel").open;$("audioOpen").setAttribute("aria-expanded",String($("audioPanel").open));if($("audioPanel").open)$("audioPanel").scrollIntoView({block:"nearest"})});
 for(const [key,id,label] of [["cueVolume","cueVolume","cueLevel"],["voiceVolume","voiceVolume","voiceLevel"]])$(id).addEventListener("input",()=>{sound?.unlock();prefs[key]=+$(id).value;$(label).textContent=prefs[key]+"%";save()});
+$("musicEnabled").addEventListener("change",()=>sound?.music.enable($("musicEnabled").checked));
+$("musicVolume").addEventListener("input",()=>{prefs.musicVolume=+$("musicVolume").value;$("musicLevel").textContent=prefs.musicVolume+"%";save();sound?.music.volume()});
+$("musicNext").addEventListener("click",()=>{sound?.music.unlock();sound?.music.next()});
 $("voiceEnabled").addEventListener("change",()=>{sound?.unlock();prefs.voiceEnabled=$("voiceEnabled").checked;if(!prefs.voiceEnabled)sound?.reset();save()});
 function makeButton(text,handler){const b=document.createElement("button");b.type="button";b.textContent=text;b.addEventListener("click",handler);return b}
 const refreshSaved=()=>void run(async()=>{
@@ -379,9 +439,9 @@ $("reviewForward").addEventListener("click",()=>setReview(Math.min(snap().ply,(r
 $("reviewLive").addEventListener("click",()=>setReview(-1));
 new ResizeObserver(render).observe(wrap);
 try{
- e=await openEngine();sound=new SoundDesk(e,prefs,save,$("voiceStatus"));applySetup(prefs);$("boardMaterial").value=prefs.board;$("pieceMaterial").value=prefs.piece;e.dt_materials(prefs.board,prefs.piece);theme();
- $("cueVolume").value=prefs.cueVolume;$("cueLevel").textContent=prefs.cueVolume+"%";$("voiceVolume").value=prefs.voiceVolume;$("voiceLevel").textContent=prefs.voiceVolume+"%";$("voiceEnabled").checked=prefs.voiceEnabled;
- await host.connect();ready=true;$("loading").hidden=true;$("toolsPanel").open=false;$("audioPanel").open=false;$("journalPanel").open=false;render();
+ e=await openEngine();sound=new SoundDesk(e,prefs,save,$("voiceStatus"),$("musicStatus"));applySetup(prefs);$("boardMaterial").value=prefs.board;$("pieceMaterial").value=prefs.piece;e.dt_materials(prefs.board,prefs.piece);theme();
+ $("cueVolume").value=prefs.cueVolume;$("cueLevel").textContent=prefs.cueVolume+"%";$("voiceVolume").value=prefs.voiceVolume;$("voiceLevel").textContent=prefs.voiceVolume+"%";$("voiceEnabled").checked=prefs.voiceEnabled;$("musicEnabled").checked=prefs.musicEnabled;$("musicVolume").value=String(prefs.musicVolume);$("musicLevel").textContent=prefs.musicVolume+"%";
+ const connection=await host.connect();publicIntake=connection.public_intake===true;ready=true;$("loading").hidden=true;$("toolsPanel").open=false;$("audioPanel").open=false;$("journalPanel").open=false;render();
  if(matchMedia("(max-width:900px)").matches)$("journalPanel").open=false;
  // Poll authoritative clocks; never decrement a private local clock or infer legal moves.
  setInterval(()=>{if(ready&&!busy&&snap()?.status==="active"&&match.clock)void run(loadState)},1000);

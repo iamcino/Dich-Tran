@@ -4,14 +4,14 @@
 <meta name="theme-color" content="#1a130d"><meta name="description" content="Quyền riêng tư của Dịch Trận bản web: chỉ lưu kỳ phổ khi bạn đồng ý.">
 <title>Dịch Trận · Quyền riêng tư</title><link rel="icon" href="./logo.png"><link rel="stylesheet" href="./style.css"></head>
 <body>
-<header><img src="./logo.png" alt="" width="48" height="48"><div><h1>Dịch Trận</h1><span>Sở Hà · Hán Giới</span></div><span class="preview">Quyền riêng tư</span></header>
+<header><img src="./logo-full.png" alt="" width="48" height="48"><div><h1>Dịch Trận</h1><span>Sở Hà · Hán Giới</span></div><span class="preview">Quyền riêng tư</span></header>
 <main class="hall">
 <section class="setup" aria-label="Quyền riêng tư">
 <h2>Đóng góp kỳ phổ</h2>
-<p>Chỉ khi bạn đồng ý sau một ván đã kết thúc, chúng tôi mới lưu các nước đi, số lần đi lại, bộ luật, kết quả đã được kiểm chứng bằng luật của game và phiên bản game.</p>
-<p>Không thu tài khoản, tên, email hay IP vào kho dữ liệu học. Không cookie, không analytics, không quảng cáo.</p>
+<p>Chỉ khi bạn đồng ý sau một ván đã kết thúc, chúng tôi mới lưu các nước đi, số lần đi lại, bộ luật, kết quả đã được kiểm chứng bằng luật của game và phiên bản game, nguồn từng bên do người chơi tự khai (người, agent, có hỗ trợ agent, engine tích hợp). Không suy diễn danh tính từ nguồn tự khai.</p>
+<p>Không thu tài khoản, tên, email hay IP vào kho dữ liệu học. Kho kỳ phổ không nhận cookie. Web Full dùng cookie phiên khách riêng để lưu ván/hồ sơ; các dữ liệu phiên không tự gửi vào kho huấn luyện. Không analytics hay quảng cáo.</p>
 <p>Kỳ phổ dùng để kiểm tra chất lượng engine và đánh giá ngoại tuyến (offline). Website không tự huấn luyện model từ dữ liệu bạn gửi.</p>
-<p>Giữ tối đa 90 ngày, sau đó xóa kể cả trong bản sao lưu. Bạn xóa sớm hơn bằng mã biên nhận hiện một lần sau khi gửi. Dữ liệu đã xóa không gỡ được khỏi model đã phát hành, nếu model đó từng được đánh giá bằng kỳ phổ của bạn.</p>
+<p>Kho kỳ phổ giữ tối đa 90 ngày; đội triển khai phải áp dụng chính sách tương ứng cho bản sao lưu. Bạn xóa sớm hơn bằng mã biên nhận hiện một lần sau khi gửi. Dữ liệu rút đồng ý được đánh dấu bằng mã ván không chứa mã biên nhận để loại khỏi bộ dữ liệu nhập sau này. Không thể tự thu hồi model đã phát hành.</p>
 <p>Không đồng ý vẫn chơi bình thường, không tính năng nào bị khóa.</p>
 <h2>Xóa kỳ phổ đã gửi</h2>
 <label>Mã biên nhận<input id="receipt" autocomplete="off" spellcheck="false"></label>
@@ -21,18 +21,5 @@
 </section>
 </main>
 <footer><small>Dịch Trận · Quyền riêng tư</small></footer>
-<script>
-const $=id=>document.getElementById(id);
-$("withdraw").addEventListener("click",async()=>{
-  const receipt=$("receipt").value.trim();
-  if(!receipt){$("withdrawStatus").textContent="Hãy nhập mã biên nhận.";return;}
-  $("withdraw").disabled=true;
-  try{
-    const res=await fetch("/api/v1/withdraw",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({receipt})});
-    $("withdrawStatus").textContent=res.ok?"Đã xóa kỳ phổ của mã này, nếu có.":"Chưa xóa được, thử lại sau.";
-    if(res.ok)$("receipt").value="";
-  }catch{$("withdrawStatus").textContent="Chưa xóa được, thử lại sau.";}
-  $("withdraw").disabled=false;
-});
-</script>
+<script src="./privacy.js" defer></script>
 </body></html>

@@ -1,11 +1,12 @@
 // Shared Rust material PCM and bundled Vietnamese announcement, never network TTS.
 export class SoundDesk {
-  constructor(engine,prefs,save,status){
+  constructor(engine,prefs,save,status,musicStatus){
     this.e=engine;this.prefs=prefs;this.save=save;this.status=status;this.context=null;this.cache=new Map();
-    this.lastCheck=null;this.voiceNode=null;
+    this.lastCheck=null;this.voiceNode=null;this.music=new MusicDesk(prefs,save,musicStatus);
     if(status)status.textContent="Lời xướng tiếng Việt có sẵn. Chạm bàn hoặc nút để mở âm thanh.";
   }
   unlock(){
+    this.music.unlock();
     if(this.context){if(this.context.state==="suspended")void this.context.resume().catch(()=>{});return;}
     const Audio=globalThis.AudioContext||globalThis.webkitAudioContext;
     if(!Audio)return;
@@ -49,5 +50,43 @@ export class SoundDesk {
       const buffer=this.decode("check-vi",this.e.dt_voice_check(),this.e.dt_voice_bytes());
       this.voiceNode=this.play(buffer,this.prefs.voiceVolume,.05);
     }catch{}
+  }
+}
+
+// Music is a separate media element, never a voice/cue node. It continues
+// across moves, switches between the two approved bundled original tracks,
+// and starts only after a browser gesture.
+export class MusicDesk {
+  static tracks=[["Trúc Vân","truc-van.mp3"],["Tĩnh Án","tinh-an.mp3"]];
+  constructor(prefs,save,status){
+    this.prefs=prefs;this.save=save;this.status=status;this.audio=null;this.gesture=false;this.generation=0;this.pending=false;
+    this.prefs.musicTrack=Number.isInteger(prefs.musicTrack)?Math.abs(prefs.musicTrack)%MusicDesk.tracks.length:0;
+    this.update();
+  }
+  update(extra=""){
+    if(this.status)this.status.textContent=this.prefs.musicEnabled?MusicDesk.tracks[this.prefs.musicTrack][0]+(extra?" · "+extra:""):"Nhạc nền tắt";
+  }
+  unlock(){this.gesture=true;if(this.prefs.musicEnabled)this.play();}
+  play(){
+    if(!this.gesture||!this.prefs.musicEnabled||this.pending||typeof globalThis.Audio!=="function")return;
+    if(!this.audio){
+      const audio=new Audio(new URL("./music/"+MusicDesk.tracks[this.prefs.musicTrack][1],import.meta.url).href);
+      audio.preload="metadata";audio.addEventListener("ended",()=>{if(this.audio===audio&&this.prefs.musicEnabled)this.next()});
+      audio.addEventListener("error",()=>{if(this.audio===audio)this.update("Không phát được")});
+      this.audio=audio;
+    }
+    this.volume();if(!this.audio.paused)return;
+    const generation=++this.generation,audio=this.audio;this.pending=true;
+    Promise.resolve(audio.play()).then(()=>{
+      if(this.audio===audio&&this.generation===generation){this.pending=false;this.update("Đang phát")}
+    }).catch(()=>{if(this.audio===audio&&this.generation===generation){this.pending=false;this.update("Chạm để phát")}});
+  }
+  volume(){if(this.audio)this.audio.volume=Math.max(0,Math.min(1,Number(this.prefs.musicVolume)/100||0));}
+  enable(value){this.prefs.musicEnabled=!!value;this.save();this.gesture=true;
+    if(value)this.play();else{this.generation++;this.pending=false;this.audio?.pause();this.update();}
+  }
+  next(){
+    this.generation++;this.pending=false;this.audio?.pause();this.audio=null;
+    this.prefs.musicTrack=(this.prefs.musicTrack+1)%MusicDesk.tracks.length;this.save();this.update();if(this.prefs.musicEnabled)this.play();
   }
 }

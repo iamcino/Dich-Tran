@@ -117,11 +117,12 @@ try {
   await waitFor(()=>el("consent").hidden===false);assert.equal(el("status").textContent,"Hòa cờ");
   assert.equal(el("undo").disabled,true);assert.equal(uploads.length,0);
   el("consentSend").dispatch("click");assert.equal(uploads.length,0);
+  el("consentRedActor").value="agent";el("consentRedActor").dispatch("change");el("consentBlackActor").value="human";el("consentBlackActor").dispatch("change");
   el("consentToggle").checked=true;el("consentToggle").dispatch("change");el("consentRed").checked=true;el("consentRed").dispatch("change");
   el("consentSend").dispatch("click");assert.equal(uploads.length,0);
   el("consentBlack").checked=true;el("consentBlack").dispatch("change");assert.equal(el("consentSend").disabled,false);
   el("consentSend").dispatch("click");await waitFor(()=>el("consentStatus").textContent.includes("không tạo đóng góp mới"));
-  assert.equal(uploads.length,1);assert.equal(uploads[0].moves.length,8);assert.equal(el("consentSend").disabled,true);
+  assert.equal(uploads.length,1);assert.equal(uploads[0].moves.length,8);assert.equal(uploads[0].schema,"dt-public-game-v2");assert.deepEqual(uploads[0].actors,{red:"agent",black:"human"});assert.equal(uploads[0].consent,true);assert.equal(el("consentSend").disabled,true);
   assert.ok(!el("consentStatus").textContent.includes("biên nhận"));
   el("consentSend").dispatch("click");assert.equal(uploads.length,1);
   console.log("PASS: app.js + worker.js: Xanh giữ nước mở đầu máy, đi lại cặp nước, Đỏ/hai người/thi đấu");

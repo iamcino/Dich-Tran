@@ -9,7 +9,7 @@ import {createReadStream} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 const WHO='web-player';
 const ALLOWED=new Set(['create','get_state','history','list','move','pause','resume','undo','resign','offer_draw','answer_draw','engine_move','hint','create_co_up','list_co_up','view','view_history','capabilities','puzzles','attempts','start_attempt','attempt','command_attempt','attempt_hint','study','assess','attempt_report','review_game','game_report','profile']);
-const MIME={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.wasm':'application/wasm','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8','.json':'application/json'};
+const MIME={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.wasm':'application/wasm','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8','.json':'application/json','.mp3':'audio/mpeg'};
 const asError=(status,message)=>Object.assign(new Error(message),{status});
 function normalize(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||!ALLOWED.has(value.op))throw asError(400,'op_not_allowed');
@@ -83,7 +83,7 @@ class WorkerHost {
   return this.#closing;
  }
 }
-export async function createGateway({exe,dataRoot,dist,origin,port=0,maxWorkers=4,maxSessions=64,idleMs=300000,timeoutMs=120000,sessionTtlMs=2592000000,purgeExpired=false,maxStoredSessions=maxSessions*2,maxRequestsPerMinute=300,maxNewSessionsPerMinute=30}){
+export async function createGateway({exe,dataRoot,dist,origin,port=0,maxWorkers=4,maxSessions=64,idleMs=300000,timeoutMs=120000,sessionTtlMs=2592000000,purgeExpired=false,maxStoredSessions=maxSessions*2,maxRequestsPerMinute=300,maxNewSessionsPerMinute=30,publicIntake=false}){
  if(!isAbsolute(exe)||!isAbsolute(dataRoot)||!isAbsolute(dist))throw new Error('Use absolute paths for executable, private data and static files.');
  // Data must never be below the static files directory.
  const data=resolve(dataRoot),root=resolve(dist);
@@ -118,7 +118,7 @@ export async function createGateway({exe,dataRoot,dist,origin,port=0,maxWorkers=
     lease=await sessions.acquire(tokenOf(req),path==='/api/session');
     const {token,id}=lease;
     res.setHeader('Set-Cookie',`dt_web_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.ceil(sessionTtlMs/1000)}${validatedOrigin.startsWith('https:')?'; Secure':''}`);
-    if(path==='/api/session')return json(res,200,{authenticated:true,mode:'guest',host:'native'});
+    if(path==='/api/session')return json(res,200,{authenticated:true,mode:'guest',host:'native',public_intake:publicIntake===true});
     const command=normalize(request),w=await worker(id);
     const result=await w.send(command);
     // Preserve protocol receipts exactly, including errors and stale revisions.
@@ -148,7 +148,7 @@ export async function createGateway({exe,dataRoot,dist,origin,port=0,maxWorkers=
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const [exe,dataRoot,dist]=process.argv.slice(2);
  if(!exe||!dataRoot||!dist){console.error('node web-full/gateway.mjs <cino-host binary> <private data dir> <web dist>');process.exit(2);}
- const gateway=await createGateway({exe:resolve(exe),dataRoot:resolve(dataRoot),dist:resolve(dist),origin:process.env.DT_WEB_ORIGIN,port:Number(process.env.DT_WEB_PORT||4174),purgeExpired:process.env.DT_WEB_PURGE_EXPIRED==='1',sessionTtlMs:Number(process.env.DT_WEB_TTL_DAYS||30)*86400000,maxWorkers:Number(process.env.DT_WEB_MAX_WORKERS||4),maxSessions:Number(process.env.DT_WEB_MAX_SESSIONS||64)});
+ const gateway=await createGateway({exe:resolve(exe),dataRoot:resolve(dataRoot),dist:resolve(dist),origin:process.env.DT_WEB_ORIGIN,port:Number(process.env.DT_WEB_PORT||4174),purgeExpired:process.env.DT_WEB_PURGE_EXPIRED==='1',sessionTtlMs:Number(process.env.DT_WEB_TTL_DAYS||30)*86400000,maxWorkers:Number(process.env.DT_WEB_MAX_WORKERS||4),maxSessions:Number(process.env.DT_WEB_MAX_SESSIONS||64),publicIntake:process.env.DT_WEB_PUBLIC_INTAKE==='1'});
  console.log('Dịch Trận full gateway (loopback): '+gateway.url);
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>void gateway.close().then(()=>process.exit(0)));
 }

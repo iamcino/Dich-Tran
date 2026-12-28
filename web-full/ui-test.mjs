@@ -8,9 +8,11 @@ import {resolve,join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {createGateway} from './gateway.mjs';
 const root=await mkdtemp(join(tmpdir(),'dt-web-ui-'));
-const g=await createGateway({exe:resolve(process.argv[2]||'target/debug/cino-host'),dataRoot:join(root,'db'),dist:resolve('web-full/dist')});
-const nativeFetch=globalThis.fetch;let cookie;
+const g=await createGateway({exe:resolve(process.argv[2]||'target/debug/cino-host'),dataRoot:join(root,'db'),dist:resolve('web-full/dist'),publicIntake:true});
+const nativeFetch=globalThis.fetch;let cookie;const donations=[];
 globalThis.fetch=async(url,options)=>{
+ if(url==='/api/v1/submissions'){assert.equal(options.credentials,'omit');donations.push(JSON.parse(options.body));return new Response(JSON.stringify({status:'accepted'}),{status:201});}
+ if(url==='./build.json')return nativeFetch(g.url+'/build.json');
  if(url instanceof URL&&url.protocol==='file:')return new Response(readFileSync(url));
  const res=await nativeFetch(g.url+url,{...options,headers:{...options?.headers,origin:g.url,...(cookie?{cookie}:{})}});
  if(res.headers.has('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];
@@ -130,6 +132,25 @@ try{
  click('resign');await wait(()=>!el('gameAnalysis').hidden&&!el('gameReport').disabled);
  el('analysisSide').value='red';click('gameReport');await wait(()=>el('gameResult').children.length>=2&&!el('gameReport').disabled);
  assert.ok(el('gameResult').children.some(x=>x.textContent.includes('Đã chấm')));
+ assert.equal(el('contributionPanel').hidden,true); // resign does not replay as terminal
+ // Real terminal natural repetition. Consent UI must require both actor
+ // declarations and both seats; only outbound transport is shimmed here.
+ await start('local');
+ const square=coord=>(9-Number(coord[1]))*9+coord.charCodeAt(0)-97;
+ const repetition=['b0c2','b9c7','c2b0','c7b9','b0c2','b9c7','c2b0','c7b9'];
+ for(const [i,m] of repetition.entries()){at(square(m.slice(0,2)));at(square(m.slice(2)));await wait(()=>history().length===i+1&&!el('new').disabled);}
+ assert.equal(el('status').textContent,'Hòa cờ');assert.equal(el('contributionPanel').hidden,false);assert.equal(donations.length,0);
+ click('contributionPrepare');await wait(()=>!el('contributionForm').hidden&&!el('new').disabled);
+ assert.equal(el('contributionSend').disabled,true);click('contributionSend');assert.equal(donations.length,0);
+ el('contributionRedActor').value='agent';el('contributionRedActor').dispatch('change');
+ el('contributionBlackActor').value='assisted';el('contributionBlackActor').dispatch('change');
+ el('contributionToggle').checked=true;el('contributionToggle').dispatch('change');
+ el('contributionRed').checked=true;el('contributionRed').dispatch('change');assert.equal(el('contributionSend').disabled,true);
+ el('contributionBlack').checked=true;el('contributionBlack').dispatch('change');assert.equal(el('contributionSend').disabled,false);
+ click('contributionSend');await wait(()=>el('contributionForm').hidden);
+ assert.equal(donations.length,1);assert.deepEqual(donations[0].moves,repetition);assert.deepEqual(donations[0].actors,{red:'agent',black:'assisted'});assert.equal(donations[0].consent,true);
+ assert.ok(el('contributionStatus').textContent.includes('Mã biên nhận'));
+
 
 
  console.log('PASS: explicit main menu, real puzzle catalog/reveal/retry, full browser UI handlers, read-only review and direct handicap, timed native match/pause/resume/undo, WXF gate, Cờ úp, actual machine opening, saved and profile');

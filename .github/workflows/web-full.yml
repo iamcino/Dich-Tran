@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'web-full/**'
+      - 'deploy/web-public/**'
       - 'web-qa/**'
       - 'crates/**'
       - 'Cargo.toml'
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - 'web-full/**'
+      - 'deploy/web-public/**'
       - 'web-qa/**'
       - 'crates/**'
       - 'Cargo.toml'
@@ -34,6 +36,16 @@ jobs:
       - run: node web-qa/test.mjs
       - run: node web-qa/ui-test.mjs
       - run: node web-qa/audio-test.mjs
+      - run: node web-qa/music-test.mjs
       - run: node web-full/gateway-test.mjs target/debug/cino-host
       - run: node web-full/ui-test.mjs target/debug/cino-host
       - run: node web-full/load-test.mjs target/debug/cino-host
+      - run: cargo +1.95.0 build --locked --release -p dt-host --bin cino-host
+      - run: cargo +1.95.0 build --locked --release --manifest-path deploy/web-public/Cargo.toml
+      - run: node web-full/contribution-test.mjs target/release/cino-host deploy/web-public/target/release/dt-web-public
+      - run: node web-full/package.mjs target/release/cino-host deploy/web-public/target/release/dt-web-public "$RUNNER_TEMP/dich-tran-web-test"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dich-Tran-Web-Test-${{ github.sha }}
+          path: ${{ runner.temp }}/dich-tran-web-test
+          if-no-files-found: error

@@ -10,4 +10,5 @@ rmSync(dist,{recursive:true,force:true});mkdirSync(dist,{recursive:true});
 cpSync(join(root,"web-qa/dist"),dist,{recursive:true});
 cpSync(join(here,"static"),dist,{recursive:true});
 cpSync(join(here,"client.mjs"),join(dist,"client.mjs"));
+cpSync(join(here,"contribution.mjs"),join(dist,"contribution.mjs"));
 console.log("Web full dev build:",dist);

@@ -55,6 +55,7 @@ jobs:
           Copy-Item -LiteralPath 'assets/brand/fonts/OFL-Charm.txt' -Destination $dir
           Copy-Item -LiteralPath 'assets/brand/fonts/CINO-INK-PROVENANCE.md' -Destination $dir
           Copy-Item -LiteralPath 'crates/render/assets/OFL-Han-Kai.txt' -Destination $dir
+          Copy-Item -LiteralPath 'crates/audio/assets/music' -Destination (Join-Path $dir 'music') -Recurse
           Copy-Item -LiteralPath 'crates/audio/assets/VOICE-CREDITS.md' -Destination (Join-Path $dir 'VOICE-CREDITS.md')
           Copy-Item -LiteralPath 'crates/desktop/README.md' -Destination (Join-Path $dir 'README.md')
           $sha = (Get-FileHash -LiteralPath (Join-Path $dir 'Dich-Tran.exe') -Algorithm SHA256).Hash
