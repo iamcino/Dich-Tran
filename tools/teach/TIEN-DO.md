@@ -160,34 +160,57 @@ Các cách tìm của PR 50, mỗi cách thử riêng ở 60.000 nút:
 
 | Cách | Ván | Elo | Quyết định |
 |---|---:|---:|---|
-| `mate_near`: cắt đường chiếu hết dài hơn đường đã có | 198 | -1,8 ± 9,1 | tắt |
+| `mate_near`: cắt đường chiếu hết dài hơn đường đã có | 198 | -1,8 ± 9,1 | tắt: mọi cặp trừ 7 giống hệt nhau, nên hầu như không đổi gì |
 | `pass_check=10`: tìm lại sau khi nhường lượt gây cắt | 300 | +6,9 ± 15,7 | tắt, đáng thử lại với nhiều ván hơn |
-| Đổi chỗ thay vì dồn dãy khi xếp nước | 100 | -13,9 ± 37,3 | bỏ, chỉ nhanh hơn 2% |
-| Cách chia việc khác giữa ba luồng, kèm bỏ phiếu lấy nước, 0,1 giây | 50 | 0,0 ± 27,3 | bỏ |
+| Đổi chỗ thay vì dồn dãy khi xếp nước | 100 | -13,9 ± 37,3 | chưa rõ, đang đấu thêm; nhanh hơn 2% |
+| Cách chia việc khác giữa ba luồng, kèm bỏ phiếu lấy nước, 0,1 giây | 50 | 0,0 ± 27,3 | chưa rõ, sẽ đấu thêm |
 
 Mã của bốn cách này còn ở commit `9033013` của nhánh `cino/engine-threads`, bật bằng các số trong `tune.rs`.
 
 Bản gộp so với bản trong ứng dụng ở 0,1 giây: một luồng **+24,4 ± 24,7 Elo** (200 ván), ba luồng
 **+79,5 ± 33,5 Elo** (80 ván, dừng sớm).
 
-## Đã thử mà không giữ (2026-12-28 tới 29)
+## Sổ các ý tưởng
 
-- Mạng biết trạng thái từng quân (bị quân rẻ hơn đánh, bị đánh, được giữ; 6 trạng thái cho mỗi quân ở mỗi ô):
-  học cùng 10,2 triệu thế, sai số trên dữ liệu để riêng giảm 5,1% (0,006544 xuống 0,006210), nhưng đấu ở 8.000
-  nút thì -10,7 ± 31,0 Elo sau 260 ván. Lại một lần nữa, sai số trên thế yên tĩnh giảm mà sức không tăng.
-- Mạng nhóm theo ô Tướng (6 nhóm): sai số trên dữ liệu để riêng cao hơn, nên không đấu.
-- Mạng nhiều lớp luyện lâu hơn: -3 ± 23 Elo cùng số nút mà chậm hơn 2,2 lần.
-- Thư viện thế gài: 0 trên 6.000 thế trong ván thật trùng 1.322 thế trong kho, 0,02% cách trong hai ô.
+Cino, 2026-12-29: đừng bác một ý chỉ vì đọc thấy không hay, phải thử. Từ đây một ý chỉ được bỏ khi nằm ở bảng
+đầu: đã đấu thật và yếu hơn hoặc không hơn với sai số đủ nhỏ. Sai số trên dữ liệu để riêng không đủ để bỏ, vì đã
+nhiều lần không đi cùng sức chơi.
+
+**Đã đấu, yếu hơn hoặc không hơn**
+
+| Ý tưởng | Ván | Elo |
+|---|---:|---|
+| Mạng nhiều lớp luyện lâu, cùng số nút, mà chậm hơn 2,2 lần | 400 | -3 ± 23 |
+| Gài, chia cùng tổng số nút | 80 | -25 điểm phần trăm, xem dưới |
+
+**Đã đấu, chưa rõ**
+
+| Ý tưởng | Ván | Elo | Còn phải làm |
+|---|---:|---|---|
+| Mạng biết trạng thái từng quân (6 trạng thái), 8.000 nút, học 10,2 triệu thế, sai số giảm 5,1% | 260 | -10,7 ± 31,0 | Học đủ dữ liệu rồi đấu lại |
+| `pass_check=10`, 60.000 nút | 300 | +6,9 ± 15,7 | Thêm 1.000 ván |
+| Đổi chỗ khi xếp nước, 60.000 nút | 100 | -13,9 ± 37,3 | Thêm 600 ván |
+| Cách chia việc khác giữa ba luồng, 0,1 giây | 50 | 0,0 ± 27,3 | Thêm 150 ván, cần máy rảnh |
+| Gài mà không tính thời gian tốn thêm | 128 | +5 ± 13 và -1,6 ± 5,2 điểm phần trăm | Thêm ván, và đối thủ giống người hơn |
+
+**Chưa đấu**
+
+| Ý tưởng | Mới biết gì |
+|---|---|
+| Mạng chia 6 nhóm theo ô Tướng | Sai số cao hơn, chưa hề đấu |
+| Dạy bằng thế mà cách tìm đem đi chấm | Ở đó mạng lệch hơn thế trong ván 21%; đang làm dữ liệu |
+| Thêm lại thế đang ăn quân hay bị chiếu, chấm ở thế lặng cuối đường tính, cùng số thế | Chưa chạy |
+| Giải thế sách bằng tìm theo số bằng chứng, tự viết từ cách đã công bố | Chưa chạy |
+| Ván tự đấu dừng ở 240 lượt thì chỉ học từ điểm | Chưa chạy. Mạng hiện nay học 20% từ kết quả ván |
+| Nhãn tự đấu 3.800 nút thay cho 800, cùng thời gian máy | Chưa chạy |
+
+Kho thế gài làm sẵn: 0 trên 6.000 thế trong ván thật trùng 1.322 thế trong kho, 0,02% cách trong hai ô, nên không có
+chỗ để dùng. Đây là phép đếm, không phải trận đấu.
 
 ## Báo cáo ngoài đã đọc
 
-Báo cáo học từ cờ vây và cờ Shogi (Cino gửi, 2026-12-29) đều chưa có mạng nào chứng minh được là mạnh hơn.
-Việc đáng thử, sau mạng có quan hệ quân đánh quân:
-
-- Ván tự đấu dừng ở 240 lượt đang tính là hòa. Mạng kèm ứng dụng học 20% từ kết quả ván (`trust` 0,8), nên có
-  dính. Đánh dấu ván dừng và chỉ học từ điểm ở các ván đó, rồi so.
-- Nhãn tự đấu 3.800 nút đều tay thay cho 800, cùng thời gian máy.
-- Thêm lại các thế có đánh nhau mà bộ lọc hiện bỏ đi, chấm ở thế lặng cuối đường tính, cùng số thế.
+Các báo cáo học từ cờ vua, cờ vây và cờ Shogi (Cino gửi, 2026-12-28 tới 29) là điều cần kiểm, không phải kết quả
+của mình. Những ý của chúng nằm ở bảng "Chưa đấu".
 
 ## Đang làm
 
