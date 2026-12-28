@@ -44,6 +44,11 @@ enum Local {
     EngineMove {
         match_id: Id,
     },
+    /// Cờ úp: máy chỉ nhận view của ghế nó; HTTP chỉ nhận biên nhận.
+    CoUpEngineMove {
+        match_id: Id,
+        expected_rev: u64,
+    },
     Hint {
         match_id: Id,
         level: Level,
@@ -51,6 +56,7 @@ enum Local {
     CreateCoUp {
         match_id: Id,
         setup: CoUpSetup,
+        engine: Option<EngineSeat>,
     },
     List {},
     ListCoUp {},
@@ -134,7 +140,10 @@ fn serve(path: &str, who: &str) -> Result<(), Error> {
 fn answer(host: &Host, engine: &Engine, who: &Id, line: &[u8]) -> Result<Value, Error> {
     let request: Value = serde_json::from_slice(line)?;
     let reply = match request["op"].as_str() {
-        Some("create" | "engine_move" | "hint" | "create_co_up" | "list" | "list_co_up") => {
+        Some(
+            "create" | "engine_move" | "co_up_engine_move" | "hint" | "create_co_up" | "list"
+            | "list_co_up",
+        ) => {
             match serde_json::from_value(request)? {
                 Local::Create {
                     match_id,
@@ -156,12 +165,43 @@ fn answer(host: &Host, engine: &Engine, who: &Id, line: &[u8]) -> Result<Value, 
                     let receipt = host.submit_best(best.clone())?;
                     json!({ "best": best, "receipt": receipt })
                 }
+                Local::CoUpEngineMove {
+                    match_id,
+                    expected_rev,
+                } => {
+                    // Do not trust a browser-provided side or board; the Host assigns
+                    // the machine seat and projects its private job independently.
+                    let state = host.view(who, &match_id, None)?;
+                    if state.snapshot.rev != expected_rev {
+                        return Err("trạng thái ván cờ úp đã đổi".into());
+                    }
+                    let job = host.co_up_engine_turn(who, &match_id)?;
+                    if job.rev != expected_rev {
+                        job.cancel.cancel();
+                        return Err("trạng thái ván cờ úp đã đổi".into());
+                    }
+                    let (events, inbox) = mpsc::channel();
+                    engine.search_co_up(job, move |event| {
+                        let _ = events.send(event);
+                    })?;
+                    let best = inbox.iter().last().ok_or("engine không trả lời")?;
+                    // No Best/PV/job payload crosses this boundary.
+                    json!({ "receipt": host.submit_best(best)? })
+                }
                 Local::Hint { match_id, level } => {
                     json!({ "hint": think(engine, host.hint(who, &match_id, level)?)? })
                 }
-                Local::CreateCoUp { match_id, setup } => {
-                    json!(host.create_co_up(&match_id, setup)?)
-                }
+                Local::CreateCoUp {
+                    match_id,
+                    setup,
+                    engine,
+                } => match engine {
+                    Some(seat) => {
+                        host.create_co_up_vs_engine(&match_id, setup, seat)?;
+                        json!(host.view(who, &match_id, None)?)
+                    }
+                    None => json!(host.create_co_up(&match_id, setup)?),
+                },
                 Local::List {} => json!(host.list()?),
                 Local::ListCoUp {} => json!(host.list_co_up()?),
             }

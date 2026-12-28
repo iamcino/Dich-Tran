@@ -8,7 +8,7 @@ import {isAbsolute,join,resolve,sep,extname} from 'node:path';
 import {createReadStream} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 const WHO='web-player';
-const ALLOWED=new Set(['create','get_state','history','list','move','pause','resume','undo','resign','offer_draw','answer_draw','engine_move','hint','create_co_up','list_co_up','view','view_history','capabilities','puzzles','attempts','start_attempt','attempt','command_attempt','attempt_hint','study','assess','attempt_report','review_game','game_report','profile']);
+const ALLOWED=new Set(['create','get_state','history','list','move','pause','resume','undo','resign','offer_draw','answer_draw','engine_move','co_up_engine_move','hint','create_co_up','list_co_up','view','view_history','capabilities','puzzles','attempts','start_attempt','attempt','command_attempt','attempt_hint','study','assess','attempt_report','review_game','game_report','profile']);
 const MIME={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.wasm':'application/wasm','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8','.json':'application/json','.mp3':'audio/mpeg'};
 const asError=(status,message)=>Object.assign(new Error(message),{status});
 function normalize(value){
@@ -19,8 +19,10 @@ function normalize(value){
   if(!command.setup||typeof command.setup!=='object'||Array.isArray(command.setup))throw asError(400,'bad_setup');
   command.setup.red=WHO;command.setup.black=WHO;
  }
- // Always a public projected view on a shared screen. Never access private history.
- if(['view','view_history'].includes(command.op))command.viewer='public';
+ // Default view is resolved by Host from the authenticated guest and seats.
+ // Two local seats => public. One human seat => its own view only. Explicit
+ // viewer overrides from the browser are never honored (public only).
+ if(['view','view_history'].includes(command.op)&&Object.hasOwn(command,'viewer'))command.viewer='public';
  if(command.op==='start_attempt'){
   if(!command.start||typeof command.start!=='object'||Array.isArray(command.start))throw asError(400,'bad_attempt');
   command.start.profile_id=WHO;

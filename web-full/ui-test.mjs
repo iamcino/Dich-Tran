@@ -9,7 +9,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {createGateway} from './gateway.mjs';
 const root=await mkdtemp(join(tmpdir(),'dt-web-ui-'));
 const g=await createGateway({exe:resolve(process.argv[2]||'target/debug/cino-host'),dataRoot:join(root,'db'),dist:resolve('web-full/dist'),publicIntake:true});
-const nativeFetch=globalThis.fetch;let cookie,sessionRequests=0,createRequests=0,moveRequests=0,pauseRequests=0,resignRequests=0,refuseCreate=true,loseMoveReply=true,expireSession=false,holdNextState=false,holdBeforeState=false,heldState=false,releaseState,stateRequests=0;const donations=[],creates=[];
+const nativeFetch=globalThis.fetch;let cookie,sessionRequests=0,createRequests=0,moveRequests=0,pauseRequests=0,resignRequests=0,refuseCreate=true,loseMoveReply=true,expireSession=false,holdNextState=false,holdBeforeState=false,heldState=false,releaseState,stateRequests=0,coEngineRequests=0,loseCoEngineReply=false;const donations=[],creates=[],coCreates=[];
 globalThis.fetch=async(url,options)=>{
  if(url==='/api/v1/submissions'){assert.equal(options.credentials,'omit');donations.push(JSON.parse(options.body));return new Response(JSON.stringify({status:'accepted'}),{status:201});}
  // Test HTTP proxy refusal and gateway refusal before accepting the real session.
@@ -20,6 +20,8 @@ globalThis.fetch=async(url,options)=>{
  }
  const command=url==='/api/host'?JSON.parse(options.body):null;
  if(command?.op==='create'){createRequests++;creates.push(command);if(refuseCreate){refuseCreate=false;return new Response(JSON.stringify({gateway_error:'capacity_busy'}),{status:503})}}
+ if(command?.op==='create_co_up')coCreates.push(command);
+ if(command?.op==='co_up_engine_move')coEngineRequests++;
  if(command?.op==='move')moveRequests++;if(command?.op==='pause')pauseRequests++;if(command?.op==='resign')resignRequests++;
  if(command?.op==='get_state'){
   stateRequests++;
@@ -35,6 +37,7 @@ globalThis.fetch=async(url,options)=>{
  if(command?.op==='get_state'&&holdNextState){holdNextState=false;heldState=true;await new Promise(resolve=>releaseState=resolve);heldState=false;}
  // Let Host actually commit, then lose the transport receipt. Never resend it.
  if(command?.op==='move'&&loseMoveReply){loseMoveReply=false;assert.equal(res.status,200);const receipt=await res.json();assert.ok(!receipt.error&&!receipt.failed);throw new TypeError('simulated loss after commit');}
+ if(command?.op==='co_up_engine_move'&&loseCoEngineReply){loseCoEngineReply=false;assert.equal(res.status,200);const x=await res.json();assert.ok(x.receipt?.ok);throw new TypeError('simulated loss after machine commit');}
  return res;
 };
 class Element{
@@ -50,7 +53,7 @@ class Element{
  focus(){globalThis.document.activeElement=this}
 }
 const elements=new Map(),el=id=>elements.get(id)||elements.set(id,new Element()).get(id);
-el("mode").value="machine";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";el("pauseRestriction").hidden=true;
+el("mode").value="machine";el("coveredOpponent").value="local";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";el("pauseRestriction").hidden=true;
 globalThis.document={getElementById:el,createElement:()=>new Element(),documentElement:{dataset:{}}};
 const storage=new Map();
 globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v))};
@@ -76,9 +79,9 @@ function at(sq){
  while(Math.floor(focus/9)!==Math.floor(sq/9)){const d=Math.floor(focus/9)<Math.floor(sq/9);key(d!==flipped?'ArrowDown':'ArrowUp');focus+=d?9:-9}
  key("Enter")
 }
-async function start(mode,side='red',rule='0',control='none'){
- el('mode').value=mode;el('side').value=side;el('rule').value=rule;el('level').value='0';el('control').value=control;
- click('new');flipped=mode==='machine'&&side==='black';focus=flipped?4:85;
+async function start(mode,side='red',rule='0',control='none',opponent='local'){
+ el('mode').value=mode;el('coveredOpponent').value=opponent;el('side').value=side;el('rule').value=rule;el('level').value='0';el('control').value=control;
+ click('new');flipped=(mode==='machine'||mode==='covered'&&opponent==='machine')&&side==='black';focus=flipped?4:85;
  await wait(()=>!el('new').disabled&&history().length===(flipped?1:0));
 }
 try{
@@ -153,8 +156,48 @@ try{
  // Public Cờ úp true move.
  await start('covered');at(64);at(67);await wait(()=>history().length===1&&!el('new').disabled);assert.deepEqual(history(),['b2 → e2']);
  assert.equal(el('offer').disabled,true);click('reviewBack');assert.match(el('status').textContent,/Xem lại · 0/);click('reviewLive');
+ // Cờ úp setup shows real opponent selector and disables unsupported Auto.
+ const regularPrefs=savedMachine();
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);click('menuCovered');
+ assert.equal(el('coveredOpponentField').hidden,false);assert.equal(el('coveredOpponent').value,'local');assert.equal(el('side').disabled,true);
+ el('coveredOpponent').value='machine';el('coveredOpponent').dispatch('change');
+ assert.equal(el('side').disabled,false);assert.equal(el('level').disabled,false);assert.equal(el('autoLevel').disabled,true);
+ assert.equal(el('rule').disabled,true);assert.equal(el('startType').disabled,true);
+ await start('covered','red','0','none','machine');assert.equal(el('redName').textContent,'Bạn');assert.equal(el('blackName').textContent,'Máy');
+ assert.equal(el('requestHint').disabled,true);assert.equal(el('undo').disabled,true);assert.equal(el('offer').disabled,true);
+ assert.deepEqual(coCreates.at(-1).engine,{side:'black',level:'easy'});assert.deepEqual(savedMachine(),regularPrefs);
+ assert.equal(el('privateCaptures').hidden,true);assert.equal(el('contributionPanel').hidden,true);
+ // Capture a covered piece as the human, then lose the actual machine receipt.
+ const coBefore=coEngineRequests;loseCoEngineReply=true;at(64);at(1);
+ await wait(()=>/Mất kết nối/.test(el('connectionStatus').textContent));
+ assert.equal(coEngineRequests,coBefore+1);assert.equal(history().length,1);assert.equal(el('privateCaptures').hidden,false);
+ assert.match(el('privateCaptures').textContent,/chỉ bạn thấy/);
+ click('connectionRetry');await wait(()=>history().length===2&&!el('new').disabled);
+ assert.equal(coEngineRequests,coBefore+1,'must not repeat a committed machine move');
+ click('reviewBack');click('reviewBack');assert.equal(el('privateCaptures').hidden,true);click('reviewLive');assert.equal(el('privateCaptures').hidden,false);
+ const cuRed=await raw({op:'view',match_id:coCreates.at(-1).match_id});assert.equal(cuRed.snapshot.viewer,'red');
+ const capture=cuRed.snapshot.plies[0].captured;assert.ok(capture.was_dark&&capture.piece<0);
+ // Choosing the other side gives the machine its real opening turn, with
+ // flipped human orientation. Local/public and machine prefs remain separate.
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);click('menuCovered');
+ el('coveredOpponent').value='machine';el('coveredOpponent').dispatch('change');await start('covered','black','0','300+3','machine');
+ assert.equal(el('redName').textContent,'Máy');assert.equal(el('blackName').textContent,'Bạn');assert.equal(el('status').textContent.startsWith('Xanh'),true);
+ assert.equal(el('privateCaptures').hidden,true);assert.deepEqual(savedMachine(),regularPrefs);
+ const currentCu=coCreates.at(-1).match_id;
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);click('menuSaved');await wait(()=>el('savedList').children.some(x=>x.textContent.includes('Cờ úp · Đấu máy')));
+ // Saved rows have distinct labels; reopening the current match must retain
+ // its machine side and filtered view without a new creation.
+ const row=el('savedList').children.find(x=>x.textContent.includes('Cờ úp · Đấu máy')&&x.textContent.includes('1 nước'));
+ assert.ok(row);row.dispatch('click');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);
+ assert.equal(el('redName').textContent,'Máy');assert.equal(el('blackName').textContent,'Bạn');
+ const reopened=await raw({op:'view',match_id:currentCu});assert.equal(reopened.snapshot.viewer,'black');
+ assert.equal(reopened.snapshot.status,'paused');click('pause');await wait(()=>el('status').textContent.startsWith('Xanh')&&!el('new').disabled);
+ // Switching to local board must clear the prior authorized capture note.
+ await start('covered');assert.equal(el('privateCaptures').hidden,true);assert.equal(el('redName').textContent,'Người chơi');
+ console.log('PASS: Cờ úp machine UI, both colors, lost receipt recovery, private captures, review, saved/reopen, separate Quick Play preferences');
+
  // Board-local odds editor never sends a move until an independently validated create.
- el('mode').value='local';el('startType').value='piece_odds';el('startType').dispatch('change');assert.equal(el('new').disabled,true);
+ el('mode').value='local';el('mode').dispatch('change');el('startType').value='piece_odds';el('startType').dispatch('change');assert.equal(el('new').disabled,true);
  at(81);assert.match(el('oddsSummary').textContent,/1 quân/);at(81);assert.equal(el('new').disabled,true);at(81);
  click('new');await wait(()=>history().length===0&&!el('new').disabled);
  focus=85;let data=await (await fetch('/api/host',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'list'})})).json();
@@ -283,7 +326,7 @@ try{
  // No preferences are injected manually, and the new Quick action creates a
  // genuine native Host game with the saved setup.
  for(const id of intervals)clearInterval(id);intervals.clear();elements.clear();expireSession=false;
- el("mode").value="machine";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";el("pauseRestriction").hidden=true;
+ el("mode").value="machine";el("coveredOpponent").value="local";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";el("pauseRestriction").hidden=true;
  await import('./dist/full.js?reload');
  await wait(()=>!el('menuQuick').disabled);
  click('menuQuick');await wait(()=>!el('new').disabled&&history().length===1&&el('status').textContent.startsWith('Xanh'));

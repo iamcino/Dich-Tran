@@ -184,13 +184,18 @@ let saved = host.list_co_up()?;                         // list() chỉ có ván
 - Hoãn nước trả `forbidden` nếu đoạn hoãn có lật quân hoặc ăn quân úp.
 - Đề nghị hòa trả `forbidden`, vì giao ước chưa mở. Chưa có cờ chấp, cờ thế.
 
-Qua `cino-host`: `create_co_up`, `list_co_up`, `view`, `view_history` và `view_subscribe`.
+Qua `cino-host`: `create_co_up` (tùy chọn `engine`), `co_up_engine_move`, `list_co_up`, `view`, `view_history` và `view_subscribe`. `co_up_engine_move` nhận `expected_rev`, chỉ Host cấp việc và nhận nước cho ghế máy, trả đúng biên nhận (không trả job, PV hay góc nhìn máy).
 
 ```sh
 {"op":"create_co_up","match_id":"CU01","setup":{"red":"me","black":"me","ruleset":"co-up-v1"}}
 {"v":1,"op":"move","match_id":"CU01","expected_rev":0,"request_id":"1","move":"b2e2"}
 {"op":"view","match_id":"CU01","viewer":"red"}
+{"op":"create_co_up","match_id":"CU02","setup":{"red":"me","black":"me","ruleset":"co-up-v1"},"engine":{"side":"red","level":"easy"}}
+{"op":"co_up_engine_move","match_id":"CU02","expected_rev":0}
+{"op":"view","match_id":"CU02"}
 ```
+
+Ván CU02: `view` không yêu cầu viewer để Host tự chọn góc nhìn ghế người chơi (Xanh). Không gửi góc nhìn ghế máy ra web.
 
 ## Lưu và mở lại
 

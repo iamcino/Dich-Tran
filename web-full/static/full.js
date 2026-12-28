@@ -43,9 +43,13 @@ const statusText=()=>studyLine!==null?"Học lời giải · Chỉ xem":editing?
 function enable(id,allowed){$(id).disabled=!allowed}
 function clock(ms){if(ms==null)return "—";const s=Math.ceil(Math.max(0,ms)/1000);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}
 function rulesUI(){
- const mode=$("mode").value;enable("side",mode==="machine");enable("level",mode==="machine");enable("rule",mode!=="covered");enable("startType",mode!=="covered");
- $("fenLabel").hidden=mode==="covered"||$("startType").value!=="fen";
- $("setupSummary").textContent=mode==="machine"?"Đấu máy":mode==="covered"?"Cờ úp":"Đấu tại chỗ";
+ const mode=$("mode").value,cov=mode==="covered",vsMachine=mode==="machine"||cov&&$("coveredOpponent").value==="machine";
+ $("coveredOpponentField").hidden=!cov;
+ enable("side",vsMachine);enable("level",vsMachine);enable("rule",!cov);enable("startType",!cov);
+ $("autoLevel").disabled=cov;$("autoLevel").hidden=cov;
+ if(cov&&$("level").value==="auto")$("level").value="0";
+ $("fenLabel").hidden=cov||$("startType").value!=="fen";
+ $("setupSummary").textContent=cov?"Cờ úp · "+(vsMachine?"Đấu máy":"Đấu tại chỗ"):vsMachine?"Đấu máy":"Đấu tại chỗ";
 }
 function paintBoard(){
  if(!e||!(screen==="game"||screen==="setup"&&editing))return;
@@ -106,6 +110,14 @@ function render(paint=true){
   enable("puzzleReport",available&&studyLine===null&&attempt.mode==="self_solve"&&["submitted","finished"].includes(attempt.phase));
   $("puzzleSubmit").textContent=attempt.phase==="finished"?"Chấm điểm":"Nộp thế";
  }
+ // Only the authenticated human capturer may see the identity of a dark
+ // piece they already captured. The physical tray remains sealed. Never
+ // show a machine capture, or events beyond the historical review point.
+ const privatePieces=screen==="game"&&!editing&&covered&&machine()&&["red","black"].includes(s?.viewer)
+  ?s.plies.slice(0,review??s.ply).flatMap((p,i)=>i%2===(s.viewer==="red"?0:1)&&p.captured?.was_dark&&p.captured.piece
+   ?[["","Tướng","Sĩ","Tượng","Mã","Xe","Pháo","Tốt"][Math.abs(p.captured.piece)]]:[]):[];
+ $("privateCaptures").hidden=!privatePieces.length;
+ $("privateCaptures").textContent=privatePieces.length?"Quân úp bạn đã bắt (chỉ bạn thấy): "+privatePieces.join(", "):"";
  const history=$("history");history.replaceChildren();
  const moves=s?.history||s?.plies?.map(x=>x.move)||[];
  if(!moves.length){const li=document.createElement("li");li.textContent="Chưa có nước đi";history.append(li)}
@@ -173,12 +185,21 @@ $("contributionSend").addEventListener("click",()=>void run(async()=>{
 }));
 function setMatch(next,cov=covered,before=null,clockOnly=false){
  if(!next?.snapshot)throw new Error("Host chưa trả trạng thái ván");
+ let viewer="public";
+ if(cov){
+  const side=next.engine?.side;
+  if(next.engine&&!["red","black"].includes(side))throw new Error("Ghế máy Cờ úp không hợp lệ");
+  viewer=side==="red"?"black":side==="black"?"red":"public";
+  if(next.snapshot.viewer!==viewer||next.setup?.red!==(side==="red"?"cino-engine":"web-player")||next.setup?.black!==(side==="black"?"cino-engine":"web-player"))
+   throw new Error("Host trả sai góc nhìn Cờ úp");
+ }
  const old=snap(),s=next.snapshot;
+ if(old&&old.match_id===s.match_id&&covered===cov&&cov&&old.viewer!==s.viewer)throw new Error("Host đổi góc nhìn giữa ván");
  const changed=!old||old.match_id!==s.match_id||cov!==covered||old.rev!==s.rev;
- if(!old||old.match_id!==s.match_id||cov!==covered){review=null;$("gameResult").replaceChildren();projectSnapshot(e,s);}
+ if(!old||old.match_id!==s.match_id||cov!==covered){review=null;$("gameResult").replaceChildren();projectSnapshot(e,s,viewer);}
  else if(old.rev!==s.rev){
   if(s.rev<old.rev)throw new Error("Trạng thái Host cũ");
-  projectSnapshot(e,s);
+  projectSnapshot(e,s,viewer);
   if(review!==null){review=Math.min(review,s.ply);e.dt_remote_review(review);}
  }
  match=next;covered=cov;
@@ -263,7 +284,7 @@ const previous=()=>({match_id:snap()?.match_id,ply:snap()?.ply,captures:e.dt_cap
 function requireReceipt(value){if(value?.error)throw new Error(value.error);if(value?.ok===false)throw new Error("Lệnh không được chấp nhận");}
 async function playMachine(){
  if(!machineTurn())return;
- const before=previous(),r=await host.request({op:"engine_move",match_id:snap().match_id});if(!r.receipt)throw new Error("Máy chưa có nước được xác nhận");
+ const before=previous(),r=await host.request({op:covered?"co_up_engine_move":"engine_move",match_id:snap().match_id,...(covered?{expected_rev:snap().rev}:{})});if(!r.receipt)throw new Error("Máy chưa có nước được xác nhận");
  requireReceipt(r.receipt);await loadState(before);await motion(before);commitCue(before);
 }
 async function userMove(from,to){
@@ -295,7 +316,7 @@ function startSpec() {
  if(editing==="piece_odds"){const first=$("oddsFirst").value;return {kind:"piece_odds",giver:$("oddsGiver").value,remove:Array.from({length:e.dt_setup_count()},(_,i)=>coordinate(e.dt_setup_entry(i))),...(first&&first!=="giver"?{first}:{})};}
  if(editing==="move_odds")return {kind:"move_odds",moves:Array.from({length:e.dt_setup_count()},(_,i)=>{const m=e.dt_setup_entry(i);return coordinate(Math.floor(m/128))+coordinate(m%128)})};
 }
-function config(){return {start:startSpec(),mode:$("mode").value,side:$("side").value,level:$("level").value,rule:$("rule").value,control:$("control").value,startType:$("startType").value,fen:$("fen").value.trim()}}
+function config(){return {start:startSpec(),mode:$("mode").value,coveredOpponent:$("coveredOpponent").value,side:$("side").value,level:$("level").value,rule:$("rule").value,control:$("control").value,startType:$("startType").value,fen:$("fen").value.trim()}}
 function applySetup(p){for(const k of ["side","level","rule","control"])$(k).value=String(p[k]);rulesUI()}
 // A guest may keep several saved matches, but only the displayed game
 // should keep its clock running. Park first; never discard the old snapshot
@@ -310,10 +331,11 @@ async function parkCurrentMatch(){
 }
 async function newMatch(c){
  let control;if(c.control!=="none"){const [base_s,increment_s]=c.control.split("+").map(Number);control={base_s,increment_s}}
- const id="web-"+crypto.randomUUID(),cov=c.mode==="covered",setup={ruleset:cov?"co-up-v1":RULES[+c.rule],...(control?{control}:{}),allow_undo:!cov&&c.rule==="0"};
+ const id="web-"+crypto.randomUUID(),cov=c.mode==="covered",vsMachine=c.mode==="machine"||cov&&c.coveredOpponent==="machine",setup={ruleset:cov?"co-up-v1":RULES[+c.rule],...(control?{control}:{}),allow_undo:!cov&&c.rule==="0"};
  let level=LEVELS[+c.level];if(c.mode==="machine"&&c.level==="auto"){profile=await host.request({op:"profile"});const band=profile.estimate?.band;level=LEVELS.includes(band)?band:"easy"}
- let start=c.start;if(c.startType==="fen"&&!cov){if(!c.fen)throw new Error("Nhập FEN");start={kind:"fen",fen:c.fen}}
- let engine=c.mode==="machine"?{side:c.side==="red"?"black":"red",level}:undefined;
+ if(cov&&vsMachine&&!LEVELS.includes(level))throw new Error("Cờ úp chỉ có Dễ, Vừa và Khó");
+ let start=cov?undefined:c.start;if(c.startType==="fen"&&!cov){if(!c.fen)throw new Error("Nhập FEN");start={kind:"fen",fen:c.fen}}
+ const engine=vsMachine?{side:c.side==="red"?"black":"red",level}:undefined;
  await parkCurrentMatch();
  const state=await host.request({op:cov?"create_co_up":"create",match_id:id,setup,...(engine?{engine}:{}),...(start?{start}:{})});
  if(!state.snapshot)throw new Error("Host chưa tạo ván");
@@ -334,7 +356,7 @@ function syncOdds(reset=false){
 }
 $("new").addEventListener("click",()=>start(config()));
 $("quick").addEventListener("click",()=>{ $("mode").value="machine";applySetup(prefs);start({mode:"machine",side:prefs.side,level:prefs.level,rule:prefs.rule,control:prefs.control,startType:"normal"})});
-for(const id of ["mode","startType","side","level","rule","control"])$(id).addEventListener("change",()=>{rulesUI();syncOdds()});
+for(const id of ["mode","coveredOpponent","startType","side","level","rule","control"])$(id).addEventListener("change",()=>{rulesUI();syncOdds()});
  $("oddsGiver").addEventListener("change",()=>syncOdds(true));
  $("oddsReset").addEventListener("click",()=>syncOdds(true));
 $("flip").addEventListener("click",()=>{if(!e)return;flipped=!flipped;e.dt_flip(+flipped);render()});
@@ -366,7 +388,7 @@ function makeButton(text,handler){const b=document.createElement("button");b.typ
 const refreshSaved=()=>void run(async()=>{
  const all=await host.request({op:"list"}),co=await host.request({op:"list_co_up"}),puzzles=await host.request({op:"attempts"});
  const ids=new Set(puzzles.map(p=>p.match_id));const rows=all.filter(x=>!ids.has(x.match_id));
- $("savedList").replaceChildren(...[...rows.map(x=>[x,false]),...co.map(x=>[x,true])].map(([x,cov])=>makeButton((cov?"Cờ úp":x.setup.ruleset)+" · "+x.ply+" nước · "+(labels[x.status]||x.status),()=>void run(async()=>{if(snap()?.match_id!==x.match_id)await parkCurrentMatch();const next=await host.state(x.match_id,cov);sound.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;match=null;flipped=next.engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);setMatch(next,cov);$("savedPanel").open=false;await playMachine()}))));
+ $("savedList").replaceChildren(...[...rows.map(x=>[x,false]),...co.map(x=>[x,true])].map(([x,cov])=>makeButton((cov?"Cờ úp"+(x.engine?" · Đấu máy "+(labels[x.engine.level]||""):" · Tại chỗ"):x.setup.ruleset)+" · "+x.ply+" nước · "+(labels[x.status]||x.status),()=>void run(async()=>{if(snap()?.match_id!==x.match_id)await parkCurrentMatch();const next=await host.state(x.match_id,cov);sound.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;match=null;flipped=next.engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);setMatch(next,cov);$("savedPanel").open=false;await playMachine()}))));
  if(!rows.length&&!co.length)$("savedList").textContent="Chưa có ván lưu";
 });$("refreshSaved").addEventListener("click",refreshSaved);
 const para=text=>{const p=document.createElement("p");p.textContent=text;return p;};
@@ -381,7 +403,9 @@ const refreshProfile=()=>void run(async()=>{
 });$("refreshProfile").addEventListener("click",refreshProfile);
 function openSetup(mode){
  if(!ready||busy)return;
- screen="setup";$("mode").value=mode;$("startType").value="normal";$("setupPanel").open=true;rulesUI();syncOdds();render();
+ screen="setup";$("mode").value=mode;$("startType").value="normal";
+ if(mode==="covered"){$("coveredOpponent").value="local";$("level").value="0"}
+ else if(mode==="machine")applySetup(prefs);$("setupPanel").open=true;rulesUI();syncOdds();render();
 }
 $("menuMachine").addEventListener("click",()=>openSetup("machine"));
 $("menuLocal").addEventListener("click",()=>openSetup("local"));

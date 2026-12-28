@@ -21,7 +21,7 @@ try{
  assert.notEqual(a.cookie,b.cookie);assert.equal(a.status,200);
  const wasi=new WASI({version:"preview1",args:[],env:{},preopens:{}});
  const wasm=await WebAssembly.instantiate(await readFile("web-qa/dist/engine.wasm"),wasi.getImportObject());wasi.initialize(wasm.instance);const e=wasm.instance.exports;
- const show=snapshot=>{const bytes=new TextEncoder().encode(JSON.stringify(snapshot)),ptr=e.dt_remote_input(bytes.length);assert.ok(ptr);new Uint8Array(e.memory.buffer,ptr,bytes.length).set(bytes);return e.dt_remote_commit()};
+ const show=(snapshot,viewer=0)=>{const bytes=new TextEncoder().encode(JSON.stringify(snapshot)),ptr=e.dt_remote_input(bytes.length);assert.ok(ptr);new Uint8Array(e.memory.buffer,ptr,bytes.length).set(bytes);return viewer?e.dt_remote_commit_viewer(viewer):e.dt_remote_commit()};
  let match=await host({op:'create',match_id:'W1',setup:{red:'attacker',black:'someone-else',ruleset:'casual-v1',allow_undo:true,control:{base_s:300,increment_s:3}}},a.cookie);
  assert.equal(match.setup.red,'web-player');assert.equal(match.setup.black,'web-player');assert.equal(match.snapshot.ply,0);assert.ok(match.clock);
  assert.equal(show(match.snapshot),1);assert.equal(e.dt_remote_rev(),0n);assert.equal(e.dt_remote_choose(70),1);assert.equal(e.dt_remote_choose(67),2);assert.equal(e.dt_ply(),0);assert.equal(e.dt_apply_move(70,67),0);assert.equal(e.dt_engine_move(0),65535);assert.ok(e.dt_render(390,440)>0);
@@ -60,6 +60,58 @@ try{
  assert.equal(e.dt_setup_begin(1,0),1);assert.equal(e.dt_setup_choose(81),2);assert.equal(e.dt_cell(81),0);
  assert.equal(e.dt_setup_choose(85),0);assert.equal(e.dt_setup_choose(81),2);assert.equal(e.dt_setup_count(),0);e.dt_setup_clear();
  assert.equal(e.dt_cell(67),face);assert.equal(e.dt_remote_rev(),BigInt(after.snapshot.rev));
+
+ // Real Cờ úp machine jobs for all levels, both colors. The authorized
+ // single-seat view is chosen by Host; explicit viewer overrides are public.
+ const cuMachine=[];
+ assert.ok((await host({op:'co_up_engine_move',match_id:'CU1',expected_rev:after.snapshot.rev},a.cookie)).failed);
+ for(const side of ['red','black'])for(const level of ['easy','medium','hard']){
+  const id='CU-'+side+'-'+level,opponent=side==='red'?'black':'red',viewCode=side==='red'?1:2;
+  let state=await host({op:'create_co_up',match_id:id,setup:{red:'spoof',black:'cino-engine',ruleset:'co-up-v1',control:{base_s:300,increment_s:3}},engine:{side:opponent,level}},a.cookie);
+  assert.deepEqual(state.engine,{side:opponent,level});assert.equal(state.snapshot.viewer,side);
+  assert.equal(state.setup[side],'web-player');assert.equal(state.setup[opponent],'cino-engine');
+  assert.equal(state.snapshot.board.filter(x=>Math.abs(x)===8).length,30);
+  assert.equal(show(state.snapshot),0,'public WASM entry must reject a private view');
+  assert.equal(show(state.snapshot,viewCode===1?2:1),0,'wrong view rejected');
+  assert.equal(show(state.snapshot,viewCode),1);
+  assert.ok((await host({op:'view',match_id:id},b.cookie)).failed);
+  assert.ok((await host({op:'engine_move',match_id:id},a.cookie)).failed);
+  if(side==='red'){
+   assert.ok((await host({op:'co_up_engine_move',match_id:id,expected_rev:state.snapshot.rev},a.cookie)).failed);
+   // Opening cannon can capture the opposite covered horse over its cannon.
+   const move='b2b9';assert.ok(state.snapshot.legal.includes(move));
+   const command={v:1,op:'move',match_id:id,expected_rev:state.snapshot.rev,request_id:'first-'+id,move};
+   const receipt=await host(command,a.cookie);assert.ok(!receipt.error&&!receipt.failed,JSON.stringify(receipt));
+   assert.deepEqual(await host(command,a.cookie),receipt);
+   state=await host({op:'view',match_id:id},a.cookie);
+   const capture=state.snapshot.plies[0].captured;assert.ok(capture.was_dark&&capture.piece<0);
+   const pub=await host({op:'view',match_id:id,viewer:opponent},a.cookie);
+   assert.equal(pub.snapshot.viewer,'public');assert.equal(pub.snapshot.plies[0].captured.piece,undefined);
+   const history=await host({op:'view_history',match_id:id,viewer:opponent},a.cookie);
+   assert.equal(history.viewer,'public');assert.equal(history.plies[0].captured.piece,undefined);
+   const ownHistory=await host({op:'view_history',match_id:id},a.cookie);
+   assert.equal(ownHistory.viewer,side);assert.equal(ownHistory.plies[0].captured.piece,capture.piece);
+   assert.ok((await host({op:'co_up_engine_move',match_id:id,expected_rev:0},a.cookie)).failed);
+  }
+  assert.equal(state.snapshot.turn,opponent);
+  const wrong=await host({v:1,op:'move',match_id:id,expected_rev:state.snapshot.rev,request_id:'wrong-seat-'+id,move:state.snapshot.legal[0]},a.cookie);
+  assert.equal(wrong.error,'wrong_turn');
+  const prior=state.snapshot,ret=await host({op:'co_up_engine_move',match_id:id,expected_rev:prior.rev},a.cookie);
+  assert.deepEqual(Object.keys(ret),['receipt'],'no private engine job/PV/event returned');
+  assert.ok(ret.receipt&&!ret.receipt.error,JSON.stringify(ret));assert.ok(!JSON.stringify(ret).includes('captured'));
+  state=await host({op:'view',match_id:id},a.cookie);
+  assert.equal(state.snapshot.ply,prior.ply+1);assert.equal(state.snapshot.rev,prior.rev+1);
+  assert.equal(state.snapshot.viewer,side);assert.ok(prior.legal.includes(state.snapshot.plies.at(-1).move));
+  assert.ok((await host({op:'co_up_engine_move',match_id:id,expected_rev:prior.rev},a.cookie)).failed);
+  assert.ok((await host({op:'co_up_engine_move',match_id:id,expected_rev:state.snapshot.rev},a.cookie)).failed);
+  for(const [i,p] of state.snapshot.plies.entries())if(p.captured?.was_dark&&i%2===(opponent==='red'?0:1))assert.equal(p.captured.piece,undefined);
+  assert.equal(show(state.snapshot,viewCode),1);assert.equal(e.dt_ply(),state.snapshot.ply);
+  assert.ok(e.dt_render(390,440)>0);assert.equal(e.dt_remote_review(0),1);assert.equal(e.dt_cell(64),8);assert.equal(e.dt_remote_review(-1),1);
+  cuMachine.push({id,side,level,snapshot:state.snapshot});
+ }
+ const machineList=await host({op:'list_co_up'},a.cookie);
+ for(const saved of cuMachine)assert.deepEqual(machineList.find(x=>x.match_id===saved.id).engine,{side:saved.side==='red'?'black':'red',level:saved.level});
+ console.log('PASS: six Cờ úp machine games, real legal moves, viewer/receipt isolation, stale/opponent rejection, private capture and public WASM gate');
  assert.equal((await post('/api/host',{op:'subscribe',match_id:'W1'},a.cookie)).status,400);
  const puzzles=await host({op:'puzzles'},a.cookie);
  assert.ok(puzzles.length>=1304);console.log('Catalog from real Host:',puzzles.length);
@@ -90,6 +142,7 @@ try{
  assert.equal(restored.snapshot.ply,1);
  assert.equal(restored.snapshot.status,'paused');
  assert.deepEqual(await host({op:'list'},b.cookie),[]);
+ for(const saved of cuMachine){const loaded=await host({op:'view',match_id:saved.id},a.cookie);assert.equal(loaded.snapshot.viewer,saved.side);assert.equal(loaded.snapshot.ply,saved.snapshot.ply);assert.deepEqual(loaded.snapshot.plies,saved.snapshot.plies);assert.deepEqual(loaded.snapshot.board,saved.snapshot.board);assert.equal(loaded.engine.level,saved.level);}
  console.log('PASS: actual native Host transport, two isolated sessions, clock/revision/idempotency, engine, Cờ úp public, catalog, profile and persisted restart');
 }finally{if(g)await g.close();await rm(root,{recursive:true,force:true});}
 
