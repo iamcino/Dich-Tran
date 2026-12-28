@@ -33,6 +33,7 @@ pub struct Guide<'a> {
     pub nodes: u64,
     /// Bỏ cuộc khi cây có nhiều nước hơn chừng này.
     pub max_size: usize,
+    pub cancel: CancelToken,
     known: HashMap<u64, Rc<Step>>,
 }
 
@@ -43,6 +44,7 @@ impl<'a> Guide<'a> {
             terms,
             nodes,
             max_size,
+            cancel: CancelToken::default(),
             known: HashMap::new(),
         }
     }
@@ -62,10 +64,17 @@ impl<'a> Guide<'a> {
         {
             return Some(step.clone());
         }
-        let mv = RETRIES.into_iter().find_map(|times| {
-            let (mv, moves) = self.ask(pos, times * self.nodes)?;
-            (moves <= limit).then_some(mv)
-        })?;
+        if limit == 0 {
+            return None;
+        }
+        let mv = match pos.legal_moves()[..] {
+            // Nước duy nhất thì engine trả lời ngay mà chưa nhìn ra chiếu hết.
+            [only] => only,
+            _ => RETRIES.into_iter().find_map(|times| {
+                let (mv, moves) = self.ask(pos, times * self.nodes)?;
+                (moves <= limit).then_some(mv)
+            })?,
+        };
         pos.make(mv);
         let replies = self.replies(pos, limit - 1);
         pos.unmake();
@@ -102,11 +111,10 @@ impl<'a> Guide<'a> {
             nodes,
             ..Limits::default()
         };
-        let cancel = CancelToken::default();
         let options = Options::default();
         let found = self
             .searcher
-            .search(pos, self.terms, limits, options, &cancel, |_| {});
+            .search(pos, self.terms, limits, options, &self.cancel, |_| {});
         let Finish::Best { mv, report } = found else {
             return None;
         };

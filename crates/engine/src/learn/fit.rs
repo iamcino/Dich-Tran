@@ -6,21 +6,24 @@ use super::games::{Sample, random};
 use crate::{
     Net,
     eval::cell_score,
-    net::{HIDDEN, INPUTS, QA, QB, SCALE, features},
+    net::{HIDDEN, INPUTS, OUTPUT_MOST, QA, QB, SCALE, STAGES, features, stage},
 };
 
 /// Giới hạn trọng số, để tổng 32 quân luôn vừa số 16 bit sau khi đổi.
 const MOST: f32 = 3.8;
-const WEIGHTS: usize = INPUTS * HIDDEN + HIDDEN + 2 * HIDDEN + 1;
+/// Như trên, cho lớp ra.
+const OUTPUT_LIMIT: f32 = OUTPUT_MOST as f32 / QB as f32;
+const WEIGHTS: usize = LAST + STAGES;
 const BIAS: usize = INPUTS * HIDDEN;
 const OUTPUT: usize = BIAS + HIDDEN;
-const LAST: usize = OUTPUT + 2 * HIDDEN;
+const LAST: usize = OUTPUT + STAGES * 2 * HIDDEN;
 
 /// Cách luyện. Ghi cùng mạng để làm lại được.
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Recipe {
     pub epochs: usize,
     pub batch: usize,
+    /// Bước học lớn nhất khi học từ đầu. Học tiếp một bản có sẵn thì dùng một phần mười.
     pub rate: f32,
     /// Phần học theo điểm tìm được, còn lại theo kết quả ván.
     pub trust: f32,
@@ -36,7 +39,7 @@ impl Default for Recipe {
             epochs: 12,
             batch: 2_048,
             rate: 0.001,
-            trust: 0.7,
+            trust: 1.0,
             width: 300.0,
             seed: 1,
             threads: thread::available_parallelism().map_or(1, usize::from),
@@ -90,19 +93,24 @@ fn row(sample: &Sample, recipe: &Recipe, mirror: bool) -> Row {
 /// Điểm của mạng và lớp ẩn, chưa đổi sang số nguyên.
 fn forward(weights: &[f32], row: &Row) -> ([[f32; HIDDEN]; 2], f32) {
     let mut sums = [[0.0; HIDDEN]; 2];
-    let mut out = weights[LAST];
+    let stage = stage(row.count);
+    let mut out = weights[LAST + stage];
     for (side, sums) in sums.iter_mut().enumerate() {
         sums.copy_from_slice(&weights[BIAS..OUTPUT]);
         for &feature in &row.on[side][..usize::from(row.count)] {
             let input = &weights[usize::from(feature) * HIDDEN..][..HIDDEN];
             sums.iter_mut().zip(input).for_each(|(s, w)| *s += w);
         }
-        let output = &weights[OUTPUT + side * HIDDEN..][..HIDDEN];
-        out += sums
-            .iter()
-            .zip(output)
-            .map(|(s, w)| s.clamp(0.0, 1.0) * w)
-            .sum::<f32>();
+        let output = &weights[OUTPUT + (stage * 2 + side) * HIDDEN..][..HIDDEN];
+        // Cộng theo từng nhóm để trình biên dịch dùng được lệnh tính nhiều số một lúc.
+        let mut parts = [0.0; 8];
+        for (sums, output) in sums.chunks_exact(8).zip(output.chunks_exact(8)) {
+            for i in 0..8 {
+                let on = sums[i].clamp(0.0, 1.0);
+                parts[i] += on * on * output[i];
+            }
+        }
+        out += parts.iter().sum::<f32>();
     }
     (sums, row.plain + out * SCALE as f32)
 }
@@ -112,15 +120,25 @@ fn backward(weights: &[f32], row: &Row, recipe: &Recipe, slope: &mut [f32]) {
     let (sums, value) = forward(weights, row);
     let guess = sigmoid(value / recipe.width);
     let pull = 2.0 * (guess - row.target) * guess * (1.0 - guess) * SCALE as f32 / recipe.width;
-    slope[LAST] += pull;
+    let stage = stage(row.count);
+    slope[LAST + stage] += pull;
     for (side, sums) in sums.iter().enumerate() {
-        let at = OUTPUT + side * HIDDEN;
+        let at = OUTPUT + (stage * 2 + side) * HIDDEN;
         let mut back = [0.0; HIDDEN];
-        for i in 0..HIDDEN {
-            slope[at + i] += pull * sums[i].clamp(0.0, 1.0);
-            if sums[i] > 0.0 && sums[i] < 1.0 {
-                back[i] = pull * weights[at + i];
-            }
+        let output = &weights[at..][..HIDDEN];
+        for (((slope, back), sum), weight) in slope[at..][..HIDDEN]
+            .iter_mut()
+            .zip(&mut back)
+            .zip(sums)
+            .zip(output)
+        {
+            let on = sum.clamp(0.0, 1.0);
+            *slope += pull * on * on;
+            *back = if *sum < 1.0 {
+                pull * weight * 2.0 * on
+            } else {
+                0.0
+            };
         }
         let into = |slope: &mut [f32]| slope.iter_mut().zip(&back).for_each(|(s, b)| *s += b);
         into(&mut slope[BIAS..OUTPUT]);
@@ -139,8 +157,8 @@ fn start(from: Option<&Net>, seed: u64) -> Vec<f32> {
             .chain(&net.bias)
             .map(|&w| f32::from(w) / qa);
         let output = net.output.iter().map(|&w| f32::from(w) / qb);
-        let last = net.output_bias as f32 / (qa * qb);
-        return hidden.chain(output).chain([last]).collect();
+        let last = net.output_bias.iter().map(|&b| b as f32 / (qa * qb));
+        return hidden.chain(output).chain(last).collect();
     }
     // Lớp ra bằng 0 nên mạng bắt đầu đúng ở điểm gốc.
     let mut below = random(seed);
@@ -157,13 +175,13 @@ fn round(weights: &[f32]) -> Net {
     let hidden = |part: &[f32]| -> Vec<i16> { part.iter().map(|w| whole(w, QA, 980.0)).collect() };
     let output: Vec<i16> = weights[OUTPUT..LAST]
         .iter()
-        .map(|w| whole(w, QB, 32_000.0))
+        .map(|w| whole(w, QB, OUTPUT_MOST.into()))
         .collect();
     Net {
         input: hidden(&weights[..BIAS]),
         bias: hidden(&weights[BIAS..OUTPUT]).try_into().expect("đủ số"),
-        output: output.try_into().expect("đủ số"),
-        output_bias: (weights[LAST] * (QA * QB) as f32).round() as i32,
+        output,
+        output_bias: std::array::from_fn(|i| (weights[LAST + i] * (QA * QB) as f32).round() as i32),
     }
 }
 
@@ -199,6 +217,11 @@ pub fn fit(
         total / held.len().max(1) as f64
     };
 
+    // Học tiếp một bản đã tốt thì bước phải nhỏ, bước lớn làm nó quên những gì đã biết.
+    let top = match from {
+        Some(_) => recipe.rate / 10.0,
+        None => recipe.rate,
+    };
     let mut weights = start(from, recipe.seed);
     let (mut speed, mut size) = (vec![0.0f32; WEIGHTS], vec![0.0f32; WEIGHTS]);
     let mut best = (loss(&weights), weights.clone());
@@ -232,7 +255,7 @@ pub fn fit(
             let used = batch.len().div_ceil(share);
             // Adam, tốc độ giảm dần theo hình cosin.
             let done = step as f32 / steps as f32;
-            let rate = recipe.rate * (0.05 + 0.475 * (1.0 + (done * std::f32::consts::PI).cos()));
+            let rate = top * (0.05 + 0.475 * (1.0 + (done * std::f32::consts::PI).cos()));
             let rate = rate * (1.0 - 0.999f32.powi(step)).sqrt() / (1.0 - 0.9f32.powi(step));
             let (first, rest) = slopes[..used]
                 .split_first_mut()
@@ -252,6 +275,9 @@ pub fn fit(
             }
             for w in &mut weights[..OUTPUT] {
                 *w = w.clamp(-MOST, MOST);
+            }
+            for w in &mut weights[OUTPUT..LAST] {
+                *w = w.clamp(-OUTPUT_LIMIT, OUTPUT_LIMIT);
             }
         }
         let now = loss(&weights);

@@ -13,7 +13,9 @@ use dt_rules::{Color, Position};
 use crate::puzzle::sha256_hex;
 
 /// Số nút ẩn của mỗi góc nhìn.
-pub const HIDDEN: usize = 64;
+pub const HIDDEN: usize = 512;
+/// Mỗi giai đoạn của ván, tính theo số quân còn lại, có lớp ra riêng.
+pub const STAGES: usize = 8;
 /// 14 loại quân (7 của mình, 7 của địch) trên 90 ô.
 pub const INPUTS: usize = 14 * 90;
 /// Đầu ra của nút ẩn nằm trong 0 đến `QA`, ứng với 0 đến 1.
@@ -24,10 +26,12 @@ pub(crate) const QB: i32 = 64;
 pub(crate) const SCALE: i32 = 400;
 /// Mạng không được lệch quá mức này so với điểm gốc.
 const MOST: i32 = 2_000;
+/// Trọng số lớp ra lớn nhất, để tích trung gian vừa số 16 bit và tổng vừa số 32 bit.
+pub(crate) const OUTPUT_MOST: i16 = 127;
 
-const MAGIC: &[u8; 8] = b"DTNET\0\0\x01";
-const WEIGHTS: usize = INPUTS * HIDDEN + HIDDEN + 2 * HIDDEN;
-const FILE_BYTES: usize = MAGIC.len() + WEIGHTS * 2 + 4;
+const MAGIC: &[u8; 8] = b"DTNET\0\0\x02";
+const WEIGHTS: usize = INPUTS * HIDDEN + HIDDEN + STAGES * 2 * HIDDEN;
+const FILE_BYTES: usize = MAGIC.len() + WEIGHTS * 2 + STAGES * 4;
 
 /// Trọng số của một mạng. Không đổi sau khi tạo.
 #[derive(Clone, PartialEq, Eq)]
@@ -35,9 +39,9 @@ pub struct Net {
     /// `INPUTS` hàng, mỗi hàng `HIDDEN` số.
     pub(crate) input: Vec<i16>,
     pub(crate) bias: [i16; HIDDEN],
-    /// Nửa đầu cho góc nhìn của bên đến lượt, nửa sau cho bên kia.
-    pub(crate) output: [i16; 2 * HIDDEN],
-    pub(crate) output_bias: i32,
+    /// `STAGES` hàng. Nửa đầu mỗi hàng cho góc nhìn của bên đến lượt, nửa sau cho bên kia.
+    pub(crate) output: Vec<i16>,
+    pub(crate) output_bias: [i32; STAGES],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,8 +67,8 @@ impl Net {
         Self {
             input: vec![0; INPUTS * HIDDEN],
             bias: [0; HIDDEN],
-            output: [0; 2 * HIDDEN],
-            output_bias: 0,
+            output: vec![0; STAGES * 2 * HIDDEN],
+            output_bias: [0; STAGES],
         }
     }
 
@@ -73,7 +77,7 @@ impl Net {
         bytes.extend(MAGIC);
         let weights = self.input.iter().chain(&self.bias).chain(&self.output);
         bytes.extend(weights.flat_map(|w| w.to_le_bytes()));
-        bytes.extend(self.output_bias.to_le_bytes());
+        bytes.extend(self.output_bias.iter().flat_map(|b| b.to_le_bytes()));
         bytes
     }
 
@@ -100,11 +104,21 @@ impl Net {
             return Err(BadNet("trọng số quá lớn"));
         }
         let output: Vec<i16> = weights.collect();
+        if output
+            .iter()
+            .any(|w| !(-OUTPUT_MOST..=OUTPUT_MOST).contains(w))
+        {
+            return Err(BadNet("trọng số quá lớn"));
+        }
+        let mut output_bias = [0; STAGES];
+        for (bias, bytes) in output_bias.iter_mut().zip(last.chunks_exact(4)) {
+            *bias = i32::from_le_bytes(bytes.try_into().expect("đúng bốn byte"));
+        }
         Ok(Self {
             input,
             bias: bias.try_into().expect("đã lấy đủ số"),
-            output: output.try_into().expect("đã lấy đủ số"),
-            output_bias: i32::from_le_bytes(last.try_into().expect("còn đúng bốn byte")),
+            output,
+            output_bias,
         })
     }
 
@@ -121,10 +135,13 @@ impl Net {
     /// Phần chênh, nhìn từ bên đến lượt.
     pub(crate) fn correction(&self, sums: &Sums, turn: Color) -> i32 {
         let us = usize::from(turn == Color::Black);
-        let (mine, yours) = self.output.split_at(HIDDEN);
-        let total = dot(&sums.0[us], mine) + dot(&sums.0[1 - us], yours) + self.output_bias;
-        (i64::from(total) * i64::from(SCALE) / i64::from(QA * QB))
-            .clamp(-i64::from(MOST), i64::from(MOST)) as i32
+        let stage = stage(sums.count);
+        let (mine, yours) = self.output[stage * 2 * HIDDEN..][..2 * HIDDEN].split_at(HIDDEN);
+        let total =
+            i64::from(dot(&sums.sides[us], mine)) + i64::from(dot(&sums.sides[1 - us], yours));
+        let total = total / i64::from(QA) + i64::from(self.output_bias[stage]);
+        (total * i64::from(SCALE) / i64::from(QA * QB)).clamp(-i64::from(MOST), i64::from(MOST))
+            as i32
     }
 
     /// Điểm tĩnh của thế, tính lại từ đầu, nhìn từ bên đến lượt.
@@ -133,11 +150,20 @@ impl Net {
     }
 }
 
+/// Đầu ra của nút ẩn là bình phương của phần nằm trong 0 đến `QA`.
 fn dot(sums: &[i16; HIDDEN], weights: &[i16]) -> i32 {
     sums.iter()
         .zip(weights)
-        .map(|(&sum, &weight)| i32::from(sum.clamp(0, QA as i16)) * i32::from(weight))
+        .map(|(&sum, &weight)| {
+            let on = sum.clamp(0, QA as i16);
+            i32::from(on * weight) * i32::from(on)
+        })
         .sum()
+}
+
+/// Giai đoạn của ván khi trên bàn còn `count` quân.
+pub(crate) fn stage(count: u8) -> usize {
+    (usize::from(count.max(1) - 1) / 4).min(STAGES - 1)
 }
 
 /// Đầu vào ứng với mã quân `cell` ở `sq`, theo góc nhìn Đỏ rồi góc nhìn Đen.
@@ -151,11 +177,18 @@ pub(crate) fn features(cell: i8, sq: usize) -> [usize; 2] {
 
 /// Tổng của lớp ẩn trước khi cắt, theo góc nhìn Đỏ rồi góc nhìn Đen.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) struct Sums(pub [[i16; HIDDEN]; 2]);
+pub(crate) struct Sums {
+    sides: [[i16; HIDDEN]; 2],
+    /// Số quân trên bàn.
+    count: u8,
+}
 
 impl Sums {
     pub fn new(net: &Net, board: &[i8; 90]) -> Self {
-        let mut sums = Self([net.bias; 2]);
+        let mut sums = Self {
+            sides: [net.bias; 2],
+            count: 0,
+        };
         for (sq, &cell) in board.iter().enumerate() {
             if cell != 0 {
                 sums.change(net, cell, sq, true);
@@ -174,7 +207,8 @@ impl Sums {
     }
 
     fn change(&mut self, net: &Net, cell: i8, sq: usize, add: bool) {
-        for (sums, feature) in self.0.iter_mut().zip(features(cell, sq)) {
+        self.count = if add { self.count + 1 } else { self.count - 1 };
+        for (sums, feature) in self.sides.iter_mut().zip(features(cell, sq)) {
             let row = net.row(feature);
             if add {
                 sums.iter_mut().zip(row).for_each(|(s, w)| *s += w);

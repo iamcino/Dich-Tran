@@ -5,7 +5,9 @@ mod common;
 use std::{fs, path::PathBuf};
 
 use common::small_positions;
-use dt_engine::{CancelToken, REVIEW_VERSION, Searcher, puzzle::*, scoring::SCORING_VERSION};
+use dt_engine::{
+    CancelToken, Model, REVIEW_VERSION, Searcher, puzzle::*, scoring::SCORING_VERSION,
+};
 use dt_protocol::{
     Id, Ruleset, Winner,
     analysis::{AnalysisJob, AnalysisReport, AnalysisSource, ReportState},
@@ -758,6 +760,18 @@ fn an_engine_guided_win_is_a_whole_proof() {
             .prove(&hopeless, 5_000)
             .is_none()
     );
+}
+
+/// Giữa đường Đỏ bị chiếu và chỉ còn một nước. Engine trả lời ngay mà không đếm tới chiếu hết,
+/// nên bộ giải phải đi tiếp nước đó thay vì bỏ cuộc.
+#[test]
+fn a_forced_move_does_not_end_the_proof() {
+    let fen = "3ak1b1r/4a2Pn/4b4/4C4/9/9/cR7/n8/4A1p2/3AKC3 w - - 0 1";
+    let start = Position::from_fen(fen).unwrap();
+    let mut searcher = Model::bundled().searcher(8 << 20);
+    let mut guide = Guide::new(&mut searcher, CASUAL, 50_000, 10_000);
+    let (moves, tree) = guide.prove(&start, 1_000_000).unwrap();
+    assert_eq!(verify_win(&start, CASUAL, &tree).unwrap().moves, moves);
 }
 
 /// Độ khó ghi trong tệp là độ khó `rate` đo được. Đo lại vài thế mỗi tệp, cả ba mức.

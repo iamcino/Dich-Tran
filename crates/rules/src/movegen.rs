@@ -11,11 +11,6 @@ fn offset(sq: usize, dr: i8, dc: i8) -> Option<usize> {
     ((0..10).contains(&row) && (0..9).contains(&col)).then(|| row as usize * 9 + col as usize)
 }
 
-/// Các ô từ `sq` (không kể `sq`) theo một hướng đến mép bàn.
-fn ray(sq: usize, (dr, dc): (i8, i8)) -> impl Iterator<Item = usize> {
-    std::iter::successors(offset(sq, dr, dc), move |&s| offset(s, dr, dc))
-}
-
 pub(crate) fn in_palace(sq: usize, color: Color) -> bool {
     let row = sq / 9;
     (3..=5).contains(&(sq % 9))
@@ -39,23 +34,108 @@ fn forward(color: Color) -> i8 {
     }
 }
 
+/// Các ô từ mỗi ô đến mép bàn, theo thứ tự hướng của [`ORTHOGONAL`], và số ô của mỗi hướng.
+/// Tính sẵn vì xét chiếu là việc engine làm nhiều nhất.
+static RAYS: [[([u8; 9], u8); 4]; 90] = {
+    let mut rays = [[([0; 9], 0); 4]; 90];
+    let mut sq = 0;
+    while sq < 90 {
+        let mut dir = 0;
+        while dir < 4 {
+            let (dr, dc) = ORTHOGONAL[dir];
+            let mut row = (sq / 9) as i8 + dr;
+            let mut col = (sq % 9) as i8 + dc;
+            let mut len = 0;
+            while row >= 0 && row < 10 && col >= 0 && col < 9 {
+                rays[sq][dir].0[len] = (row * 9 + col) as u8;
+                len += 1;
+                row += dr;
+                col += dc;
+            }
+            rays[sq][dir].1 = len as u8;
+            dir += 1;
+        }
+        sq += 1;
+    }
+    rays
+};
+
+/// Nước của Mã từ mỗi ô: ô chân Mã rồi ô đến, và số nước.
+static HORSE: [([(u8, u8); 8], u8); 90] = {
+    let mut moves = [([(0, 0); 8], 0); 90];
+    let mut sq = 0;
+    while sq < 90 {
+        let (row, col) = ((sq / 9) as i8, (sq % 9) as i8);
+        let mut len = 0;
+        let mut way = 0;
+        while way < 8 {
+            let (dr, dc) = ORTHOGONAL[way / 2];
+            let side = if way % 2 == 0 { -1 } else { 1 };
+            let (r, c) = if dr != 0 {
+                (row + 2 * dr, col + side)
+            } else {
+                (row + side, col + 2 * dc)
+            };
+            if r >= 0 && r < 10 && c >= 0 && c < 9 {
+                let leg = (row + dr) * 9 + col + dc;
+                moves[sq].0[len] = (leg as u8, (r * 9 + c) as u8);
+                len += 1;
+            }
+            way += 1;
+        }
+        moves[sq].1 = len as u8;
+        sq += 1;
+    }
+    moves
+};
+
+/// Các ô mà quân nhà đi khỏi hay đi vào thì có thể làm Tướng bị chiếu, mỗi ô một bit. Chỉ đúng
+/// khi Tướng `color` đang không bị chiếu. Nước không chạm ô nào ở đây và không phải nước Tướng
+/// thì chắc chắn an toàn.
+pub(crate) fn guarded(board: &Board, general: usize, color: Color) -> u128 {
+    let enemy = color.opposite().sign();
+    let mut mask = 0;
+    for (dir, (ray, len)) in RAYS[general].iter().enumerate() {
+        let mut passed = 0u128;
+        for &sq in &ray[..usize::from(*len)] {
+            passed |= 1 << sq;
+            let cell = board[usize::from(sq)] * enemy;
+            let facing = cell == Piece::General as i8 && ORTHOGONAL[dir].1 == 0;
+            if cell == Piece::Chariot as i8 || cell == Piece::Cannon as i8 || facing {
+                mask |= passed;
+            }
+        }
+    }
+    let horse = Piece::Horse as i8 * enemy;
+    for (dr, dc) in DIAGONAL {
+        let near = [(2 * dr, dc), (dr, 2 * dc)];
+        if let Some(leg) = offset(general, dr, dc)
+            && near
+                .iter()
+                .any(|&(r, c)| offset(general, r, c).is_some_and(|s| board[s] == horse))
+        {
+            mask |= 1 << leg;
+        }
+    }
+    mask
+}
+
 /// Tướng `color` tại `general` có đang bị chiếu không, kể cả lộ mặt Tướng.
 pub(crate) fn general_attacked(board: &Board, general: usize, color: Color) -> bool {
     let enemy = color.opposite();
     let cell = |piece: Piece| piece as i8 * enemy.sign();
+    let (chariot, cannon) = (cell(Piece::Chariot), cell(Piece::Cannon));
 
-    for dir in ORTHOGONAL {
-        let mut pieces = ray(general, dir).filter(|&s| board[s] != 0);
-        if let Some(first) = pieces.next() {
-            let facing = dir.1 == 0 && board[first] == cell(Piece::General);
-            if facing || board[first] == cell(Piece::Chariot) {
-                return true;
-            }
-        }
-        if pieces
-            .next()
-            .is_some_and(|second| board[second] == cell(Piece::Cannon))
-        {
+    for (dir, (ray, len)) in RAYS[general].iter().enumerate() {
+        let mut pieces = ray[..usize::from(*len)]
+            .iter()
+            .map(|&sq| board[usize::from(sq)])
+            .filter(|&cell| cell != 0);
+        let Some(first) = pieces.next() else {
+            continue;
+        };
+        let facing = ORTHOGONAL[dir].1 == 0 && first == cell(Piece::General);
+        if first == chariot || facing || pieces.next() == Some(cannon) {
             return true;
         }
     }
@@ -148,35 +228,26 @@ pub(crate) fn piece_moves(
             }
         }
         Piece::Horse => {
-            for (dr, dc) in ORTHOGONAL {
-                if offset(from, dr, dc).is_none_or(|leg| board[leg] != 0) {
-                    continue;
-                }
-                for side in [-1, 1] {
-                    let (r, c) = if dr != 0 {
-                        (2 * dr, side)
-                    } else {
-                        (side, 2 * dc)
-                    };
-                    if let Some(to) = offset(from, r, c) {
-                        go(to);
-                    }
+            let (moves, len) = &HORSE[from];
+            for &(leg, to) in &moves[..usize::from(*len)] {
+                if board[usize::from(leg)] == 0 {
+                    go(usize::from(to));
                 }
             }
         }
         Piece::Chariot => {
-            for dir in ORTHOGONAL {
-                for to in ray(from, dir) {
-                    go(to);
-                    if board[to] != 0 {
+            for (ray, len) in &RAYS[from] {
+                for &to in &ray[..usize::from(*len)] {
+                    go(usize::from(to));
+                    if board[usize::from(to)] != 0 {
                         break;
                     }
                 }
             }
         }
         Piece::Cannon => {
-            for dir in ORTHOGONAL {
-                let mut squares = ray(from, dir);
+            for (ray, len) in &RAYS[from] {
+                let mut squares = ray[..usize::from(*len)].iter().map(|&to| usize::from(to));
                 // Hết đoạn trống thì `find` đã nuốt ngòi, ô có quân kế tiếp là đích ăn.
                 let screen = squares.by_ref().find(|&to| {
                     if board[to] == 0 {

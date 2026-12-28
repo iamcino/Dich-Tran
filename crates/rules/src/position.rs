@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::{
     judge::{Ply, plies},
-    movegen::{general_attacked, in_palace, on_own_side, piece_moves, pseudo_moves},
+    movegen::{general_attacked, guarded, in_palace, on_own_side, piece_moves, pseudo_moves},
     types::{Board, Color, Move, Piece, Square},
 };
 
@@ -206,22 +206,30 @@ impl Position {
 
     /// Như [`Position::legal_moves`], ghi vào bộ đệm có sẵn sau khi xóa nội dung cũ.
     pub fn legal_moves_into(&self, moves: &mut Vec<Move>) {
+        self.legal_moves_given(self.in_check(), moves);
+    }
+
+    /// Như [`Position::legal_moves_into`] khi đã biết kết quả của [`Position::in_check`].
+    pub fn legal_moves_given(&self, check: bool, moves: &mut Vec<Move>) {
         moves.clear();
         pseudo_moves(&self.board, self.turn, |mv| moves.push(mv));
-        let mut scratch = self.board;
-        moves.retain(|&mv| self.keeps_general_safe(&mut scratch, mv));
+        self.retain_safe(check, moves);
     }
 
     /// Chỉ các nước bắt quân của [`Position::legal_moves`], cùng thứ tự.
     pub fn captures_into(&self, moves: &mut Vec<Move>) {
+        self.captures_given(self.in_check(), moves);
+    }
+
+    /// Như [`Position::captures_into`] khi đã biết kết quả của [`Position::in_check`].
+    pub fn captures_given(&self, check: bool, moves: &mut Vec<Move>) {
         moves.clear();
         pseudo_moves(&self.board, self.turn, |mv| {
             if self.board[usize::from(mv.to())] != 0 {
                 moves.push(mv);
             }
         });
-        let mut scratch = self.board;
-        moves.retain(|&mv| self.keeps_general_safe(&mut scratch, mv));
+        self.retain_safe(check, moves);
     }
 
     /// Bên đến lượt còn nước đi không. Dừng ở nước hợp lệ đầu tiên.
@@ -292,6 +300,26 @@ impl Position {
         self.turn = self.turn.opposite();
     }
 
+    /// Nhường lượt, chỉ để engine thử xem thế có tốt đến mức bỏ một nước vẫn hơn không.
+    /// Không phải nước của luật cờ. Hoàn tác bằng [`Position::unmake`].
+    ///
+    /// Đếm lặp thế và đếm lượt không bắt quân bắt đầu lại từ đây. Không được gọi khi đang
+    /// bị chiếu.
+    pub fn pass(&mut self) {
+        debug_assert!(!self.in_check());
+        let general = self.general(self.turn);
+        // Tướng "đi" tại chỗ, nên hoàn tác trả đúng bàn cũ.
+        self.history.push(Undo {
+            mv: Move::from_index(general, general),
+            captured: self.board[general],
+            key: self.key,
+            quiet_plies: self.quiet_plies,
+        });
+        self.key ^= BLACK_TO_MOVE;
+        self.quiet_plies = 0;
+        self.turn = self.turn.opposite();
+    }
+
     /// Hoàn tác nước gần nhất và trả nước đó. `None` khi đang ở thế gốc.
     pub fn unmake(&mut self) -> Option<Move> {
         let Undo {
@@ -311,6 +339,22 @@ impl Position {
             self.generals[self.turn as usize] = mv.from();
         }
         Some(mv)
+    }
+
+    /// Bỏ các nước để Tướng nhà bị chiếu. Chỉ thử những nước có thể gây ra điều đó.
+    fn retain_safe(&self, check: bool, moves: &mut Vec<Move>) {
+        let general = self.general(self.turn);
+        debug_assert_eq!(check, self.in_check());
+        let guarded = if check {
+            u128::MAX
+        } else {
+            guarded(&self.board, general, self.turn) | 1 << general
+        };
+        let mut scratch = self.board;
+        moves.retain(|&mv| {
+            let touched = 1u128 << mv.from() | 1 << mv.to();
+            touched & guarded == 0 || self.keeps_general_safe(&mut scratch, mv)
+        });
     }
 
     fn general(&self, color: Color) -> usize {

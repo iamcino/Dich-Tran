@@ -48,6 +48,7 @@ impl Drop for Dir {
 fn small() -> Plan {
     let terms = Terms::new(Ruleset::CasualV1, Pace::Standard);
     Plan {
+        puzzles: 0,
         games: 10,
         nodes: 50,
         keep_games: 10,
