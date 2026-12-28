@@ -35,6 +35,10 @@ const save=()=>{try{localStorage.setItem("dt-full-prefs",JSON.stringify(prefs))}
 const snap=()=>match?.snapshot;
 const machine=()=>match?.engine;
 const machineTurn=()=>snap()?.status==="active"&&machine()?.side===snap()?.turn;
+// Match Host's rule: only distinct seats in a timed tournament game
+// must keep their clock running. Local same-seat/untimed/Casual still pause.
+const pauseBlocked=()=>snap()?.status==="active"&&!!match?.clock&&["wxf-2018","cxa-2020"].includes(snap().ruleset)&&match.setup.red!==match.setup.black;
+const tournamentPauseNote="Luật thi đấu không cho tự tạm dừng. Hãy kết thúc ván trước khi về Menu chính hoặc mở ván khác.";
 const statusText=()=>studyLine!==null?"Học lời giải · Chỉ xem":editing?"Bày bàn chấp · Chưa tạo ván":review!==null?"Xem lại · "+review+"/"+snap().ply+" nước":!snap()?"Chọn lối chơi":snap().status==="finished"?(snap().winner==="draw"?"Hòa cờ":labels[snap().winner]+" thắng"):snap().status==="paused"?"Đã tạm dừng":busy&&machineTurn()?"Máy đang nghĩ…":labels[snap().turn]+" đến lượt"+(snap().check?" · Chiếu tướng!":"");
 function enable(id,allowed){$(id).disabled=!allowed}
 function clock(ms){if(ms==null)return "—";const s=Math.ceil(Math.max(0,ms)/1000);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}
@@ -82,7 +86,8 @@ function render(){
   enable("new",available&&(editing==="piece_odds"?count>0:count>=2));
  }
  enable("flip",ready);enable("undo",gameplay&&active&&!covered&&!machineTurn()&&match.setup.allow_undo&&s.ply>(machine()?.side==="red"?1:0));
- enable("pause",gameplay&&inplay);$("pause").textContent=paused?"Tiếp tục":"Tạm dừng";
+ enable("pause",gameplay&&inplay&&!pauseBlocked());$("pause").textContent=paused?"Tiếp tục":"Tạm dừng";
+ $("pauseRestriction").hidden=!pauseBlocked();
  enable("offer",gameplay&&active&&!attempt&&!covered&&!match?.draw_offer&&!machineTurn());
  enable("resign",gameplay&&active&&!attempt&&!machineTurn());
  enable("requestHint",gameplay&&active&&!covered&&!machineTurn());
@@ -279,7 +284,10 @@ function applySetup(p){for(const k of ["side","level","rule","control"])$(k).val
 // on a rejected or ambiguous create.
 async function parkCurrentMatch(){
  if(snap()?.status!=="active")return;
- const r=await host.command(snap(),"pause");requireReceipt(r);await loadState();
+ if(pauseBlocked())throw new Error(tournamentPauseNote);
+ const r=await host.command(snap(),"pause");
+ if(r?.error==="forbidden")throw new Error("Host không cho tạm dừng ván này. Hãy kết thúc ván trước khi chuyển.");
+ requireReceipt(r);await loadState();
  if(snap()?.status==="active")throw new Error("Chưa tạm dừng được ván hiện tại.");
 }
 async function newMatch(c){
