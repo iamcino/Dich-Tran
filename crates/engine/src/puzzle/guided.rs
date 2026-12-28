@@ -126,6 +126,7 @@ impl<'a> Guide<'a> {
             options.tune.swap_take = 0;
             options.tune.swap_quiet = 0;
             options.tune.checks = 1;
+            options.tune.mate_look = 1;
         }
         let found = self
             .searcher

@@ -811,6 +811,18 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Bên đến lượt mà đi nước vu vơ thì có bị chiếu bí ngay không. Điểm tĩnh không thấy được điều
+    /// này, nên cắt theo điểm tĩnh sẽ bỏ sót những đòn thí quân.
+    fn mated_if_idle(&mut self, ply: usize, cut: bool) -> bool {
+        if ply == 0 || self.top().moved.0 == 0 {
+            return false;
+        }
+        self.pass();
+        let value = self.child(1, -MATE_BOUND, 1 - MATE_BOUND, ply, !cut);
+        self.unmake();
+        !self.stopped && value.score <= -MATE_BOUND
+    }
+
     // Những chỗ mà `trap.rs` cần.
 
     pub(crate) fn options(&self) -> Options {
@@ -1184,7 +1196,10 @@ impl<'a> Run<'a> {
             let less = if improving { tune.margin_better } else { 0 };
             if depth <= deepest {
                 let score = guess.unwrap_or_else(|| self.static_score());
-                if score - step * depth + less >= beta && score >= beta && self.pos.has_legal_move()
+                if score - step * depth + less >= beta
+                    && score >= beta
+                    && self.pos.has_legal_move()
+                    && !(tune.mate_look > 0 && self.mated_if_idle(ply, cut))
                 {
                     return Value::board(score);
                 }

@@ -23,6 +23,7 @@ use dt_engine::{
 use dt_rules::{Color, Move, Pace, Position, Ruleset, Terms, Winner};
 
 mod arena;
+mod breaks;
 mod exam;
 mod lab;
 mod own;
@@ -91,6 +92,7 @@ fn main() -> ExitCode {
             arena::trial([new, old], limit, pairs, round, high)
         }
         ["lab", ref rest @ ..] => lab::run(rest),
+        ["breaks", nodes, file, ref sides @ ..] => breaks::run(nodes, file, sides),
         ["plan", side, nodes, seconds, sound, out] => plan::run(side, nodes, seconds, sound, out),
         ["traps", side, plain, foe, limit, theirs, pairs, round] => {
             trap::run([side, plain, foe], limit, theirs, pairs, round)

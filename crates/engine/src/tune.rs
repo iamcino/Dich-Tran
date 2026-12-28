@@ -150,6 +150,9 @@ tune! {
     trap_desperate = 0, 0, 200;
     /// Đối phương mắc bẫy thì mình phải hơn thêm ít nhất chừng này.
     trap_gain = 0, 50, 500;
+    /// Trước khi cắt theo điểm tĩnh thì xem có đang bị dọa chiếu bí không. Tốn thời gian ở mọi nút,
+    /// nên chỉ bộ giải cờ thế dùng.
+    mate_look = 0, 0, 1;
     /// Được kém nhiều nhất chừng này để đổi nhịp giữa nước dồn dập và nước khoan thai.
     vary = 0, 0, 60;
     /// Số ngẫu nhiên của ván, để hai ván giống nhau không đổi nhịp giống nhau.

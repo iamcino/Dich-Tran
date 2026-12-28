@@ -198,11 +198,21 @@ nhiều lần không đi cùng sức chơi.
 
 | Ý tưởng | Mới biết gì |
 |---|---|
-| Mạng chia 6 nhóm theo ô Tướng | Sai số cao hơn, chưa hề đấu |
 | Thêm lại thế đang ăn quân hay bị chiếu, chấm ở thế lặng cuối đường tính, cùng số thế | Chưa chạy |
 | Giải thế sách bằng tìm theo số bằng chứng, tự viết từ cách đã công bố | Chưa chạy |
-| Ván tự đấu dừng ở 240 lượt thì chỉ học từ điểm | Chưa chạy. Mạng hiện nay học 20% từ kết quả ván |
 | Nhãn tự đấu 3.800 nút thay cho 800, cùng thời gian máy | Chưa chạy |
+
+**Ý bản đầu yếu nhưng thêm khả năng mà engine chưa có** (Cino, 2026-12-29: "cái gì mình chưa có thì mang vào bổ sung cho
+cái đang có"). Không bỏ hẳn ý nào ở đây; tìm chỗ nó đáng dùng rồi nuôi tiếp trên bản mới nhất.
+
+| Ý | Khả năng nó thêm | Vì sao bản đầu yếu | Chỗ dùng tiếp |
+|---|---|---|---|
+| Mạng nhiều lớp | Chấm thế rối đúng hơn, sai số thấp hơn | Chậm 2,2 lần ở mọi nút | Chỉ hỏi ở gốc và vài lượt đầu, để chọn giữa các nước gần ngang nhau |
+| Nhìn ra chiếu bí khi có thể chiếu dai, bản nháp của phần đọc Ziga | Thấy đòn thí bị cắt mất vì điểm tĩnh đang cao | Nhường lượt thử ở mọi nút, tốn thời gian | Bộ giải cờ thế; trong ván chỉ khi Tướng của bên sắp cắt bị hở |
+| Chỉ dạy bằng thế ở lá của cây tìm | Chấm đúng những thế mà cách tìm thật sự hỏi | Quên thế trong ván | Đã trộn với ván tự đấu và hơn, xem bảng "chưa rõ" |
+| Gài kiểu cũ | Biết câu trả lời nào trông hay mà thua | Kiểm quá nông, tốn gần hết thời gian | Đã viết lại trong engine, xem mục Binh pháp |
+| Mạng biết quân nào bị đánh, được giữ | Thấy quân lơ lửng mà không cần tìm | Mới học 10 triệu thế | Học đủ dữ liệu; hoặc dùng làm điểm cộng khi chọn nước dọa |
+| Tìm riêng cho nước chiếu (`checks`), xét đủ nước mất quân | Thấy đòn thí dài | Rộng cây, nông hơn | Đã dùng làm lối thứ hai của bộ giải, thêm 7 thế mà lối thường không giải được |
 
 Kho thế gài làm sẵn: 0 trên 6.000 thế trong ván thật trùng 1.322 thế trong kho, 0,02% cách trong hai ô, nên không có
 chỗ để dùng. Đây là phép đếm, không phải trận đấu.
