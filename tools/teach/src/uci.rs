@@ -2,6 +2,7 @@
 
 use std::{
     error::Error,
+    fs,
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
@@ -49,8 +50,14 @@ impl Uci {
     /// Mạng của engine phải nằm cùng thư mục với tệp chạy.
     pub fn start(teacher: Teacher, path: &Path) -> Result<Self, Box<dyn Error>> {
         let path = path.canonicalize()?;
+        let dir = path.parent().ok_or("thiếu thư mục engine")?;
+        // Thiếu mạng thì Fairy-Stockfish lặng lẽ dùng cách chấm cũ, yếu hơn nhiều.
+        let net = match teacher {
+            Teacher::Fairy => Some(network(dir)?),
+            Teacher::Pikafish => None,
+        };
         let mut child = Command::new(&path)
-            .current_dir(path.parent().ok_or("thiếu thư mục engine")?)
+            .current_dir(dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -64,7 +71,8 @@ impl Uci {
         };
         uci.say("uci")?;
         uci.wait("uciok")?;
-        if teacher == Teacher::Fairy {
+        if let Some(net) = net {
+            uci.say(&format!("setoption name EvalFile value {net}"))?;
             uci.say("setoption name UCI_Variant value xiangqi")?;
         }
         uci.say("setoption name Hash value 8")?;
@@ -143,6 +151,15 @@ impl Uci {
         }
         plain.parse().map_err(|_| format!("nước lạ: {text}").into())
     }
+}
+
+/// Tên tệp mạng cờ tướng nằm trong `dir`.
+fn network(dir: &Path) -> Result<String, Box<dyn Error>> {
+    let names = fs::read_dir(dir)?.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
+    names
+        .into_iter()
+        .find(|name| name.starts_with("xiangqi-") && name.ends_with(".nnue"))
+        .ok_or_else(|| "thiếu mạng xiangqi-*.nnue cạnh Fairy-Stockfish".into())
 }
 
 impl Drop for Uci {

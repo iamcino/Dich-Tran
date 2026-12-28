@@ -34,14 +34,14 @@ const EVEN_PLIES: u32 = 16;
 const LONGEST: usize = 300;
 
 #[derive(Clone)]
-struct Player {
-    net: Arc<Net>,
-    options: Options,
+pub struct Player {
+    pub net: Arc<Net>,
+    pub options: Options,
 }
 
 impl Player {
     /// `<mạng>:<tên>=<số>,...`
-    fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self> {
         let (net, numbers) = text.split_once(':').unwrap_or((text, ""));
         let bytes = match net {
             "-" | "" => BUNDLED.to_vec(),
@@ -211,7 +211,7 @@ pub fn trial(sides: [&str; 2], limit: &str, most: &str, round: &str, high: &str)
             let mut tally = tally.lock().map_err(|_| "một luồng bị lỗi")?;
             tally.0[points] += 1;
             let pairs = tally.0.iter().sum::<u64>();
-            if pairs.is_multiple_of(200) {
+            if pairs.is_multiple_of(25) {
                 eprintln!("{}", tally.show(high));
             }
             if sprt && pairs >= 40 && tally.ratio(high).abs() >= edge {

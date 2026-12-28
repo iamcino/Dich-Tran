@@ -8,7 +8,7 @@ use std::{
     path::Path,
     process::ExitCode,
     sync::{
-        Arc, Mutex,
+        Mutex,
         atomic::{AtomicU64, Ordering},
     },
     thread,
@@ -16,12 +16,13 @@ use std::{
 };
 
 use dt_engine::{
-    CancelToken, Finish, Limits, Net, Options, Searcher,
+    CancelToken, Finish, Limits, Options, Searcher,
     learn::{Recipe, Sample, fit, opening, random, start},
 };
 use dt_rules::{Color, Move, Pace, Position, Ruleset, Terms, Winner};
 
 mod arena;
+mod lab;
 mod uci;
 use uci::{Teacher, Uci};
 
@@ -37,7 +38,7 @@ const DECIDED: i32 = 1_200;
 const HELP: &str = "cách dùng:
   dt-teach make <fairy|pikafish> <engine> <giây> <nút> <hạt giống> <thư mục>
   dt-teach fit  <mạng ra> <số vòng> <bước học> <hệ số điểm> <tệp dữ liệu...>
-  dt-teach duel <mạng> <fairy|pikafish> <engine> <giới hạn, như 100ms hoặc 5000> <cặp ván> <đợt>
+  dt-teach duel <mạng> <fairy|pikafish> <engine> <giới hạn, như 100ms hoặc 5000> <cặp ván> <đợt> [tệp ghi ván]
   dt-teach trial <bên mới> <bên cũ> <giới hạn> <số cặp nhiều nhất> <đợt> <Elo mong đợi>
   dt-teach speed <bên> <giới hạn>
   dt-teach spsa <số bắt đầu> <tên=bước,...> <giới hạn> <số bước> <hạt giống> <tệp ghi>
@@ -56,12 +57,16 @@ fn main() -> ExitCode {
         ["trial", new, old, limit, pairs, round, high] => {
             arena::trial([new, old], limit, pairs, round, high)
         }
+        ["lab", ref rest @ ..] => lab::run(rest),
         ["speed", side, limit] => arena::speed(side, limit),
         ["spsa", start, names, limit, steps, seed, log] => {
             arena::spsa(start, names, limit, steps, seed, log)
         }
         ["duel", net, teacher, engine, limit, pairs, round] => {
-            duel(net, teacher, engine, limit, pairs, round)
+            duel(net, teacher, engine, limit, pairs, round, None)
+        }
+        ["duel", net, teacher, engine, limit, pairs, round, log] => {
+            duel(net, teacher, engine, limit, pairs, round, Some(log))
         }
         _ => Err(HELP.into()),
     };
@@ -265,28 +270,57 @@ fn limits(text: &str) -> Result<(String, Limits)> {
 }
 
 /// Mỗi khai cuộc đánh hai ván đổi màu, hai bên cùng giới hạn, mỗi bên một luồng.
-fn duel(net: &str, name: &str, engine: &str, limit: &str, pairs: &str, round: &str) -> Result<()> {
+fn duel(
+    net: &str,
+    name: &str,
+    engine: &str,
+    limit: &str,
+    pairs: &str,
+    round: &str,
+    log: Option<&str>,
+) -> Result<()> {
     let teacher = teacher(name)?;
-    let net = Arc::new(Net::from_bytes(&fs::read(net)?).map_err(|e| format!("{e:?}"))?);
+    let player = arena::Player::parse(net)?;
+    let log = log.map(File::create).transpose()?.map(Mutex::new);
+    // `100ms@wxf`: cấm chiếu mãi như luật thi đấu, thay vì cho hòa như luật thường.
+    let (limit, terms) = match limit.strip_suffix("@wxf") {
+        Some(limit) => (limit, Terms::new(Ruleset::Wxf2018, Pace::Standard)),
+        None => (limit, terms()),
+    };
     let (theirs, ours) = limits(limit)?;
     let (games, round): (u64, u64) = (pairs.parse::<u64>()? * 2, round.parse()?);
     let (next, results) = (AtomicU64::new(0), Mutex::new([0u32; 3]));
     everywhere(|_| {
         let mut uci = Uci::start(teacher, Path::new(engine)).map_err(|e| e.to_string())?;
-        let mut searcher = Searcher::with_net(32 << 20, net.clone());
+        let mut searcher = Searcher::with_net(32 << 20, player.net.clone());
         loop {
             let game = next.fetch_add(1, Ordering::Relaxed);
             if game >= games {
                 return Ok(());
             }
-            let from = opening((1 << 41) + round * 1_000_000 + game / 2, 8, terms());
+            let from = opening((1 << 41) + round * 1_000_000 + game / 2, 8, crate::terms());
             let side = if game % 2 == 0 {
                 Color::Red
             } else {
                 Color::Black
             };
             uci.say("ucinewgame")?;
-            let points = play(&mut uci, &mut searcher, &from.fen(), side, &theirs, ours)?;
+            let fen = from.fen();
+            let options = player.options;
+            let (points, story) = play(
+                &mut uci,
+                &mut searcher,
+                options,
+                terms,
+                &fen,
+                side,
+                &theirs,
+                ours,
+            )?;
+            if let Some(log) = &log {
+                let mut log = log.lock().map_err(|_| "một luồng bị lỗi")?;
+                writeln!(log, "{game}\t{side:?}\t{points}\t{fen}\t{story}")?;
+            }
             results.lock().map_err(|_| "một luồng bị lỗi")?[points] += 1;
         }
     })?;
@@ -299,38 +333,46 @@ fn duel(net: &str, name: &str, engine: &str, limit: &str, pairs: &str, round: &s
     Ok(())
 }
 
-/// 0 là mình thua, 1 là hòa, 2 là mình thắng.
+/// 0 là mình thua, 1 là hòa, 2 là mình thắng. Kèm lý do hết ván, rồi từng nước với điểm và độ sâu
+/// nhìn từ bên đi.
+#[allow(clippy::too_many_arguments)]
 fn play(
     uci: &mut Uci,
     searcher: &mut Searcher,
+    options: Options,
+    terms: Terms,
     fen: &str,
     side: Color,
     theirs: &str,
     ours: Limits,
-) -> Result<usize> {
-    let terms = terms();
+) -> Result<(usize, String)> {
+    let mut story = String::new();
     let mut pos = Position::from_fen(fen).map_err(|e| e.to_string())?;
     while pos.ply() <= 300 {
         if let Some(end) = pos.outcome_under(terms) {
-            return Ok(match (end.winner, side) {
+            let points = match (end.winner, side) {
                 (Winner::Draw, _) => 1,
                 (Winner::Red, Color::Red) | (Winner::Black, Color::Black) => 2,
                 _ => 0,
-            });
+            };
+            return Ok((points, format!("{:?}\t{story}", end.reason)));
         }
         let mv = if pos.turn() == side {
             let cancel = CancelToken::default();
-            match searcher.search(&pos, terms, ours, Options::default(), &cancel, |_| {}) {
-                Finish::Best { mv, .. } => mv,
+            match searcher.search(&pos, terms, ours, options, &cancel, |_| {}) {
+                Finish::Best { mv, report } => {
+                    story += &format!("{mv}/{}/{} ", report.value, report.depth);
+                    mv
+                }
                 other => return Err(format!("engine dừng lạ: {other:?}").into()),
             }
         } else {
             let moves: Vec<Move> = pos.moves().collect();
-            uci.think(fen, &moves, theirs)
-                .map_err(|e| e.to_string())?
-                .mv
+            let answer = uci.think(fen, &moves, theirs).map_err(|e| e.to_string())?;
+            story += &format!("{}/{}/- ", answer.mv, answer.score);
+            answer.mv
         };
         pos.try_make(mv).map_err(|e| e.to_string())?;
     }
-    Ok(1)
+    Ok((1, format!("TooLong\t{story}")))
 }

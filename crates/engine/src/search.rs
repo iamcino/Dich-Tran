@@ -719,7 +719,9 @@ impl<'a> Run<'a> {
     /// Bên đến lượt có đang bị chiếu không, nhớ lại cho lần hỏi sau.
     fn check(&mut self) -> bool {
         let frame = self.frames.last_mut().expect("luôn có thế gốc của ván");
-        *frame.check.get_or_insert_with(|| self.pos.in_check())
+        *frame
+            .check
+            .get_or_insert_with(|| self.pos.checked_by_last())
     }
 
     fn static_score(&mut self) -> i32 {

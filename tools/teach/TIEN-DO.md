@@ -19,11 +19,26 @@ Riêng lẻ trên bản cũ, mỗi thứ 600 ván: `swaps=1` -5,8 ± 16,7; thêm
 
 Không còn xóa bảng `follow` (3,6 MB) ở mỗi lần tìm: nhanh hơn khoảng 20% khi mỗi nước 12.000 nút.
 
+Cùng gói đó, 0,1 giây mỗi nước, 400 ván (đợt 3): **+31,4 ± 18,5 Elo**. Lợi ích ở số nút thấp co
+lại khoảng một nửa khi có thời gian thật, nên từ đây mọi thứ nhận vào phải đo lại ở 0,1 giây.
+
+## Cách đo với engine đối chứng
+
+Phần lớn ván hòa ở luật thường là nhờ chiếu mãi lúc đang thua. Engine đối chứng chơi theo luật thi
+đấu nên không tránh việc đó. Vì vậy `duel` có thêm `100ms@wxf` (cấm chiếu mãi cho cả hai bên), và mỗi
+lần đo báo cả hai số. Gói đầu, đợt 52, 100 ván: luật thường 26,5% (1-51-48), luật thi đấu 3,5%
+(0-7-93). `duel` nhận thêm tệp ghi ván ở cuối để xem lại từng nước.
+
+Fairy-Stockfish dựng không nhúng mạng thì lặng lẽ dùng cách chấm cũ rất yếu. `uci.rs` giờ tự chỉ
+đường tới `xiangqi-*.nnue` cạnh tệp chạy và báo lỗi khi thiếu.
+
 ## Đang làm
 
-- Đợt 2: thử thêm từng thứ trên gói này: `single`, `probe`, `razor`, `no_hint`, `check_depth`,
-  `late_captures`, `quiet_bad`, `deeper`, `margin`, `quiet_count`, `praise`.
-- Rồi chỉnh mọi số cùng lúc bằng `dt-teach spsa`, và đo lại với engine đối chứng.
+- Mục tiêu gần, Cino đồng ý 2026-12-28: hơn bản đang có trong ứng dụng càng nhiều càng tốt, đo ở
+  thời gian thật. Vượt engine đối chứng là đích dài hạn.
+- Thử kiểu mạng khác bằng `dt-teach lab`: nhiều lớp nhỏ phía sau, đầu vào theo ô Tướng, lớp ra theo
+  quân mạnh. So sai số trên tệp cuối trước, rồi mới đổi mạng thật.
+- Thử thêm từng số trong `tune.rs`, rồi chỉnh mọi số cùng lúc bằng `dt-teach spsa`.
 
 ## Công cụ mới
 
@@ -33,4 +48,4 @@ $T spsa - late_slope=20,probe=20 8000 4000 1 spsa.log
 $T speed - 100ms
 ```
 
-`-` là mạng kèm engine. Elo mong đợi khác 0 thì trận dừng ngay khi đủ rõ (SPRT). Đợt đã dùng: 1, 2.
+`-` là mạng kèm engine. Elo mong đợi khác 0 thì trận dừng ngay khi đủ rõ (SPRT). Đợt đã dùng: 1, 2, 3.
