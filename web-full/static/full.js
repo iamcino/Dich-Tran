@@ -29,7 +29,7 @@ function connectionFailure(err){
 }
 
 const contributions=new Map();let contributionKey=null;
-let prefs={side:"red",level:"1",rule:"0",control:"600+5",board:0,piece:0,day:false,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35,musicTrack:0};
+let prefs={side:"red",level:"0",rule:"0",control:"600+5",board:0,piece:0,day:false,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35,musicTrack:0};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-full-prefs")||"{}")}}catch{}
 const save=()=>{try{localStorage.setItem("dt-full-prefs",JSON.stringify(prefs))}catch{}};
 const snap=()=>match?.snapshot;
