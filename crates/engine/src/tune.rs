@@ -139,6 +139,16 @@ tune! {
     quiet_late = 0, 0, 1;
     /// Tìm lại sâu hơn một lượt khi nước giảm hóa ra hơn hẳn.
     deeper = 0, 0, 150;
+    /// Từ độ sâu này, cắt nhờ nhường lượt phải tìm lại nông hơn cho chắc. 0 là không tìm lại.
+    pass_check = 0, 8, 16;
+    /// Đã có đường chiếu hết ngắn hơn thì thôi tìm đường dài hơn.
+    mate_near = 0, 0, 1;
+    /// Đổi chỗ nước hay nhất lên đầu thay vì dồn cả dãy, nên nước bằng điểm có thể đổi thứ tự.
+    order_swap = 0, 0, 1;
+    /// Luồng phụ bỏ bớt độ sâu và dùng cửa sổ khác nhau, để không cùng làm một việc.
+    spread = 0, 0, 1;
+    /// Lấy nước của luồng phụ đã xong sâu hơn, nếu điểm không kém quá chừng này. 0 là không lấy.
+    vote = 0, 0, 60;
 }
 
 impl Tune {

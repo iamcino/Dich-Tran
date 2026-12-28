@@ -130,6 +130,19 @@ impl Table {
         entry.search >= self.since && entry.search != 0
     }
 
+    /// Báo CPU nạp sẵn hàng của `key`, để lúc đọc khỏi phải chờ bộ nhớ.
+    #[allow(unsafe_code)]
+    pub fn prefetch(&self, key: u64) {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(slot) = self.slot(key) {
+            use std::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+            // SAFETY: lệnh này chỉ là gợi ý, không đọc ghi gì, và `slot` nằm trong bảng.
+            unsafe { _mm_prefetch::<_MM_HINT_T0>((&raw const self.pairs[slot]).cast()) };
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = key;
+    }
+
     pub fn get(&self, key: u64) -> Option<Entry> {
         let pair = &self.pairs[self.slot(key)?];
         pair.iter()
