@@ -657,7 +657,12 @@ impl<'a> Run<'a> {
 
     /// Một vòng ở gốc. Cửa sổ hẹp trượt ra ngoài thì nới dần cho tới khi điểm nằm trong.
     fn look(&mut self, depth: i32, last: Option<i32>) -> Value {
+        let tune = self.options.tune;
         let (mut alpha, mut beta, mut width) = (-INFINITY, INFINITY, 30);
+        if tune.window > 0 {
+            width = tune.window;
+        }
+        let mut less = 0;
         if let Some(last) = last
             && self.options.aspiration
             && depth >= 4
@@ -666,13 +671,14 @@ impl<'a> Run<'a> {
             (alpha, beta) = (last - width, last + width);
         }
         loop {
-            let value = self.node(depth, alpha, beta, 0, false);
+            let value = self.node((depth - less).max(1), alpha, beta, 0, false);
             let low = value.score <= alpha && alpha > -INFINITY;
             let high = value.score >= beta && beta < INFINITY;
             if self.stopped || !(low || high) {
                 return value;
             }
-            width *= 4;
+            width *= if tune.window > 0 { 2 } else { 4 };
+            less = if high { less + tune.window_less } else { 0 };
             let wide = width > 1_000 || value.score.abs() >= MATE_BOUND;
             if low {
                 alpha = if wide { -INFINITY } else { value.score - width };
@@ -1016,6 +1022,15 @@ impl<'a> Run<'a> {
         let selective = options.null_move || options.deep_reductions || options.skip_quiets;
         let quiet_score = (selective && !check).then(|| self.fixed_score());
         self.statics[ply] = quiet_score;
+        // Nước yên tĩnh vừa đi làm thế của đối phương khá lên hay kém đi so với lượt trước.
+        if tune.praise_gain > 0
+            && ply >= 1
+            && whole
+            && self.top().captured == 0
+            && let (Some(now), Some(before)) = (quiet_score, self.statics[ply - 1])
+        {
+            self.credit_last((-(now + before) * tune.praise_gain / 16).clamp(-1_500, 1_500));
+        }
         let improving = quiet_score.is_some_and(|now| {
             ply >= 2 && self.statics[ply - 2].is_some_and(|before| now > before)
         });
@@ -1060,7 +1075,12 @@ impl<'a> Run<'a> {
         if options.null_move
             && narrow
             && whole
-            && depth >= 3
+            && depth
+                >= if tune.pass_depth > 0 {
+                    tune.pass_depth
+                } else {
+                    3
+                }
             && ply > 0
             && beta.abs() < MATE_BOUND
             && self.top().moved.0 != 0
@@ -1275,6 +1295,10 @@ impl<'a> Run<'a> {
                     let deeper = tune.deeper > 0 && value.score > best + tune.deeper;
                     let next = next + i32::from(deeper);
                     value = self.child(next, alpha, alpha + 1, ply, !cut);
+                    if tune.praise_late > 0 && quiet && !self.stopped {
+                        let bonus = self.praise(depth) * tune.praise_late / 1024;
+                        self.credit_last(if value.score > alpha { bonus } else { -bonus });
+                    }
                 }
                 if value.score > alpha && value.score < beta {
                     value = self.child(next, alpha, beta, ply, false);
@@ -1339,7 +1363,7 @@ impl<'a> Run<'a> {
         }
         // Điểm của riêng một nước không phải điểm của thế gốc.
         if options.table && only.is_none() {
-            let bound = if historic {
+            let bound = if historic && !self.trusts(best) {
                 Bound::Order
             } else if best >= beta {
                 Bound::Lower
@@ -1501,8 +1525,9 @@ impl<'a> Run<'a> {
         let to = usize::from(to);
         let score = &mut self.history[(moved + 7) as usize][to];
         *score += bonus - *score * bonus.abs() / 16_384;
-        for back in [1, 2] {
-            let Some(before) = frame.checked_sub(back) else {
+        for back in [1, 2, 4] {
+            let far = back == 4 && self.options.tune.follow_far == 0;
+            let Some(before) = frame.checked_sub(back).filter(|_| !far) else {
                 break;
             };
             let (piece, _, at) = self.frames[before].moved;
@@ -1590,6 +1615,9 @@ impl<'a> Run<'a> {
         let hint = known.and_then(|e| e.mv());
         self.rank(ply, hint, !self.options.ordering);
         let mut moves = mem::take(&mut self.moves[ply]);
+        if tune.checks > 0 && run == 0 && !check {
+            self.add_checks(&mut moves);
+        }
         let mut historic = false;
         let mut best_move = None;
         let margin = if tune.take_margin > 0 {
@@ -1614,7 +1642,11 @@ impl<'a> Run<'a> {
             {
                 break;
             }
-            if self.options.futility && !check && alpha.abs() < MATE_BOUND {
+            if self.options.futility
+                && !check
+                && alpha.abs() < MATE_BOUND
+                && self.pos.board()[usize::from(mv.to())] != 0
+            {
                 let to = usize::from(mv.to());
                 let gain = cell_score(self.pos.board()[to], to).abs();
                 if stand + gain + margin <= alpha {
@@ -1650,7 +1682,7 @@ impl<'a> Run<'a> {
         if let Some(key) = key
             && !self.stopped
         {
-            let bound = if historic {
+            let bound = if historic && !self.trusts(best) {
                 Bound::Order
             } else if best >= beta {
                 Bound::Lower
@@ -1665,6 +1697,29 @@ impl<'a> Run<'a> {
         Value {
             score: best,
             historic,
+        }
+    }
+
+    /// Điểm có dính thế lặp mà vẫn đáng ghi vào bảng.
+    fn trusts(&self, score: i32) -> bool {
+        self.options.tune.trust > 0 && score != 0 && score.abs() < PERPETUAL - MAX_PLY as i32
+    }
+
+    /// Thêm vào sau các nước bắt quân những nước yên tĩnh có chiếu và không mất quân.
+    fn add_checks(&mut self, moves: &mut Vec<(i32, Move)>) {
+        self.pos.legal_moves_given(false, &mut self.scratch);
+        for i in 0..self.scratch.len() {
+            let mv = self.scratch[i];
+            let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+            if self.pos.board()[to] != 0 {
+                continue;
+            }
+            self.pos.make(mv);
+            let check = self.pos.checked_by_last();
+            self.pos.unmake();
+            if check && wins(self.pos.board(), from, to, 0) {
+                moves.push((500_000 + i as i32, mv));
+            }
         }
     }
 
@@ -1705,8 +1760,11 @@ impl<'a> Run<'a> {
     }
 
     /// Hai nước vừa đi, dạng chỗ trong `follow`. Không có khi là nhường lượt hoặc thế gốc.
-    fn befores(&self) -> [Option<usize>; 2] {
-        [1, 2].map(|back| {
+    fn befores(&self) -> [Option<usize>; 3] {
+        [1, 2, 4].map(|back| {
+            if back == 4 && self.options.tune.follow_far == 0 {
+                return None;
+            }
             let (moved, _, to) = self.frames.get(self.frames.len().checked_sub(back)?)?.moved;
             (moved != 0).then(|| slot(moved, usize::from(to)))
         })
@@ -1777,8 +1835,15 @@ impl<'a> Run<'a> {
             } else {
                 let to = usize::from(mv.to());
                 let mut score = self.history[(piece + 7) as usize][to];
-                for before in follow.into_iter().flatten().flatten() {
-                    score += i32::from(self.follow[before * SLOTS + slot(piece, to)]);
+                for (i, before) in follow.into_iter().flatten().enumerate() {
+                    if let Some(before) = before {
+                        let part = i32::from(self.follow[before * SLOTS + slot(piece, to)]);
+                        score += if i == 2 {
+                            part * tune.follow_far / 1024
+                        } else {
+                            part
+                        };
+                    }
                 }
                 score
             };

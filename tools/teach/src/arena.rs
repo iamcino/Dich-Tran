@@ -169,6 +169,25 @@ impl Player {
         Ok(Seat::Other(child, input, output))
     }
 
+    /// Điểm của thế, hoặc của riêng nước `only`, khi nhìn từ đầu với `nodes` nút.
+    pub fn judge(&self, pos: &Position, only: Option<Move>, nodes: u64) -> Result<i32> {
+        let limits = Limits {
+            nodes,
+            ..Limits::default()
+        };
+        let (mut searcher, cancel) = (self.searcher(), CancelToken::default());
+        let end = match only {
+            Some(mv) => {
+                searcher.search_move(pos, self.terms, mv, limits, self.options, &cancel, |_| {})
+            }
+            None => searcher.search(pos, self.terms, limits, self.options, &cancel, |_| {}),
+        };
+        match end {
+            Finish::Best { report, .. } => Ok(report.value.clamp(-3_000, 3_000)),
+            _ => Err("thế này đã xong ván".into()),
+        }
+    }
+
     pub fn searcher(&self) -> Searcher {
         Searcher::with_net(16 << 20, self.net.clone())
     }

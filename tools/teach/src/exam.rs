@@ -75,9 +75,21 @@ pub fn run(
     let text = fs::read_to_string(fens)?;
     let fens_list: Vec<&str> = text.lines().collect();
     let (_, limits) = limits(limit)?;
-    let teacher = teacher(name)?;
+    // `self` là để chính engine này nhìn sâu, `engine` khi đó là một bên như trong `sides`.
+    let own = (name == "self")
+        .then(|| Player::parse(engine))
+        .transpose()?;
+    let teacher = if own.is_some() {
+        teacher("fairy")?
+    } else {
+        teacher(name)?
+    };
     // Điểm thầy đã chấm, mỗi dòng: số thứ tự, nước, điểm.
-    let cache = format!("{fens}.{depth}");
+    let cache = if own.is_some() {
+        format!("{fens}.self.{depth}")
+    } else {
+        format!("{fens}.{depth}")
+    };
     let known: HashMap<(usize, String), i32> = fs::read_to_string(&cache)
         .unwrap_or_default()
         .lines()
@@ -122,6 +134,13 @@ pub fn run(
             for mv in wanted {
                 let key = (at, mv.map_or("-".to_owned(), |mv| mv.to_string()));
                 if known.lock().map_err(|_| "lỗi")?.contains_key(&key) {
+                    continue;
+                }
+                if let Some(own) = &own {
+                    let score = own.judge(&pos, mv, depth.parse()?)?;
+                    let line = format!("{} {} {score}\n", key.0, key.1);
+                    file.lock().map_err(|_| "lỗi")?.write_all(line.as_bytes())?;
+                    known.lock().map_err(|_| "lỗi")?.insert(key, score);
                     continue;
                 }
                 if uci.is_none() {

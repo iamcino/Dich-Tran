@@ -117,6 +117,22 @@ tune! {
     late_hopeless = 0, 0, 2048;
     /// Số nước đỡ chiếu được thử ở bước xét bắt quân. 0 là thử hết.
     evade = 0, 0, 10;
+    /// Ghi điểm vào bảng cả khi nhánh có thế lặp, trừ chính điểm hòa vì lặp.
+    trust = 0, 0, 1;
+    /// Ngay khi hết độ sâu thì thử cả nước yên tĩnh có chiếu và không mất quân.
+    checks = 0, 0, 1;
+    /// Nửa cửa sổ lúc bắt đầu mỗi vòng. 0 là 30 như cũ.
+    window = 0, 8, 60;
+    /// Vòng vượt cửa sổ trên thì tìm lại nông hơn một lượt.
+    window_less = 0, 0, 1;
+    /// Độ sâu nông nhất được nhường lượt. 0 là 3 như cũ.
+    pass_depth = 0, 1, 4;
+    /// Nhớ nước hay cả theo nước đi trước đó bốn lượt, phần 1024.
+    follow_far = 0, 0, 1024;
+    /// Nước giảm phải tìm lại thì thưởng hoặc phạt lịch sử theo kết quả, phần 1024.
+    praise_late = 0, 0, 2048;
+    /// Thưởng nước yên tĩnh vừa đi theo mức điểm tĩnh khá lên, phần 16.
+    praise_gain = 0, 0, 200;
     /// Tìm lại sâu hơn một lượt khi nước giảm hóa ra hơn hẳn.
     deeper = 0, 0, 150;
 }

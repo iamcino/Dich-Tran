@@ -24,6 +24,7 @@ use dt_rules::{Color, Move, Pace, Position, Ruleset, Terms, Winner};
 mod arena;
 mod exam;
 mod lab;
+mod own;
 mod serve;
 mod uci;
 use uci::{Teacher, Uci};
@@ -42,6 +43,8 @@ const HELP: &str = "cách dùng:
   dt-teach fit  <mạng ra> <số vòng> <bước học> <hệ số điểm> <tệp dữ liệu...>
   dt-teach duel <mạng> <fairy|pikafish> <engine> <giới hạn, như 100ms hoặc 5000> <cặp ván> <đợt> [tệp ghi ván]
   dt-teach trial <bên mới> <bên cũ> <giới hạn> <số cặp nhiều nhất> <đợt> <Elo mong đợi>
+  dt-teach own  <bên> <giây> <nút> <hạt giống> <thư mục>    # engine tự đấu, tự chấm
+  dt-teach tune <bên> <mạng ra> <số vòng> <bước học> <phần học theo điểm> <tệp dữ liệu...>
   dt-teach check <bên> <tệp dữ liệu>    # sai số của mạng số nguyên
   dt-teach spread <bên> <giới hạn> <tệp dữ liệu>
   dt-teach look <bên> <giới hạn> <FEN> [nước...]
@@ -72,6 +75,10 @@ fn main() -> ExitCode {
         ["lab", ref rest @ ..] => lab::run(rest),
         ["serve", side] => {
             arena::Player::parse(side).and_then(|p| serve::serve(p.net.as_ref().clone(), p.options))
+        }
+        ["own", side, seconds, nodes, seed, dir] => own::play(side, seconds, nodes, seed, dir),
+        ["tune", side, out, epochs, rate, trust, ref files @ ..] if !files.is_empty() => {
+            own::tune(side, out, epochs, rate, trust, files)
         }
         ["check", side, file] => arena::check(side, file),
         ["spread", side, limit, file] => exam::spread(side, limit, file),
