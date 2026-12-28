@@ -349,15 +349,13 @@ pub fn grade(
 
     let status = goal_status(attempt);
     // Số trong kho đã được vét cạn khi soạn, nên vẫn dùng được khi lần này hết ngân sách sớm.
-    // Riêng đường chỉ gồm nước chiếu thì làm mốc tính điểm được, nhưng không được gọi là tối ưu.
+    // Riêng số chưa vét cạn mọi nước thì làm mốc tính điểm được, nhưng không được gọi là tối ưu.
     let (shortest, optimal) = match &solution.proof {
         Proof::Win {
-            shortest,
-            checks_only,
-            ..
+            shortest, claim, ..
         } => {
             let best = findings.shortest.map_or(*shortest, |n| n.min(*shortest));
-            let proven = !checks_only || findings.shortest.is_some();
+            let proven = claim.is_shortest() || findings.shortest.is_some();
             (Some(best), proven.then_some(best))
         }
         Proof::Draw { .. } => (None, None),

@@ -9,7 +9,8 @@
 //! cino-puzzle win    <FEN> <số nước>            tìm đường Đỏ thắng ngắn nhất
 //! cino-puzzle draw   <FEN>                      giải đúng một thế ít quân
 //! cino-puzzle solve  <tệp FEN>                  engine tự giải từng thế, in thế có đường thắng đã chứng minh
-//! cino-puzzle book   <tệp thế>                  như solve, cho thế trong sách; thử cả đường chiếu liên tục
+//! cino-puzzle book   <tệp thế>                  như solve, cho thế trong sách; thử thêm hai cách cho thế dài
+//! cino-puzzle rate   <tệp gọn>                 in lại tệp với độ khó đo lại
 //! cino-puzzle mine   <ván đầu> <số ván>         như solve, với thế nảy ra khi engine tự đấu
 //! ```
 
@@ -18,7 +19,10 @@ use std::{
     fs,
     path::Path,
     process::ExitCode,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
 };
 
@@ -27,8 +31,9 @@ use dt_engine::{
     learn::opening,
     mate_distance,
     puzzle::{
-        BookPuzzle, Catalog, Entry, Force, Forcer, Graph, Packed, Proof, PuzzleSolution, Sample,
-        Solutions, WinNode, Work, assess, digest, grade, verify, verify_shortest,
+        BookPuzzle, Catalog, Claim, Entry, Force, Forcer, Graph, Guide, Packed, Proof,
+        PuzzleSolution, Sample, Solutions, WinNode, Work, assess, digest, grade, rate, verify,
+        verify_shortest,
     },
     scoring::SCORING_VERSION,
 };
@@ -61,6 +66,7 @@ fn main() -> ExitCode {
         ["draw", fen] => draw(fen),
         ["solve", list] => solve(Path::new(list)),
         ["book", list] => book(Path::new(list)),
+        ["rate", list] => rate_file(Path::new(list)),
         ["mine", first, games] => mine(first, games),
         _ => Err("cách dùng ở đầu src/bin/puzzle.rs".into()),
     };
@@ -198,7 +204,7 @@ fn prove(puzzle: &Entry) -> Result<Proof> {
                 .ok_or("không dựng được cây thắng")?;
             Ok(Proof::Win {
                 shortest,
-                checks_only: false,
+                claim: Claim::Shortest,
                 lines,
                 rulesets: Ruleset::ALL.to_vec(),
             })
@@ -415,12 +421,15 @@ fn solve(list: &Path) -> Result<()> {
 /// Đường chiếu liên tục dài nhất còn tìm, và cỡ bằng chứng lớn nhất còn nhận.
 const MAX_CHECKS: u32 = 40;
 const MAX_PROOF: usize = 100_000;
-/// Số nút để vét cạn thêm khi đã có đường chiếu liên tục. Thế dài hơn [`MAX_MOVES`] thì không thử.
+/// Số nút để vét cạn thêm khi đã có đường thắng. Thế dài hơn [`MAX_MOVES`] thì không thử.
 const WHOLE: u64 = 1_000_000;
+/// Số nút để engine tìm đường thắng ở thế gốc, rồi ở mỗi thế sau đó, xem [`Guide`].
+const GUIDED: u64 = 12_000_000;
+const FOLLOW: u64 = 300_000;
 
 /// Mỗi dòng vào là FEN, tên tiếng Việt, tên gốc, số ván, cách nhau bằng dấu tab. Dòng ra theo
-/// dạng của [`BookPuzzle`]. Có đường chiếu liên tục rồi vẫn vét cạn thêm, để nếu được thì chứng
-/// minh luôn số nước ít nhất.
+/// dạng của [`BookPuzzle`]. Tìm đường chiếu liên tục trước, không có thì đi theo engine. Có đường
+/// thắng rồi vẫn vét cạn thêm, để nếu được thì chứng minh luôn số nước ít nhất.
 fn book(list: &Path) -> Result<()> {
     let text = fs::read_to_string(list)?;
     let lines: Vec<&str> = text.lines().collect();
@@ -433,25 +442,54 @@ fn book(list: &Path) -> Result<()> {
             return eprintln!("dòng {}: FEN sai", i + 1);
         };
         let mut work = Work::new(PROVE, CancelToken::default());
-        let checking = prove_win(Forcer::checking(pos.turn(), &mut work), &pos, MAX_CHECKS);
-        let mut work = Work::new(WHOLE, CancelToken::default());
-        let whole = match &checking {
-            Some((moves, _)) if *moves > MAX_MOVES => None,
-            Some((moves, _)) => prove_win(Forcer::new(pos.turn(), &mut work), &pos, *moves),
-            None => solve_one(searcher, &pos),
-        };
-        let checks_only = whole.is_none();
-        let Some((moves, trees)) = whole.or(checking) else {
+        let found = prove_win(Forcer::checking(pos.turn(), &mut work), &pos, MAX_CHECKS)
+            .map(|(moves, trees)| (Claim::ShortestChecks, moves, trees))
+            .or_else(|| {
+                let mut guide = Guide::new(searcher, terms(), FOLLOW, MAX_PROOF);
+                let (moves, tree) = guide.prove(&pos, GUIDED)?;
+                Some((Claim::Wins, moves, vec![tree]))
+            });
+        let Some((mut claim, mut moves, mut trees)) = found else {
             return;
         };
+        let mut work = Work::new(WHOLE, CancelToken::default());
+        if moves <= MAX_MOVES
+            && let Some(best) = prove_win(Forcer::new(pos.turn(), &mut work), &pos, moves)
+        {
+            claim = Claim::Shortest;
+            (moves, trees) = best;
+        }
         let board = fen.split(' ').next().unwrap_or_default();
-        let packed = Packed::line(moves, checks_only, board, &trees);
+        let packed = Packed::line(moves, claim, rate(&pos, moves), board, &trees);
         if packed.len() <= MAX_PROOF {
             println!("{number}\t{title}\t{original_title}\t{packed}");
         } else {
             eprintln!("{title}: bằng chứng dài {} byte, bỏ qua", packed.len());
         }
     });
+    Ok(())
+}
+
+/// Đo lại độ khó của từng thế trong tệp gọn, giữ nguyên mọi phần khác và thứ tự dòng.
+fn rate_file(list: &Path) -> Result<()> {
+    let text = fs::read_to_string(list)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let rated: Vec<OnceLock<String>> = lines.iter().map(|_| OnceLock::new()).collect();
+    each(lines.len(), |i, _| {
+        let (book, line) = lines[i].rsplit_once('\t').unwrap_or(("", lines[i]));
+        let Some(packed) = Packed::parse(line) else {
+            return eprintln!("dòng {}: sai dạng", i + 1);
+        };
+        let Ok(pos) = Position::from_fen(&format!("{} w - - 0 1", packed.board)) else {
+            return eprintln!("dòng {}: FEN sai", i + 1);
+        };
+        let tab = if book.is_empty() { "" } else { "\t" };
+        let packed = packed.rated(rate(&pos, packed.shortest));
+        _ = rated[i].set(format!("{book}{tab}{packed}"));
+    });
+    for line in &rated {
+        println!("{}", line.get().ok_or("có dòng không đọc được")?);
+    }
     Ok(())
 }
 
@@ -515,7 +553,8 @@ fn mine(first: &str, games: &str) -> Result<()> {
 fn line(pos: &Position, moves: u32, trees: &[WinNode]) -> String {
     let fen = pos.fen();
     let board = fen.split(' ').next().unwrap_or_default();
-    Packed::line(moves, false, board, trees)
+    let difficulty = rate(pos, moves);
+    Packed::line(moves, Claim::Shortest, difficulty, board, trees)
 }
 
 /// Cùng thế cờ, đổi màu và lật bàn nếu cần để Đỏ là bên đến lượt.

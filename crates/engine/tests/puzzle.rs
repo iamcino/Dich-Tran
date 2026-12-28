@@ -5,7 +5,7 @@ mod common;
 use std::{fs, path::PathBuf};
 
 use common::small_positions;
-use dt_engine::{CancelToken, REVIEW_VERSION, puzzle::*, scoring::SCORING_VERSION};
+use dt_engine::{CancelToken, REVIEW_VERSION, Searcher, puzzle::*, scoring::SCORING_VERSION};
 use dt_protocol::{
     Id, Ruleset, Winner,
     analysis::{AnalysisJob, AnalysisReport, AnalysisSource, ReportState},
@@ -102,7 +102,7 @@ fn simple(fen: &str, first: &[&str], moves: u32) -> (Entry, PuzzleSolution) {
         solution_version: id("solution-1"),
         proof: Proof::Win {
             shortest: moves,
-            checks_only: false,
+            claim: Claim::Shortest,
             lines: first
                 .iter()
                 .map(|mv| forcer.tree(&start, mv.parse().unwrap(), moves).unwrap())
@@ -659,7 +659,7 @@ fn the_bundled_library_matches_the_files() {
     }
 }
 
-/// Thế trong sách: có bằng chứng đủ mọi nước đáp. Khi chỉ xét nước chiếu thì cả cây phải chỉ gồm
+/// Thế trong sách: có bằng chứng đủ mọi nước đáp. Khi ghi là chỉ xét nước chiếu thì cả cây phải chỉ gồm
 /// nước chiếu.
 #[test]
 fn every_solved_book_puzzle_has_a_whole_proof() {
@@ -693,15 +693,12 @@ fn every_solved_book_puzzle_has_a_whole_proof() {
         assert!(puzzle.can_start_mvp(), "{name}");
         // `None` khi bằng chứng không qua được `verify`.
         let solution = library.solution(&puzzle.key).expect(name);
-        let Proof::Win {
-            checks_only, lines, ..
-        } = &solution.proof
-        else {
+        let Proof::Win { claim, lines, .. } = &solution.proof else {
             panic!("{name}");
         };
         let mut pos = entry.position().unwrap();
         assert!(
-            !checks_only || lines.iter().all(|line| all_checks(&mut pos, line)),
+            *claim != Claim::ShortestChecks || lines.iter().all(|line| all_checks(&mut pos, line)),
             "{name}"
         );
     }
@@ -723,10 +720,10 @@ fn a_checking_win_is_not_called_the_shortest() {
         Forcer::checking(Color::Red, &mut work).solve(&start, 5),
         Force::Win(1)
     );
-    let Proof::Win { checks_only, .. } = &mut solution.proof else {
+    let Proof::Win { claim, .. } = &mut solution.proof else {
         panic!();
     };
-    *checks_only = true;
+    *claim = Claim::ShortestChecks;
     verify(&easy, &solution).unwrap();
     assert_eq!(verify_shortest(&easy, &solution, &mut work), Some(true));
 
@@ -742,6 +739,45 @@ fn a_checking_win_is_not_called_the_shortest() {
     };
     assert_eq!(optimal(None), None);
     assert_eq!(optimal(Some(1)).map(u16::from), Some(1));
+}
+
+/// Thế phải có nước lặng: engine dẫn đường, mọi nước đáp vẫn được thử đủ. Thế không thắng được
+/// thì không có cây nào.
+#[test]
+fn an_engine_guided_win_is_a_whole_proof() {
+    // Hai Xe, chưa có nước chiếu nào thắng ngay.
+    let start = Position::from_fen("3k5/9/9/9/9/9/9/R8/1R7/4K4 w").unwrap();
+    let mut searcher = Searcher::new(1 << 20);
+    let mut guide = Guide::new(&mut searcher, CASUAL, 5_000, 10_000);
+    let (moves, tree) = guide.prove(&start, 20_000).unwrap();
+    assert_eq!(verify_win(&start, CASUAL, &tree).unwrap().moves, moves);
+
+    let hopeless = entry("thu-binh-bai-chien").position().unwrap();
+    assert!(
+        Guide::new(&mut searcher, CASUAL, 1_000, 1_000)
+            .prove(&hopeless, 5_000)
+            .is_none()
+    );
+}
+
+/// Độ khó ghi trong tệp là độ khó `rate` đo được. Đo lại vài thế mỗi tệp, cả ba mức.
+#[test]
+fn difficulty_follows_the_effort_to_see_the_win() {
+    use dt_protocol::puzzle::Difficulty::*;
+    let own = include_str!("../puzzles/self-play.txt").lines();
+    let book = include_str!("../puzzles/book-solved.txt").lines();
+    let all: Vec<Packed> = own
+        .chain(book.map(|line| line.rsplit_once('\t').unwrap().1))
+        .map(|line| Packed::parse(line).unwrap())
+        .collect();
+    for level in [Easy, Medium, Hard] {
+        let same = || all.iter().filter(|packed| packed.difficulty == level);
+        assert!(same().count() >= 100, "{level:?}");
+        for packed in same().step_by(60).take(5) {
+            let pos = Position::from_fen(&format!("{} w - - 0 1", packed.board)).unwrap();
+            assert_eq!(rate(&pos, packed.shortest), level, "{}", packed.board);
+        }
+    }
 }
 
 /// Thế engine tự đấu ra: thế nào cũng có bằng chứng đủ mọi nước đáp, đúng một nước đầu nhanh
@@ -782,7 +818,16 @@ fn packed_lines_round_trip_and_reject_damage() {
         else {
             panic!("{line}");
         };
-        assert_eq!(Packed::line(*shortest, false, packed.board, lines), line);
+        assert_eq!(
+            Packed::line(
+                *shortest,
+                Claim::Shortest,
+                packed.difficulty,
+                packed.board,
+                lines
+            ),
+            line
+        );
         let cut =
             Packed::parse(&line[..line.len() - 1]).and_then(|p| p.solution(&p.id(), &id("v")));
         assert!(cut.is_none(), "{line}");
@@ -793,14 +838,14 @@ fn packed_lines_round_trip_and_reject_damage() {
         let solution = packed.solution(&packed.id(), &id("v")).unwrap();
         let Proof::Win {
             shortest,
-            checks_only,
+            claim,
             lines,
             ..
         } = &solution.proof
         else {
             panic!("{line}");
         };
-        let again = Packed::line(*shortest, *checks_only, packed.board, lines);
+        let again = Packed::line(*shortest, *claim, packed.difficulty, packed.board, lines);
         assert!(line.ends_with(&format!("\t{again}")), "{line}");
     }
 }
