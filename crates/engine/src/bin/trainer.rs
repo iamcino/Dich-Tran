@@ -1,7 +1,7 @@
 //! `cino-trainer`: cho engine tự học trên máy này, không mạng.
 //!
 //! ```sh
-//! cino-trainer run <thư mục> [số đợt] [số luồng]    # dừng lúc nào cũng được, chạy lại là tiếp
+//! cino-trainer run <thư mục> [số đợt] [số luồng] [số nút mỗi thế]    # dừng lúc nào cũng được, chạy lại là tiếp
 //! cino-trainer status <thư mục>
 //! cino-trainer solved <thư mục>                    # các thế đã tự giải được, theo dạng gọn
 //! cino-trainer rollback <thư mục>
