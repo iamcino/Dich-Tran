@@ -27,7 +27,9 @@ mod exam;
 mod lab;
 mod own;
 mod serve;
+mod source;
 mod uci;
+use source::{Kind, Label};
 use uci::{Teacher, Uci};
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
@@ -42,10 +44,11 @@ const DUEL_MB: usize = 32;
 const DECIDED: i32 = 1_200;
 
 const HELP: &str = "cách dùng:
-  dt-teach make <fairy|pikafish> <engine> <giây> <nút> <hạt giống> <thư mục> [số thế lạc mỗi lượt]
+  dt-teach make <Fairy-Stockfish> <giây> <nút> <hạt giống> <thư mục> [số thế lạc mỗi lượt]
   dt-teach fit  <mạng ra> <số vòng> <bước học> <hệ số điểm> <tệp dữ liệu...>
   dt-teach duel <mạng> <fairy|pikafish> <engine> <giới hạn, như 100ms hoặc 5000> <cặp ván> <đợt> [tệp ghi ván]
   dt-teach trial <bên mới> <bên cũ> <giới hạn> <số cặp nhiều nhất> <đợt> <Elo mong đợi>
+  dt-teach source <fairy|own> <mạng đã chấm> <commit của engine> <nút> <hạt giống> <ngày> <tệp dữ liệu...>    # ghi bản kê nguồn gốc cho tệp có sẵn
   dt-teach own  <bên> <giây> <nút> <hạt giống> <thư mục>    # engine tự đấu, tự chấm
   dt-teach tune <bên> <mạng ra> <số vòng> <bước học> <phần học theo điểm> <tệp dữ liệu...>
   dt-teach relabel <Fairy-Stockfish> <nút> <giây> <hạt giống> <thư mục> <tệp dữ liệu...>    # chấm lại sâu hơn
@@ -65,11 +68,19 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
-        ["make", teacher, engine, seconds, nodes, seed, dir] => {
-            make(teacher, engine, seconds, nodes, seed, dir, "0")
-        }
-        ["make", teacher, engine, seconds, nodes, seed, dir, strays] => {
-            make(teacher, engine, seconds, nodes, seed, dir, strays)
+        [
+            "source",
+            kind,
+            net,
+            engine,
+            nodes,
+            seed,
+            date,
+            ref files @ ..,
+        ] if !files.is_empty() => source_of(kind, net, engine, [nodes, seed], date, files),
+        ["make", engine, seconds, nodes, seed, dir] => make(engine, seconds, nodes, seed, dir, "0"),
+        ["make", engine, seconds, nodes, seed, dir, strays] => {
+            make(engine, seconds, nodes, seed, dir, strays)
         }
         ["fit", out, epochs, rate, scale, ref files @ ..] if !files.is_empty() => {
             learn(out, epochs, rate, scale, files)
@@ -150,7 +161,6 @@ fn everywhere(job: impl Fn(usize) -> Result<()> + Sync) -> Result<()> {
 /// Thế lạc là thế trong ván đi thêm một tới ba lượt bất kỳ, rồi thầy chấm. Khi tìm nước, engine gặp
 /// toàn những thế như vậy, còn ván của thầy thì gần như không có.
 fn make(
-    name: &str,
     engine: &str,
     seconds: &str,
     nodes: &str,
@@ -159,16 +169,16 @@ fn make(
     strays: &str,
 ) -> Result<()> {
     let strays: usize = strays.parse()?;
-    let teacher = teacher(name)?;
     let end = Instant::now() + Duration::from_secs(seconds.parse()?);
     let first: u64 = seed.parse()?;
+    let label = fairy(engine, nodes, first, Vec::new())?;
     let limit = format!("nodes {}", nodes.parse::<u64>()?);
     fs::create_dir_all(dir)?;
     let (next, total) = (AtomicU64::new(first), AtomicU64::new(0));
     everywhere(|worker| {
-        let mut uci = Uci::start(teacher, Path::new(engine)).map_err(|e| e.to_string())?;
-        let path = Path::new(dir).join(format!("{name}-{first}-{worker}"));
-        let mut file = BufWriter::new(File::create_new(path)?);
+        let mut uci = Uci::start(Teacher::Fairy, Path::new(engine)).map_err(|e| e.to_string())?;
+        let path = Path::new(dir).join(format!("fairy-{first}-{worker}"));
+        let mut file = BufWriter::new(File::create_new(&path)?);
         while Instant::now() < end {
             let seed = next.fetch_add(1, Ordering::Relaxed);
             let samples = lesson(&mut uci, seed, &limit, strays)?;
@@ -177,7 +187,8 @@ fn make(
             }
             total.fetch_add(samples.len() as u64, Ordering::Relaxed);
         }
-        Ok(file.flush()?)
+        file.flush()?;
+        source::record(&path, &label).map(drop)
     })?;
     println!(
         "{} thế. Hạt giống tiếp theo: {}",
@@ -199,6 +210,8 @@ fn relabel(
     let end = Instant::now() + Duration::from_secs(seconds.parse()?);
     let first: u64 = seed.parse()?;
     let limit = format!("nodes {}", nodes.parse::<u64>()?);
+    let from = source::known(files)?.into_iter().map(|m| m.sha256);
+    let label = fairy(engine, nodes, first, from.collect())?;
     let mut known = Vec::new();
     for file in files {
         known.extend(fs::read(file)?);
@@ -210,7 +223,7 @@ fn relabel(
         let mut uci =
             Uci::start_with(Teacher::Fairy, Path::new(engine), 16).map_err(|e| e.to_string())?;
         let path = Path::new(dir).join(format!("fairy-{nodes}-{first}-{worker}"));
-        let mut file = BufWriter::new(File::create_new(path)?);
+        let mut file = BufWriter::new(File::create_new(&path)?);
         let mut below = random(first * 64 + worker as u64);
         while Instant::now() < end {
             let old = unpack(&known[below(count) * BYTES..][..BYTES], 1.0);
@@ -226,9 +239,52 @@ fn relabel(
                 total.fetch_add(1, Ordering::Relaxed);
             }
         }
-        Ok(file.flush()?)
+        file.flush()?;
+        source::record(&path, &label).map(drop)
     })?;
     println!("{} thế", total.into_inner());
+    Ok(())
+}
+
+/// Ai chấm khi thầy là Fairy-Stockfish ở `engine`, theo đúng tệp mạng nó sẽ đọc.
+fn fairy(engine: &str, nodes: &str, seed: u64, from: Vec<String>) -> Result<Label> {
+    let engine = Path::new(engine).canonicalize()?;
+    let dir = engine.parent().ok_or("thiếu thư mục engine")?;
+    let net = uci::network(dir).map_err(|e| e.to_string())?;
+    Ok(Label {
+        kind: Kind::Fairy,
+        net_sha256: source::hash(&dir.join(&net))?,
+        net,
+        engine: source::commit(&engine),
+        nodes: nodes.to_owned(),
+        seed: seed.to_string(),
+        from,
+    })
+}
+
+fn source_of(
+    kind: &str,
+    net: &str,
+    engine: &str,
+    [nodes, seed]: [&str; 2],
+    date: &str,
+    files: &[&str],
+) -> Result<()> {
+    let net = Path::new(net);
+    let name = net.file_name().ok_or("thiếu tệp mạng")?;
+    let label = Label {
+        kind: Kind::parse(kind).ok_or("loại phải là fairy hoặc own")?,
+        net: name.to_string_lossy().into_owned(),
+        net_sha256: source::hash(net)?,
+        engine: engine.to_owned(),
+        nodes: nodes.to_owned(),
+        seed: seed.to_owned(),
+        from: Vec::new(),
+    };
+    for file in files {
+        let done = source::record_on(Path::new(file), &label, date)?;
+        println!("{} {} thế {file}", done.sha256, done.samples);
+    }
     Ok(())
 }
 
@@ -358,12 +414,7 @@ fn unpack(bytes: &[u8], scale: f32) -> Sample {
 
 /// Luyện từ đầu, chỉ theo điểm của thầy. Phần cuối của tệp cuối cùng để đo sai số.
 fn learn(out: &str, epochs: &str, rate: &str, scale: &str, files: &[&str]) -> Result<()> {
-    let from = |t: Teacher| files.iter().any(|f| f.contains(t.name()));
-    if from(Teacher::Fairy) == from(Teacher::Pikafish) {
-        return Err(
-            "đường dẫn mỗi tệp phải có chữ fairy hoặc pikafish, và chỉ học một thầy mỗi lần".into(),
-        );
-    }
+    let sources = source::check(files, Kind::Fairy)?;
     let scale: f32 = scale.parse()?;
     let mut samples = Vec::new();
     for file in files {
@@ -398,7 +449,8 @@ fn learn(out: &str, epochs: &str, rate: &str, scale: &str, files: &[&str]) -> Re
         done.held_out[0],
         done.net.id()
     );
-    Ok(fs::write(out, done.net.to_bytes())?)
+    fs::write(out, done.net.to_bytes())?;
+    source::record_net(Path::new(out), None, &sources)
 }
 
 /// `100ms` hay `2000` nút cho cả hai bên. `100ms:800ms` là bên kia 100 ms, bên mình 800 ms.

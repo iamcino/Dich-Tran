@@ -148,6 +148,43 @@ sâu 39%, và chỉ 1,1% trong đó phải tìm lại. Nhưng 20 cách giảm v�
 **Nhãn của thầy:** thế chấm ở 100 nút lệch 9,7% so với 100.000 nút, ở 1.000 nút 6,9%, 3.000 nút 5,4%,
 10.000 nút 4,0%. Dữ liệu cũ chấm ở 60 tới 200 nút. `dt-teach relabel` chấm lại sâu hơn.
 
+## Nhiều nhân và phần tăng tốc của PR 50 (2026-12-29, PR 49)
+
+Các luồng dùng chung bảng chuyển vị không khóa. 0,1 giây mỗi nước, luật thường, so với một luồng: hai luồng
++73,1 ± 36,9 Elo (82 ván, dừng sớm), ba luồng **+88,7 ± 33,8 Elo** (120 ván).
+
+Tăng tốc bằng AVX2, nạp trước hàng của bảng, `lto = "thin"` và một `codegen-unit`: 0,81 lên 0,97 triệu nút
+mỗi giây trên cùng máy, nước đi và số nút giống hệt (48 ván ở 3.000 nút, mọi cặp đối xứng).
+
+Các cách tìm của PR 50, mỗi cách thử riêng ở 60.000 nút:
+
+| Cách | Ván | Elo | Quyết định |
+|---|---:|---:|---|
+| `mate_near`: cắt đường chiếu hết dài hơn đường đã có | 198 | -1,8 ± 9,1 | tắt |
+| `pass_check=10`: tìm lại sau khi nhường lượt gây cắt | 300 | +6,9 ± 15,7 | tắt, đáng thử lại với nhiều ván hơn |
+| Đổi chỗ thay vì dồn dãy khi xếp nước | 100 | -13,9 ± 37,3 | bỏ, chỉ nhanh hơn 2% |
+| Cách chia việc khác giữa ba luồng, kèm bỏ phiếu lấy nước, 0,1 giây | 50 | 0,0 ± 27,3 | bỏ |
+
+Mã của bốn cách này còn ở commit `9033013` của nhánh `cino/engine-threads`, bật bằng các số trong `tune.rs`.
+
+Bản gộp so với bản trong ứng dụng, một luồng, 0,1 giây, 200 ván: **+24,4 ± 24,7 Elo**.
+
+## Đã thử mà không giữ (2026-12-28 tới 29)
+
+- Mạng nhóm theo ô Tướng (6 nhóm): sai số trên dữ liệu để riêng cao hơn, nên không đấu.
+- Mạng nhiều lớp luyện lâu hơn: -3 ± 23 Elo cùng số nút mà chậm hơn 2,2 lần.
+- Thư viện thế gài: 0 trên 6.000 thế trong ván thật trùng 1.322 thế trong kho, 0,02% cách trong hai ô.
+
+## Báo cáo ngoài đã đọc
+
+Báo cáo học từ cờ vây và cờ Shogi (Cino gửi, 2026-12-29) đều chưa có mạng nào chứng minh được là mạnh hơn.
+Việc đáng thử, sau mạng có quan hệ quân đánh quân:
+
+- Ván tự đấu dừng ở 240 lượt đang tính là hòa. Mạng kèm ứng dụng học 20% từ kết quả ván (`trust` 0,8), nên có
+  dính. Đánh dấu ván dừng và chỉ học từ điểm ở các ván đó, rồi so.
+- Nhãn tự đấu 3.800 nút đều tay thay cho 800, cùng thời gian máy.
+- Thêm lại các thế có đánh nhau mà bộ lọc hiện bỏ đi, chấm ở thế lặng cuối đường tính, cùng số thế.
+
 ## Đang làm
 
 - Mục tiêu gần: hơn bản đang có trong ứng dụng càng nhiều càng tốt, đo ở thời gian thật. Vượt engine đối

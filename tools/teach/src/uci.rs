@@ -182,7 +182,7 @@ impl Uci {
 }
 
 /// Tên tệp mạng cờ tướng nằm trong `dir`.
-fn network(dir: &Path) -> Result<String, Box<dyn Error>> {
+pub fn network(dir: &Path) -> Result<String, Box<dyn Error>> {
     let names = fs::read_dir(dir)?.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
     names
         .into_iter()

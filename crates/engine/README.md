@@ -98,7 +98,10 @@ Bản này học từ thầy ngoài rồi tự học thêm một đợt, đều 
 Bản có thầy trước đó:
 
 - Học 22,8 triệu thế. Fairy-Stockfish tự đấu từ các khai cuộc ngẫu nhiên và tự chấm điểm từng thế, 100 tới 500 nút mỗi nước. Chỉ học điểm, không học kết quả ván.
-- Mạng cờ tướng của Fairy-Stockfish (`xiangqi-c07e94a5c7cb.nnue`) do nhóm Pikafish luyện, và README kho Networks của họ ghi các mạng luyện cho Fairy-Stockfish là CC0. Trang mạng của Fairy-Stockfish chỉ ghi rõ CC0 cho mạng từ năm 2026, còn mạng này đề ngày 2025-10-31.
+- Mạng của thầy là `xiangqi-c07e94a5c7cb.nnue`, sha256 `c07e94a5c7cbeae443ed79a8fa412875d833a7f8e04333815e39729c59d52e11`. Tệp trên máy luyện đã đối chiếu, đúng mã này.
+  - Nhóm Pikafish luyện mạng này cho Fairy-Stockfish. Nó vào kho [`Fairy-Stockfish-NNUE`](https://github.com/fairy-stockfish/Fairy-Stockfish-NNUE) ở commit `5fbbb9e15fd882cec18a2a5c3d4bfa25dc07169b` ngày 2025-11-05, với ghi chú là mạng do Pikafish luyện.
+  - README của kho [`Networks`](https://github.com/official-pikafish/Networks/blob/a238f8da2df269c28fec0e2bd2ca0ffd241f83fe/README.md) (commit `a238f8da2df269c28fec0e2bd2ca0ffd241f83fe`) ghi các mạng họ luyện cho cờ tướng của Fairy-Stockfish là CC0, và điều khoản cấm dùng thương mại của mạng Pikafish không áp cho chúng dù cùng nguồn dữ liệu. Câu này không giới hạn theo năm.
+  - Quyền với một mạng học từ điểm của thầy vẫn cần được xác nhận pháp lý trước khi phát hành thương mại.
 - Mã của Fairy-Stockfish và Pikafish theo GPLv3. Dự án không chép mã, chỉ dùng các kỹ thuật tìm nước đã công bố rộng rãi.
 - Pikafish chỉ làm đối thủ để đo sức. Giấy phép mạng của Pikafish cấm dùng thương mại, kể cả mạng luyện tiếp từ nó, nên không có điểm nào của Pikafish trong dữ liệu học.
 - Kiểm định với bản kèm ứng dụng trước nữa (`net-de93dac08eb959fa`, tìm theo cách cũ), 200 cặp ván, 20.000 nút: thắng 395, hòa 4, thua 1.

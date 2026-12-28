@@ -14,18 +14,36 @@ use dt_engine::{
     learn::{Recipe, Sample, fit, self_play, start},
 };
 
-use crate::{BYTES, Result, arena::Player, cores, everywhere, pack, terms, unpack};
+use crate::{
+    BYTES, Result,
+    arena::Player,
+    cores, everywhere, pack,
+    source::{self, Kind, Label},
+    terms, unpack,
+};
 
 /// Tự đấu trong `seconds` giây, mỗi nước `nodes` nút.
 pub fn play(side: &str, seconds: &str, nodes: &str, seed: &str, dir: &str) -> Result<()> {
     let player = Player::parse(side)?;
     let (nodes, first): (u64, u64) = (nodes.parse()?, seed.parse()?);
     let end = Instant::now() + Duration::from_secs(seconds.parse()?);
+    let label = Label {
+        kind: Kind::Own,
+        net: player.net.id(),
+        net_sha256: source::hash_bytes(&player.net.to_bytes()),
+        engine: source::commit(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/Cargo.toml"
+        ))),
+        nodes: nodes.to_string(),
+        seed: first.to_string(),
+        from: Vec::new(),
+    };
     fs::create_dir_all(dir)?;
     let (next, total) = (AtomicU64::new(first), AtomicU64::new(0));
     everywhere(|worker| {
         let path = Path::new(dir).join(format!("own-{first}-{worker}"));
-        let mut file = BufWriter::new(File::create_new(path)?);
+        let mut file = BufWriter::new(File::create_new(&path)?);
         while Instant::now() < end {
             let seed = next.fetch_add(1, Ordering::Relaxed);
             let from = start(seed, terms());
@@ -36,7 +54,8 @@ pub fn play(side: &str, seconds: &str, nodes: &str, seed: &str, dir: &str) -> Re
             }
             total.fetch_add(samples.len() as u64, Ordering::Relaxed);
         }
-        Ok(file.flush()?)
+        file.flush()?;
+        source::record(&path, &label).map(drop)
     })?;
     println!(
         "{} thế. Hạt giống tiếp theo: {}",
@@ -56,6 +75,7 @@ pub fn tune(
     trust: &str,
     files: &[&str],
 ) -> Result<()> {
+    let sources = source::check(files, Kind::Own)?;
     let player = (side != "0").then(|| Player::parse(side)).transpose()?;
     let bytes = files.iter().map(|f| Ok(fs::metadata(f)?.len() as usize));
     let bytes = bytes.sum::<std::io::Result<usize>>()?;
@@ -81,5 +101,7 @@ pub fn tune(
         true
     });
     println!("chưa luyện: {:.6}", done.held_out[0]);
-    Ok(fs::write(out, done.net.to_bytes())?)
+    fs::write(out, done.net.to_bytes())?;
+    let parent = from.map(|net| net.to_bytes());
+    source::record_net(Path::new(out), parent.as_deref(), &sources)
 }
