@@ -104,5 +104,8 @@ try {
   assert.equal(el("undo").disabled,false);el("undo").dispatch("click");assert.deepEqual(history(),[]);
   start("local","red",1);at(70);at(67);
   assert.equal(el("undo").disabled,true);el("undo").dispatch("click");assert.equal(history().length,1);
+  // Consent chỉ hiện sau ván kết thúc; đang chơi thì ẩn và công tắc tắt.
+  assert.equal(el("consent").hidden,true);
+  assert.equal(el("consentToggle").checked,false);
   console.log("PASS: app.js + worker.js: Xanh giữ nước mở đầu máy, đi lại cặp nước, Đỏ/hai người/thi đấu");
 } finally {await Promise.all([...workers].map(worker=>worker.terminate()));}

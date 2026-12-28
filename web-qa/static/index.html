@@ -27,8 +27,20 @@
 <label>Quân cờ<select id="pieceMaterial"><option value="0">Sứ</option><option value="1">Gỗ khắc</option><option value="2">Ngọc</option><option value="3">Đồng</option></select></label>
 <div class="pair actions"><button id="undo">Đi lại</button><button id="flip">Đổi góc</button></div>
 <div class="journal"><h3>Kỳ phổ</h3><ol id="history"><li>Chưa có nước đi</li></ol></div>
+<section class="consent" id="consent" hidden aria-label="Đóng góp kỳ phổ">
+<h3>Đóng góp kỳ phổ</h3>
+<p id="consentText">Bạn có muốn đóng góp kỳ phổ ván đã hoàn thành để cải thiện Dịch Trận? Chúng tôi chỉ lưu các nước đi, bộ luật, phiên bản game và kết quả được kiểm tra. Không thu tên, email hay IP vào kho dữ liệu học. Bạn vẫn chơi bình thường nếu không đồng ý.</p>
+<label class="switch"><input type="checkbox" id="consentToggle"> Đồng ý đóng góp ván này</label>
+<div id="consentBoth" hidden>
+<label><input type="checkbox" id="consentRed"> Người chơi Đỏ đồng ý</label>
+<label><input type="checkbox" id="consentBlack"> Người chơi Xanh đồng ý</label>
+</div>
+<details><summary>Xem trước đúng dữ liệu sẽ gửi</summary><pre id="consentPreview"></pre></details>
+<div class="pair actions"><button class="primary" id="consentSend" disabled>Gửi kỳ phổ</button><button id="consentDecline">Không gửi</button></div>
+<p class="quiet" id="consentStatus" role="status" aria-live="polite"></p>
+</section>
 </section>
 </main>
-<footer><details><summary>Bản kiểm thử có gì?</summary><p>Bàn, quân, vân gỗ và luật đi được vẽ/chạy từ cùng các crate Rust của Dịch Trận; máy dùng model kèm sẵn của engine, tìm nước trong WebAssembly Worker. Ván thử hiện ở trình duyệt, chưa nối cơ sở dữ liệu Host, hồ sơ, Cờ úp, kho Giải thế hay tự học. Không tải dữ liệu ván lên mạng. Đây là bản dùng để thử bàn cờ và thao tác, không phải bản desktop đầy đủ.</p></details><small>QA · SOURCE</small></footer>
+<footer><details><summary>Bản kiểm thử có gì?</summary><p>Bàn, quân, vân gỗ và luật đi được vẽ/chạy từ cùng các crate Rust của Dịch Trận; máy dùng model kèm sẵn của engine, tìm nước trong WebAssembly Worker. Ván thử hiện ở trình duyệt, chưa nối cơ sở dữ liệu Host, hồ sơ, Cờ úp, kho Giải thế hay tự học. Kỳ phổ chỉ tải lên khi bạn đồng ý sau ván kết thúc, xem trang Quyền riêng tư. Đây là bản dùng để thử bàn cờ và thao tác, không phải bản desktop đầy đủ.</p></details><small>QA · SOURCE</small> <a href="./privacy.html">Quyền riêng tư</a></footer>
 <script type="module" src="./app.js"></script>
 </body></html>
