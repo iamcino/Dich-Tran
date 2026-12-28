@@ -146,6 +146,8 @@ tune! {
     trap_margin = 0, 0, 60;
     /// Được kém thêm nhiều nhất chừng này khi đối phương trong ván này hay mất điểm.
     trap_bold = 0, 0, 100;
+    /// Được kém thêm nhiều nhất chừng này khi mình đang thua.
+    trap_desperate = 0, 0, 200;
     /// Đối phương mắc bẫy thì mình phải hơn thêm ít nhất chừng này.
     trap_gain = 0, 50, 500;
     /// Bên đang tính coi ván hòa là thua chừng này điểm, nên chịu đánh tiếp để tìm thắng.

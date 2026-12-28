@@ -25,6 +25,8 @@ const GLANCES: usize = 6;
 const PRIZE: i32 = 500;
 /// Vòng chính phải sâu hơn mức này thì mới biết chắc nước nào thua.
 const LEAST: i32 = 8;
+/// Dưới điểm này thì coi như đang thua.
+const LOSING: i32 = -120;
 /// Một nước của đối phương chỉ tính mất nhiều nhất chừng này.
 const SLIP: i32 = 200;
 /// Đối phương mất trung bình chừng này mỗi nước thì liều hết mức `trap_bold`.
@@ -112,7 +114,14 @@ impl Run<'_> {
         if value.abs() >= MATE_BOUND || depth < LEAST {
             return;
         }
-        let margin = tune.trap_margin + foe.boldness(tune.trap_bold);
+        let mut margin = tune.trap_margin + foe.boldness(tune.trap_bold);
+        if value < LOSING {
+            // Đằng nào cũng đang thua thì càng thua càng liều.
+            margin += (LOSING - value).min(tune.trap_desperate);
+        } else {
+            // Chưa thua thì liều gì cũng không được rơi xuống thế thua.
+            margin = margin.min(value - LOSING);
+        }
         let floor = value - margin;
         let mut chosen = (0, 0u32, best);
         let mut moves = self.position().legal_moves();

@@ -424,7 +424,7 @@ const MAX_PROOF: usize = 100_000;
 /// Số nút để vét cạn thêm khi đã có đường thắng. Thế dài hơn [`MAX_MOVES`] thì không thử.
 const WHOLE: u64 = 1_000_000;
 /// Số nút để engine tìm đường thắng ở thế gốc, rồi ở mỗi thế sau đó, xem [`Guide`].
-const GUIDED: u64 = 12_000_000;
+const GUIDED: u64 = 6_000_000;
 const FOLLOW: u64 = 300_000;
 
 /// Mỗi dòng vào là FEN, tên tiếng Việt, tên gốc, số ván, cách nhau bằng dấu tab. Dòng ra theo

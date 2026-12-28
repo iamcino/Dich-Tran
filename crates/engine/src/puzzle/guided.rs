@@ -34,6 +34,8 @@ pub struct Guide<'a> {
     /// Bỏ cuộc khi cây có nhiều nước hơn chừng này.
     pub max_size: usize,
     pub cancel: CancelToken,
+    /// Đang hỏi theo lối nào, xem [`Self::ask`].
+    daring: bool,
     known: HashMap<u64, Rc<Step>>,
 }
 
@@ -45,15 +47,19 @@ impl<'a> Guide<'a> {
             nodes,
             max_size,
             cancel: CancelToken::default(),
+            daring: false,
             known: HashMap::new(),
         }
     }
 
     /// Số nước và cây thắng của bên đến lượt. `first` là số nút cho lần nhìn đầu tiên ở `pos`.
     pub fn prove(&mut self, pos: &Position, first: u64) -> Option<(u32, WinNode)> {
-        let (_, moves) = self.ask(pos, first)?;
-        let step = self.step(&mut pos.clone(), moves + SLACK)?;
-        Some((step.moves, tree(&step)))
+        [false, true].into_iter().find_map(|daring| {
+            self.daring = daring;
+            let (_, moves) = self.ask(pos, first)?;
+            let step = self.step(&mut pos.clone(), moves + SLACK)?;
+            Some((step.moves, tree(&step)))
+        })
     }
 
     /// Thắng trong `limit` nước.
@@ -105,13 +111,22 @@ impl<'a> Guide<'a> {
         Some(replies)
     }
 
-    /// Nước engine cho là thắng chắc, và số nước nó đếm được.
+    /// Nước engine cho là thắng chắc, và số nước nó đếm được. Lối thường bỏ qua sớm các nước mất
+    /// quân nên nhìn sâu hơn; lối dám thí xét đủ các nước đó. Mỗi lối thấy những thế mà lối kia
+    /// không thấy.
     fn ask(&mut self, pos: &Position, nodes: u64) -> Option<(Move, u32)> {
         let limits = Limits {
             nodes,
             ..Limits::default()
         };
-        let options = Options::default();
+        let mut options = Options::default();
+        if self.daring {
+            options.losing_captures = false;
+            options.carry_over = false;
+            options.tune.swap_take = 0;
+            options.tune.swap_quiet = 0;
+            options.tune.checks = 1;
+        }
         let found = self
             .searcher
             .search(pos, self.terms, limits, options, &self.cancel, |_| {});
