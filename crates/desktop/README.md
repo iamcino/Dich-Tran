@@ -24,9 +24,10 @@ Các bài test model thực chạy Host/SQLite và kỳ phổ DT01, nhưng khôn
 nghiệm thu UI trên desktop Windows thật. Kiểm tra DPI và GPU theo phiếu
 M1, ghi rõ backend/OS/GPU/commit với video và timing.
 
-Font UI Inter Regular/Medium/Semibold của Cino UI pinned ca89749 được
-đóng theo OFL, không dùng font hệ thống hoặc tải từ mạng. Các font Hán
-giữ OFL riêng. Nếu cần đo chi phí CPU đến present trong lần test, đặt
+Cino UI 0.20.4, draw, [commit cc66cef](https://github.com/iamcino/Cino-UI/commit/cc66ceff6c6e8f2863aab73064adcd9a29209979).
+Cargo của desktop và renderer cùng pin này. Font UI Thư Tịch Medium/SemiBold,
+Charm cho tiêu đề mực, chữ số đồng hồ và glyph Hán Khải được đóng cùng
+ứng dụng theo giấy phép OFL tương ứng; không tải font từ mạng. Nếu cần đo chi phí CPU đến present trong lần test, đặt
 DT_FRAME_LOG là đường dẫn tệp CSV của phiên test, chỉ ghi thời gian,
 trạng thái kéo/present và kích thước cửa sổ; không ghi nước đi.
 `cpu_submit_us` đo chi phí CPU tới lời gọi submit/present, không đo GPU
@@ -49,9 +50,22 @@ Backspace xóa. Áp dụng kiểm tra thế, không tạo ván cho tới khi b�
 Host là nguồn xác nhận cuối cùng; giao diện không sửa luật hay journal.
 Đấu lại lấy đúng thế gốc và lượt đầu đã lưu của ván, kể cả sau mở lại.
 
-Mục tiêu giải thế (“Đỏ thắng”, “Đỏ hòa”) là metadata riêng chưa được Host
-lưu. Không hiển thị trạng thái đã giải giả; cần giao ước lưu bền rồi mới
-mở tính năng chấm giải. Kết thúc ván vẫn tuân bộ luật được chọn.
+Mục tiêu của ván FEN tự nhập không phải kết quả Cờ thế đã được chấm.
+Không hiển thị trạng thái đã giải giả; kết thúc ván vẫn theo bộ luật chọn.
+
+## Đấu máy và Cờ thế
+
+Chơi nhanh dùng thiết lập đấu máy gần nhất; chọn bên, độ khó và đồng hồ
+trong Đấu máy. Tự động chọn mức phù hợp hồ sơ trong ba mức thực có
+(Dễ/Vừa/Khó); chưa có mức vượt Khó. Ván WXF/CXA tính giờ giữa hai danh
+tính khác nhau không tự tạm dừng. Đề nghị hòa/gợi ý/nước máy chịu kiểm
+tra của Host.
+
+Cờ thế dùng kho và lượt giải do Host lưu; tự giải, xin gợi ý, xem lời giải
+khi người chơi xác nhận, nộp và thử lại. Báo cáo/kết quả/hồ sơ lấy từ
+Host và engine, không chấm điểm bằng giao diện. Không đồng nhất luyện
+thế đã tiết lộ với tự giải; xem lại không tăng điểm lần nữa. Cần nghiệm
+thu thật các luồng này, không chỉ ảnh render hoặc CI.
 
 
 ## Đề nghị hòa

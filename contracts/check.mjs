@@ -67,7 +67,7 @@ assert.deepEqual(cr.unseen.red,[2,2,1,2,2,5]);
 assert.deepEqual(cb.unseen.red,[2,2,1,2,2,4]);
 assert.deepEqual(cr.board,cb.board);
 assert.deepEqual(cr.legal,cb.legal);
-console.log('OK co-up v2 projected golden views (Host integration pending)');
+console.log('OK co-up v2 projected golden views (structural fixture; native integration tested separately)');
 
 // M3 structural fixtures only; actual Rules and typed edge validation run in Rust.
 const pf=JSON.parse(fs.readFileSync(new URL('puzzle-v1.json',import.meta.url)));
@@ -112,7 +112,7 @@ assert.equal(af.reports[1].game_quality,null);
 assert.equal(af.profile.estimate,null);
 assert.equal(af.profile.scored_moves,1);
 assert(af.profile.trend[0].utc_day<af.profile.trend[1].utc_day);
-console.log('OK M3 puzzle/analysis structural fixture (synthetic; Host/engine integration pending)');
+console.log('OK M3 puzzle/analysis structural fixture (synthetic; Host/engine integration tested separately)');
 
 // Observed completion is not a forced/optimal proof; score coverage is explicit.
 assert.equal(pf.observed_completion.evidence,'observed_terminal');
@@ -123,3 +123,34 @@ assert.equal(af.reports[3].eligible_moves,2);
 assert.equal(af.reports[3].game_quality,100);
 assert.equal(af.reports[4].attempt_assessment.evidence,'observed_terminal');
 console.log('OK M3 observed-vs-proven and partial-quality presentation fixtures');
+
+// Production Cino UI pin: docs, both draw consumers and resolved lock agree.
+// The historical contracts/ui-probe workspace has its own intentional pin.
+const readRepo = path => fs.readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+function onlyMatch(text, regex, label) {
+ const matches = [...text.matchAll(regex)];
+ assert.equal(matches.length, 1, label + ': expected exactly one match');
+ return matches[0];
+}
+function cinoRev(path) {
+ const line = onlyMatch(readRepo(path), /^cino-ui\s*=\s*\{[^\r\n]+\}\s*$/gm, path)[0];
+ assert.match(line, /git\s*=\s*"https:\/\/github\.com\/iamcino\/Cino-UI"/, path + ': Cino UI source');
+ assert.match(line, /features\s*=\s*\[\s*"draw"\s*\]/, path + ': production draw feature');
+ return onlyMatch(line, /\brev\s*=\s*"([0-9a-f]{40})"/g, path + ': full rev')[1];
+}
+const desktopRev = cinoRev('crates/desktop/Cargo.toml');
+const renderRev = cinoRev('crates/render/Cargo.toml');
+assert.equal(renderRev, desktopRev, 'desktop/render Cino UI rev mismatch');
+const cinoLock = onlyMatch(readRepo('Cargo.lock'),
+ /^\[\[package\]\]\r?\nname = "cino-ui"\r?\nversion = "([^"]+)"\r?\nsource = "([^"]+)"\r?$/gm,
+ 'Cargo.lock Cino UI');
+const [, cinoVersion, cinoSource] = cinoLock;
+assert.equal(cinoSource, 'git+https://github.com/iamcino/Cino-UI?rev=' + desktopRev + '#' + desktopRev,
+ 'Cargo.lock Cino UI source/rev mismatch');
+const pinDoc = cinoVersion + ', draw, [commit ' + desktopRev.slice(0, 7) +
+ '](https://github.com/iamcino/Cino-UI/commit/' + desktopRev + ')';
+assert.equal(onlyMatch(readRepo('README.md'), /^\| Cino UI \| (.+) \|\r?$/gm, 'README Cino UI row')[1],
+ pinDoc, 'README Cino UI version/rev mismatch');
+assert.equal(onlyMatch(readRepo('crates/desktop/README.md'), /^Cino UI (.+)\.\r?$/gm, 'desktop README Cino UI line')[1],
+ pinDoc, 'desktop README Cino UI version/rev mismatch');
+console.log('OK Cino UI production pin ' + cinoVersion + ' / ' + desktopRev);
