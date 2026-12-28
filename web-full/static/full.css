@@ -94,3 +94,9 @@
 /* Vượng: the primary action is deliberately heavier and easier to read
    than decorative brush headings, including in forced-color modes. */
 .mode-key.menu-primary strong{font-family:ThuTich,Georgia,serif;font-weight:600;font-size:1.55rem;line-height:1.35;color:inherit;background:none;-webkit-text-fill-color:currentColor}
+
+/* Visible on every destination, outside hidden menu/game shells. */
+.connection-notice{max-width:740px;margin:12px auto;padding:12px 16px;border:1px solid var(--gold);border-radius:10px;background:var(--surface);color:var(--paper);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.connection-notice p{margin:0;min-width:0;overflow-wrap:anywhere;line-height:1.5}
+.connection-notice button{flex-shrink:0;min-height:46px;color:var(--cino-on-accent)}
+@media(max-width:500px){.connection-notice{margin:10px 14px;flex-direction:column;align-items:stretch}}

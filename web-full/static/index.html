@@ -7,6 +7,10 @@
 <body>
 <header class="masthead"><div class="brand"><img src="./logo-full.png" alt="" width="56" height="56"><div><h1>Dịch Trận</h1><span>Sở Hà · Hán Giới</span></div></div>
 <div class="header-actions"><button id="homeOpen" hidden class="quiet-key" type="button">‹ Menu chính</button><button id="materialsOpen" hidden class="quiet-key" type="button" aria-controls="toolsPanel">Chất liệu</button><button id="light" class="quiet-key" type="button" aria-pressed="false">Đèn · Đêm</button><button id="audioOpen" class="quiet-key" type="button" aria-controls="audioPanel" aria-expanded="false">Âm thanh</button></div></header>
+<section id="connectionNotice" class="connection-notice" hidden aria-labelledby="connectionStatus">
+<p id="connectionStatus" role="status" aria-live="polite"></p>
+<button id="connectionRetry" class="cino-piece-key" type="button" hidden>Thử kết nối lại</button>
+</section>
 <main id="mainMenu" class="main-menu" aria-labelledby="menuTitle">
 <div class="menu-intro"><span class="menu-kicker">Kỳ đài Dịch Trận</span><h2 id="menuTitle" tabindex="-1">Chọn lối chơi</h2><p>Một kỳ đài, nhiều cách chơi.</p></div>
 <button id="menuContinue" class="menu-continue cino-piece-off" type="button" hidden>Tiếp tục ván đang chơi</button>

@@ -9,14 +9,32 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {createGateway} from './gateway.mjs';
 const root=await mkdtemp(join(tmpdir(),'dt-web-ui-'));
 const g=await createGateway({exe:resolve(process.argv[2]||'target/debug/cino-host'),dataRoot:join(root,'db'),dist:resolve('web-full/dist'),publicIntake:true});
-const nativeFetch=globalThis.fetch;let cookie,stateDelay=0;const donations=[];
+const nativeFetch=globalThis.fetch;let cookie,sessionRequests=0,createRequests=0,moveRequests=0,refuseCreate=true,loseMoveReply=true,expireSession=false,holdNextState=false,holdBeforeState=false,heldState=false,releaseState,stateRequests=0;const donations=[];
 globalThis.fetch=async(url,options)=>{
  if(url==='/api/v1/submissions'){assert.equal(options.credentials,'omit');donations.push(JSON.parse(options.body));return new Response(JSON.stringify({status:'accepted'}),{status:201});}
- if(stateDelay&&typeof options?.body==='string'&&options.body.includes('"get_state"'))await sleep(stateDelay);
+ // Test HTTP proxy refusal and gateway refusal before accepting the real session.
+ if(url==='/api/session'){
+  sessionRequests++;
+  if(sessionRequests===1)return new Response('<html>busy</html>',{status:429,headers:{'Content-Type':'text/html'}});
+  if(sessionRequests===2)return new Response(JSON.stringify({gateway_error:'session_capacity'}),{status:503});
+ }
+ const command=url==='/api/host'?JSON.parse(options.body):null;
+ if(command?.op==='create'){createRequests++;if(refuseCreate){refuseCreate=false;return new Response(JSON.stringify({gateway_error:'capacity_busy'}),{status:503})}}
+ if(command?.op==='move')moveRequests++;
+ if(command?.op==='get_state'){
+  stateRequests++;
+  if(holdBeforeState){holdBeforeState=false;heldState=true;await new Promise(resolve=>releaseState=resolve);heldState=false;}
+ }
+ if(expireSession&&command)return new Response(JSON.stringify({gateway_error:'session_required'}),{status:401});
  if(url==='./build.json')return nativeFetch(g.url+'/build.json');
  if(url instanceof URL&&url.protocol==='file:')return new Response(readFileSync(url));
  const res=await nativeFetch(g.url+url,{...options,headers:{...options?.headers,origin:g.url,...(cookie?{cookie}:{})}});
  if(res.headers.has('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];
+ // Hold a real *completed* response, not just delay before sending. This
+ // reproduces delayed network delivery on a single-flight native Host.
+ if(command?.op==='get_state'&&holdNextState){holdNextState=false;heldState=true;await new Promise(resolve=>releaseState=resolve);heldState=false;}
+ // Let Host actually commit, then lose the transport receipt. Never resend it.
+ if(command?.op==='move'&&loseMoveReply){loseMoveReply=false;assert.equal(res.status,200);const receipt=await res.json();assert.ok(!receipt.error&&!receipt.failed);throw new TypeError('simulated loss after commit');}
  return res;
 };
 class Element{
@@ -54,17 +72,31 @@ async function start(mode,side='red',rule='0',control='none'){
 }
 try{
  await import('./dist/full.js');
+ assert.equal(el('mainMenu').hidden,false);assert.equal(el('connectionNotice').hidden,false);assert.ok(el('menuQuick').disabled);
+ assert.match(el('connectionStatus').textContent,/quá nhiều yêu cầu/);assert.equal(el('connectionRetry').hidden,false);
+ click('connectionRetry');await wait(()=>/đang bận/.test(el('connectionStatus').textContent)&&!el('connectionRetry').disabled);assert.ok(el('menuQuick').disabled);
+ click('connectionRetry');await wait(()=>!el('menuQuick').disabled);assert.equal(sessionRequests,3);assert.ok(el('connectionNotice').hidden);
+ // Guest session exists, but the first Host worker request can still be refused.
+ click('menuQuick');await wait(()=>/đang bận/.test(el('connectionStatus').textContent));
+ assert.ok(el('menuQuick').disabled);assert.equal(createRequests,1);
+ click('connectionRetry');await wait(()=>!el('menuQuick').disabled);
+ assert.equal(sessionRequests,3);assert.equal(createRequests,1);assert.match(el('connectionStatus').textContent,/Đã kết nối lại/);
  assert.ok(el('loading').hidden);
  assert.equal(el('mainMenu').hidden,false);assert.equal(el('gameShell').hidden,true);assert.equal(document.activeElement,el('menuTitle'));
  click('menuLocal');assert.equal(el('gameShell').dataset.screen,'setup');assert.equal(el('mode').value,'local');assert.equal(document.activeElement,el('setupHeading'));
  await start('local','red','0','600+5');assert.equal(el('redClock').textContent,'10:00');assert.equal(document.activeElement,el('board'));
- // Regression: a slow clock poll must not block board input or flicker the
- // hint (mobile taps were swallowed while poll held the busy flag).
- stateDelay=800;await sleep(1100);
- assert.ok(!el('hint').textContent.includes('Đang xử lý trên Host'),el('hint').textContent);
+ // A hidden tab should not poll a running clock.
+ document.hidden=true;const beforeHidden=stateRequests;await sleep(1200);assert.equal(stateRequests,beforeHidden);document.hidden=false;
+ // Selection and target are accepted during a poll; the queued mutation
+ // must not reach Host until that poll response has been applied.
+ holdNextState=true;await wait(()=>heldState);
+ assert.ok(!el('hint').textContent.includes('Đang xử lý trên Host'));
  at(70);assert.match(el('hint').textContent,/Chạm ô đích/);
- stateDelay=0;
- at(67);await wait(()=>history().length===1&&!el('new').disabled);
+ at(67);await sleep(100);assert.equal(moveRequests,0);assert.ok(el('new').disabled);
+ releaseState();await wait(()=>/Mất kết nối/.test(el('connectionStatus').textContent));
+ assert.ok(el('new').disabled);assert.equal(history().length,0);assert.equal(moveRequests,1);
+ click('connectionRetry');await wait(()=>history().length===1&&!el('new').disabled);
+ assert.equal(moveRequests,1);assert.equal(sessionRequests,3);
  assert.deepEqual(history(),['h2 → e2']);
  click('reviewBack');assert.match(el('status').textContent,/Xem lại · 0/);assert.equal(el('undo').disabled,true);
  at(70);at(66);assert.deepEqual(history(),['h2 → e2']);click('reviewForward');assert.match(el('status').textContent,/Xem lại · 1/);
@@ -72,6 +104,24 @@ try{
  click('pause');await wait(()=>el('status').textContent==='Đã tạm dừng'&&!el('new').disabled);
  assert.ok(el('undo').disabled);click('pause');await wait(()=>el('status').textContent.startsWith('Xanh')&&!el('new').disabled);
  click('undo');await wait(()=>history().length===0&&!el('new').disabled);
+ // A second caller may change the authoritative revision. A queued move
+ // chosen on the older position must not be silently rebased to that revision.
+ const raw=async payload=>await(await nativeFetch(g.url+'/api/host',{method:'POST',headers:{'Content-Type':'application/json',origin:g.url,cookie},body:JSON.stringify(payload)})).json();
+ holdBeforeState=true;await wait(()=>heldState);
+ const rows=await raw({op:'list'}),oldId=rows.find(x=>x.ply===0&&x.status==='active').match_id;
+ const external=await raw({op:'get_state',match_id:oldId}),beforeMove=moveRequests;
+ at(70);at(67);await sleep(100);assert.equal(moveRequests,beforeMove);
+ const externalReceipt=await raw({v:1,op:'move',match_id:oldId,expected_rev:external.snapshot.rev,request_id:crypto.randomUUID(),move:'a3a4'});
+ assert.ok(!externalReceipt.error&&!externalReceipt.failed);releaseState();
+ await wait(()=>/Ván vừa thay đổi/.test(el('connectionStatus').textContent)&&!el('new').disabled);
+ assert.deepEqual(history(),['a3 → a4']);assert.equal(moveRequests,beforeMove);
+ // PR 40 regression: delayed old poll must not overwrite a new match.
+ holdNextState=true;await wait(()=>heldState);
+ const createsBefore=createRequests;click('quick');await sleep(100);
+ assert.equal(createRequests,createsBefore);assert.equal(el('blackName').textContent,'Người chơi');
+ releaseState();await wait(()=>el('blackName').textContent==='Máy'&&!el('new').disabled);
+ assert.equal(createRequests,createsBefore+1);
+ await sleep(1100);assert.equal(el('blackName').textContent,'Máy');
  // Tournament forbids undo.
  await start('local','red','1');at(70);at(67);await wait(()=>history().length===1&&!el('new').disabled);assert.equal(el('undo').disabled,true);
  // Public Cờ úp true move.
@@ -157,8 +207,14 @@ try{
  click('contributionSend');await wait(()=>el('contributionForm').hidden);
  assert.equal(donations.length,1);assert.deepEqual(donations[0].moves,repetition);assert.deepEqual(donations[0].actors,{red:'agent',black:'assisted'});assert.equal(donations[0].consent,true);
  assert.ok(el('contributionStatus').textContent.includes('Mã biên nhận'));
+ // A genuinely expired session requires an explicit reload; don't silently
+ // issue a new guest cookie, hide the old match, or submit another action.
+ expireSession=true;click('refreshProfile');
+ await wait(()=>/Phiên khách đã hết hạn/.test(el('connectionStatus').textContent));
+ assert.equal(el('connectionRetry').textContent,'Tải lại trang');
+ assert.equal(history().length,8);assert.equal(sessionRequests,3);assert.equal(intervals.size,1);
 
 
 
- console.log('PASS: explicit main menu, real puzzle catalog/reveal/retry, full browser UI handlers, read-only review and direct handicap, timed native match/pause/resume/undo, WXF gate, Cờ úp, actual machine opening, saved and profile');
-}finally{for(const id of intervals)clearInterval(id);await g.close();await rm(root,{recursive:true,force:true})}
+ console.log('PASS: hidden-tab polling, nonblocking queued poll, stale action rejection, old-poll/new-game ordering, 429/503 recovery, authoritative lost-receipt recovery without reissue, explicit main menu, real puzzle catalog/reveal/retry, full browser UI handlers, read-only review and direct handicap, timed native match/pause/resume/undo, WXF gate, Cờ úp, actual machine opening, saved and profile');
+}finally{releaseState?.();for(const id of intervals)clearInterval(id);await g.close();await rm(root,{recursive:true,force:true})}
