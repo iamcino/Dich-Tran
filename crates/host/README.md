@@ -175,6 +175,7 @@ let updates = host.view_subscribe(&who, &match_id, state.snapshot.rev, None)?;
 let saved = host.list_co_up()?;                         // list() chỉ có ván thường
 ```
 
+- Đấu với máy: `host.create_co_up_vs_engine(&match_id, setup, seat)`, trong đó `setup` ghi người chơi ở cả hai ghế và Host giao ghế `seat.side` cho máy. Tới lượt máy thì `host.co_up_engine_turn(&who, &match_id)` trả một việc cho `Engine::search_co_up`, rồi đưa kết quả về `host.submit_best`. Việc đó chỉ chứa góc nhìn của ghế máy.
 - Góc nhìn do ghế quyết định. Tham số cuối chỉ là yêu cầu: xin góc nhìn của ghế mình không giữ thì nhận bản `public`. Người giữ cả hai ghế mặc định nhận `public`. Xem `snapshot.viewer` để biết đang có bản nào.
 - `view_subscribe` gửi `CoUpState` sau mỗi thay đổi. Nếu ván đã qua `after_rev` thì gửi ngay ảnh hiện tại, không gửi bù từng rev, vì ảnh nào cũng có đủ `plies`.
 - `state`, `history` và `subscribe` trả `WrongView` với ván cờ úp. `view*` cũng vậy với ván thường.

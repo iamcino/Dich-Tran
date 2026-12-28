@@ -4,8 +4,9 @@
 //! cino-co-up match <bên A> <bên B> <nút hoặc 100ms> <số cặp> <đợt>
 //! ```
 //!
-//! Mỗi bên là `-`, `random`, `greedy`, hoặc các số cần đổi như `blur=1,dark=100`. Mỗi cặp đánh hai
-//! ván đổi màu với cùng thứ tự bốc quân, nên vận may chia đều.
+//! Mỗi bên là `-`, `random`, `greedy`, hoặc các số cần đổi như `blur=1,dark=100`. Thêm
+//! `nodes=300` để riêng bên đó nghĩ chừng ấy nút. Mỗi cặp đánh hai ván đổi màu với cùng thứ tự bốc
+//! quân, nên vận may chia đều.
 
 use std::{
     process::ExitCode,
@@ -30,7 +31,8 @@ enum Seat {
     Random(Box<dyn FnMut(usize) -> usize>),
     /// Chỉ nhìn một lượt.
     Greedy(Box<Searcher>),
-    Engine(Box<Searcher>),
+    /// Kèm giới hạn riêng, nếu có.
+    Engine(Box<Searcher>, Option<Limits>),
 }
 
 fn seat(side: &str, seed: u64) -> Result<Seat, String> {
@@ -38,10 +40,15 @@ fn seat(side: &str, seed: u64) -> Result<Seat, String> {
     match side {
         "random" => return Ok(Seat::Random(Box::new(random(seed)))),
         "greedy" => return Ok(Seat::Greedy(searcher)),
-        "-" => return Ok(Seat::Engine(searcher)),
+        "-" => return Ok(Seat::Engine(searcher, None)),
         _ => {}
     }
+    let mut own = None;
     for word in side.split(',') {
+        if let Some(nodes) = word.strip_prefix("nodes=") {
+            own = Some(limits(nodes)?);
+            continue;
+        }
         let (name, value) = word
             .split_once('=')
             .ok_or(format!("thiếu dấu = ở {word}"))?;
@@ -52,7 +59,7 @@ fn seat(side: &str, seed: u64) -> Result<Seat, String> {
             return Err(format!("không có số tên {name}"));
         }
     }
-    Ok(Seat::Engine(searcher))
+    Ok(Seat::Engine(searcher, own))
 }
 
 impl Seat {
@@ -72,8 +79,8 @@ impl Seat {
                     .search(view, limits, &cancel, |_| {})
                     .map(|best| best.mv)
             }
-            Seat::Engine(searcher) => searcher
-                .search(view, limits, &cancel, |_| {})
+            Seat::Engine(searcher, own) => searcher
+                .search(view, own.unwrap_or(limits), &cancel, |_| {})
                 .map(|best| best.mv),
         }
     }

@@ -2,7 +2,6 @@
 
 Engine Cờ tướng của Dịch Trận, do đội B phụ trách. Viết bằng Rust, chạy offline bằng CPU. Luật lấy hoàn toàn từ `dt-rules`. Chơi cờ tướng thường và cờ úp.
 
-
 ## Cờ úp
 
 `dt_engine::co_up` là engine riêng cho cờ úp, vì quân úp làm mọi thứ khác đi.
@@ -11,6 +10,7 @@ Engine Cờ tướng của Dịch Trận, do đội B phụ trách. Viết bằn
 - Nước lật quân có nhiều kết quả. Điểm của nó là trung bình theo xác suất từng quân còn trong túi. Mỗi nước lật thử trước với một quân "giá trung bình", nước nào có vẻ hơn mới xét từng khả năng.
 - Chấm điểm bằng tay: giá quân, chỗ đứng, và quân úp tính 60% giá trung bình của túi. Tính cao hơn thì máy ngại lật quân. Chưa có mạng học.
 - Dễ tìm 300 nút, Vừa 10.000 nút, Khó nghĩ 5 giây. Đều một luồng.
+- Các mức cách nhau rõ: Dễ thắng cả 80 ván trước máy đi bừa và được 66,7 ± 6,9% trước máy chỉ nhìn một lượt; Vừa được 90,8 ± 4,9% trước Dễ (120 ván); 60.000 nút, ít hơn mức Khó thật, được 82,5 ± 8,4% trước Vừa (60 ván). Chưa đo với người chơi hay engine cờ úp khác.
 - `cino-co-up match <A> <B> <nút hoặc 100ms> <số cặp> <đợt>` cho hai bộ số đấu nhau. Mỗi cặp đánh hai ván đổi màu với cùng thứ tự bốc quân.
 
 ## Dùng từ desktop
