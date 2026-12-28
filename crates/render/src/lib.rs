@@ -224,6 +224,43 @@ impl Canvas {
         self.pixmap.data_mut().copy_from_slice(other.rgba());
         true
     }
+    // The native frame already contains the room and chrome. Trim only fully
+    // transparent margins of the stationary layer before source-over; the
+    // exact integer origin preserves every visible pixel and shadow.
+    fn trim_transparent(self) -> (Self, [i32; 2]) {
+        let (w, h) = (self.width() as usize, self.height() as usize);
+        let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
+        for (y, row) in self.rgba().chunks_exact(w * 4).enumerate() {
+            let mut alpha = row[3..].iter().step_by(4);
+            let Some(first) = alpha.position(|&a| a != 0) else {
+                continue;
+            };
+            let last = row[3..]
+                .iter()
+                .step_by(4)
+                .rposition(|&a| a != 0)
+                .unwrap_or(first);
+            left = left.min(first);
+            right = right.max(last + 1);
+            top = top.min(y);
+            bottom = bottom.max(y + 1);
+        }
+        if left >= right || top >= bottom || (left == 0 && top == 0 && right == w && bottom == h) {
+            return (self, [0, 0]);
+        }
+        let Some(rect) = tiny_skia::IntRect::from_xywh(
+            left as i32,
+            top as i32,
+            (right - left) as u32,
+            (bottom - top) as u32,
+        ) else {
+            return (self, [0, 0]);
+        };
+        match self.pixmap.clone_rect(rect) {
+            Some(pixmap) => (Self { pixmap }, [left as i32, top as i32]),
+            None => (self, [0, 0]),
+        }
+    }
     pub fn save_png(
         &self,
         path: impl AsRef<std::path::Path>,
@@ -1114,6 +1151,7 @@ impl CoUpFlip {
 struct StaticBoardKey {
     geometry: BoardGeometry,
     dimensions: (u32, u32),
+    replace: bool,
     cells: Vec<i8>,
     legal: Vec<Move>,
     selected: Option<Square>,
@@ -1130,7 +1168,7 @@ struct StaticBoardKey {
 #[derive(Default)]
 pub struct BoardPainter {
     cached: Option<(u32, u32, f32, bool, Canvas)>,
-    static_board: Option<(StaticBoardKey, Canvas)>,
+    static_board: Option<(StaticBoardKey, Canvas, [i32; 2])>,
     // Cache the expensive board + penumbra on a transparent layer,
     // independently of which pieces/markers changed.
     frame_base: Option<(BoardGeometry, Canvas)>,
@@ -1431,6 +1469,7 @@ impl BoardPainter {
             let key = StaticBoardKey {
                 geometry,
                 dimensions: (canvas.width(), canvas.height()),
+                replace,
                 cells: cells.to_vec(),
                 legal: if view.selected.is_some() || drag_origin.is_some() {
                     view.legal.to_vec()
@@ -1453,12 +1492,12 @@ impl BoardPainter {
             if self
                 .static_board
                 .as_ref()
-                .is_none_or(|(prev, _)| prev != &key)
+                .is_none_or(|(prev, _, _)| prev != &key)
             {
                 let old = self
                     .static_board
                     .take()
-                    .map(|(_, layer)| layer)
+                    .map(|(_, layer, _)| layer)
                     .filter(|layer| (layer.width(), layer.height()) == key.dimensions);
                 if let Some(mut layer) =
                     old.or_else(|| Canvas::new(key.dimensions.0, key.dimensions.1))
@@ -1466,14 +1505,19 @@ impl BoardPainter {
                     layer.fill([0, 0, 0, 0]);
                     // The cache layer is transparent even on the native desk.
                     self.paint_stationary(&mut layer, geometry, view, cells, flip, true);
-                    self.static_board = Some((key, layer));
+                    let (layer, offset) = if replace {
+                        (layer, [0, 0])
+                    } else {
+                        layer.trim_transparent()
+                    };
+                    self.static_board = Some((key, layer, offset));
                 }
             }
-            if let Some((_, layer)) = &self.static_board {
+            if let Some((_, layer, offset)) = &self.static_board {
                 if replace {
                     assert!(canvas.copy_pixels_from(layer));
                 } else {
-                    canvas.blit(layer, 0, 0);
+                    canvas.blit(layer, offset[0], offset[1]);
                 }
             } else {
                 if replace {
@@ -2914,6 +2958,22 @@ fn piece_sprite(
 #[cfg(test)]
 mod solid_edge_tests {
     use super::*;
+    #[test]
+    fn trimmed_stationary_layer_preserves_alpha_and_origin() {
+        let mut layer = Canvas::new(91, 63).unwrap();
+        layer.ellipse([31., 37.], 14., 10., [130, 75, 25, 79]);
+        layer.ellipse([44., 20.], 8., 12., [240, 215, 170, 255]);
+        let mut full = Canvas::new(91, 63).unwrap();
+        full.fill([27, 18, 11, 255]);
+        full.blit(&layer, 0, 0);
+        let (trimmed, offset) = layer.trim_transparent();
+        assert!(trimmed.width() < 91 && trimmed.height() < 63);
+        let mut cropped = Canvas::new(91, 63).unwrap();
+        cropped.fill([27, 18, 11, 255]);
+        cropped.blit(&trimmed, offset[0], offset[1]);
+        assert!(cropped.rgba() == full.rgba());
+    }
+
     #[test]
     fn engraved_glyphs_leave_clearance_inside_rim() {
         // Both pixel parities, compact mobile boards and high-DPI desktop.
