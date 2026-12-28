@@ -18,7 +18,7 @@ fn host() -> Host {
 fn real_book_excerpt_replays_root_without_fictitious_draw_and_retry_is_sticky() {
     let host = host();
     let entries = catalog(&host).unwrap();
-    assert_eq!(entries.len(), 1_247);
+    assert_eq!(entries.len(), 1_273);
     let puzzle = entries
         .iter()
         .find(|p| p.key.puzzle_id == id("thu-binh-bai-chien"))

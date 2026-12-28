@@ -1,10 +1,11 @@
 //! Dạng gọn cho nhiều thế: mỗi dòng một thế cùng bằng chứng của nó.
 //!
 //! ```text
-//! <số nước> <bàn cờ theo FEN> <cây thắng>[|<cây thắng>...]
+//! <số nước> <độ khó> <bàn cờ theo FEN> <cây thắng>[|<cây thắng>...]
 //! ```
 //!
-//! Số nước có dấu `+` ở cuối, như `12+`, là bằng chứng chỉ gồm nước chiếu, xem [`Proof::Win`].
+//! Số nước viết trơn là ít nhất, có `+` ở cuối là ít nhất khi chỉ chiếu, có `*` là chưa biết có
+//! ít nhất không, xem [`Claim`]. Độ khó là `e`, `m` hoặc `h`, do [`super::rate`] tính khi soạn kho.
 //!
 //! Cây viết liền: nước của Đỏ, rồi trong ngoặc là mọi nước đáp của Đen, mỗi nước kèm cây tiếp
 //! theo. Ví dụ `f6d7(a5d5f8f9,a5f5d7e9)`. Đỏ luôn đi trước, và thế nào cũng là Đỏ thắng.
@@ -16,13 +17,14 @@ use dt_protocol::{
     puzzle::{CatalogVerification, Difficulty, PuzzleCategory, PuzzleGoal},
 };
 
-use super::{Entry, Proof, PuzzleSolution, WinNode};
+use super::{Claim, Entry, Proof, PuzzleSolution, WinNode};
 
 /// Một thế trong tệp gọn. Bằng chứng chưa đọc, để mở kho cho nhanh.
 #[derive(Clone, Copy)]
 pub struct Packed<'a> {
     pub shortest: u32,
-    pub checks_only: bool,
+    pub claim: Claim,
+    pub difficulty: Difficulty,
     pub board: &'a str,
     trees: &'a str,
 }
@@ -31,26 +33,46 @@ impl<'a> Packed<'a> {
     pub fn parse(line: &'a str) -> Option<Self> {
         let mut parts = line.split(' ');
         let moves = parts.next()?;
-        let checks_only = moves.ends_with('+');
+        let claim = match moves.chars().last()? {
+            '+' => Claim::ShortestChecks,
+            '*' => Claim::Wins,
+            _ => Claim::Shortest,
+        };
         let packed = Self {
-            shortest: moves.strip_suffix('+').unwrap_or(moves).parse().ok()?,
-            checks_only,
+            shortest: moves.trim_end_matches(['+', '*']).parse().ok()?,
+            claim,
+            difficulty: match parts.next()? {
+                "e" => Difficulty::Easy,
+                "m" => Difficulty::Medium,
+                "h" => Difficulty::Hard,
+                _ => return None,
+            },
             board: parts.next()?,
             trees: parts.next()?,
         };
         parts.next().is_none().then_some(packed)
     }
 
-    pub fn line(shortest: u32, checks_only: bool, board: &str, trees: &[WinNode]) -> String {
-        let mark = if checks_only { "+" } else { "" };
-        let mut text = format!("{shortest}{mark} {board} ");
+    pub fn line(
+        shortest: u32,
+        claim: Claim,
+        difficulty: Difficulty,
+        board: &str,
+        trees: &[WinNode],
+    ) -> String {
+        let mut text = String::new();
         for (i, tree) in trees.iter().enumerate() {
             if i > 0 {
                 text.push('|');
             }
             write_tree(tree, &mut text);
         }
-        text
+        head(shortest, claim, difficulty, board) + &text
+    }
+
+    /// Dòng này với độ khó khác.
+    pub fn rated(&self, difficulty: Difficulty) -> String {
+        head(self.shortest, self.claim, difficulty, self.board) + self.trees
     }
 
     /// Mã theo bàn cờ, nên thêm hay bớt thế khác không làm đổi mã, và điểm của người chơi vẫn
@@ -69,11 +91,7 @@ impl<'a> Packed<'a> {
             source_id: source_id.clone(),
             place: format!("thế {number}"),
             category: PuzzleCategory::Tactic,
-            difficulty: match self.shortest {
-                0..=2 => Difficulty::Easy,
-                3 => Difficulty::Medium,
-                _ => Difficulty::Hard,
-            },
+            difficulty: self.difficulty,
             fen: format!("{} w - - 0 1", self.board),
             goal: PuzzleGoal::RedWin,
             terms: like.terms,
@@ -90,7 +108,7 @@ impl<'a> Packed<'a> {
             solution_version: version.clone(),
             proof: Proof::Win {
                 shortest: self.shortest,
-                checks_only: self.checks_only,
+                claim: self.claim,
                 lines: lines.collect::<Option<_>>()?,
                 rulesets: Ruleset::ALL.to_vec(),
             },
@@ -132,6 +150,20 @@ impl<'a> BookPuzzle<'a> {
             ..self.packed.entry(0, source_id, like)
         }
     }
+}
+
+fn head(shortest: u32, claim: Claim, difficulty: Difficulty, board: &str) -> String {
+    let claim = match claim {
+        Claim::Shortest => "",
+        Claim::ShortestChecks => "+",
+        Claim::Wins => "*",
+    };
+    let difficulty = match difficulty {
+        Difficulty::Easy => 'e',
+        Difficulty::Medium => 'm',
+        Difficulty::Hard => 'h',
+    };
+    format!("{shortest}{claim} {difficulty} {board} ")
 }
 
 fn write_tree(node: &WinNode, text: &mut String) {
