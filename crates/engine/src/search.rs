@@ -504,6 +504,8 @@ struct Run<'a> {
     without: Vec<Option<Move>>,
     /// Số lần đã kéo dài thêm trong nhánh.
     doubled: Vec<u8>,
+    /// Số lần bị cắt ở mỗi lượt, tính từ lần cuối nút ông của nó được xét.
+    cuts: Vec<u32>,
     /// Nước tốt nhất ở gốc trong vòng đang tìm dở, kèm điểm và biến chính.
     partial: Option<(i32, Vec<Move>)>,
     /// Nước yên tĩnh vừa bác được một nước, theo mã quân và ô đến của nước bị bác.
@@ -592,6 +594,7 @@ impl<'a> Run<'a> {
             fixes: memory.fixes,
             without: vec![None; MAX_PLY + 2],
             doubled: vec![0; MAX_PLY + 3],
+            cuts: vec![0; MAX_PLY + 4],
             partial: None,
             answers: vec![[None; 90]; 15],
             tried: vec![Vec::new(); MAX_PLY + 2],
@@ -997,8 +1000,17 @@ impl<'a> Run<'a> {
                 || i32::from(known.depth) > depth && !options.same_depth_only)
             && let Some(score) = usable(&known, alpha, beta, ply)
         {
+            if tune.praise_known > 0
+                && score >= beta
+                && let Some(mv) = known.mv()
+                && self.pos.board()[usize::from(mv.to())] == 0
+                && self.pos.board()[usize::from(mv.from())] * self.pos.turn().sign() > 0
+            {
+                self.nudge(mv, self.praise(depth) * tune.praise_known / 1024);
+            }
             return Value::board(score);
         }
+        self.cuts[ply + 2] = 0;
         self.doubled[ply + 1] = self.doubled[ply];
 
         let selective = options.null_move || options.deep_reductions || options.skip_quiets;
@@ -1236,7 +1248,7 @@ impl<'a> Run<'a> {
             } else {
                 let less = if tune.late_slope > 0 {
                     self.lateness(
-                        depth, index, rank, quiet, improving, narrow, cut, hint_takes,
+                        ply, depth, index, rank, quiet, improving, narrow, cut, hint_takes,
                     )
                     .clamp(0, (next - 1).max(0))
                 } else {
@@ -1286,6 +1298,7 @@ impl<'a> Run<'a> {
                 if best >= beta {
                     // Cận dưới chỉ dựa vào nước này.
                     historic = value.historic;
+                    self.cuts[ply] += 1;
                     if quiet {
                         self.remember_quiet(mv, depth, ply);
                     }
@@ -1336,8 +1349,10 @@ impl<'a> Run<'a> {
                 Bound::Upper
             };
             let depth = depth.min(255) as u8;
+            // Khi mọi nước đều kém cửa sổ thì điểm chỉ là cận trên, nên "nước tốt nhất" là ngẫu nhiên.
+            let known_best = best_move.filter(|_| tune.hint_low == 0 || best > first_alpha);
             self.table
-                .put(key, depth, bound, to_table(best, ply), best_move);
+                .put(key, depth, bound, to_table(best, ply), known_best);
         }
         Value {
             score: best,
@@ -1349,6 +1364,7 @@ impl<'a> Run<'a> {
     #[allow(clippy::too_many_arguments)]
     fn lateness(
         &mut self,
+        ply: usize,
         depth: i32,
         index: usize,
         rank: i32,
@@ -1359,7 +1375,8 @@ impl<'a> Run<'a> {
         hint_takes: bool,
     ) -> i32 {
         let tune = self.options.tune;
-        if depth < 3 || index < 2 || !quiet && tune.late_captures == 0 {
+        let early = if tune.late_first > 0 { (2, 1) } else { (3, 2) };
+        if depth < early.0 || index < early.1 || !quiet && tune.late_captures == 0 {
             return 0;
         }
         let logs = log2(depth as usize) * log2(index) / 1024;
@@ -1375,6 +1392,10 @@ impl<'a> Run<'a> {
         }
         if hint_takes {
             less += tune.late_take;
+        }
+        // Đối phương gỡ được hầu hết các nước ở đây, nên nước sau cũng khó khá hơn.
+        if self.cuts[ply + 1] > 2 {
+            less += tune.late_hopeless;
         }
         if !quiet {
             less = less * tune.late_captures / 1024;
@@ -1582,6 +1603,15 @@ impl<'a> Run<'a> {
             }
             let (rank, mv) = moves[index];
             if skip_losing && rank < 0 {
+                break;
+            }
+            // Đang bị chiếu mà đã có nước đỡ thì thêm vài nước yên tĩnh là đủ.
+            if check
+                && tune.evade > 0
+                && index >= tune.evade as usize
+                && best > -MATE_BOUND
+                && rank < 2_000_000
+            {
                 break;
             }
             if self.options.futility && !check && alpha.abs() < MATE_BOUND {

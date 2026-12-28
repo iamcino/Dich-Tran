@@ -109,7 +109,7 @@ impl Uci {
         let moves: Vec<String> = moves.iter().map(|mv| self.write(*mv)).collect();
         self.say(&format!("position fen {fen} moves {}", moves.join(" ")))?;
         self.say(&format!("go {limit}"))?;
-        let (mut score, mut mate) = (0, false);
+        let (mut score, mut mate, mut sure) = (0, false, false);
         loop {
             let line = self.line()?;
             let words: Vec<&str> = line.split_whitespace().collect();
@@ -117,10 +117,16 @@ impl Uci {
                 let mv = self.read(mv)?;
                 return Ok(Answer { mv, score, mate });
             }
+            // Hết nút giữa chừng thì dòng cuối chỉ là cận trên hay cận dưới, có thể lệch rất xa.
+            let bound = words.iter().any(|w| w.ends_with("bound"));
+            if bound && sure {
+                continue;
+            }
             if let Some(at) = words.iter().position(|&w| w == "score")
                 && let [kind, value, ..] = words[at + 1..]
             {
                 let value: i32 = value.parse()?;
+                sure = !bound;
                 mate = kind == "mate";
                 score = if mate { 3_000 * value.signum() } else { value };
             }

@@ -107,6 +107,16 @@ tune! {
     prune_main = 0, 0, 1;
     /// Cắt theo độ sâu đã giảm thay vì độ sâu của nút.
     prune_reduced = 0, 0, 1;
+    /// Chỉ ghi nước hay vào bảng khi nó thật sự vượt cửa sổ.
+    hint_low = 0, 0, 1;
+    /// Thưởng nước trong bảng khi nó gây cắt ngay, phần 1024.
+    praise_known = 0, 0, 1024;
+    /// Giảm độ sâu ngay từ nước thứ hai và độ sâu 2.
+    late_first = 0, 0, 1;
+    /// Giảm thêm khi các nước trước đều bị gỡ.
+    late_hopeless = 0, 0, 2048;
+    /// Số nước đỡ chiếu được thử ở bước xét bắt quân. 0 là thử hết.
+    evade = 0, 0, 10;
     /// Tìm lại sâu hơn một lượt khi nước giảm hóa ra hơn hẳn.
     deeper = 0, 0, 150;
 }

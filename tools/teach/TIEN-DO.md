@@ -32,12 +32,37 @@ lần đo báo cả hai số. Gói đầu, đợt 52, 100 ván: luật thường
 Fairy-Stockfish dựng không nhúng mạng thì lặng lẽ dùng cách chấm cũ rất yếu. `uci.rs` giờ tự chỉ
 đường tới `xiangqi-*.nnue` cạnh tệp chạy và báo lỗi khi thiếu.
 
+## Chặng 2: mạng nhiều lớp và bài kiểm tra từng nước
+
+Mạng nhiều lớp (512, 16, 32), 8.000 nút mỗi nước, 400 ván mỗi trận: +28,7 ± 25,3 Elo so với bản
+trong ứng dụng, nhưng -10,4 ± 23,6 so với gói đầu, và chậm hơn 40%. **Bỏ.** Đầu vào theo ô Tướng gần
+như không giảm sai số (0,006355 so với 0,006400 sau một vòng), cũng bỏ.
+
+Trên gói đầu, `single=6` -1,7 ± 19,7 (400 ván) và `pass_*` +0,6 ± 17,2 (600 ván): để tắt.
+
+`dt-teach exam` chấm từng nước bằng một engine ngoài nhìn sâu, trên cùng 2.000 thế. Mức mất trung
+bình của engine này và của Fairy-Stockfish khi cả hai có cùng số nút (càng nhỏ càng tốt):
+
+| Nút mỗi nước | Engine này | Fairy-Stockfish | Chênh |
+|---:|---:|---:|---:|
+| 1.000 | 4,18% | 3,74% | 0,43 ± 0,33 |
+| 3.000 | 3,60% | 2,66% | 0,93 ± 0,27 |
+| 30.000 | 2,17% | 1,31% | 0,86 ± 0,17 |
+
+Vậy chỗ yếu chính là cách tìm nước, vì ở rất ít nút thì hai bên gần nhau. 5% số thế chiếm 36% mức
+mất. Bật tắt từng phần ở 3.000 nút chưa thấy phần nào có lợi rõ; `prune_main=1` hại rõ.
+
+`uci.rs` trước đây lấy cả điểm mới là cận trên hoặc cận dưới khi engine ngoài hết nút giữa chừng. Đã
+sửa. Bộ 22,8 triệu thế được chấm qua đường cũ nên có thể lẫn điểm như vậy; chưa đo là bao nhiêu.
+
+Năm số mới trong `tune.rs`, đều đang tắt và chưa đo bằng ván: `hint_low`, `praise_known`,
+`late_first`, `late_hopeless`, `evade`.
+
 ## Đang làm
 
 - Mục tiêu gần, Cino đồng ý 2026-12-28: hơn bản đang có trong ứng dụng càng nhiều càng tốt, đo ở
   thời gian thật. Vượt engine đối chứng là đích dài hạn.
-- Thử kiểu mạng khác bằng `dt-teach lab`: nhiều lớp nhỏ phía sau, đầu vào theo ô Tướng, lớp ra theo
-  quân mạnh. So sai số trên tệp cuối trước, rồi mới đổi mạng thật.
+- Đo xem dữ liệu cũ lẫn bao nhiêu điểm chấm dở; nếu đáng kể thì tạo lại dữ liệu và luyện lại mạng.
 - Thử thêm từng số trong `tune.rs`, rồi chỉnh mọi số cùng lúc bằng `dt-teach spsa`.
 
 ## Công cụ mới
