@@ -41,6 +41,7 @@ jobs:
       - run: node web-qa/test.mjs
       - run: node web-qa/ui-test.mjs
       - run: node web-qa/audio-test.mjs
+      - run: node web-qa/music-test.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: Dich-Tran-web-qa-${{ github.sha }}

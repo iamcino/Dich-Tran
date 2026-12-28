@@ -5,6 +5,7 @@ mod a11y;
 mod brand;
 mod gpu;
 mod model;
+mod music;
 mod notation;
 mod sound;
 mod starts;
@@ -123,6 +124,9 @@ enum Click {
     CueVolume(i8),
     VoiceToggle,
     VoiceVolume(i8),
+    MusicToggle,
+    MusicVolume(i8),
+    MusicNext,
     Rules,
     StartEditor,
     StartStandard,
@@ -207,6 +211,15 @@ impl Click {
                     172
                 }
             }
+            Self::MusicToggle => 174,
+            Self::MusicVolume(delta) => {
+                if delta < 0 {
+                    175
+                } else {
+                    176
+                }
+            }
+            Self::MusicNext => 177,
             Self::Rules => 33,
             Self::StartEditor => 34,
             Self::StartStandard => 35,
@@ -678,6 +691,7 @@ struct App {
     cue_volume: u8,
     voice_enabled: bool,
     voice_volume: u8,
+    music: music::MusicDesk,
     show_rules: bool,
     puzzle_catalog_open: bool,
     puzzle_selected: usize,
@@ -904,6 +918,9 @@ impl App {
                     | Click::CueVolume(_)
                     | Click::VoiceToggle
                     | Click::VoiceVolume(_)
+                    | Click::MusicToggle
+                    | Click::MusicVolume(_)
+                    | Click::MusicNext
                     | Click::Sound
             )
         {
@@ -1483,6 +1500,9 @@ impl App {
                     self.voice_volume =
                         (i16::from(self.voice_volume) + i16::from(delta)).clamp(0, 100) as u8
                 }
+                Click::MusicToggle => self.music.toggle(self.window.is_some()),
+                Click::MusicVolume(delta) => self.music.change_volume(delta),
+                Click::MusicNext => self.music.next(self.window.is_some()),
                 Click::Rules => self.show_rules = !self.show_rules,
                 Click::Materials => {
                     self.materials_open = true;
@@ -2497,22 +2517,22 @@ impl App {
             frame.blit(ambient, 0, 0);
         }
         let s = layout.scale;
-        let brand_icon = &self.brand.small;
+        let brand_icon = &self.brand.large;
         frame.image_rgba(
             &brand_icon.rgba,
             brand_icon.width,
             brand_icon.height,
             Rect {
                 x: 20. * s,
-                y: 12. * s,
-                width: 48. * s,
-                height: 48. * s,
+                y: 6. * s,
+                width: 56. * s,
+                height: 56. * s,
             },
         );
         self.calligraphy(
             &mut frame,
             "Dịch Trận",
-            [80. * s, 36. * s],
+            [87. * s, 36. * s],
             30. * s,
             self.text_tone(),
             false,
@@ -2934,7 +2954,7 @@ impl App {
     fn draw_audio_panel(&mut self, c: &mut Canvas, l: &Layout, size: PhysicalSize<u32>) {
         let s = l.scale;
         let w = (size.width as f32 - 40. * s).min(460. * s);
-        let h = 320. * s;
+        let h = 423. * s;
         let r = Rect {
             x: (size.width as f32 - w) / 2.,
             y: (size.height as f32 - h) / 2.,
@@ -2966,7 +2986,7 @@ impl App {
         );
         c.text(
             &self.font,
-            "Tiếng quân và lời xướng điều chỉnh độc lập.",
+            "Tiếng quân, lời xướng và nhạc nền độc lập.",
             [x, r.y + 62. * s],
             14. * s,
             self.muted_tone(),
@@ -2988,6 +3008,14 @@ impl App {
                 Click::VoiceVolume(10),
                 Click::VoiceToggle,
                 self.voice_enabled,
+            ),
+            (
+                "Nhạc nền",
+                self.music.volume,
+                Click::MusicVolume(-10),
+                Click::MusicVolume(10),
+                Click::MusicToggle,
+                self.music.enabled,
             ),
         ];
         for (i, (label, volume, minus, plus, toggle, on)) in rows.into_iter().enumerate() {
@@ -3055,9 +3083,9 @@ impl App {
         }
         c.text(
             &self.font,
-            sound::VOICE_STATUS,
-            [x, r.y + 252. * s],
-            12. * s,
+            &format!("{} · {}", self.music.title(), self.music.status()),
+            [x, r.y + 328. * s],
+            13. * s,
             self.muted_tone(),
             false,
         );
@@ -3065,8 +3093,21 @@ impl App {
             c,
             Rect {
                 x,
-                y: r.y + 266. * s,
-                width,
+                y: r.y + 345. * s,
+                width: width * 0.47,
+                height: 44. * s,
+            },
+            "Bản tiếp",
+            Click::MusicNext,
+            false,
+            s,
+        );
+        self.button(
+            c,
+            Rect {
+                x: x + width * 0.52,
+                y: r.y + 345. * s,
+                width: width * 0.48,
                 height: 44. * s,
             },
             "Xong",
@@ -7019,6 +7060,7 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                         self.gpu = Some(gpu);
                         window.set_visible(true);
                         self.window = Some(window);
+                        self.music.start();
                         self.request();
                     }
                     Err(e) => {
@@ -7140,6 +7182,9 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         if now >= self.tick {
+            if self.music.tick(now) && self.audio_open {
+                self.request();
+            }
             self.tick = now
                 + Duration::from_millis(
                     if !self.model.home
@@ -7417,6 +7462,7 @@ impl App {
             cue_volume: 70,
             voice_enabled: true,
             voice_volume: 70,
+            music: music::MusicDesk::default(),
             show_rules: false,
             puzzle_catalog_open: false,
             puzzle_selected: 0,
@@ -7473,6 +7519,46 @@ fn main() {
 mod view_tests {
     use super::*;
     #[test]
+    fn continuous_corner_200_percent_evidence() {
+        // CI already exercises geometry and material pixel masks. Generate
+        // full physical 200% evidence only when an output path is requested.
+        let Some(dir) = std::env::var_os("DT_CORNER_EVIDENCE_DIR") else {
+            return;
+        };
+        let out = PathBuf::from(dir);
+        std::fs::create_dir_all(&out).unwrap();
+        let temp = std::env::temp_dir().join(format!(
+            "dt-corner-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&temp).unwrap();
+        {
+            let mut app =
+                App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
+            app.sound = false;
+            app.set_room_light(true);
+            for (name, material) in [
+                ("wood", BoardMaterial::Wood),
+                ("lacquer", BoardMaterial::Lacquer),
+                ("paper", BoardMaterial::Paper),
+                ("inlaid", BoardMaterial::Inlaid),
+            ] {
+                let mut pair = app.board.materials();
+                pair.board = material;
+                app.board.set_materials(pair);
+                let frame = app
+                    .render_canvas(PhysicalSize::new(1920, 1440), 2.)
+                    .unwrap();
+                frame.save_png(out.join(format!("{name}-200.png"))).unwrap();
+            }
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
     fn room_light_and_sound_desk_are_independent_and_modal() {
         let temp = std::env::temp_dir().join(format!(
             "dt-room-audio-{}-{}",
@@ -7518,6 +7604,9 @@ mod view_tests {
                 | Click::CueVolume(_)
                 | Click::VoiceVolume(_)
                 | Click::VoiceToggle
+                | Click::MusicToggle
+                | Click::MusicVolume(_)
+                | Click::MusicNext
                 | Click::Sound
         )));
         let voice = app.voice_volume;
@@ -7525,6 +7614,12 @@ mod view_tests {
         assert_eq!(app.voice_volume, voice);
         app.action(Click::VoiceVolume(-10));
         assert_eq!(app.voice_volume, voice - 10);
+        let music = app.music.volume;
+        app.action(Click::MusicVolume(10));
+        assert_eq!(app.music.volume, music + 10);
+        assert_eq!(app.voice_volume, voice - 10);
+        app.action(Click::MusicNext);
+        assert_eq!(app.music.title(), "Tĩnh Án");
         app.action(Click::Home);
         assert_eq!(app.model.snapshot().unwrap(), &original);
         app.keyboard(KeyCode::Escape);

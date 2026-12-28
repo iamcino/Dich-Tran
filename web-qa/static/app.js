@@ -5,7 +5,7 @@ const $=id=>document.getElementById(id), canvas=$("board"), wrap=$("boardWrap"),
 let e, soundDesk, motion=null, motionGeneration=0, matchSerial=0, worker, generation=0, pending=false, flipped=false, focusSq=85, ptr=null;
 let game={mode:"machine",side:"red",level:1,rule:0}, config={...game};
 let undoCount=0, consentDecided=false, consentPayload=null, consentPending=false, consentSending=false, consentKey=null;
-let prefs={side:"red",level:1,rule:0,board:0,piece:0,cueVolume:70,voiceVolume:70,voiceEnabled:true,day:false};
+let prefs={side:"red",level:1,rule:0,board:0,piece:0,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35,musicTrack:0,day:false};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-web-qa-preferences")||"{}")};}catch{}
 function savePrefs(){try{localStorage.setItem("dt-web-qa-preferences",JSON.stringify(prefs));}catch{}}
 const coord=n=>String.fromCharCode(97+n%9)+(9-Math.floor(n/9));
@@ -17,7 +17,7 @@ function updateSetup(){
 function materialSummary(){ $("materialSummary").textContent=["Gỗ mật","Sơn mài","Giấy mực","Khảm trai"][prefs.board]+" · "+["Sứ","Gỗ khắc","Ngọc","Đồng"][prefs.piece];}
 function applySoundControls(){
   $("cueVolume").value=String(prefs.cueVolume);$("cueLevel").textContent=prefs.cueVolume+"%";
-  $("voiceVolume").value=String(prefs.voiceVolume);$("voiceLevel").textContent=prefs.voiceVolume+"%";$("voiceEnabled").checked=!!prefs.voiceEnabled;
+  $("voiceVolume").value=String(prefs.voiceVolume);$("voiceLevel").textContent=prefs.voiceVolume+"%";$("voiceEnabled").checked=!!prefs.voiceEnabled;$("musicEnabled").checked=!!prefs.musicEnabled;$("musicVolume").value=String(prefs.musicVolume);$("musicLevel").textContent=prefs.musicVolume+"%";
 }
 function theme(){document.documentElement?.setAttribute("data-theme",prefs.day?"light":"dark");
   $("light").textContent=prefs.day?"Đèn · Ngày":"Đèn · Đêm";$("light").setAttribute?.("aria-pressed",String(!!prefs.day));e?.dt_light?.(+prefs.day);}
@@ -188,12 +188,15 @@ $("audioOpen").addEventListener("click",()=>{soundDesk?.unlock();$("audioPanel")
 $("audioPanel").addEventListener("toggle",()=>$("audioOpen").setAttribute?.("aria-expanded",String($("audioPanel").open)));
 $("setupPanel").addEventListener("toggle",render);
 for(const [key,id,label] of [["cueVolume","cueVolume","cueLevel"],["voiceVolume","voiceVolume","voiceLevel"]])$(id).addEventListener("input",()=>{soundDesk?.unlock();prefs[key]=+$(id).value;$(label).textContent=prefs[key]+"%";savePrefs();});
+$("musicEnabled").addEventListener("change",()=>soundDesk?.music.enable($("musicEnabled").checked));
+$("musicVolume").addEventListener("input",()=>{prefs.musicVolume=+$("musicVolume").value;$("musicLevel").textContent=prefs.musicVolume+"%";savePrefs();soundDesk?.music.volume()});
+$("musicNext").addEventListener("click",()=>{soundDesk?.music.unlock();soundDesk?.music.next()});
 $("voiceEnabled").addEventListener("change",()=>{soundDesk?.unlock();prefs.voiceEnabled=$("voiceEnabled").checked;if(!prefs.voiceEnabled)soundDesk?.reset();savePrefs();});
 if(typeof matchMedia!=="undefined"&&matchMedia("(max-width:900px)").matches)for(const id of ["setupPanel","toolsPanel","journalPanel"])$(id).open=false;
 new ResizeObserver(()=>render()).observe(wrap);
 for(const id of ["new","quick","undo","flip","boardMaterial","pieceMaterial"])$(id).disabled=true;
 try{
-  e=await openEngine();soundDesk=new SoundDesk(e,prefs,savePrefs,$("voiceStatus"));applyPrefs();e.dt_materials(prefs.board,prefs.piece);$("loading").hidden=true;
+  e=await openEngine();soundDesk=new SoundDesk(e,prefs,savePrefs,$("voiceStatus"),$("musicStatus"));applyPrefs();e.dt_materials(prefs.board,prefs.piece);$("loading").hidden=true;
   for(const id of ["new","quick","flip","boardMaterial","pieceMaterial"])$(id).disabled=false;
   start(configFromUI());
 }catch(error){$("loading").textContent="Không mở được bản web";$("status").textContent="Lỗi tải WebAssembly";$("hint").textContent=String(error.message||error);}
