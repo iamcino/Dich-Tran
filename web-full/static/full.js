@@ -1,14 +1,33 @@
 import {openEngine} from "./wasi.js";
 import {SoundDesk} from "./audio.js";
-import {NativeHostClient,projectSnapshot,coordinate} from "./client.mjs";
+import {HostTransportError,NativeHostClient,projectSnapshot,coordinate} from "./client.mjs";
 import {eligibleContribution,contributionPayload} from "./contribution.mjs";
 import {contributionResult,declaredActors,withConsentV2} from "./consent.mjs";
 const $=id=>document.getElementById(id),board=$("board"),wrap=$("boardWrap"),ctx=board.getContext("2d",{alpha:true});
 const host=new NativeHostClient();
 const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard"];
 const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",beginner:"Đang làm quen"};
-let e,sound,match=null,covered=false,flipped=false,busy=false,polling=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null,studyLine=null,studyPly=0;
-let lastFocusedScreen=null,publicIntake=false;
+let e,sound,match=null,covered=false,flipped=false,busy=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null,studyLine=null,studyPly=0;
+let lastFocusedScreen=null,publicIntake=false,initialised=false,connecting=false,notice=null,clockPollStarted=false,pollTask=null,pollFailures=0;
+function showNotice(text,retry=false,expired=false){
+ notice=text?{text,retry,expired}:null;
+ $("connectionNotice").hidden=!notice;$("connectionStatus").textContent=text||"";
+ $("connectionRetry").hidden=!notice?.retry;$("connectionRetry").disabled=connecting;
+ $("connectionRetry").textContent=expired?"Tải lại trang":"Thử kết nối lại";
+}
+function connectionMessage(err){
+ if(!(err instanceof HostTransportError))return "Chưa mở được kỳ đài. Kiểm tra kết nối rồi thử lại.";
+ if(err.status===401)return "Phiên khách đã hết hạn hoặc không còn khả dụng. Tải lại trang chỉ khi muốn mở phiên mới; ván lưu thuộc phiên cũ.";
+ if(err.status===429)return "Kỳ đài nhận quá nhiều yêu cầu. Chờ một lát rồi thử kết nối lại.";
+ if(["capacity_busy","session_capacity","host_busy"].includes(err.code))return "Kỳ đài đang bận, chưa thể nhận yêu cầu. Chờ một lát rồi thử kết nối lại.";
+ return "Mất kết nối với kỳ đài. Thử kết nối lại để kiểm tra trạng thái ván; không tự gửi lại nước vừa đi.";
+}
+function connectionFailure(err){
+ ready=false;pointer=null;
+ showNotice(connectionMessage(err),true,err instanceof HostTransportError&&err.status===401);
+ $("menuStatus").textContent="Chưa kết nối được kỳ đài.";
+}
+
 const contributions=new Map();let contributionKey=null;
 let prefs={side:"red",level:"1",rule:"0",control:"600+5",board:0,piece:0,day:false,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35,musicTrack:0};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-full-prefs")||"{}")}}catch{}
@@ -38,7 +57,7 @@ function render(){
  for(const id of ["menuQuick","menuMachine","menuLocal","menuCovered","menuPuzzles","menuSaved","menuProfile"])enable(id,ready&&!busy);
  $("menuContinue").hidden=!snap();enable("menuContinue",ready&&!busy&&!!snap());
  $("menuContinue").textContent=attempt?(attempt.mode==="self_solve"&&attempt.phase==="active"?"Tiếp tục giải thế":"Xem lượt giải"):snap()?.status==="finished"?"Xem ván vừa chơi":"Tiếp tục ván đang chơi";
- if(screen==="menu")$("menuStatus").textContent=ready?"":"Đang mở kỳ đài…";
+ if(screen==="menu")$("menuStatus").textContent=ready?"":notice?"Chưa kết nối được kỳ đài.":"Đang mở kỳ đài…";
  paintBoard();
  const s=snap(),active=s?.status==="active",paused=s?.status==="paused",inplay=active||paused;
  $("status").textContent=statusText();$("redClock").textContent=clock(match?.clock?.red_ms);$("blackClock").textContent=clock(match?.clock?.black_ms);
@@ -47,9 +66,9 @@ function render(){
  $("blackName").textContent=machine()?.side==="black"?"Máy":machine()?"Bạn":"Người chơi";
  $("redCaptured").textContent="Đỏ bắt · "+(editing?0:e.dt_capture_count(0));$("blackCaptured").textContent="Xanh bắt · "+(editing?0:e.dt_capture_count(1));
  $("plyLabel").textContent=(s?.ply||0)+" nước";
- let hint=studyLine!==null?"Biến học riêng. Không đổi nước đi, điểm hay đồng hồ của lượt giải.":editing==="piece_odds"?"Chạm trực tiếp quân của bên chấp để bỏ hoặc đặt lại.":editing==="move_odds"?"Chọn 2–3 nước Đỏ, khác quân, không bắt quân, không qua sông.":review!==null?"Chỉ xem lịch sử. Đồng hồ là thời gian ván thật.":!s?"Bắt đầu ván hoặc mở lại ván đã lưu.":paused?"Tiếp tục để chơi.":busy?"Đang xử lý trên Host…":machineTurn()?"Máy đang tìm nước hợp lệ.":e.dt_selected()>=0?"Chạm ô đích hoặc chọn quân khác.":"Chạm quân rồi chạm ô muốn tới.";
+ let hint=!ready&&notice?.retry?"Tạm dừng thao tác, thử kết nối lại để đồng bộ ván.":studyLine!==null?"Biến học riêng. Không đổi nước đi, điểm hay đồng hồ của lượt giải.":editing==="piece_odds"?"Chạm trực tiếp quân của bên chấp để bỏ hoặc đặt lại.":editing==="move_odds"?"Chọn 2–3 nước Đỏ, khác quân, không bắt quân, không qua sông.":review!==null?"Chỉ xem lịch sử. Đồng hồ là thời gian ván thật.":!s?"Bắt đầu ván hoặc mở lại ván đã lưu.":paused?"Tiếp tục để chơi.":busy?"Đang xử lý trên Host…":machineTurn()?"Máy đang tìm nước hợp lệ.":e.dt_selected()>=0?"Chạm ô đích hoặc chọn quân khác.":"Chạm quân rồi chạm ô muốn tới.";
  $("hint").textContent=hint;
- const available=ready&&!busy;
+ const available=ready&&!busy;enable("homeOpen",available);
  const reviewable=!!s&&s.status==="finished"&&!covered&&!attempt;
  renderContribution(available);
  $("gameAnalysis").hidden=!reviewable;enable("gameReport",available&&reviewable);
@@ -162,20 +181,45 @@ async function loadState(){
  if(attempt){const fresh=await host.request({op:"attempt",attempt_id:attempt.attempt_id});if(fresh.attempt_rev<attempt.attempt_rev)throw new Error("Lượt giải cũ");attempt=fresh;}
  if(snap())setMatch(await host.state(snap().match_id,covered),covered);
 }
-// Clock polling must never block board input: on a slow mobile link a poll
-// through run() held busy=true most of the time and pointerdown/choose
-// silently dropped taps. Poll on its own flag, swallow poll errors, and
-// leave hint/selection alone (setMatch only reprojects on a rev change).
-async function pollState(){
- if(polling||busy||!ready)return;
- polling=true;
- try{await loadState()}catch{}finally{polling=false}
+// A poll never owns the UI busy flag. The one outstanding read must finish
+// before a player action uses Host, because the native worker is single-flight.
+// Queue the action, not a second Host request; a late snapshot cannot overwrite
+// a newer mutation or newly opened game.
+function pollState(){
+ if(pollTask||busy||!ready||document.hidden||snap()?.status!=="active"||!match.clock)return;
+ pollTask=(async()=>{
+  try{await loadState();pollFailures=0;}
+  catch(err){
+   // A transient idle poll does not steal selection or flash the hint.
+   // Report a persistent outage, but let an already queued player action
+   // determine its own result instead of discarding the user's tap.
+   if(err instanceof HostTransportError&&err.retryable){
+    pollFailures++;
+    if(!busy&&(err.status===401||pollFailures>=3)){connectionFailure(err);render();}
+   }else pollFailures=0;
+  }
+ })().finally(()=>{pollTask=null;});
 }
-async function run(fn,{refresh=false}={}){
+const stateKey=()=>JSON.stringify([snap()?.match_id,snap()?.rev,attempt?.attempt_id,attempt?.attempt_rev]);
+async function run(fn,{refresh=false,stable=refresh}={}){
  if(busy||!ready)return;
- busy=true;render();
- let error=null;try{await fn()}catch(err){error=String(err.message||err);if(refresh)try{await loadState()}catch{}}
- finally{busy=false;render();if(error){$("hint").textContent="Không thực hiện: "+error;$("menuStatus").textContent="Không thực hiện: "+error;}}
+ const expected=stateKey(),pending=pollTask;
+ showNotice(null);busy=true;render();
+ try{
+  if(pending)await pending;
+  if(!ready)return;
+  // A player action was chosen against the displayed board, not an unseen
+  // revision that arrived while waiting. Never rebase a mutation silently.
+  if(stable&&expected!==stateKey())throw new Error("Ván vừa thay đổi. Kiểm tra bàn cờ rồi thao tác lại.");
+  await fn();pollFailures=0;
+ }
+ catch(err){
+  if(err instanceof HostTransportError&&err.retryable)connectionFailure(err);
+  else{
+   if(refresh)try{await loadState()}catch(next){if(next instanceof HostTransportError&&next.retryable)connectionFailure(next);}
+   if(ready)showNotice("Không thực hiện: "+String(err.message||err));
+  }
+ }finally{busy=false;render();}
 }
 async function motion(before){
  const s=snap();if(!s||s.ply!==before.ply+1||s.match_id!==before.match_id||review!==null)return;
@@ -207,7 +251,7 @@ async function userMove(from,to){
  },{refresh:true});
 }
 function choose(index){
- if(screen!=="game"&&screen!=="setup")return;
+ if(!ready||screen!=="game"&&screen!=="setup")return;
  if(editing){if(index>=0&&!busy){const result=e.dt_setup_choose(index);if(result){sound?.cue(1);render()}}return;}
  if(index<0||busy||studyLine!==null||attempt&&(attempt.mode!=="self_solve"||attempt.phase!=="active")||review!==null||!snap()||snap().status!=="active"||machineTurn())return;
  const from=e.dt_selected(),result=e.dt_remote_choose(index);
@@ -230,12 +274,21 @@ function startSpec() {
 }
 function config(){return {start:startSpec(),mode:$("mode").value,side:$("side").value,level:$("level").value,rule:$("rule").value,control:$("control").value,startType:$("startType").value,fen:$("fen").value.trim()}}
 function applySetup(p){for(const k of ["side","level","rule","control"])$(k).value=String(p[k]);rulesUI()}
+// A guest may keep several saved matches, but only the displayed game
+// should keep its clock running. Park first; never discard the old snapshot
+// on a rejected or ambiguous create.
+async function parkCurrentMatch(){
+ if(snap()?.status!=="active")return;
+ const r=await host.command(snap(),"pause");requireReceipt(r);await loadState();
+ if(snap()?.status==="active")throw new Error("Chưa tạm dừng được ván hiện tại.");
+}
 async function newMatch(c){
  let control;if(c.control!=="none"){const [base_s,increment_s]=c.control.split("+").map(Number);control={base_s,increment_s}}
  const id="web-"+crypto.randomUUID(),cov=c.mode==="covered",setup={ruleset:cov?"co-up-v1":RULES[+c.rule],...(control?{control}:{}),allow_undo:!cov&&c.rule==="0"};
  let level=LEVELS[+c.level];if(c.mode==="machine"&&c.level==="auto"){profile=await host.request({op:"profile"});const band=profile.estimate?.band;level=LEVELS.includes(band)?band:"easy"}
  let start=c.start;if(c.startType==="fen"&&!cov){if(!c.fen)throw new Error("Nhập FEN");start={kind:"fen",fen:c.fen}}
  let engine=c.mode==="machine"?{side:c.side==="red"?"black":"red",level}:undefined;
+ await parkCurrentMatch();
  const state=await host.request({op:cov?"create_co_up":"create",match_id:id,setup,...(engine?{engine}:{}),...(start?{start}:{})});
  if(!state.snapshot)throw new Error("Host chưa tạo ván");
  sound?.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;flipped=engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);match=null;setMatch(state,cov);
@@ -273,10 +326,10 @@ $("requestHint").addEventListener("click",async()=>{if(review!==null||editing||s
  if(attempt){
   const marked=await host.attemptCommand(attempt,{op:"hint",level:"move"});requireReceipt(marked.receipt);attempt=marked.attempt;
   reply=await host.request({op:"attempt_hint",attempt_id:attempt.attempt_id});
- }else reply=await host.request({op:"hint",match_id:snap().match_id,level:machine()?.level||"medium"});const best=reply.hint;text=best?.move||best?.pv?.[0]||null});if(text)$("hint").textContent="Gợi ý: "+text});
+ }else reply=await host.request({op:"hint",match_id:snap().match_id,level:machine()?.level||"medium"});const best=reply.hint;text=best?.move||best?.pv?.[0]||null},{stable:true});if(text)$("hint").textContent="Gợi ý: "+text});
 for(const id of ["boardMaterial","pieceMaterial"])$(id).addEventListener("change",()=>{prefs.board=+$("boardMaterial").value;prefs.piece=+$("pieceMaterial").value;save();e.dt_materials(prefs.board,prefs.piece);render()});
 function theme(){document.documentElement.dataset.theme=prefs.day?"light":"dark";$("light").textContent=prefs.day?"Đèn · Ngày":"Đèn · Đêm";$("light").setAttribute("aria-pressed",String(prefs.day));e.dt_light(+prefs.day)}
-$("light").addEventListener("click",()=>{prefs.day=!prefs.day;save();theme();render()});
+$("light").addEventListener("click",()=>{if(!e)return;prefs.day=!prefs.day;save();theme();render()});
 $("audioOpen").addEventListener("click",()=>{sound?.unlock();$("audioPanel").open=!$("audioPanel").open;$("audioOpen").setAttribute("aria-expanded",String($("audioPanel").open));if($("audioPanel").open)$("audioPanel").scrollIntoView({block:"nearest"})});
 for(const [key,id,label] of [["cueVolume","cueVolume","cueLevel"],["voiceVolume","voiceVolume","voiceLevel"]])$(id).addEventListener("input",()=>{sound?.unlock();prefs[key]=+$(id).value;$(label).textContent=prefs[key]+"%";save()});
 $("musicEnabled").addEventListener("change",()=>sound?.music.enable($("musicEnabled").checked));
@@ -287,7 +340,7 @@ function makeButton(text,handler){const b=document.createElement("button");b.typ
 const refreshSaved=()=>void run(async()=>{
  const all=await host.request({op:"list"}),co=await host.request({op:"list_co_up"}),puzzles=await host.request({op:"attempts"});
  const ids=new Set(puzzles.map(p=>p.match_id));const rows=all.filter(x=>!ids.has(x.match_id));
- $("savedList").replaceChildren(...[...rows.map(x=>[x,false]),...co.map(x=>[x,true])].map(([x,cov])=>makeButton((cov?"Cờ úp":x.setup.ruleset)+" · "+x.ply+" nước · "+(labels[x.status]||x.status),()=>void run(async()=>{const next=await host.state(x.match_id,cov);sound.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;match=null;flipped=next.engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);setMatch(next,cov);$("savedPanel").open=false;await playMachine()}))));
+ $("savedList").replaceChildren(...[...rows.map(x=>[x,false]),...co.map(x=>[x,true])].map(([x,cov])=>makeButton((cov?"Cờ úp":x.setup.ruleset)+" · "+x.ply+" nước · "+(labels[x.status]||x.status),()=>void run(async()=>{if(snap()?.match_id!==x.match_id)await parkCurrentMatch();const next=await host.state(x.match_id,cov);sound.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;match=null;flipped=next.engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);setMatch(next,cov);$("savedPanel").open=false;await playMachine()}))));
  if(!rows.length&&!co.length)$("savedList").textContent="Chưa có ván lưu";
 });$("refreshSaved").addEventListener("click",refreshSaved);
 const para=text=>{const p=document.createElement("p");p.textContent=text;return p;};
@@ -313,9 +366,7 @@ $("menuContinue").addEventListener("click",()=>{if(busy||!snap())return;if(snap(
  }else{screen="game";render();}
 });
 $("homeOpen").addEventListener("click",()=>void run(async()=>{
- if(screen==="game"&&snap()?.status==="active"){
-  const r=await host.command(snap(),"pause");requireReceipt(r);await loadState();
- }
+ if(screen==="game")await parkCurrentMatch();
  editing=null;e.dt_setup_clear();clearStudy();review=null;e.dt_remote_review(-1);screen="menu";
 },{refresh:true}));
 $("materialsOpen").addEventListener("click",()=>{$("toolsPanel").open=!$("toolsPanel").open;if($("toolsPanel").open)$("toolsPanel").scrollIntoView({block:"nearest"});});
@@ -350,6 +401,7 @@ async function installAttempt(next){
  if(next.phase==="active"&&next.mode==="self_solve"&&snap().status==="active")await playMachine();
 }
 async function startPuzzle(key){
+ await parkCurrentMatch();
  const next=await host.request({op:"start_attempt",start:{v:1,puzzle:key,profile_id:"web-player",request_id:crypto.randomUUID()}});
  await installAttempt(next);
 }
@@ -447,11 +499,39 @@ $("reviewBack").addEventListener("click",()=>setReview(Math.max(0,(review??snap(
 $("reviewForward").addEventListener("click",()=>setReview(Math.min(snap().ply,(review??snap().ply)+1)));
 $("reviewLive").addEventListener("click",()=>setReview(-1));
 new ResizeObserver(render).observe(wrap);
-try{
+async function initialise(){
+ if(initialised)return;
  e=await openEngine();sound=new SoundDesk(e,prefs,save,$("voiceStatus"),$("musicStatus"));applySetup(prefs);$("boardMaterial").value=prefs.board;$("pieceMaterial").value=prefs.piece;e.dt_materials(prefs.board,prefs.piece);theme();
  $("cueVolume").value=prefs.cueVolume;$("cueLevel").textContent=prefs.cueVolume+"%";$("voiceVolume").value=prefs.voiceVolume;$("voiceLevel").textContent=prefs.voiceVolume+"%";$("voiceEnabled").checked=prefs.voiceEnabled;$("musicEnabled").checked=prefs.musicEnabled;$("musicVolume").value=String(prefs.musicVolume);$("musicLevel").textContent=prefs.musicVolume+"%";
- const connection=await host.connect();publicIntake=connection.public_intake===true;ready=true;$("loading").hidden=true;$("toolsPanel").open=false;$("audioPanel").open=false;$("journalPanel").open=false;render();
- if(matchMedia("(max-width:900px)").matches)$("journalPanel").open=false;
- // Poll authoritative clocks; never decrement a private local clock or infer legal moves.
- setInterval(()=>{if(ready&&!busy&&!document.hidden&&snap()?.status==="active"&&match.clock)void pollState()},1000);
-}catch(err){$("status").textContent="Không kết nối được Host";$("hint").textContent=String(err.message||err);}
+ $("toolsPanel").open=false;$("audioPanel").open=false;$("journalPanel").open=false;initialised=true;
+}
+async function connectOrRecover(){
+ if(connecting||busy||ready)return;
+ connecting=true;busy=true;showNotice(null);$("menuStatus").textContent="Đang mở kỳ đài…";render();
+ const reconnect=host.connected;
+ try{
+  await initialise();
+  if(reconnect){
+   // Do not recreate a session or repeat a mutation on an ambiguous reply.
+   // Probe the same guest, then project authoritative state before any new turn.
+   await host.request({op:"capabilities"});
+   await loadState();
+   if(snap()?.status==="active"&&machineTurn())await playMachine();
+  }else{
+   const connection=await host.connect();publicIntake=connection.public_intake===true;
+  }
+  ready=true;pollFailures=0;$("loading").hidden=true;
+  if(reconnect)showNotice("Đã kết nối lại. Kiểm tra ván hiện tại hoặc Ván đã lưu trước khi thực hiện lại thao tác.");
+  if(!clockPollStarted){
+   clockPollStarted=true;
+   // Poll authoritative clocks; never decrement a private local clock or infer legal moves.
+   setInterval(pollState,1000);
+  }
+ }catch(err){connectionFailure(err);}
+ finally{connecting=false;busy=false;$("connectionRetry").disabled=false;render();}
+}
+$("connectionRetry").addEventListener("click",()=>{
+ if(notice?.expired){location.reload();return;}
+ void connectOrRecover();
+});
+await connectOrRecover();

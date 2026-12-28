@@ -1,11 +1,17 @@
 // Common Host transport used by the full browser client.
 // All commands go to native Host. Receipts/errors remain protocol values.
+export class HostTransportError extends Error {
+ constructor(status,code){super(code||'gateway '+status);this.name='HostTransportError';this.status=status;this.code=code;}
+ get retryable(){return this.status===0||this.status===401||this.status===429||this.status>=500||this.status===409&&this.code==='host_busy';}
+}
 export class NativeHostClient {
  constructor(fetcher=globalThis.fetch.bind(globalThis)){this.fetcher=fetcher;this.connected=false;}
  async post(path,payload){
-  const res=await this.fetcher(path,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(payload)});
-  const value=await res.json();
-  if(!res.ok||value?.gateway_error)throw new Error(value.gateway_error||'gateway '+res.status);
+  let res,value;
+  try{res=await this.fetcher(path,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(payload),signal:AbortSignal.timeout(path==='/api/session'?15000:135000)});}
+  catch{throw new HostTransportError(0,'connection_unavailable');}
+  try{value=await res.json();}catch{throw new HostTransportError(res.ok?502:res.status,'invalid_gateway_reply');}
+  if(!res.ok||value?.gateway_error)throw new HostTransportError(res.ok?502:res.status,value.gateway_error);
   if(value?.failed)throw new Error(value.failed);
   return value;
  }

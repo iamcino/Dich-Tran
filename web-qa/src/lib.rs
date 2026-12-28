@@ -1,6 +1,6 @@
 //! Browser QA adapter: real shared position, renderer, material and search.
 //! Does not pretend to be the native SQLite Host; no profile or trainer.
-use dt_engine::{CancelToken, Finish, Model, Options};
+use dt_engine::{CancelToken, Finish, Level, Model};
 use dt_protocol::{Board, Move, Square};
 use dt_render::{
     BoardGeometry, BoardMaterial, BoardPainter, BoardView, Canvas, MaterialPair, MaterialResponse,
@@ -403,19 +403,29 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
         g.frame.as_ref().unwrap().rgba().as_ptr()
     })
 }
+// Match the native Host's fixed-level policy: profiles and the original
+// Easy/Medium strengths remain calibrated to the original evaluator/search.
+fn qa_opponent(level: Level) -> Model {
+    match level {
+        Level::Easy | Level::Medium => Model::default(),
+        Level::Hard => Model::bundled(),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_engine_move(level: u32) -> u32 {
     GAME.with_borrow(|g| {
         if g.remote.is_some() {
             return 0xffff;
         }
-        let limits = dt_engine::Level::ALL[(level as usize).min(2)].limits();
-        let mut searcher = Model::bundled().searcher(16 << 20);
+        let level = Level::ALL[(level as usize).min(2)];
+        let model = qa_opponent(level);
+        let mut searcher = model.searcher(16 << 20);
         match searcher.search(
             &g.pos,
             Terms::new(g.rules, Pace::Standard),
-            limits,
-            Options::default(),
+            level.limits(),
+            model.options(),
             &CancelToken::default(),
             |_| {},
         ) {
@@ -495,4 +505,25 @@ pub extern "C" fn dt_voice_check() -> *const u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_voice_bytes() -> u32 {
     dt_audio::voice::CHECK.len() as u32
+}
+
+#[cfg(test)]
+mod qa_strength_tests {
+    use super::*;
+    use dt_engine::Options;
+
+    #[test]
+    fn easy_and_medium_keep_the_original_model_and_search() {
+        let original = Model::default();
+        for level in [Level::Easy, Level::Medium] {
+            let model = qa_opponent(level);
+            assert_eq!(model.id(), original.id());
+            assert!(model.net().is_none());
+            assert_eq!(model.options(), Options::FIRST);
+        }
+        let hard = qa_opponent(Level::Hard);
+        assert_ne!(hard.id(), original.id());
+        assert!(hard.net().is_some());
+        assert_eq!(hard.options(), Options::default());
+    }
 }
