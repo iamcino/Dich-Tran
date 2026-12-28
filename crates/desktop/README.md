@@ -83,11 +83,14 @@ bản PR 9. Khi kiểm thử dùng `--db` đường dẫn riêng. Ván cũ repla
 edition đã lưu. Windows CI và kiểm thử desktop thật là hai cổng riêng.
 
 
-## Biến thể cờ úp (public local)
+## Biến thể cờ úp (trên máy này)
 
 Chọn Cờ úp trong bộ luật trên trang chủ để chơi hai người cùng máy, từ thế
-chuẩn. Host chịu trách nhiệm nước hợp lệ, bốc quân và lưu SQLite; desktop
-luôn yêu cầu projection công khai, kể cả cùng một danh tính giữ hai ghế.
+chuẩn. Host chịu trách nhiệm nước hợp lệ, bốc quân và lưu SQLite; với
+hai người, desktop chỉ nhận projection công khai dù cùng một danh tính giữ hai ghế.
+Nút “Đổi: đấu máy” chuyển sang đấu với máy, chọn bên và mức Dễ, Vừa hoặc Khó.
+Khi đó desktop chỉ nhận góc nhìn của ghế người chơi, và máy chỉ nhận góc nhìn
+của ghế máy, nên không bên nào biết hơn luật cho phép.
 Quân úp không có chữ chỉ danh tính; sau nước được commit mới xuất hiện mặt
 lật (giảm chuyển động: hiện ngay) và âm/lời thông báo phù hợp. Có xem kỳ phổ,
 đảo bàn, đồng hồ, tạm dừng/tiếp tục, xin thua, tái đấu; không chấp quân/nước,

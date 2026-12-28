@@ -6,6 +6,7 @@
 #![deny(unsafe_code)]
 
 mod attack;
+pub mod co_up;
 mod eval;
 pub mod learn;
 mod level;

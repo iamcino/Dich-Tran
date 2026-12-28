@@ -1,5 +1,6 @@
 use dt_desktop::co_up_model::{board_at, CoUpSession};
-use dt_host::{Host, Setup, TimeControl};
+use dt_engine::Level;
+use dt_host::{EngineSeat, Host, Setup, TimeControl};
 use dt_protocol::{
     co_up::{CoUpBoard, Viewer},
     Action, Command, Id, Move, Ruleset, Side, Square, Status, V1,
@@ -171,4 +172,29 @@ fn ordinary_id_collision_and_stale_intent_dont_mutate_or_replay() {
     assert!(session.refresh(&host).unwrap().reveal.is_none());
     assert_eq!(host.list().unwrap().len(), 1);
     assert_eq!(host.list_co_up().unwrap().len(), 1);
+}
+
+#[test]
+fn the_machine_holds_its_seat_and_the_screen_shows_only_ours() {
+    let temp = Temp::new();
+    let host = Host::open(temp.db()).unwrap();
+    let who = id("local-player");
+    let seat = EngineSeat {
+        side: Side::Red,
+        level: Level::Easy,
+    };
+    let mut session = CoUpSession::start_with(&host, who.clone(), None, Some(seat)).unwrap();
+    assert_eq!(session.state().snapshot.viewer, Viewer::Black);
+    assert_eq!(session.state().engine, Some(seat));
+    assert!(session.machine_turn());
+    // The person cannot move for the machine.
+    assert!(!session.choose(&host, sq("b2")).unwrap().changed);
+    let match_id = session.state().snapshot.match_id.clone();
+    let job = host.co_up_engine_turn(&who, &match_id).unwrap();
+    assert_eq!(job.state.viewer, Viewer::Red);
+    session.intent(&host, Action::Pause {}).unwrap();
+    assert!(job.cancel.is_cancelled());
+    assert!(!session.machine_turn());
+    let reopened = CoUpSession::reopen(&host, who, &match_id).unwrap();
+    assert_eq!(reopened.state(), session.state());
 }

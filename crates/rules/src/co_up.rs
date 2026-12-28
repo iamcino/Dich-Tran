@@ -228,6 +228,29 @@ impl CoUpPosition {
     }
 }
 
+/// Nước đúng cách đi trên bàn cờ úp `board`, chưa loại nước để Tướng bị chiếu. Quân úp đi như quân
+/// gốc của ô nó đứng. Mã lạ ngoài ±8 chỉ là quân cản và quân bị ăn được.
+///
+/// Dành cho nơi tìm nước trên nhiều thế giả định. Ván thật thì dùng [`CoUpPosition`].
+pub fn co_up_moves(board: &Board, color: Color, mut emit: impl FnMut(Move)) {
+    for (from, &home) in INITIAL.iter().enumerate() {
+        let cell = board[from] * color.sign();
+        if cell <= 0 || cell > DARK {
+            continue;
+        }
+        let dark = cell == DARK;
+        let kind = if dark { home } else { board[from] };
+        if let Some((piece, _)) = Piece::from_cell(kind) {
+            piece_moves(board, from, piece, color, !dark, &mut emit);
+        }
+    }
+}
+
+/// Tướng `color` đứng ở `general` có đang bị chiếu trên bàn cờ úp không.
+pub fn co_up_attacked(board: &Board, general: usize, color: Color) -> bool {
+    general_attacked_roaming(board, general, color)
+}
+
 /// Bàn sau một nước. Quân đi thành `revealed` nếu nó vừa lật.
 fn moved(board: &Board, mv: Move, revealed: Option<i8>) -> Board {
     let mut next = *board;

@@ -61,21 +61,20 @@ pub(crate) fn holder(setup: &Setup, side: Side) -> &Id {
 
 /// Đặt danh tính của máy vào ghế của nó và bảo đảm ghế kia là người.
 pub(crate) fn seat(mut setup: Setup, engine: Option<EngineSeat>) -> Result<Setup, String> {
-    let mut people = vec![Side::Red, Side::Black];
-    if let Some(engine) = engine {
-        match engine.side {
-            Side::Red => setup.red = identity(),
-            Side::Black => setup.black = identity(),
-        }
-        people.retain(|&side| side != engine.side);
-    }
-    if people
-        .iter()
-        .any(|&side| holder(&setup, side).as_str() == ENGINE_ID)
-    {
-        return Err(format!("danh tính {ENGINE_ID:?} chỉ dành cho ghế máy"));
-    }
+    take_seat([&mut setup.red, &mut setup.black], engine)?;
     Ok(setup)
+}
+
+/// Như [`seat`], với danh tính ghế Đỏ rồi ghế Đen.
+pub(crate) fn take_seat(seats: [&mut Id; 2], engine: Option<EngineSeat>) -> Result<(), String> {
+    for (side, holder) in [Side::Red, Side::Black].into_iter().zip(seats) {
+        if engine.is_some_and(|engine| engine.side == side) {
+            *holder = identity();
+        } else if holder.as_str() == ENGINE_ID {
+            return Err(format!("danh tính {ENGINE_ID:?} chỉ dành cho ghế máy"));
+        }
+    }
+    Ok(())
 }
 
 /// Bên mà `who` được xin gợi ý: ghế của chính mình, khi không có người khác ngồi đối diện.
@@ -93,10 +92,15 @@ pub(crate) fn own_side(game: &Game, who: &Id, engine: Option<EngineSeat>) -> Opt
 
 /// Ván đang chạy và đến lượt `side`.
 pub(crate) fn ready(game: &Game, side: Side) -> Result<(), HostError> {
-    let refused = match game.status() {
+    may_think(game.status(), game.turn(), side)
+}
+
+/// Như [`ready`], cho cả ván cờ úp.
+pub(crate) fn may_think(status: Status, turn: Side, side: Side) -> Result<(), HostError> {
+    let refused = match status {
         Status::Paused => ErrorCode::Paused,
         Status::Finished => ErrorCode::Finished,
-        Status::Active if game.turn() != side => ErrorCode::WrongTurn,
+        Status::Active if turn != side => ErrorCode::WrongTurn,
         Status::Active => return Ok(()),
     };
     Err(HostError::Refused(refused))
@@ -113,10 +117,7 @@ pub(crate) fn job(
     let state = game.snapshot();
     let limits = level.limits();
     let most = limits.time.unwrap_or(Duration::from_secs(5));
-    let time = match game.saved_clock(now) {
-        Some(clock) => most.min(share_of_clock(clock)),
-        None => most,
-    };
+    let time = time_for(most, game.saved_clock(now));
     let time_ms = u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
     let one = NonZeroU64::MIN;
     Ok(EngineJob {
@@ -167,6 +168,11 @@ pub(crate) fn opponent(level: Level, model: &Model) -> Model {
     }
 }
 
+/// Thời gian nghĩ một nước: nhiều nhất `most`, và không quá phần giờ còn lại.
+pub(crate) fn time_for(most: Duration, clock: Option<SavedClock>) -> Duration {
+    clock.map_or(most, |clock| most.min(share_of_clock(clock)))
+}
+
 /// Phần giờ dùng cho một nước, chừa lại đủ cho khoảng ba mươi nước nữa.
 fn share_of_clock(clock: SavedClock) -> Duration {
     let left = match clock.turn {
@@ -178,7 +184,7 @@ fn share_of_clock(clock: SavedClock) -> Duration {
 }
 
 /// Mã này cũng là `request_id` của nước máy đi, nên không được trùng cả sau khi mở lại tệp.
-fn search_id() -> Result<Id, HostError> {
+pub(crate) fn search_id() -> Result<Id, HostError> {
     fresh_id("search")
 }
 

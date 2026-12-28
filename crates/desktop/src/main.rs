@@ -58,6 +58,7 @@ enum Click {
     CoUp,
     Local,
     VsEngine,
+    CoUpRival,
     QuickPlay,
     MachineOptions,
     AutoLevel,
@@ -172,6 +173,7 @@ impl Click {
             Self::CoUp => 9,
             Self::Local => 10,
             Self::VsEngine => 11,
+            Self::CoUpRival => 178,
             Self::HumanRed => 12,
             Self::HumanBlack => 13,
             Self::Easy => 14,
@@ -1046,6 +1048,7 @@ impl App {
                     self.home_setup = true;
                     self.model.choose_machine();
                 }
+                Click::CoUpRival => self.model.toggle_co_up_machine(),
                 Click::QuickPlay => self.model.quick_play()?,
                 Click::AutoLevel => self.model.choose_adaptive(true),
                 Click::HumanRed | Click::HumanBlack => {
@@ -1065,7 +1068,9 @@ impl App {
                             _ => Level::Medium,
                         };
                     }
-                    self.model.choose_adaptive(false);
+                    if !self.model.co_up_choice {
+                        self.model.choose_adaptive(false);
+                    }
                 }
                 Click::Hint => self.model.request_hint()?,
                 Click::GameReview => {
@@ -5039,7 +5044,7 @@ impl App {
             ),
             (
                 "Cờ úp",
-                "Chung một thiết bị, quân úp",
+                "Hai người hoặc đấu máy",
                 Click::CoUp,
                 self.model.co_up_choice,
             ),
@@ -5101,7 +5106,10 @@ impl App {
             false,
         );
         let mut yy = y + 56. * s;
-        if let Some(seat) = seat.filter(|_| !self.model.co_up_choice) {
+        if let Some(seat) = seat {
+            // Hồ sơ đo sức bằng cờ thường, nên cờ úp không có mức tự động.
+            let covered = self.model.co_up_choice;
+            let adaptive = self.model.adaptive_choice && !covered;
             c.text(
                 &self.font,
                 "Bạn cầm bên nào?",
@@ -5138,31 +5146,25 @@ impl App {
                 false,
             );
             yy += 14. * s;
-            let quarter = (rw - 18. * s) / 4.;
+            let count = if covered { 3 } else { 4 };
+            let part = (rw - 6. * s * (count - 1) as f32) / count as f32;
             for (i, (action, label, chosen)) in [
-                (
-                    Click::Easy,
-                    "Dễ",
-                    !self.model.adaptive_choice && seat.level == Level::Easy,
-                ),
+                (Click::Easy, "Dễ", !adaptive && seat.level == Level::Easy),
                 (
                     Click::Medium,
                     "Vừa",
-                    !self.model.adaptive_choice && seat.level == Level::Medium,
+                    !adaptive && seat.level == Level::Medium,
                 ),
-                (
-                    Click::Hard,
-                    "Khó",
-                    !self.model.adaptive_choice && seat.level == Level::Hard,
-                ),
-                (Click::AutoLevel, "Tự động", self.model.adaptive_choice),
+                (Click::Hard, "Khó", !adaptive && seat.level == Level::Hard),
+                (Click::AutoLevel, "Tự động", adaptive),
             ]
             .into_iter()
+            .take(count)
             .enumerate()
             {
                 self.choice(
                     c,
-                    key(rx + i as f32 * (quarter + 6. * s), yy, quarter, 48.),
+                    key(rx + i as f32 * (part + 6. * s), yy, part, 48.),
                     label,
                     action,
                     chosen,
@@ -5216,28 +5218,15 @@ impl App {
             }
         };
         let half = (rw - 8. * s) / 2.;
-        if !self.model.co_up_choice {
-            self.button(
-                c,
-                key(rx, yy, half, 48.),
-                "Chấp · cờ thế",
-                Click::StartEditor,
-                false,
-                s,
-            );
-        }
+        let (label, action) = match (self.model.co_up_choice, seat) {
+            (false, _) => ("Chấp · cờ thế", Click::StartEditor),
+            (true, None) => ("Đổi: đấu máy", Click::CoUpRival),
+            (true, Some(_)) => ("Đổi: hai người", Click::CoUpRival),
+        };
+        self.button(c, key(rx, yy, half, 48.), label, action, false, s);
         self.button(
             c,
-            key(
-                if self.model.co_up_choice {
-                    rx
-                } else {
-                    rx + half + 8. * s
-                },
-                yy,
-                if self.model.co_up_choice { rw } else { half },
-                48.,
-            ),
+            key(rx + half + 8. * s, yy, half, 48.),
             "Thời gian · luật",
             Click::HomeOptions,
             false,
@@ -5246,19 +5235,12 @@ impl App {
         c.text(
             &self.font,
             &format!("{time} · {rule}"),
-            [
-                if self.model.co_up_choice {
-                    rx
-                } else {
-                    rx + half + 8. * s
-                },
-                yy + 61. * s,
-            ],
+            [rx + half + 8. * s, yy + 61. * s],
             14. * s,
             self.accent_tone(),
             false,
         );
-        if self.model.adaptive_choice && seat.is_some() {
+        if self.model.adaptive_choice && seat.is_some() && !self.model.co_up_choice {
             let note = match self.model.adaptive_level() {
                 Some(Level::Easy) => "Tự động: mức Dễ theo hồ sơ",
                 Some(Level::Medium) => "Tự động: mức Vừa theo hồ sơ",
@@ -7256,12 +7238,15 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                 }
             }
             let prior = self.model.snapshot().cloned();
+            let prior_co_up = self.model.co_up_state().map(|s| s.snapshot.clone());
             // Keep committed transit/settle feedback intact before the next move.
             if self.animation.is_none() {
                 match self.model.poll_engine() {
                     Ok(true) => {
                         if let Some(prior) = prior {
                             self.move_feedback(&prior, None);
+                        } else {
+                            self.co_up_feedback(prior_co_up.as_ref(), None);
                         }
                         self.request();
                     }
@@ -9190,11 +9175,11 @@ mod view_tests {
         std::fs::create_dir(&temp).unwrap();
         let mut app = App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
         app.sound = false;
-        assert_eq!(app.model.puzzles.len(), 1_303);
+        assert_eq!(app.model.puzzles.len(), 1_304);
         app.action(Click::PuzzleCatalog);
         app.action(Click::PuzzleFilter(Some(Difficulty::Hard)));
         let indices = app.catalog_indices();
-        assert!(indices.len() > 3 && indices.len() < 1_303);
+        assert!(indices.len() > 3 && indices.len() < 1_304);
         assert!(indices
             .iter()
             .all(|&i| app.model.puzzles[i].difficulty == Difficulty::Hard));

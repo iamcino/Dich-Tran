@@ -5,9 +5,13 @@ use std::{
     time::Duration,
 };
 
-use dt_engine::{CancelToken, Engine, EngineJob, JobError, MODEL, Model};
-use dt_protocol::{EngineEvent, EngineRequest, Id, Snapshot, from_slice};
-use dt_rules::{Pace, Ruleset, Terms};
+use dt_engine::{CancelToken, Engine, EngineJob, JobError, Limits, MODEL, Model, co_up};
+use dt_protocol::{
+    EngineEvent, EngineRequest, Id, Side, Snapshot, Square, Status,
+    co_up::{CoUpCapture, CoUpPly, CoUpSnapshot, CoUpViewMeta, Viewer},
+    from_slice,
+};
+use dt_rules::{CoUpPosition, Color, Drawn, Move, Pace, Ruleset, Terms};
 
 const TABLE: usize = 1 << 20;
 
@@ -201,4 +205,87 @@ fn several_threads_answer_like_one_and_stop_on_time() {
     events.recv().unwrap();
     cancel.cancel();
     assert_eq!(events.iter().last().unwrap(), cancelled("lau"));
+}
+
+fn wire(mv: Move) -> dt_protocol::Move {
+    let square = |sq| Square::from_index(sq).unwrap();
+    dt_protocol::Move::new(square(mv.from()), square(mv.to())).unwrap()
+}
+
+/// Ván cờ úp máy đấu máy, mỗi lượt chỉ đưa cho máy ảnh đã lọc của ghế nó.
+#[test]
+fn plays_co_up_from_what_the_seat_may_see() {
+    let engine = Engine::start(TABLE).unwrap();
+    let mut pos = CoUpPosition::initial();
+    let mut truth: Vec<CoUpPly> = Vec::new();
+    let mut roll = 7u64;
+    while pos.outcome().is_none() && pos.ply() < 60 {
+        let turn = pos.turn();
+        let (side, viewer) = match turn {
+            Color::Red => (Side::Red, Viewer::Red),
+            Color::Black => (Side::Black, Viewer::Black),
+        };
+        let rev = truth.len() as u64;
+        let meta = CoUpViewMeta {
+            match_id: id("CU01"),
+            rev,
+            status: Status::Active,
+            legal: pos.legal_moves().into_iter().map(wire).collect(),
+            check: pos.in_check(),
+            winner: None,
+            reason: None,
+        };
+        let state = CoUpSnapshot::project(meta, viewer, &truth).unwrap();
+        assert_eq!(state.turn, side);
+        let job = co_up::Job {
+            search_id: id(&format!("c{rev}")),
+            match_id: id("CU01"),
+            rev,
+            state: Box::new(state),
+            limits: Limits {
+                nodes: 500,
+                ..Limits::default()
+            },
+            cancel: CancelToken::default(),
+        };
+        let (events, inbox) = mpsc::channel();
+        engine
+            .search_co_up(job, move |event| {
+                let _ = events.send(event);
+            })
+            .unwrap();
+        let EngineEvent::Best { mv: Some(mv), .. } = inbox.iter().last().unwrap() else {
+            panic!("máy phải có nước")
+        };
+        let mv = pos.legal_moves().into_iter().find(|m| wire(*m) == mv);
+        let mv = mv.expect("nước phải hợp lệ");
+        let (reveals, captures) = pos.uncovers(mv);
+        let mut draw = |wanted: bool, color: Color| {
+            wanted.then(|| {
+                let pool = pos.pool(color);
+                loop {
+                    roll = roll.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    let kind = (roll >> 40) as usize % 6;
+                    if pool[kind] > 0 {
+                        break (kind as i8 + 2) * color.sign();
+                    }
+                }
+            })
+        };
+        let drawn = Drawn {
+            revealed: draw(reveals, turn),
+            captured: draw(captures, turn.opposite()),
+        };
+        let target = pos.board()[usize::from(mv.to())];
+        pos.try_make(mv, drawn).unwrap();
+        truth.push(CoUpPly {
+            mv: wire(mv),
+            revealed: drawn.revealed,
+            captured: (target != 0).then_some(CoUpCapture {
+                was_dark: captures,
+                piece: drawn.captured.or(Some(target)),
+            }),
+        });
+    }
+    assert!(pos.ply() > 10);
 }
