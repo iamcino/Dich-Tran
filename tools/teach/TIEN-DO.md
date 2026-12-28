@@ -68,6 +68,10 @@ phía trên mất quyền dùng lại điểm. 10.000 nút, 596 ván: **+22,2 ±
 SPSA 6.000 bước (12.000 ván, 8.000 nút) từ bộ số có mọi ý mới ở mức nhẹ. So với `trust=1`, 8.000 nút,
 264 ván: +45,0 ± 29,2. So với gói đầu ở **0,1 giây mỗi nước, 400 ván: +65,0 ± 18,7 Elo**. Đã nhận.
 
+Đo gói hai, 0,1 giây mỗi nước: so với bản trong ứng dụng (`main` a177ce2), 300 ván, **+93,7 ± 20,0
+Elo**. Với engine đối chứng, đợt 60, 100 ván mỗi luật: luật thường 32,5% (0-65-35), luật thi đấu 5,5%
+(0-11-89). Test của `dt-rules`, `dt-engine`, `dt-protocol`, clippy và `contracts/check.mjs` đều qua.
+
 Điểm chấm dở trong dữ liệu cũ: 53% số thế có dòng cuối là cận, nhưng chỉ lệch 0,019 phần thắng (căn
 trung bình bình phương), nhỏ so với sai số của mạng. Không cần tạo lại dữ liệu.
 
