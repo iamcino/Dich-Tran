@@ -1,7 +1,7 @@
 //! `cino-trainer`: cho engine tự học trên máy này, không mạng.
 //!
 //! ```sh
-//! cino-trainer run <thư mục> [số đợt] [số luồng]    # dừng lúc nào cũng được, chạy lại là tiếp
+//! cino-trainer run <thư mục> [số đợt] [số luồng] [số nút mỗi thế]    # dừng lúc nào cũng được, chạy lại là tiếp
 //! cino-trainer status <thư mục>
 //! cino-trainer solved <thư mục>                    # các thế đã tự giải được, theo dạng gọn
 //! cino-trainer rollback <thư mục>
@@ -65,6 +65,7 @@ fn store(dir: &Path) -> std::io::Result<ModelStore> {
 fn run(dir: &Path, rest: &[&str]) -> Result<(), Box<dyn Error>> {
     let rounds: usize = rest.first().map_or(Ok(1), |n| n.parse())?;
     let threads: usize = rest.get(1).map_or(Ok(cores()), |n| n.parse())?;
+    let puzzle_nodes: u64 = rest.get(2).map_or(Ok(12_000_000), |n| n.parse())?;
     let learner = Learner::open(dir.join("data"), store(dir)?)?;
     for _ in 0..rounds {
         let started = Instant::now();
@@ -72,7 +73,7 @@ fn run(dir: &Path, rest: &[&str]) -> Result<(), Box<dyn Error>> {
         // Máy này rảnh, nên bản nào cũng thử hết các thế còn mở, và tìm sâu hơn ứng dụng.
         let plan = Plan {
             puzzles: usize::MAX,
-            puzzle_nodes: 12_000_000,
+            puzzle_nodes,
             ..Plan::new(terms(), threads)
         };
         let before = learner.solved()?.len();
