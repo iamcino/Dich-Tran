@@ -347,7 +347,7 @@ fn random_games_fit_the_contract_and_replay() {
         seed ^ (seed >> 32)
     };
     for _ in 0..6 {
-        let mut table = Table::new(Game::new(id("CU01"), setup("r", "b")), Vec::new());
+        let mut table = Table::new(Game::new(id("CU01"), setup("r", "b")), None, Vec::new());
         let now = Instant::now();
         while table.game.status == Status::Active {
             let views = VIEWERS.map(|viewer| table.state(viewer, now).unwrap().snapshot);

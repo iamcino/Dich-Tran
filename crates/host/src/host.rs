@@ -1170,7 +1170,7 @@ mod tests {
             control: None,
             allow_undo: false,
         };
-        let before = worker.create_co_up(name.clone(), setup, now).unwrap();
+        let before = worker.create_co_up(name.clone(), setup, None, now).unwrap();
         let table = worker.open_co_up(&name).unwrap();
         let updates = table.subscribe(Viewer::Public, 0, now).unwrap();
         let command = WireCommand::Game(Command {
