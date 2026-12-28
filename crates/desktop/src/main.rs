@@ -9175,11 +9175,11 @@ mod view_tests {
         std::fs::create_dir(&temp).unwrap();
         let mut app = App::new(GameModel::open(&temp.join("game.sqlite")).unwrap(), None).unwrap();
         app.sound = false;
-        assert_eq!(app.model.puzzles.len(), 1_304);
+        assert_eq!(app.model.puzzles.len(), 1_318);
         app.action(Click::PuzzleCatalog);
         app.action(Click::PuzzleFilter(Some(Difficulty::Hard)));
         let indices = app.catalog_indices();
-        assert!(indices.len() > 3 && indices.len() < 1_304);
+        assert!(indices.len() > 3 && indices.len() < 1_318);
         assert!(indices
             .iter()
             .all(|&i| app.model.puzzles[i].difficulty == Difficulty::Hard));

@@ -211,7 +211,7 @@ try{
  click('homeOpen');await wait(()=>!el('mainMenu').hidden);
  click('menuPuzzles');await wait(()=>el('puzzleList').children.length>0&&!el('menuPuzzles').disabled);
  const nativeCatalog=await raw({op:'puzzles'});
- assert.ok(nativeCatalog.length>=1304,'Engine catalog shall include the new verified puzzles');
+ assert.ok(nativeCatalog.length>=1318,'Engine catalog shall include the new verified puzzles');
  assert.equal(el('puzzleCount').textContent,nativeCatalog.length+' thế cờ');assert.equal(document.activeElement,el('puzzlesHeading'));
  el('puzzleDifficulty').value='easy';el('puzzleDifficulty').dispatch('change');assert.ok(el('puzzleList').children.length>0);
  const first=el('puzzleList').children[0];first.dispatch('click');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);

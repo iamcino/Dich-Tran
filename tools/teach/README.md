@@ -7,7 +7,7 @@ Dành cho người làm tiếp mà chưa đọc gì trước đó. `dt-teach` l�
 **Việc cần làm, theo thứ tự:**
 
 1. Tìm nước tốt hơn. Đây là chỗ thua nhiều nhất, xem "Đã biết gì".
-2. Giải 160 thế sách còn lại.
+2. Giải 146 thế sách còn lại.
 3. Thử nhánh học Pikafish. Cino dặn: không hơn nhiều thì cứ dùng như cũ.
 
 ## Quy tắc
@@ -136,7 +136,7 @@ Hai bên cùng 0,1 giây mỗi nước, 50 ván:
 
 **Vòng tự học trong ứng dụng:** sau khi sửa, bản tự học thêm một đợt được 48,4% trước bản kèm, nên không được nhận. Muốn vòng này có ích phải có nhiều ván hoặc điểm chấm sâu hơn 3.000 nút.
 
-## Giải 160 thế sách còn lại
+## Giải 146 thế sách còn lại
 
 Danh sách ở `open-puzzles.tsv`: số thế trong sách, tên, Pikafish nhìn thấy gì trong 1,5 triệu nút, thế cờ. Có 47 thế nó thấy chiếu hết, 101 thế nó cho Đỏ hơn, 13 thế nó không thấy Đỏ hơn và có thể bị chép sai. Cột này chỉ để chọn thế làm trước.
 
@@ -148,7 +148,7 @@ target/release/cino-trainer solved giai     # in các thế đã giải kèm b�
 - Phần giải mất khoảng 15 phút trên 4 nhân. Khi hiện "tự đấu" là giải xong, dừng được. Dừng lúc nào cũng được, chạy lại thì đi tiếp.
 - Bản engine hoặc số nút đổi thì nó thử lại mọi thế. Muốn tìm sâu hơn thì tăng `puzzle_nodes` trong `src/bin/trainer.rs`.
 - Đưa vào kho: thêm dòng `số thế<tab>tên Việt<tab>tên gốc<tab>dòng của lệnh solved` vào `crates/engine/puzzles/book-solved.txt` theo thứ tự số, rồi xóa thế đó khỏi `book-open.txt` và `open-puzzles.tsv`. Sửa các con số trong `crates/engine/puzzles/README.md`.
-- Số thế trong kho được ghi cứng ở vài test của desktop và `web-full`. Tìm `1_304` và `1304`.
+- Số thế trong kho được ghi cứng ở vài test của desktop và `web-full`. Tìm `1_318` và `1318`.
 - Lần trước bộ giải bỏ cuộc khi Đỏ chỉ có một nước đi. Sửa xong thì từ 6 lên 30 thế, nên khi kẹt hãy xem bộ giải (`src/puzzle/guided.rs`) trước khi đổ cho sức engine.
 
 ## Trước khi mở PR
