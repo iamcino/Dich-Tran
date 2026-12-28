@@ -1990,29 +1990,49 @@ fn make_projected_board(c: &mut Canvas, geometry: BoardGeometry, material: Board
     let mut flat = Canvas::new(flat_w, flat_h).expect("board face");
     make_base(&mut flat, p, material);
     let cx = c.width() as f32 / 2.;
-    let top = 0.;
-    let bottom = flat_h as f32 * vertical;
-    let far = flat_w as f32 * geometry.row_scale(-0.67) / 2.;
-    let near = flat_w as f32 * geometry.row_scale(9.67) / 2.;
+    let fw = flat_w as f32;
+    let fh = flat_h as f32;
     let depth = p * material.depth();
-    // Layered soft contact shadow below the board. Only one light direction.
+    // Use the same rounded contour for the top, thickness and shadow.
+    // Project a real radius through perspective, not a sharp trapezoid
+    // behind a rounded texture (which used to expose black corner spikes).
+    let inset = 2_f32;
+    let radius = (p * 0.26).max(2.);
+    let project = |x: f32, y: f32| {
+        [
+            cx + (x - fw / 2.) * geometry.row_scale(y / p - 0.67),
+            y * vertical,
+        ]
+    };
+    let mut outline = Vec::with_capacity(32);
+    for (x, y, start_angle) in [
+        (fw - inset - radius, inset + radius, -90_f32),
+        (fw - inset - radius, fh - inset - radius, 0.),
+        (inset + radius, fh - inset - radius, 90.),
+        (inset + radius, inset + radius, 180.),
+    ] {
+        for step in 0..=7 {
+            let a = (start_angle + 90. * step as f32 / 7.).to_radians();
+            let raw = [x + radius * a.cos(), y + radius * a.sin()];
+            outline.push((project(raw[0], raw[1]), raw));
+        }
+    }
+    let bottom = (fh - inset) * vertical;
+    let fl = project(inset + radius, fh - inset);
+    let fr = project(fw - inset - radius, fh - inset);
+    let bl = [fl[0], bottom];
+    let br = [fr[0], bottom];
+    let near = (br[0] - bl[0]) / 2.;
+    // More diffuse contact shadow at the near side; all corners stay rounded.
     for i in (0..6).rev() {
         let spread = i as f32 * p * 0.022;
         let dy = depth + p * 0.10 + spread;
-        c.polygon(
-            &[
-                [cx - far - spread, top + dy],
-                [cx + far + spread, top + dy],
-                [cx + near + spread, bottom + dy],
-                [cx - near - spread, bottom + dy],
-            ],
-            [14, 8, 4, 12],
-        );
+        let shadow = outline
+            .iter()
+            .map(|(point, _)| [point[0] + (point[0] - cx).signum() * spread, point[1] + dy])
+            .collect::<Vec<_>>();
+        c.polygon(&shadow, [14, 8, 4, 12]);
     }
-    let tl = [cx - far, top];
-    let tr = [cx + far, top];
-    let bl = [cx - near, bottom];
-    let br = [cx + near, bottom];
     if material == BoardMaterial::Inlaid {
         // The board is a low case on four short carved feet; the two near
         // feet are visible below the apron, far feet hidden by the tabletop.
@@ -2038,14 +2058,6 @@ fn make_projected_board(c: &mut Canvas, geometry: BoardGeometry, material: Board
             );
         }
     }
-    c.polygon(
-        &[tr, br, [br[0], br[1] + depth], [tr[0], tr[1] + depth]],
-        [45, 21, 12, 255],
-    );
-    c.polygon(
-        &[tl, bl, [bl[0], bl[1] + depth], [tl[0], tl[1] + depth]],
-        [72, 35, 15, 255],
-    );
     // Polished layered lacquer front: dark substrate, cinnabar coat
     // glimpsed at its edge, gold under the clear coat. Use tapered bands
     // rather than a flat block of orange.
@@ -2076,15 +2088,40 @@ fn make_projected_board(c: &mut Canvas, geometry: BoardGeometry, material: Board
                 (12. + 16. * light) as u8,
             )
         };
-        c.polygon(
-            &[
-                [bl[0] + edge0, bottom + depth * t0],
-                [br[0] - edge0, bottom + depth * t0],
-                [br[0] - edge1, bottom + depth * t1],
-                [bl[0] + edge1, bottom + depth * t1],
-            ],
-            [r, g, b, 255],
-        );
+        for i in 0..outline.len() {
+            let (a, raw_a) = outline[i];
+            let (bpt, raw_b) = outline[(i + 1) % outline.len()];
+            // Front-to-side light blend follows the curved corner normal.
+            let dx = raw_b[0] - raw_a[0];
+            let dy = raw_b[1] - raw_a[1];
+            let front = (-dx / dx.hypot(dy).max(0.01)).clamp(0., 1.);
+            let side = if (raw_a[0] + raw_b[0]) / 2. < fw / 2. {
+                0.83
+            } else {
+                0.69
+            };
+            let shade = side + (1. - side) * front;
+            let offset = |point: [f32; 2], t: f32, edge: f32| {
+                [
+                    point[0] - (point[0] - cx).signum() * edge,
+                    point[1] + depth * t,
+                ]
+            };
+            c.polygon(
+                &[
+                    offset(a, t0, edge0),
+                    offset(bpt, t0, edge0),
+                    offset(bpt, t1, edge1),
+                    offset(a, t1, edge1),
+                ],
+                [
+                    (r as f32 * shade) as u8,
+                    (g as f32 * shade) as u8,
+                    (b as f32 * shade) as u8,
+                    255,
+                ],
+            );
+        }
     }
     // The front is a separately joined piece of hardwood, with subdued
     // longitudinal fibres on its vertical face. Neither the tabletop grid
@@ -2175,7 +2212,7 @@ fn make_projected_board(c: &mut Canvas, geometry: BoardGeometry, material: Board
             );
         }
     }
-    for y in 0..(bottom.ceil() as u32).min(c.height()) {
+    for y in 0..((fh * vertical).ceil() as u32).min(c.height()) {
         let sy = (y as f32 / vertical).min(flat_h as f32 - 1.);
         let row = sy / p - 0.67;
         let scale = geometry.row_scale(row);
@@ -2195,10 +2232,17 @@ fn make_projected_board(c: &mut Canvas, geometry: BoardGeometry, material: Board
             let b = (y0 * flat_w as usize + x1) * 4;
             let d = (y1 * flat_w as usize + x0) * 4;
             let e = (y1 * flat_w as usize + x1) * 4;
+            let qx = (sx - fw / 2.).abs() - (fw / 2. - inset - radius);
+            let qy = (sy - fh / 2.).abs() - (fh / 2. - inset - radius);
+            let distance = qx.max(0.).hypot(qy.max(0.)) + qx.max(qy).min(0.) - radius;
+            let coverage = (0.5 - distance).clamp(0., 1.);
+            if coverage == 0. {
+                continue;
+            }
             let color = std::array::from_fn(|k| {
                 let top = rgba[a + k] as f32 * (1. - fx) + rgba[b + k] as f32 * fx;
                 let bottom = rgba[d + k] as f32 * (1. - fx) + rgba[e + k] as f32 * fx;
-                (top * (1. - fy) + bottom * fy).round() as u8
+                ((top * (1. - fy) + bottom * fy) * coverage).round() as u8
             });
             c.premultiplied_pixel(x, y, color);
         }

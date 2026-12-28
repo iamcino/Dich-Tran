@@ -277,3 +277,8 @@ Mặt nạ nét bút được tô từ biến thiên sắc độ vật liệu In
 đọc. Không đổi thư tịch dùng cho hướng dẫn, nút chức năng, báo cáo và
 chữ Hán khắc trên quân; đồng hồ vẫn dùng số tabular. Đặt tên “Đấu tại
 chỗ” (hai người chung thiết bị) và “Cờ thế”, không ngầm chỉ chơi mạng.
+
+Nút Vượng chính ưu tiên khả năng đọc: chữ thư tịch đậm, cỡ lớn hơn,
+không dùng nét thư pháp mảnh. Mặt bàn, thành dưới và bóng tiếp xúc cùng
+một contour bo tròn được chiếu phối cảnh; không có đa giác góc nhọn
+chồng sau mặt bảng. Tọa độ giao điểm và kích thước hit target giữ nguyên.

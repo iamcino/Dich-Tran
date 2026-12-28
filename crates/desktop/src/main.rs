@@ -2722,14 +2722,18 @@ impl App {
         // The four rules share one row. Fit long names within the material
         // rim at narrow widths rather than clipping or touching neighbours.
         let comfortably_sized = r.height >= 44. * s;
-        let nominal = if comfortably_sized { 17. * s } else { 14. * s };
+        let nominal = if primary && comfortably_sized {
+            21. * s
+        } else if comfortably_sized {
+            17. * s
+        } else {
+            14. * s
+        };
         let minimum = if comfortably_sized { 14. * s } else { 12. * s };
         let available = (r.width - 12. * s).max(1.);
-        let brush = action == Click::QuickPlay;
-        let label_font = if brush { &self.brush } else { &self.heading };
         let measure = |text: &str, size: f32| {
             text.chars()
-                .map(|ch| label_font.metrics(ch, size).advance_width)
+                .map(|ch| self.heading.metrics(ch, size).advance_width)
                 .sum::<f32>()
         };
         let text_color = if primary {
@@ -2737,9 +2741,7 @@ impl App {
         } else {
             self.text_tone()
         };
-        if brush && measure(label, nominal + 3. * s) <= available {
-            self.calligraphy(c, label, r.center(), nominal + 3. * s, text_color, true);
-        } else if measure(label, nominal) <= available {
+        if measure(label, nominal) <= available {
             c.text(&self.heading, label, r.center(), nominal, text_color, true);
         } else if measure(label, minimum) <= available {
             c.text(&self.heading, label, r.center(), minimum, text_color, true);
