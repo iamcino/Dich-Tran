@@ -66,7 +66,7 @@ impl App {
                 "Âm sắc. Tiếng quân {} phần trăm. Lời xướng {} phần trăm. {}",
                 self.cue_volume,
                 self.voice_volume,
-                self.announcer.description()
+                sound::VOICE_STATUS
             ));
             nodes.push((STATUS, status));
             children.push(STATUS);

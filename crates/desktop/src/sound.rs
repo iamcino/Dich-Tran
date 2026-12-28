@@ -47,3 +47,53 @@ pub fn play_for(event: GameCue, pair: MaterialPair, volume: u8) {
 pub fn play_for(event: GameCue, pair: MaterialPair, volume: u8) {
     let _ = (wave_for(event, pair), volume);
 }
+
+pub const VOICE_STATUS: &str = "Lời xướng tiếng Việt có sẵn, không cần giọng hệ thống.";
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn play_check_for(pair: MaterialPair, cue_volume: u8, voice_volume: u8) {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Media::Audio::{
+        PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT, SND_SYSTEM,
+    };
+    const COUNT: usize = BoardMaterial::ALL.len() * PieceMaterial::ALL.len() * 11 * 11;
+    static CLIPS: [OnceLock<Vec<u8>>; COUNT] = [const { OnceLock::new() }; COUNT];
+    let cv = usize::from((cue_volume.min(100) + 5) / 10);
+    let vv = usize::from((voice_volume.min(100) + 5) / 10);
+    if cv == 0 && vv == 0 {
+        return;
+    }
+    if vv == 0 {
+        play_for(GameCue::Check, pair, cue_volume);
+        return;
+    }
+    let index = ((pair.board as usize * PieceMaterial::ALL.len() + pair.piece as usize) * 11 + cv)
+        * 11
+        + vv;
+    let bytes = CLIPS[index]
+        .get_or_init(|| dt_audio::voice::check_wave(pair, (cv * 10) as u8, (vv * 10) as u8));
+    // Static immutable data for async WinMM memory playback.
+    unsafe {
+        PlaySoundW(
+            bytes.as_ptr().cast(),
+            std::ptr::null_mut(),
+            SND_ASYNC | SND_MEMORY | SND_NODEFAULT | SND_SYSTEM,
+        );
+    }
+}
+#[cfg(not(windows))]
+pub fn play_check_for(pair: MaterialPair, cue_volume: u8, voice_volume: u8) {
+    let _ = dt_audio::voice::check_wave(pair, cue_volume, voice_volume);
+}
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn stop_cue() {
+    use windows_sys::Win32::Media::Audio::PlaySoundW;
+    // Stop only this process's current memory sound.
+    unsafe {
+        PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0);
+    }
+}
+#[cfg(not(windows))]
+pub fn stop_cue() {}

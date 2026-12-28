@@ -2,3 +2,5 @@
 //! Material cues never drive gameplay, clocks, or analysis.
 #![forbid(unsafe_code)]
 pub mod material;
+
+pub mod voice;
