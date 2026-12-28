@@ -25,13 +25,13 @@ engine.cancel(&search_id);                  // gọi nhiều lần cũng đượ
 |---|---:|---:|---|
 | `easy` | 600 | 1 giây | Engine gốc |
 | `medium` | 20.000 | 2 giây | Engine gốc |
-| `hard` | 2.000.000 | 5 giây | Bản đã học mới nhất |
+| `hard` | không giới hạn | 5 giây | Bản đã học mới nhất |
 
 - Dễ nhìn trước khoảng một đến hai lượt, ngang engine chỉ tìm sâu 1 (54% điểm sau 120 ván) và kém tìm sâu 2 (28%).
 - Dễ và Vừa giữ engine gốc vì người chơi đã quen sức đó, và mức trong hồ sơ đo bằng nó. Chỉ Khó mạnh lên theo từng lần nâng cấp.
-- Khó nghĩ khoảng 2,5 giây trên máy đo. Đây là số tự đấu, chưa có người chơi thật thử.
+- Khó nghĩ đủ 5 giây, hoặc ít hơn khi ván có đồng hồ, khi chỉ có một nước đi, hay khi đã thấy chiếu hết. Trước đây dừng ở 2 triệu nút, nên engine nhanh lên thì chỉ trả lời sớm hơn chứ không mạnh hơn.
 
-Số nút quyết định sức chơi, nên cùng thế cờ thì máy nào cũng ra cùng nước, trừ khi hết thời gian trước. Hệ quả là máy đi lại đúng nước cũ nếu người chơi lặp lại đúng ván cũ.
+Ở Dễ và Vừa, số nút quyết định sức chơi, nên cùng thế cờ thì máy nào cũng ra cùng nước, trừ khi hết thời gian trước. Khó thì máy nhanh hơn chơi mạnh hơn. Hệ quả ở Dễ và Vừa là máy đi lại đúng nước cũ nếu người chơi lặp lại đúng ván cũ.
 
 ## Cách tìm
 
@@ -75,13 +75,22 @@ let upgrade = AutoUpgrade::start(&host, &dir, |event| { /* UpgradeEvent, có th�
 
 ### Bản kèm ứng dụng
 
-Bản này học từ thầy ngoài trên máy phát triển, không phải trên máy người chơi. Ứng dụng không chứa và không gọi engine ngoài nào.
+Bản này học từ thầy ngoài rồi tự học thêm một đợt, đều trên máy phát triển, không phải trên máy người chơi. Ứng dụng không chứa và không gọi engine ngoài nào.
+
+Đợt tự học, không có engine ngoài:
+
+- Engine tự đấu 20 phút trên 4 nhân, 800 nút mỗi nước, được 5,5 triệu thế. Mỗi thế lấy điểm engine tìm được và kết quả ván.
+- Học tiếp từ bản có thầy (`net-87026d7258111258`) 4 vòng, bước 0,0001. Mục tiêu gồm 80% điểm và 20% kết quả ván.
+- Kiểm định với chính bản đó, cùng cách tìm, 400 cặp ván, 20.000 nút: thắng 195, hòa 485, thua 120, được 54,7%, cận dưới 52,9%. Ở 0,1 giây mỗi nước, 400 ván: +23,5 ± 17,4 Elo.
+- Lặp lại đợt nữa từ bản mới thì không mạnh thêm: +1,3 ± 15,8 Elo sau 800 ván.
+
+Bản có thầy trước đó:
 
 - Học 22,8 triệu thế. Fairy-Stockfish tự đấu từ các khai cuộc ngẫu nhiên và tự chấm điểm từng thế, 100 tới 500 nút mỗi nước. Chỉ học điểm, không học kết quả ván.
 - Mạng cờ tướng của Fairy-Stockfish (`xiangqi-c07e94a5c7cb.nnue`) do nhóm Pikafish luyện, và README kho Networks của họ ghi các mạng luyện cho Fairy-Stockfish là CC0. Trang mạng của Fairy-Stockfish chỉ ghi rõ CC0 cho mạng từ năm 2026, còn mạng này đề ngày 2025-10-31.
 - Mã của Fairy-Stockfish và Pikafish theo GPLv3. Dự án không chép mã, chỉ dùng các kỹ thuật tìm nước đã công bố rộng rãi.
 - Pikafish chỉ làm đối thủ để đo sức. Giấy phép mạng của Pikafish cấm dùng thương mại, kể cả mạng luyện tiếp từ nó, nên không có điểm nào của Pikafish trong dữ liệu học.
-- Kiểm định với bản kèm ứng dụng trước (`net-de93dac08eb959fa`, tìm theo cách cũ), 200 cặp ván, 20.000 nút: thắng 395, hòa 4, thua 1.
+- Kiểm định với bản kèm ứng dụng trước nữa (`net-de93dac08eb959fa`, tìm theo cách cũ), 200 cặp ván, 20.000 nút: thắng 395, hòa 4, thua 1.
 - Đấu Pikafish (bản dựng từ mã nguồn, một luồng), 0,1 giây mỗi nước, 50 ván: thắng 1, hòa 30, thua 19.
 
 Cách luyện lại hay luyện tiếp bản này ở [`tools/teach`](../../tools/teach/README.md).
