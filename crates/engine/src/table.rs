@@ -1,4 +1,6 @@
-//! Bảng chuyển vị có dung lượng cố định.
+//! Bảng chuyển vị có dung lượng cố định, nhiều luồng dùng chung được mà không cần khóa.
+
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use dt_rules::Move;
 
@@ -16,7 +18,6 @@ pub(crate) enum Bound {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Entry {
-    key: u64,
     /// Lần tìm đã ghi hàng này. 0 là hàng trống.
     search: u16,
     pub score: i16,
@@ -27,28 +28,65 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    const EMPTY: Self = Self {
-        key: 0,
-        search: 0,
-        score: 0,
-        from: 0,
-        to: 0,
-        depth: 0,
-        bound: Bound::Order,
-    };
-
     /// Nước tốt nhất đã biết. Khóa có thể trùng ngẫu nhiên, nên phải kiểm tra lại.
     pub fn mv(&self) -> Option<Move> {
         (self.from != self.to)
             .then(|| Move::new(self.from, self.to))
             .flatten()
     }
+
+    fn pack(self) -> u64 {
+        u64::from(self.search)
+            | u64::from(self.score as u16) << 16
+            | u64::from(self.from) << 32
+            | u64::from(self.to) << 40
+            | u64::from(self.depth) << 48
+            | (self.bound as u64) << 56
+    }
+
+    fn unpack(data: u64) -> Self {
+        Self {
+            search: data as u16,
+            score: (data >> 16) as i16,
+            from: (data >> 32) as u8,
+            to: (data >> 40) as u8,
+            depth: (data >> 48) as u8,
+            bound: match data >> 56 {
+                0 => Bound::Order,
+                1 => Bound::Exact,
+                2 => Bound::Lower,
+                _ => Bound::Upper,
+            },
+        }
+    }
+}
+
+/// Hai luồng có thể ghi một hàng cùng lúc và để lại nửa này nửa kia. Khóa được trộn với dữ liệu,
+/// nên hàng như thế không khớp khóa nào và coi như trống.
+#[derive(Default)]
+struct Slot {
+    mixed: AtomicU64,
+    data: AtomicU64,
+}
+
+impl Slot {
+    /// Khóa và nội dung.
+    fn load(&self) -> (u64, Entry) {
+        let data = self.data.load(Relaxed);
+        (self.mixed.load(Relaxed) ^ data, Entry::unpack(data))
+    }
+
+    fn store(&self, key: u64, entry: Entry) {
+        let data = entry.pack();
+        self.mixed.store(key ^ data, Relaxed);
+        self.data.store(data, Relaxed);
+    }
 }
 
 /// Mỗi cặp hàng gồm một hàng giữ kết quả sâu nhất và một hàng luôn bị ghi đè.
 /// Hàng của lần tìm trước coi như trống, nên kết quả chỉ phụ thuộc đầu vào.
 pub(crate) struct Table {
-    pairs: Vec<[Entry; 2]>,
+    pairs: Vec<[Slot; 2]>,
     search: u16,
     /// Lần tìm đầu tiên còn được dùng lại. Bằng `search` là quên hết các lần trước.
     since: u16,
@@ -57,24 +95,24 @@ pub(crate) struct Table {
 impl Table {
     /// Số cặp là lũy thừa của 2 lớn nhất không vượt `bytes`. 0 là tắt bảng.
     pub fn new(bytes: usize) -> Self {
-        let most = bytes / size_of::<[Entry; 2]>();
+        let most = bytes / size_of::<[Slot; 2]>();
         let count = if most == 0 { 0 } else { 1 << most.ilog2() };
         Self {
-            pairs: vec![[Entry::EMPTY; 2]; count],
+            pairs: (0..count).map(|_| Default::default()).collect(),
             search: 0,
             since: 0,
         }
     }
 
     pub fn bytes(&self) -> usize {
-        self.pairs.len() * size_of::<[Entry; 2]>()
+        self.pairs.len() * size_of::<[Slot; 2]>()
     }
 
     /// `keep` là dùng tiếp kết quả của các lần tìm trước trong cùng ván.
     pub fn start_search(&mut self, keep: bool) {
         self.search = self.search.wrapping_add(1);
         if self.search == 0 {
-            self.pairs.fill([Entry::EMPTY; 2]);
+            self.pairs.fill_with(Default::default);
             self.search = 1;
             self.since = 1;
         }
@@ -87,41 +125,49 @@ impl Table {
         (!self.pairs.is_empty()).then(|| key as usize & (self.pairs.len() - 1))
     }
 
+    /// Hàng còn dùng được trong lần tìm này.
+    fn live(&self, entry: &Entry) -> bool {
+        entry.search >= self.since && entry.search != 0
+    }
+
     pub fn get(&self, key: u64) -> Option<Entry> {
         let pair = &self.pairs[self.slot(key)?];
         pair.iter()
-            .copied()
-            .find(|e| e.key == key && e.search >= self.since && e.search != 0)
+            .map(Slot::load)
+            .find(|(k, e)| *k == key && self.live(e))
+            .map(|(_, e)| e)
     }
 
-    pub fn put(&mut self, key: u64, depth: u8, bound: Bound, score: i16, mv: Option<Move>) {
+    pub fn put(&self, key: u64, depth: u8, bound: Bound, score: i16, mv: Option<Move>) {
         let Some(slot) = self.slot(key) else {
             return;
         };
         let search = self.search;
-        let pair = &mut self.pairs[slot];
-        let since = self.since;
-        let same = |e: &Entry| e.key == key && e.search >= since && e.search != 0;
+        let pair = &self.pairs[slot];
+        let known = [pair[0].load(), pair[1].load()];
+        let same = |(k, e): &(u64, Entry)| *k == key && self.live(e);
         // Nước gợi ý không được xóa một điểm còn dùng được của chính thế này.
-        if bound == Bound::Order && pair.iter().any(|e| same(e) && e.bound != Bound::Order) {
+        if bound == Bound::Order && known.iter().any(|e| same(e) && e.1.bound != Bound::Order) {
             return;
         }
-        let deep = &pair[0];
-        let index = usize::from(!(same(deep) || deep.search != search || deep.depth <= depth));
-        let old = pair.iter().find(|e| same(e)).and_then(Entry::mv);
-        if index == 0 && !same(&pair[0]) {
-            pair[1] = pair[0];
+        let deep = &known[0];
+        let index = usize::from(!(same(deep) || deep.1.search != search || deep.1.depth <= depth));
+        let old = known.iter().find(|e| same(e)).and_then(|e| e.1.mv());
+        if index == 0 && !same(deep) {
+            pair[1].store(deep.0, deep.1);
         }
         let (from, to) = mv.or(old).map_or((0, 0), |mv| (mv.from(), mv.to()));
-        pair[index] = Entry {
+        pair[index].store(
             key,
-            search,
-            score,
-            from,
-            to,
-            depth,
-            bound,
-        };
+            Entry {
+                search,
+                score,
+                from,
+                to,
+                depth,
+                bound,
+            },
+        );
     }
 }
 
@@ -144,7 +190,7 @@ mod tests {
 
     #[test]
     fn keeps_the_deepest_and_forgets_the_previous_search() {
-        let mut table = Table::new(size_of::<[Entry; 2]>());
+        let mut table = Table::new(size_of::<[Slot; 2]>());
         table.start_search(false);
         let mv = "h2e2".parse().ok();
         table.put(1, 9, Bound::Exact, 50, mv);

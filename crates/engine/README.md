@@ -1,6 +1,17 @@
 # dt-engine
 
-Engine Cờ tướng của Dịch Trận, do đội B phụ trách. Viết bằng Rust, chạy offline bằng CPU, một luồng. Luật lấy hoàn toàn từ `dt-rules`. Chỉ chơi cờ tướng thường, chưa có cờ úp.
+Engine Cờ tướng của Dịch Trận, do đội B phụ trách. Viết bằng Rust, chạy offline bằng CPU. Luật lấy hoàn toàn từ `dt-rules`. Chơi cờ tướng thường và cờ úp.
+
+
+## Cờ úp
+
+`dt_engine::co_up` là engine riêng cho cờ úp, vì quân úp làm mọi thứ khác đi.
+
+- Máy chỉ nhận `CoUpSnapshot` đã lọc cho ghế của nó, đúng những gì một người ngồi chỗ đó được thấy. Nó không biết quân úp nào là quân gì, và không biết quân úp nào của mình đã bị ăn.
+- Nước lật quân có nhiều kết quả. Điểm của nó là trung bình theo xác suất từng quân còn trong túi. Mỗi nước lật thử trước với một quân "giá trung bình", nước nào có vẻ hơn mới xét từng khả năng.
+- Chấm điểm bằng tay: giá quân, chỗ đứng, và quân úp tính 60% giá trung bình của túi. Tính cao hơn thì máy ngại lật quân. Chưa có mạng học.
+- Dễ tìm 300 nút, Vừa 10.000 nút, Khó nghĩ 5 giây. Đều một luồng.
+- `cino-co-up match <A> <B> <nút hoặc 100ms> <số cặp> <đợt>` cho hai bộ số đấu nhau. Mỗi cặp đánh hai ván đổi màu với cùng thứ tự bốc quân.
 
 ## Dùng từ desktop
 
@@ -15,7 +26,7 @@ engine.cancel(&search_id);                  // gọi nhiều lần cũng đượ
 - Mỗi yêu cầu được nhận có nhiều `info` rồi đúng một sự kiện cuối: `best` hoặc `cancelled`.
 - Mỗi lúc chỉ có một lần tìm. Yêu cầu mới hủy yêu cầu cũ.
 - Yêu cầu sai trả `JobError` ngay: model lạ, bản cài luật chưa hỗ trợ, snapshot không khớp lịch sử. Engine không tự đổi model hay luật.
-- `limits.threads` lớn hơn 1 vẫn chạy một luồng.
+- `limits.threads` là số luồng cùng tìm, nhiều nhất bằng số nhân. Một luồng thì cùng đầu vào luôn cho cùng kết quả khi giới hạn bằng số nút. Từ hai luồng trở lên thì không. Các luồng dùng chung bảng chuyển vị, mỗi luồng giữ lịch sử nước đi riêng (thêm khoảng 4 MiB), và nước đi luôn là của luồng chính. Nơi không mở được luồng, như trình duyệt, thì chạy một luồng.
 - Hết ngân sách trước khi xong vòng đầu thì trả nước tốt nhất trong số đã thử, `depth` 0 và `pv` rỗng. Mức Dễ gặp việc này ở khoảng 6% thế cờ.
 - Ván đã kết thúc thì `move` là null, `reason` là lý do.
 

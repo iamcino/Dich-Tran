@@ -24,7 +24,7 @@ mod position;
 mod types;
 mod wxf;
 
-pub use co_up::{CoUpPosition, DrawError, Drawn};
+pub use co_up::{CoUpPosition, DrawError, Drawn, co_up_attacked, co_up_moves};
 pub use fen::FenError;
 pub use handicap::HandicapError;
 pub use outcome::{Outcome, Pace, Reason, Ruleset, Terms, UnknownRuleset, Winner};

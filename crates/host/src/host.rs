@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     fmt,
+    num::NonZeroU16,
     path::Path,
     sync::{
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
@@ -263,7 +264,30 @@ impl Host {
     /// Tạo ván cờ úp tại rev 0. Lệnh chơi vẫn gửi qua [`Host::submit`].
     pub fn create_co_up(&self, match_id: &Id, setup: CoUpSetup) -> Result<CoUpState> {
         let id = match_id.clone();
-        self.call(move |w, now| w.create_co_up(id, setup, now))
+        self.call(move |w, now| w.create_co_up(id, setup, None, now))
+    }
+
+    /// Như [`Host::create_co_up`], với một ghế do máy cầm, theo cách của
+    /// [`Host::create_vs_engine`].
+    pub fn create_co_up_vs_engine(
+        &self,
+        match_id: &Id,
+        setup: CoUpSetup,
+        seat: EngineSeat,
+    ) -> Result<CoUpState> {
+        let id = match_id.clone();
+        self.call(move |w, now| w.create_co_up(id, setup, Some(seat), now))
+    }
+
+    /// Như [`Host::engine_turn`], cho ván cờ úp. Việc nhận về chỉ có những gì ghế máy được thấy,
+    /// để đưa cho `dt_engine::Engine::search_co_up`. Nước của máy vào ván qua
+    /// [`Host::submit_best`].
+    pub fn co_up_engine_turn(&self, who: &Id, match_id: &Id) -> Result<dt_engine::co_up::Job> {
+        let (who, id) = (who.clone(), match_id.clone());
+        self.call(move |w, now| {
+            w.expire_match(&id, now)?;
+            w.open_co_up(&id)?.think(&who, now)
+        })
     }
 
     /// Ván cờ úp như `who` được thấy. `who` phải lấy từ phiên đã xác thực.
@@ -623,19 +647,28 @@ impl Worker {
         Ok(state)
     }
 
-    fn create_co_up(&mut self, id: Id, setup: CoUpSetup, now: Instant) -> Result<CoUpState> {
+    fn create_co_up(
+        &mut self,
+        id: Id,
+        mut setup: CoUpSetup,
+        engine: Option<EngineSeat>,
+        now: Instant,
+    ) -> Result<CoUpState> {
+        engine::take_seat([&mut setup.red, &mut setup.black], engine)
+            .map_err(HostError::BadSetup)?;
+        let seat = engine.as_ref().map(to_json).transpose()?;
         let saved = to_json(&setup)?;
         let mut game = co_up::Game::new(id.clone(), setup);
         let image = game.snapshot(Viewer::Public).map_err(HostError::Corrupt)?;
         let new = NewMatch {
             setup: &saved,
-            engine: None,
+            engine: seat.as_deref(),
             edition: co_up::EDITION,
             snapshot: &image,
         };
         self.store.create(&new, wall_ms())?;
         game.start_clock(now);
-        let table = co_up::Table::new(game, Vec::new());
+        let table = co_up::Table::new(game, engine, Vec::new());
         let state = table
             .state(Viewer::Public, now)
             .map_err(HostError::Corrupt)?;
@@ -707,7 +740,13 @@ impl Worker {
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
         engine::ready(&entry.game, seat.side)?;
         let model = engine::opponent(seat.level, &entry.model);
-        let job = engine::job(&entry.game, seat.level, &model, now)?;
+        let job = engine::job(
+            &entry.game,
+            seat.level,
+            &model,
+            engine::threads(seat.level),
+            now,
+        )?;
         entry.searches.play(&job);
         Ok(job)
     }
@@ -722,7 +761,7 @@ impl Worker {
         let own = engine::own_side(game, who, entry.engine)
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
         engine::ready(game, own)?;
-        let job = engine::job(game, level, &entry.model, now)?;
+        let job = engine::job(game, level, &entry.model, NonZeroU16::MIN, now)?;
         entry.searches.hint(&job);
         Ok(job)
     }
@@ -737,7 +776,10 @@ impl Worker {
         else {
             return Ok(None);
         };
-        let entry = self.open_common(match_id)?;
+        let entry = match self.open_match(match_id)? {
+            Entry::Common(entry) => entry,
+            Entry::CoUp(_) => return self.submit_co_up_best(event, now),
+        };
         let snapshot = entry.game.snapshot();
         let active = entry.searches.playing();
         if !event.matches_active_search(&snapshot, active) {
@@ -762,6 +804,40 @@ impl Worker {
         });
         // Quyền ghế, rev và luật được kiểm lại như lệnh của người. Ghi xong thì `commit`
         // xóa lần tìm, ghi lỗi thì còn nguyên để gửi lại.
+        self.submit(&engine::identity(), command, now).map(Some)
+    }
+
+    fn submit_co_up_best(&mut self, event: &EngineEvent, now: Instant) -> Result<Option<Receipt>> {
+        let EngineEvent::Best {
+            match_id,
+            search_id,
+            rev,
+            mv,
+            ..
+        } = event
+        else {
+            return Ok(None);
+        };
+        let table = self.open_co_up(match_id)?;
+        if !table.awaits(search_id, *rev) {
+            return Ok(None);
+        }
+        let Some(mv) = *mv else {
+            table.forget_search();
+            return Ok(Some(Receipt {
+                ok: false,
+                request_id: search_id.clone(),
+                applied_rev: None,
+                error: Some(ErrorCode::IllegalMove),
+            }));
+        };
+        let command = WireCommand::Game(Command {
+            v: V1,
+            match_id: match_id.clone(),
+            expected_rev: *rev,
+            request_id: search_id.clone(),
+            action: Action::Move { mv },
+        });
         self.submit(&engine::identity(), command, now).map(Some)
     }
 
@@ -893,6 +969,14 @@ impl Worker {
     }
 
     fn load_co_up(&mut self, id: &Id, setup: CoUpSetup, saved: &Saved) -> Result<Entry> {
+        let engine = parse_seat(saved.engine.as_deref()).map_err(corrupt)?;
+        let holds = |side| match side {
+            Side::Red => &setup.red,
+            Side::Black => &setup.black,
+        };
+        if engine.is_some_and(|seat| engine::identity() != *holds(seat.side)) {
+            return Err(HostError::Corrupt("ghế máy không khớp với ván".into()));
+        }
         let records: Vec<co_up::Record> = parse_events(saved)?;
         let game = co_up::Game::replay(id.clone(), setup, saved.edition, &records)
             .map_err(HostError::Corrupt)?;
@@ -902,7 +986,7 @@ impl Worker {
             Ok(old) if old.rev > image.rev => return Err(missing_tail()),
             _ => self.store.repair(&image)?,
         }
-        let table = co_up::Table::new(game, records);
+        let table = co_up::Table::new(game, engine, records);
         Ok(Entry::CoUp(Box::new(table)))
     }
 
@@ -962,6 +1046,7 @@ impl Worker {
                 Some(CoUpSummary {
                     match_id: row.match_id.try_into().ok()?,
                     setup: serde_json::from_str(&row.setup).ok()?,
+                    engine: parse_seat(row.engine.as_deref()).ok()?,
                     status: image.status,
                     ply: image.ply,
                     winner: image.winner,

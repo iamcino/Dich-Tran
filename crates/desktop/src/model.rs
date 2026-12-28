@@ -241,6 +241,8 @@ impl DesktopUpgrade {
 pub struct GameModel {
     engine: Option<Engine>,
     search: Option<Search>,
+    /// The machine's running cờ úp search.
+    co_up_search: Option<(Id, Receiver<EngineEvent>)>,
     failed_search: Option<(Id, u64)>,
     pub engine_choice: Option<EngineSeat>,
     pub adaptive_choice: bool,
@@ -345,7 +347,7 @@ impl GameModel {
         let covered = host.list_co_up()?;
         let latest_co_up = covered
             .iter()
-            .find(|s| s.setup.red == who && s.setup.black == who);
+            .find(|s| s.setup.red == who || s.setup.black == who);
         let co_up = if let Some(s) =
             latest_co_up.filter(|s| ordinary.first().is_none_or(|v| s.updated_ms > v.updated_ms))
         {
@@ -366,18 +368,19 @@ impl GameModel {
         let engine_choice = live
             .as_ref()
             .and_then(|s| s.engine)
-            .map(|_| last_machine.seat);
+            .map(|_| last_machine.seat)
+            .or_else(|| co_up.as_ref().and_then(|s| s.state().engine));
         let home = live.is_none() && co_up.is_none();
-        let ruleset = if engine_choice.is_some() {
+        let ruleset = if live.as_ref().is_some_and(|s| s.engine.is_some()) {
             last_machine.ruleset
         } else {
             live.as_ref().map_or(Ruleset::CasualV1, |s| s.setup.ruleset)
         };
         let co_up_choice = co_up.is_some();
-        let control = if engine_choice.is_some() {
-            last_machine.control
-        } else if let Some(covered) = co_up.as_ref() {
+        let control = if let Some(covered) = co_up.as_ref() {
             covered.state().setup.control
+        } else if engine_choice.is_some() {
+            last_machine.control
         } else {
             live.as_ref().and_then(|s| s.setup.control)
         };
@@ -398,6 +401,7 @@ impl GameModel {
         Ok(Self {
             engine: None,
             search: None,
+            co_up_search: None,
             failed_search: None,
             engine_choice,
             adaptive_choice: last_machine.adaptive,
@@ -1166,6 +1170,14 @@ impl GameModel {
         self.untimed_choice = q.control.is_none();
         self.ruleset = q.ruleset;
     }
+    /// Switch the cờ úp setup between two people and the machine. The saved
+    /// ordinary machine setup is only the starting point, never overwritten.
+    pub fn toggle_co_up_machine(&mut self) {
+        self.engine_choice = match self.engine_choice {
+            Some(_) => None,
+            None => Some(self.last_machine.seat),
+        };
+    }
     pub fn choose_adaptive(&mut self, adaptive: bool) {
         self.adaptive_choice = adaptive;
         if adaptive {
@@ -1277,7 +1289,7 @@ impl GameModel {
             if start.is_some() {
                 return Err("Cờ úp chưa hỗ trợ cờ chấp hoặc cờ thế.".into());
             }
-            return self.create_co_up(self.chosen_control());
+            return self.create_co_up(self.chosen_control(), self.engine_choice);
         }
         let setup = self.prepare_start(start)?;
         let preferences = self.engine_choice.map(|seat| QuickSettings {
@@ -1303,8 +1315,9 @@ impl GameModel {
         }
         if let Some(covered) = self.co_up.as_ref() {
             let control = covered.state().setup.control;
+            let seat = covered.state().engine;
             self.co_up_choice = true;
-            return self.create_co_up(control);
+            return self.create_co_up(control, seat);
         }
         let Some(live) = self.live.as_ref() else {
             return Ok(());
@@ -1343,6 +1356,7 @@ impl GameModel {
     fn create_co_up(
         &mut self,
         control: Option<TimeControl>,
+        seat: Option<EngineSeat>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         self.clear_game_review();
         self.cancel_search();
@@ -1358,12 +1372,12 @@ impl GameModel {
             self.return_live();
             self.intent(Action::Pause {})?;
         }
-        let session = CoUpSession::start(&self.host, self.who.clone(), control)?;
+        let session = CoUpSession::start_with(&self.host, self.who.clone(), control, seat)?;
         self.co_up = Some(session);
         self.live = None;
         self.co_up_reveal = None;
         self.co_up_choice = true;
-        self.engine_choice = None;
+        self.engine_choice = seat;
         self.home = false;
         self.review = None;
         self.selected = None;
@@ -1475,7 +1489,10 @@ impl GameModel {
         Ok(changed)
     }
     pub fn seat(&self) -> Option<EngineSeat> {
-        self.live.as_ref()?.engine
+        match self.co_up_state() {
+            Some(covered) => covered.engine,
+            None => self.live.as_ref()?.engine,
+        }
     }
     pub fn human_side(&self) -> Option<Side> {
         self.seat().map(|seat| {
@@ -1487,6 +1504,9 @@ impl GameModel {
         })
     }
     pub fn machine_turn(&self) -> bool {
+        if let Some(session) = self.co_up.as_ref() {
+            return session.machine_turn();
+        }
         self.seat()
             .zip(self.snapshot())
             .is_some_and(|(seat, s)| s.turn == seat.side && s.status == Status::Active)
@@ -1495,7 +1515,11 @@ impl GameModel {
     /// Review on the human's own clock, untimed games, and paused/finished
     /// matches remains available.
     pub fn machine_clock_running(&self) -> bool {
-        self.machine_turn() && self.live.as_ref().is_some_and(|s| s.clock.is_some())
+        let clock = match self.co_up_state() {
+            Some(covered) => covered.clock,
+            None => self.live.as_ref().and_then(|s| s.clock),
+        };
+        self.machine_turn() && clock.is_some()
     }
     pub fn can_play(&self) -> bool {
         !self.home
@@ -1523,6 +1547,11 @@ impl GameModel {
                 if let Some(engine) = &self.engine {
                     engine.cancel(search_id);
                 }
+            }
+        }
+        if let Some((search_id, _)) = self.co_up_search.take() {
+            if let Some(engine) = &self.engine {
+                engine.cancel(&search_id);
             }
         }
         self.hint_move = None;
@@ -1556,6 +1585,10 @@ impl GameModel {
         Ok(())
     }
     pub fn engine_failed(&self) -> bool {
+        if let Some(covered) = self.co_up_state() {
+            let now = (covered.snapshot.match_id.clone(), covered.snapshot.rev);
+            return self.failed_search == Some(now);
+        }
         self.snapshot().is_some_and(|s| {
             self.failed_search
                 .as_ref()
@@ -1566,7 +1599,7 @@ impl GameModel {
         self.search.as_ref().is_some_and(|s| s.hint)
     }
     pub fn can_hint(&self) -> bool {
-        self.can_play() && self.seat().is_some() && self.search.is_none()
+        self.can_play() && self.co_up.is_none() && self.seat().is_some() && self.search.is_none()
     }
     pub fn request_hint(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.request_hint_level(HintRequestLevel::Move)
@@ -1610,6 +1643,9 @@ impl GameModel {
         {
             self.cancel_search();
             return Ok(false);
+        }
+        if self.co_up.is_some() {
+            return self.poll_co_up_engine();
         }
         let current = self.snapshot().unwrap().clone();
         if let Some(search) = self.search.as_ref() {
@@ -1708,6 +1744,80 @@ impl GameModel {
             return Ok(true);
         }
         Ok(false)
+    }
+    /// Cờ úp has its own request type: the machine only ever receives its own
+    /// seat's filtered view, prepared by the Host.
+    fn poll_co_up_engine(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        if !self.machine_turn() {
+            self.cancel_search();
+            return Ok(false);
+        }
+        let Some(covered) = self.co_up_state() else {
+            return Ok(false);
+        };
+        let now = (covered.snapshot.match_id.clone(), covered.snapshot.rev);
+        if let Some((_, events)) = self.co_up_search.as_ref() {
+            let mut progress = false;
+            let end = loop {
+                match events.try_recv() {
+                    Ok(EngineEvent::Info { depth, .. }) => {
+                        progress |= self.search_depth != Some(depth);
+                        self.search_depth = Some(depth);
+                    }
+                    Ok(event) => break Some(event),
+                    Err(mpsc::TryRecvError::Empty) => return Ok(progress),
+                    Err(mpsc::TryRecvError::Disconnected) => break None,
+                }
+            };
+            self.co_up_search = None;
+            self.search_depth = None;
+            let receipt = match end {
+                Some(event) => self.host.submit_best(event),
+                None => Ok(None),
+            };
+            match receipt {
+                Ok(Some(receipt)) if receipt.ok => {
+                    self.message.clear();
+                    self.co_up_update(|session, host| session.refresh(host))?;
+                }
+                Ok(_) => {
+                    self.failed_search = Some(now);
+                    self.message = "Máy không trả nước hợp lệ.".into();
+                }
+                Err(error) => {
+                    self.failed_search = Some(now);
+                    return Err(error.into());
+                }
+            }
+            return Ok(true);
+        }
+        if self.failed_search.as_ref() == Some(&now) {
+            return Ok(false);
+        }
+        let started = self.start_co_up_search(&now.0);
+        if let Err(error) = started {
+            self.failed_search = Some(now);
+            return Err(error);
+        }
+        self.message = "Máy đang nghĩ…".into();
+        Ok(true)
+    }
+    fn start_co_up_search(&mut self, match_id: &Id) -> Result<(), Box<dyn std::error::Error>> {
+        let job = self.host.co_up_engine_turn(&self.who, match_id)?;
+        let search_id = job.search_id.clone();
+        if self.engine.is_none() {
+            self.engine = Some(Engine::start(64 << 20)?);
+        }
+        let (tx, events) = mpsc::channel();
+        self.engine
+            .as_ref()
+            .ok_or("Engine chưa chạy")?
+            .search_co_up(job, move |event| {
+                let _ = tx.send(event);
+            })?;
+        self.search_depth = None;
+        self.co_up_search = Some((search_id, events));
+        Ok(())
     }
     /// All UI entrypoints share one capability gate. This includes legacy saved
     /// tournament setups, which may contain allow_undo=true before PR #11.
@@ -2594,6 +2704,41 @@ mod tests {
         model.quick_play().unwrap();
         assert_eq!(model.seat().unwrap().level, Level::Medium);
         assert_eq!(model.training_profile().unwrap().estimate, None);
+    }
+
+    #[test]
+    fn co_up_against_the_machine_answers_and_survives_restart() {
+        let temp = Temp::new();
+        let file = temp.0.join("co-up.sqlite");
+        let mut model = GameModel::open(&file).unwrap();
+        model.co_up_choice = true;
+        model.toggle_co_up_machine();
+        model.engine_choice = Some(EngineSeat {
+            side: Side::Red,
+            level: Level::Easy,
+        });
+        model.untimed_choice = true;
+        model.start_new().unwrap();
+        assert_eq!(model.human_side(), Some(Side::Black));
+        assert!(model.machine_turn() && !model.can_play() && !model.can_hint());
+        assert!(model.poll_engine().unwrap());
+        let started = Instant::now();
+        while model.co_up_state().unwrap().snapshot.ply == 0 {
+            assert!(started.elapsed().as_secs() < 20, "{}", model.message);
+            model.poll_engine().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(model.take_co_up_reveal().is_some());
+        assert!(model.can_play() && !model.machine_turn());
+        assert!(!model.poll_engine().unwrap());
+        let mv = model.legal_moves()[0];
+        model.drag_to(mv.from(), mv.to()).unwrap();
+        assert!(model.machine_turn());
+        drop(model);
+        let model = GameModel::open(&file).unwrap();
+        assert_eq!(model.human_side(), Some(Side::Black));
+        assert_eq!(model.match_status(), Some(Status::Paused));
+        assert!(model.co_up_choice && model.engine_choice.is_some());
     }
 
     #[test]

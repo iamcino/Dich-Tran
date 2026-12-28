@@ -43,11 +43,13 @@ pub struct Player {
     pub terms: Terms,
     /// Bản dựng khác, chạy ở tiến trình riêng.
     other: Option<String>,
+    /// Số luồng cùng nghĩ một nước.
+    pub threads: usize,
 }
 
 /// Một bên đang ngồi vào bàn.
 pub enum Seat {
-    Here(Box<Searcher>, Options, Terms),
+    Here(Box<Searcher>, Options, Terms, usize),
     Other(Child, ChildStdin, BufReader<ChildStdout>),
     Teacher(Uci),
 }
@@ -65,7 +67,11 @@ impl Seat {
     /// Nước đi và điểm nhìn từ bên đi.
     pub fn think(&mut self, from: &str, pos: &Position, limits: Limits) -> Result<(Move, i32)> {
         match self {
-            Seat::Here(searcher, options, terms) => {
+            Seat::Here(searcher, options, terms, threads) => {
+                let limits = Limits {
+                    threads: *threads,
+                    ..limits
+                };
                 let cancel = CancelToken::default();
                 // Luật thi đấu xử xong ván sớm hơn, mà bên này vẫn phải có nước.
                 let over = pos.outcome_under(*terms).is_some();
@@ -123,6 +129,7 @@ impl Player {
         };
         let mut options = Options::default();
         let mut terms = terms();
+        let mut threads = 1;
         let numbers = match numbers.strip_prefix('@') {
             Some(path) => fs::read_to_string(path)?.replace(['\n', ' '], ""),
             None => numbers.to_owned(),
@@ -130,6 +137,7 @@ impl Player {
         for word in numbers.split(',').filter(|w| !w.is_empty()) {
             let (name, value) = word.split_once('=').ok_or("thiếu dấu =")?;
             match name {
+                "threads" => threads = value.parse()?,
                 "wxf" => terms = Terms::new(Ruleset::Wxf2018, Pace::Standard),
                 "off" => options.tune = Tune::OFF,
                 "futility" => options.futility = value != "0",
@@ -147,6 +155,7 @@ impl Player {
             options,
             terms,
             other: None,
+            threads,
         })
     }
 
@@ -157,7 +166,7 @@ impl Player {
         }
         let Some(path) = &self.other else {
             let searcher = Box::new(self.searcher());
-            return Ok(Seat::Here(searcher, self.options, self.terms));
+            return Ok(Seat::Here(searcher, self.options, self.terms, self.threads));
         };
         let mut child = Command::new(path)
             .args(["serve", "-"])
@@ -406,7 +415,7 @@ pub fn spsa(
             let rate = ((now + settle) / (steps as f64 + settle)).powf(-0.602);
             let at = state.lock().map_err(|_| "một luồng bị lỗi")?.0.clone();
             for (side, seat) in [1.0, -1.0].into_iter().zip(&mut players) {
-                let Seat::Here(_, options, _) = seat else {
+                let Seat::Here(_, options, ..) = seat else {
                     return Err("spsa chỉ chỉnh bản đang dựng".into());
                 };
                 for ((knob, value), flip) in knobs.iter().zip(&at).zip(&flips) {
@@ -465,6 +474,10 @@ pub fn check(side: &str, file: &str) -> Result<()> {
 pub fn speed(side: &str, limit: &str) -> Result<()> {
     let player = Player::parse(side)?;
     let (_, limits) = limits(limit)?;
+    let limits = Limits {
+        threads: player.threads,
+        ..limits
+    };
     let mut searcher = player.searcher();
     let (mut nodes, mut depth, started) = (0, 0, Instant::now());
     let cancel = CancelToken::default();

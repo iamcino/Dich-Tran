@@ -121,7 +121,11 @@ fn terms() -> Terms {
     Terms::new(Ruleset::CasualV1, Pace::Standard)
 }
 
+/// Số việc làm cùng lúc: mỗi nhân một việc, hoặc `CINO_JOBS` khi mỗi việc tự dùng nhiều nhân.
 fn cores() -> usize {
+    if let Some(jobs) = std::env::var("CINO_JOBS").ok().and_then(|n| n.parse().ok()) {
+        return jobs;
+    }
     thread::available_parallelism().map_or(1, usize::from)
 }
 

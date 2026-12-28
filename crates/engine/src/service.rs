@@ -15,8 +15,8 @@ use dt_protocol::{EngineEvent, EngineRequest, Id, Move, Side, Snapshot, Square};
 use dt_rules::{Color, Position, Terms};
 
 use crate::{
-    Net,
-    search::{CancelToken, Finish, Limits, Options, Report, Searcher},
+    Net, co_up,
+    search::{CancelToken, Finish, Limits, Options, Report, STACK, Searcher},
 };
 
 /// Mã `model` của engine gốc: đánh giá viết tay, không cần tệp trọng số.
@@ -78,9 +78,6 @@ pub(crate) fn search_options(net: Option<&Arc<Net>>) -> Options {
         Some(_) => Options::default(),
     }
 }
-
-/// Luồng tìm đệ quy sâu tới [`crate::MAX_PLY`], rộng hơn ngăn xếp mặc định cho chắc.
-const STACK: usize = 8 << 20;
 
 /// Một yêu cầu tìm kèm bối cảnh luật mà Snapshot v1 chưa mang.
 #[derive(Clone, Debug)]
@@ -168,6 +165,9 @@ impl Task {
             limits: Limits {
                 nodes: limits.nodes.get(),
                 time: Some(Duration::from_millis(limits.time_ms.get())),
+                // Nhiều luồng hơn số nhân chỉ làm chậm.
+                threads: usize::from(limits.threads.get())
+                    .min(thread::available_parallelism().map_or(1, usize::from)),
                 ..Limits::default()
             },
             cancel: job.cancel,
@@ -237,6 +237,28 @@ impl Task {
     }
 }
 
+/// Việc cho luồng của engine.
+enum Work {
+    Common(Box<Task>),
+    CoUp(Box<co_up::Task>),
+}
+
+impl Work {
+    fn search_id(&self) -> &Id {
+        match self {
+            Work::Common(task) => &task.search_id,
+            Work::CoUp(task) => &task.job.search_id,
+        }
+    }
+
+    fn cancel(&self) -> &CancelToken {
+        match self {
+            Work::Common(task) => &task.cancel,
+            Work::CoUp(task) => &task.job.cancel,
+        }
+    }
+}
+
 type Sink = Box<dyn FnMut(EngineEvent) + Send>;
 
 /// Engine chạy nền, mỗi lúc một lần tìm.
@@ -244,7 +266,7 @@ type Sink = Box<dyn FnMut(EngineEvent) + Send>;
 /// Mỗi yêu cầu được nhận sẽ có đúng một sự kiện cuối: `best` hoặc `cancelled`.
 /// Hủy `Engine` thì lần tìm đang chạy cũng bị hủy và luồng dừng hẳn.
 pub struct Engine {
-    tasks: Option<Sender<(Task, Sink)>>,
+    tasks: Option<Sender<(Work, Sink)>>,
     current: Mutex<Option<(Id, CancelToken)>>,
     worker: Option<JoinHandle<()>>,
 }
@@ -272,15 +294,31 @@ impl Engine {
         job: EngineJob,
         sink: impl FnMut(EngineEvent) + Send + 'static,
     ) -> Result<(), JobError> {
-        let task = Task::new(job)?;
+        self.start_work(Work::Common(Box::new(Task::new(job)?)), sink)
+    }
+
+    /// Như [`Engine::search`], cho một ghế của ván cờ úp.
+    pub fn search_co_up(
+        &self,
+        job: co_up::Job,
+        sink: impl FnMut(EngineEvent) + Send + 'static,
+    ) -> Result<(), JobError> {
+        self.start_work(Work::CoUp(Box::new(co_up::Task::new(job)?)), sink)
+    }
+
+    fn start_work(
+        &self,
+        work: Work,
+        sink: impl FnMut(EngineEvent) + Send + 'static,
+    ) -> Result<(), JobError> {
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, old)) = current.replace((task.search_id.clone(), task.cancel.clone())) {
+        if let Some((_, old)) = current.replace((work.search_id().clone(), work.cancel().clone())) {
             old.cancel();
         }
         self.tasks
             .as_ref()
             .ok_or(JobError::Stopped)?
-            .send((task, Box::new(sink)))
+            .send((work, Box::new(sink)))
             .map_err(|_| JobError::Stopped)
     }
 
@@ -311,26 +349,36 @@ impl Drop for Engine {
     }
 }
 
-fn serve(queue: &Receiver<(Task, Sink)>, table_bytes: usize) {
+fn serve(queue: &Receiver<(Work, Sink)>, table_bytes: usize) {
     let mut player = Model::default();
     let mut searcher = player.searcher(table_bytes);
-    for (task, mut sink) in queue {
-        // Điểm trong bảng thuộc về bộ đánh giá cũ, nên đổi bản là làm bảng mới.
-        if task.player != player {
-            player = task.player.clone();
-            searcher = player.searcher(table_bytes);
-        }
-        let search_id = task.search_id.clone();
+    // Chỉ tốn RAM khi có người chơi cờ úp.
+    let mut covered: Option<co_up::Searcher> = None;
+    for (work, mut sink) in queue {
+        let search_id = work.search_id().clone();
         let mut ended = false;
-        let run = catch_unwind(AssertUnwindSafe(|| {
-            task.run(&mut searcher, &mut |event| {
-                ended = !matches!(event, EngineEvent::Info { .. });
-                sink(event);
-            });
+        let mut emit = |event: EngineEvent| {
+            ended = !matches!(event, EngineEvent::Info { .. });
+            sink(event);
+        };
+        let run = catch_unwind(AssertUnwindSafe(|| match work {
+            Work::Common(task) => {
+                // Điểm trong bảng thuộc về bộ đánh giá cũ, nên đổi bản là làm bảng mới.
+                if task.player != player {
+                    player = task.player.clone();
+                    searcher = player.searcher(table_bytes);
+                }
+                task.run(&mut searcher, &mut emit);
+            }
+            Work::CoUp(task) => {
+                let covered = covered.get_or_insert_with(|| co_up::Searcher::new(table_bytes));
+                task.run(covered, &mut emit);
+            }
         }));
         // Lỗi trong một lần tìm không được làm mất engine hay để nơi gọi chờ mãi.
         if run.is_err() {
             searcher = player.searcher(table_bytes);
+            covered = None;
             if !ended {
                 let _ = catch_unwind(AssertUnwindSafe(|| {
                     sink(EngineEvent::Cancelled { search_id });

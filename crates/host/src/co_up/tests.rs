@@ -452,3 +452,117 @@ fn matches_the_contract_fixture() {
         assert_eq!(state, sample);
     }
 }
+
+fn engine_seat(side: Side) -> EngineSeat {
+    EngineSeat {
+        side,
+        level: dt_engine::Level::Easy,
+    }
+}
+
+/// Đưa việc cho engine thật và chờ kết quả.
+fn think(job: Job) -> dt_protocol::EngineEvent {
+    let engine = dt_engine::Engine::start(1 << 20).unwrap();
+    let (tx, rx) = mpsc::channel();
+    engine
+        .search_co_up(job, move |event| {
+            let _ = tx.send(event);
+        })
+        .unwrap();
+    rx.iter().last().unwrap()
+}
+
+#[test]
+fn the_machine_plays_its_seat_from_its_own_view() {
+    let dir = Dir::new();
+    // Đỏ lật Mã, Đen ăn quân úp của Đỏ, rồi các lần bốc sau luôn lấy quân đầu túi.
+    let mut first = vec![4u64, 6, 14].into_iter();
+    let host = open(&dir.db(), Box::new(move || Ok(first.next().unwrap_or(0))));
+    let (me, game) = (id("r"), id("CU01"));
+    let state = host
+        .create_co_up_vs_engine(&game, setup("r", "r"), engine_seat(Side::Black))
+        .unwrap();
+    assert_eq!(state.setup.black.as_str(), engine::ENGINE_ID);
+    assert_eq!(
+        host.view(&me, &game, None).unwrap().snapshot.viewer,
+        Viewer::Red
+    );
+    // Chưa tới lượt máy, và người lạ không xin thay được.
+    let refused = |who: &str| match host.co_up_engine_turn(&id(who), &game) {
+        Err(HostError::Refused(code)) => code,
+        other => panic!("{:?}", other.map(|_| ())),
+    };
+    assert_eq!(refused("r"), ErrorCode::WrongTurn);
+    assert_eq!(refused("x"), ErrorCode::Forbidden);
+    assert_eq!(refused(engine::ENGINE_ID), ErrorCode::Forbidden);
+
+    assert!(send(&host, "r", "move", 0, Some("b2e2")).ok);
+    let job = host.co_up_engine_turn(&me, &game).unwrap();
+    assert_eq!(job.state.viewer, Viewer::Black);
+    // Người không đi thay máy được.
+    assert_eq!(
+        send(&host, "r", "move", 1, Some("h7h0")).error,
+        Some(ErrorCode::WrongTurn)
+    );
+    let best = think(job.clone());
+    // Xin lại thì lần trước bị hủy và câu trả lời của nó không còn dùng được.
+    let again = host.co_up_engine_turn(&me, &game).unwrap();
+    assert!(job.cancel.is_cancelled());
+    assert_eq!(host.submit_best(best).unwrap(), None);
+    let best = think(again);
+    let receipt = host.submit_best(best.clone()).unwrap().unwrap();
+    assert_eq!((receipt.ok, receipt.applied_rev), (true, Some(2)));
+    assert_eq!(host.submit_best(best).unwrap(), None);
+
+    // Hai bên đi tiếp tới khi có quân úp bị ăn hoặc đủ dài. Góc nhìn của máy không bao giờ có
+    // danh tính quân úp của nó đã bị người ăn.
+    for _ in 0..40 {
+        let view = host.view(&me, &game, None).unwrap().snapshot;
+        if view.status != Status::Active {
+            break;
+        }
+        if view.turn == Side::Black {
+            let job = host.co_up_engine_turn(&me, &game).unwrap();
+            for (index, ply) in job.state.plies.iter().enumerate() {
+                if let Some(capture) = ply.captured.filter(|c| c.was_dark) {
+                    assert_eq!(capture.piece.is_some(), index % 2 == 1);
+                }
+            }
+            assert!(host.submit_best(think(job)).unwrap().unwrap().ok);
+        } else {
+            let capture = |mv: &&dt_protocol::Move| view.board.cells()[mv.to().index()] != 0;
+            let mv = view.legal.iter().find(capture).unwrap_or(&view.legal[0]);
+            assert!(
+                send(
+                    &host,
+                    "r",
+                    "move",
+                    view.rev,
+                    Some(&format!("{}{}", mv.from(), mv.to()))
+                )
+                .ok
+            );
+        }
+    }
+    drop(host);
+
+    // Mở lại thì ghế máy còn nguyên, ván đang dừng nên chưa tìm được.
+    let host = open(&dir.db(), Box::new(|| Ok(0)));
+    let state = host.view(&me, &game, None).unwrap();
+    assert_eq!(state.engine, Some(engine_seat(Side::Black)));
+    assert_eq!(host.list_co_up().unwrap()[0].engine, state.engine);
+    assert!(host.co_up_engine_turn(&me, &game).is_err());
+}
+
+#[test]
+fn only_the_host_hands_out_the_machine_identity() {
+    let dir = Dir::new();
+    let host = open(&dir.db(), rolls(&[]));
+    let bad = host.create_co_up(&id("CU01"), setup("r", engine::ENGINE_ID));
+    assert!(matches!(bad, Err(HostError::BadSetup(_))));
+    host.create_co_up(&id("CU01"), setup("r", "b")).unwrap();
+    assert!(matches!(
+        host.co_up_engine_turn(&id("r"), &id("CU01")),
+        Err(HostError::Refused(ErrorCode::Forbidden))
+    ));
+}

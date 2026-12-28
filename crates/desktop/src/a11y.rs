@@ -147,6 +147,12 @@ impl App {
                 format!("Cờ úp, đang xem kỳ phổ {ply}/{}", live.ply)
             } else {
                 match live.status {
+                    Status::Active if self.model.engine_failed() => {
+                        "Cờ úp, máy lỗi, chưa ghi nước".into()
+                    }
+                    Status::Active if self.model.machine_turn() => {
+                        format!("Cờ úp, máy {side} đang nghĩ")
+                    }
                     Status::Active => format!("Cờ úp, {side} đến lượt"),
                     Status::Paused => "Cờ úp, đã tạm dừng".into(),
                     Status::Finished => match live.winner {
