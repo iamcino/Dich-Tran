@@ -6,6 +6,7 @@ use std::{
     time::Instant,
 };
 
+use dt_engine::{co_up::Job, CancelToken};
 use dt_protocol::{
     co_up::{CoUpCapture, CoUpPly, CoUpRuleset, CoUpSnapshot, CoUpViewMeta, Viewer},
     Action, EndReason, ErrorCode, Id, Side, Status, Winner,
@@ -15,8 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     clock::{Clock, SavedClock, TimeControl},
+    engine::{self, EngineSeat},
     game::{self, rules_move, side, tick, winner_over, wire_move, Change, Event},
-    host::SUBSCRIBER_BACKLOG,
+    host::{HostError, SUBSCRIBER_BACKLOG},
 };
 
 /// Bản cài luật cờ úp ghi cùng ván mới, xem `game::EDITION`.
@@ -73,6 +75,9 @@ impl CoUpSetup {
 pub struct CoUpState {
     pub snapshot: CoUpSnapshot,
     pub setup: CoUpSetup,
+    /// Ghế máy, nếu ván có máy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine: Option<EngineSeat>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock: Option<SavedClock>,
 }
@@ -82,6 +87,8 @@ pub struct CoUpState {
 pub struct CoUpSummary {
     pub match_id: Id,
     pub setup: CoUpSetup,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine: Option<EngineSeat>,
     pub status: Status,
     pub ply: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -346,17 +353,34 @@ fn pick(pool: [u8; 6], dice: &mut Dice) -> Result<i8, String> {
     unreachable!("left luôn nhỏ hơn tổng số quân")
 }
 
+/// Lần tìm đang chờ. Bỏ nó là hủy việc tìm.
+struct Search {
+    id: Id,
+    rev: u64,
+    cancel: CancelToken,
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
 /// Một ván đang mở cùng nhật ký bí mật và những người theo dõi.
 pub(crate) struct Table {
     pub game: Game,
+    pub engine: Option<EngineSeat>,
+    search: Option<Search>,
     records: Vec<Record>,
     subscribers: Vec<(Viewer, SyncSender<CoUpState>)>,
 }
 
 impl Table {
-    pub fn new(game: Game, records: Vec<Record>) -> Self {
+    pub fn new(game: Game, engine: Option<EngineSeat>, records: Vec<Record>) -> Self {
         Self {
             game,
+            engine,
+            search: None,
             records,
             subscribers: Vec::new(),
         }
@@ -374,6 +398,7 @@ impl Table {
         Ok(CoUpState {
             snapshot: self.game.snapshot(viewer)?,
             setup: self.game.setup.clone(),
+            engine: self.engine,
             clock: self.game.clock.map(|clock| clock.save(now)),
         })
     }
@@ -406,6 +431,7 @@ impl Table {
     /// Nhận kết quả đã ghi xuống đĩa rồi báo cho từng người theo góc nhìn của họ.
     pub fn accept(&mut self, game: Game, record: Record, now: Instant) {
         self.game = game;
+        self.search = None;
         self.records.push(record);
         let mut subscribers = std::mem::take(&mut self.subscribers);
         subscribers.retain(|(viewer, tx)| {
@@ -413,6 +439,53 @@ impl Table {
                 .is_ok_and(|state| tx.try_send(state).is_ok())
         });
         self.subscribers = subscribers;
+    }
+
+    /// Việc tìm nước cho ghế máy, do `who` ngồi đối diện xin. Máy chỉ nhận góc nhìn của ghế nó:
+    /// quân úp của cả hai bên và quân úp của mình đã bị ăn đều không có danh tính.
+    pub fn think(&mut self, who: &Id, now: Instant) -> Result<Job, HostError> {
+        let game = &self.game;
+        let seated = game.setup.holds(who, Side::Red) || game.setup.holds(who, Side::Black);
+        let seat = self
+            .engine
+            .filter(|_| seated && who.as_str() != engine::ENGINE_ID)
+            .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
+        engine::may_think(game.status, game.turn(), seat.side)?;
+        let viewer = match seat.side {
+            Side::Red => Viewer::Red,
+            Side::Black => Viewer::Black,
+        };
+        let mut limits = Job::limits(seat.level);
+        let clock = game.clock.map(|clock| clock.save(now));
+        limits.time = limits.time.map(|most| engine::time_for(most, clock));
+        let job = Job {
+            search_id: engine::search_id()?,
+            match_id: game.id.clone(),
+            rev: game.rev,
+            state: Box::new(game.snapshot(viewer).map_err(HostError::Corrupt)?),
+            limits,
+            cancel: CancelToken::default(),
+        };
+        self.search = Some(Search {
+            id: job.search_id.clone(),
+            rev: job.rev,
+            cancel: job.cancel.clone(),
+        });
+        Ok(job)
+    }
+
+    /// Sự kiện có phải câu trả lời cho lần tìm đang chờ không.
+    pub fn awaits(&self, search_id: &Id, rev: u64) -> bool {
+        self.game.status == Status::Active
+            && self
+                .search
+                .as_ref()
+                .is_some_and(|s| s.id == *search_id && s.rev == rev && rev == self.game.rev)
+    }
+
+    /// Bỏ lần tìm đang chờ, để không ai trả lời lại bằng mã cũ.
+    pub fn forget_search(&mut self) {
+        self.search = None;
     }
 
     pub fn subscribe(

@@ -7,7 +7,7 @@ Cino yêu cầu đủ chức năng desktop; domain cotuong.cino.work do đội V
 - Web QA tĩnh vẫn chạy riêng không server; web-full sẽ có UI riêng sử dụng cùng tài sản, không đưa thông báo đầy đủ khi còn thiếu.
 
 ## Các gate triển khai
-1. **W1 — Transport và render thẩm quyền**: lệnh Host thật, 2 phiên cách ly, đồng hồ, revision, idempotency, máy thật, Cờ úp public, hình ảnh từ v1/v2, catalog 1303, profile và reopen. Test `gateway-test.mjs` với binary chính, không mock.
+1. **W1 — Transport và render thẩm quyền**: lệnh Host thật, 2 phiên cách ly, đồng hồ, revision, idempotency, máy thật, Cờ úp public, hình ảnh từ v1/v2, catalog 1304, profile và reopen. Test `gateway-test.mjs` với binary chính, không mock.
 2. **W2 — Ván thường/úp**: đấu máy/hai người, ba luật, lựa chọn bên, đồng hồ nhanh/chớp, pause/resume, đi lại theo luật, hòa/thua, đảo bàn, hint, lưu/mở lại, review, captured trays, chấp quân/chấp nước/FEN, quick play. UI chỉ có hành động đúng theo state Host; không tự ghi nước. Auto dùng capability/level thật, không giả khó hơn Khó.
 3. **W3 — Giải thế/hồ sơ**: catalog cuộn/lọc, start/reopen, self-solve, hint, study reveal có xác nhận, submit/retry/cancel, analysis/report thật, xếp hạng và tiến bộ; không gửi đáp án trước reveal, không điểm trước terminal, xem lại không tăng điểm.
 4. **W4 — Tương tác & chất lượng**: chuyển động/âm vật liệu/voice, bản nhạc nguyên tác được Cino duyệt, UI accessibility + 320/390/landscape, user tests, an toàn session, production load/QA và tài liệu triển khai cập nhật gửi đội VPS. Engine tự học dùng B AutoUpgrade và dữ liệu opt-in *đã kiểm chứng*, không cho mỗi guest ghi đè model chung; phần này cần tích hợp/policy B.

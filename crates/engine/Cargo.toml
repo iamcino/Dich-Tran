@@ -26,5 +26,9 @@ name = "cino-trainer"
 path = "src/bin/trainer.rs"
 
 [[bin]]
+name = "cino-co-up"
+path = "src/bin/co_up.rs"
+
+[[bin]]
 name = "cino-uci"
 path = "src/bin/uci.rs"

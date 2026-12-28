@@ -1,11 +1,12 @@
-//! Local two-seat cờ úp session backed by the actual Host and SQLite.
-//! The same local identity holds both seats, but the shared screen always
-//! requests Public. There is intentionally no private journal or draw sampler.
+//! Local cờ úp session backed by the actual Host and SQLite.
+//! With two people the same local identity holds both seats, and the shared
+//! screen only gets Public. Against the machine the person holds one seat and
+//! gets that seat's view. There is no private journal or draw sampler here.
 use crate::co_up_accessibility::{Delivery, RevealAnnouncements, RevealCue};
-use dt_host::{CoUpSetup, CoUpState, Host, TimeControl};
+use dt_host::{CoUpSetup, CoUpState, EngineSeat, Host, TimeControl};
 use dt_protocol::{
     co_up::{CoUpBoard, CoUpRuleset, CoUpSnapshot, Viewer},
-    Action, Command, Id, Move, Square, Status, V1,
+    Action, Command, Id, Move, Side, Square, Status, V1,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -27,19 +28,36 @@ pub struct Update {
     pub reveal: Option<RevealCue>,
 }
 
-fn validate_public(state: &CoUpState, who: &Id) -> Result<()> {
+/// The screen may only show what its owner may know: Public when both seats
+/// are theirs, their own seat's view when the machine holds the other one.
+fn validate_view(state: &CoUpState, who: &Id) -> Result<()> {
     state.snapshot.validate()?;
-    if state.snapshot.viewer != Viewer::Public {
-        return Err("Màn hình chung chỉ nhận góc nhìn công khai.".into());
+    let (red, black, viewer) = match state.engine.map(|seat| seat.side) {
+        None => (true, true, Viewer::Public),
+        Some(Side::Black) => (true, false, Viewer::Red),
+        Some(Side::Red) => (false, true, Viewer::Black),
+    };
+    if state.snapshot.viewer != viewer {
+        return Err("Màn hình nhận sai góc nhìn của ván cờ úp.".into());
     }
-    if state.setup.red != *who || state.setup.black != *who {
-        return Err("Ván này không phải ván hai người chung máy.".into());
+    if (state.setup.red == *who) != red || (state.setup.black == *who) != black {
+        return Err("Ván này không phải ván trên máy này.".into());
     }
     Ok(())
 }
 
 impl CoUpSession {
     pub fn start(host: &Host, who: Id, control: Option<TimeControl>) -> Result<Self> {
+        Self::start_with(host, who, control, None)
+    }
+
+    /// `engine` is the machine's seat; the person gets the other one.
+    pub fn start_with(
+        host: &Host,
+        who: Id,
+        control: Option<TimeControl>,
+        engine: Option<EngineSeat>,
+    ) -> Result<Self> {
         let ordinary = host.list()?;
         let covered = host.list_co_up()?;
         let mut n = 1u32;
@@ -52,26 +70,27 @@ impl CoUpSession {
             }
             n = n.checked_add(1).ok_or("match ID exhausted")?;
         };
-        let state = host.create_co_up(
-            &id,
-            CoUpSetup {
-                red: who.clone(),
-                black: who.clone(),
-                ruleset: CoUpRuleset::CoUpV1,
-                control,
-                allow_undo: false,
-            },
-        )?;
-        Self::from_state(who, state)
+        let setup = CoUpSetup {
+            red: who.clone(),
+            black: who.clone(),
+            ruleset: CoUpRuleset::CoUpV1,
+            control,
+            allow_undo: false,
+        };
+        let Some(seat) = engine else {
+            return Self::from_state(who, host.create_co_up(&id, setup)?);
+        };
+        host.create_co_up_vs_engine(&id, setup, seat)?;
+        Self::reopen(host, who, &id)
     }
 
     pub fn reopen(host: &Host, who: Id, match_id: &Id) -> Result<Self> {
-        let state = host.view(&who, match_id, Some(Viewer::Public))?;
+        let state = host.view(&who, match_id, None)?;
         Self::from_state(who, state)
     }
 
     fn from_state(who: Id, state: CoUpState) -> Result<Self> {
-        validate_public(&state, &who)?;
+        validate_view(&state, &who)?;
         let mut announcements = RevealAnnouncements::default();
         announcements.observe(&state.snapshot, Delivery::Baseline)?;
         Ok(Self {
@@ -91,6 +110,14 @@ impl CoUpSession {
 
     pub fn state(&self) -> &CoUpState {
         &self.state
+    }
+    /// The machine holds the seat whose turn it is in a running game.
+    pub fn machine_turn(&self) -> bool {
+        self.state.snapshot.status == Status::Active
+            && self
+                .state
+                .engine
+                .is_some_and(|seat| seat.side == self.state.snapshot.turn)
     }
     pub fn selected(&self) -> Option<Square> {
         self.selected
@@ -135,12 +162,8 @@ impl CoUpSession {
     }
 
     fn refresh_as(&mut self, host: &Host, delivery: Delivery) -> Result<Update> {
-        let fresh = host.view(
-            &self.who,
-            &self.state.snapshot.match_id,
-            Some(Viewer::Public),
-        )?;
-        validate_public(&fresh, &self.who)?;
+        let fresh = host.view(&self.who, &self.state.snapshot.match_id, None)?;
+        validate_view(&fresh, &self.who)?;
         if fresh.snapshot.match_id != self.state.snapshot.match_id
             || fresh.snapshot.rev < self.state.snapshot.rev
         {
@@ -163,7 +186,10 @@ impl CoUpSession {
     }
 
     pub fn choose(&mut self, host: &Host, square: Square) -> Result<Update> {
-        if self.review.is_some() || self.state.snapshot.status != Status::Active {
+        if self.review.is_some()
+            || self.state.snapshot.status != Status::Active
+            || self.machine_turn()
+        {
             return Ok(Update::default());
         }
         let old = self.selected;
@@ -195,7 +221,10 @@ impl CoUpSession {
     }
 
     pub fn drag_to(&mut self, host: &Host, from: Square, to: Square) -> Result<Update> {
-        if self.review.is_some() || self.state.snapshot.status != Status::Active {
+        if self.review.is_some()
+            || self.state.snapshot.status != Status::Active
+            || self.machine_turn()
+        {
             return Ok(Update::default());
         }
         if from == to {
@@ -218,7 +247,7 @@ impl CoUpSession {
             return Err("Đang xem kỳ phổ; hãy về trực tiếp.".into());
         }
         if matches!(action, Action::Undo {}) {
-            return Err("Cờ úp không cho đi lại trên màn hình chung.".into());
+            return Err("Cờ úp không cho đi lại.".into());
         }
         if let Action::Move { mv } = action {
             if self.state.snapshot.status != Status::Active
