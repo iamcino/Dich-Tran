@@ -9,9 +9,10 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {createGateway} from './gateway.mjs';
 const root=await mkdtemp(join(tmpdir(),'dt-web-ui-'));
 const g=await createGateway({exe:resolve(process.argv[2]||'target/debug/cino-host'),dataRoot:join(root,'db'),dist:resolve('web-full/dist'),publicIntake:true});
-const nativeFetch=globalThis.fetch;let cookie;const donations=[];
+const nativeFetch=globalThis.fetch;let cookie,stateDelay=0;const donations=[];
 globalThis.fetch=async(url,options)=>{
  if(url==='/api/v1/submissions'){assert.equal(options.credentials,'omit');donations.push(JSON.parse(options.body));return new Response(JSON.stringify({status:'accepted'}),{status:201});}
+ if(stateDelay&&typeof options?.body==='string'&&options.body.includes('"get_state"'))await sleep(stateDelay);
  if(url==='./build.json')return nativeFetch(g.url+'/build.json');
  if(url instanceof URL&&url.protocol==='file:')return new Response(readFileSync(url));
  const res=await nativeFetch(g.url+url,{...options,headers:{...options?.headers,origin:g.url,...(cookie?{cookie}:{})}});
@@ -57,7 +58,13 @@ try{
  assert.equal(el('mainMenu').hidden,false);assert.equal(el('gameShell').hidden,true);assert.equal(document.activeElement,el('menuTitle'));
  click('menuLocal');assert.equal(el('gameShell').dataset.screen,'setup');assert.equal(el('mode').value,'local');assert.equal(document.activeElement,el('setupHeading'));
  await start('local','red','0','600+5');assert.equal(el('redClock').textContent,'10:00');assert.equal(document.activeElement,el('board'));
- at(70);at(67);await wait(()=>history().length===1&&!el('new').disabled);
+ // Regression: a slow clock poll must not block board input or flicker the
+ // hint (mobile taps were swallowed while poll held the busy flag).
+ stateDelay=800;await sleep(1100);
+ assert.ok(!el('hint').textContent.includes('Đang xử lý trên Host'),el('hint').textContent);
+ at(70);assert.match(el('hint').textContent,/Chạm ô đích/);
+ stateDelay=0;
+ at(67);await wait(()=>history().length===1&&!el('new').disabled);
  assert.deepEqual(history(),['h2 → e2']);
  click('reviewBack');assert.match(el('status').textContent,/Xem lại · 0/);assert.equal(el('undo').disabled,true);
  at(70);at(66);assert.deepEqual(history(),['h2 → e2']);click('reviewForward');assert.match(el('status').textContent,/Xem lại · 1/);

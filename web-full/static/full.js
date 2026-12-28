@@ -7,7 +7,7 @@ const $=id=>document.getElementById(id),board=$("board"),wrap=$("boardWrap"),ctx
 const host=new NativeHostClient();
 const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard"];
 const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",beginner:"Đang làm quen"};
-let e,sound,match=null,covered=false,flipped=false,busy=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null,studyLine=null,studyPly=0;
+let e,sound,match=null,covered=false,flipped=false,busy=false,polling=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null,studyLine=null,studyPly=0;
 let lastFocusedScreen=null,publicIntake=false;
 const contributions=new Map();let contributionKey=null;
 let prefs={side:"red",level:"1",rule:"0",control:"600+5",board:0,piece:0,day:false,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35,musicTrack:0};
@@ -161,6 +161,15 @@ function setMatch(next,cov=covered){
 async function loadState(){
  if(attempt){const fresh=await host.request({op:"attempt",attempt_id:attempt.attempt_id});if(fresh.attempt_rev<attempt.attempt_rev)throw new Error("Lượt giải cũ");attempt=fresh;}
  if(snap())setMatch(await host.state(snap().match_id,covered),covered);
+}
+// Clock polling must never block board input: on a slow mobile link a poll
+// through run() held busy=true most of the time and pointerdown/choose
+// silently dropped taps. Poll on its own flag, swallow poll errors, and
+// leave hint/selection alone (setMatch only reprojects on a rev change).
+async function pollState(){
+ if(polling||busy||!ready)return;
+ polling=true;
+ try{await loadState()}catch{}finally{polling=false}
 }
 async function run(fn,{refresh=false}={}){
  if(busy||!ready)return;
@@ -444,5 +453,5 @@ try{
  const connection=await host.connect();publicIntake=connection.public_intake===true;ready=true;$("loading").hidden=true;$("toolsPanel").open=false;$("audioPanel").open=false;$("journalPanel").open=false;render();
  if(matchMedia("(max-width:900px)").matches)$("journalPanel").open=false;
  // Poll authoritative clocks; never decrement a private local clock or infer legal moves.
- setInterval(()=>{if(ready&&!busy&&snap()?.status==="active"&&match.clock)void run(loadState)},1000);
+ setInterval(()=>{if(ready&&!busy&&!document.hidden&&snap()?.status==="active"&&match.clock)void pollState()},1000);
 }catch(err){$("status").textContent="Không kết nối được Host";$("hint").textContent=String(err.message||err);}
