@@ -6,6 +6,7 @@ Nội dung của chế độ Giải thế, do đội B giữ. Kiểu dữ liệu
 |---|---|---|
 | `catalog.json` | Nguồn, quyền, thế cờ, mục tiêu | Mọi nơi. Ra giao diện qua `Catalog::public` |
 | `solutions.json` | Lời giải và bằng chứng | Chỉ phần kiểm, phần đối chiếu và chế độ Học lời giải |
+| `book-solved.txt`, `self-play.txt` | Thế và bằng chứng dạng gọn | Như `solutions.json`; phần công khai do `Library` tách ra |
 | `samples.json` | 10 `AnalysisReport` mẫu do mã thật tính ra | Đội A, để ghép thử |
 
 ## Ba thế đầu
@@ -25,6 +26,21 @@ Cả ba thế ở *Thích Tình Nhã Thú* (適情雅趣), in năm 1570, đã h�
 
 Vị trí quân lấy ở chỗ hai bản chép trên mạng giống hệt nhau. Hai bản này khác nhau ở 37 trong 551 thế, nên thế nào lệch thì không nhận. **Chưa so với ảnh chụp sách gốc**, vì vậy `original_scan_checked` là `false`.
 
+## Thế trong sách, do engine tự giải
+
+`book-solved.txt` có 208 thế của Thích Tình Nhã Thú mà bộ giải của dự án tự chứng minh được là Đỏ thắng, dài từ 3 tới 25 nước. Mỗi dòng có số ván, tên tiếng Việt, tên gốc rồi bằng chứng, dạng tệp ở `src/puzzle/pack.rs`. Lời giải là của bộ giải, không chép biến trong sách.
+
+- Bộ giải thử đường mà nước nào của Đỏ cũng chiếu, Đen được đỡ bằng mọi nước hợp lệ. Cây thắng được kiểm lại theo cả ba bộ luật.
+- 169 thế có dấu `+` sau số nước: thắng thì đã chứng minh, còn có nước lặng nào nhanh hơn không thì chưa biết. Khi chấm, số nước đó chỉ là mốc tính điểm, `optimal_solver_moves` để trống. 39 thế còn lại đã vét cạn, chắc chắn là nhanh nhất.
+- Khoảng 220 thế sách ghi Đỏ thắng vẫn chưa giải được, phần lớn vì không có đường chiếu liên tục nên phải có nước lặng ở giữa.
+- Tên tiếng Việt là âm Hán Việt do Claude phiên từ tên chữ Hán, chưa có người đọc lại. Chữ phồn thể chuyển bằng máy từ bản chép giản thể.
+- Độ khó chỉ theo số nước, như các thế tự đấu.
+- Mã thế theo số ván của sách, dạng `thich-tinh-137`.
+
+```sh
+cargo run --release -p dt-engine --bin cino-puzzle -- book thế.tsv > thế-giải-được.txt
+```
+
 ## Thế engine tự đấu ra
 
 `self-play.txt` có các thế nảy ra khi engine đấu với chính nó, do bộ giải của dự án tự chứng minh. Không lấy từ sách, trang web hay ứng dụng nào. Mỗi dòng một thế, dạng tệp ở đầu `src/puzzle/pack.rs`.
@@ -42,7 +58,7 @@ cargo run --release -p dt-engine --bin cino-puzzle -- mine 1 1000 > thế-mới.
 
 ## Thế để engine tự học
 
-`book.txt` có 514 thế của Thích Tình Nhã Thú, là các thế mà hai bản chép giống hệt nhau. Chỉ có vị trí quân, không có tên, lời giải hay lời bình. Đây là chỗ bắt đầu cho ván tự đấu, chưa phải thế đã chứng minh, nên không đưa vào kho cho người chơi.
+`book.txt` có 514 thế của Thích Tình Nhã Thú, là các thế mà hai bản chép giống hệt nhau. Chỉ có vị trí quân, không có tên, lời giải hay lời bình. Đây là chỗ bắt đầu cho ván tự đấu, gồm cả những thế chưa chứng minh được. Thế nào đã chứng minh thì nằm ở `book-solved.txt`.
 
 `tactics.txt` là 22 thế trong đó mà engine gốc tìm ra chiếu hết trong 5.000 nút, dùng để loại bản mới bỏ sót đòn.
 
@@ -60,7 +76,7 @@ cargo run --release -p dt-engine --bin cino-puzzle -- mine 1 1000 > thế-mới.
 |---|---|
 | `matched` | Mọi nước của Đỏ đều nằm trong lời giải của kho |
 | `equivalent` | Nằm ngoài, nhưng nước nào cũng được chứng minh là tốt ngang |
-| `better` | Bộ giải chứng minh được đường ngắn hơn số ghi trong kho. Khi đó kho cần sửa |
+| `better` | Bộ giải chứng minh được đường ngắn hơn số ghi trong kho. Khi đó kho cần sửa, trừ thế có dấu `+` |
 | `different` | Vẫn thắng chắc nhưng chậm hơn, hoặc đã đi nước thua |
 | `unproven` | Chưa đủ căn cứ |
 

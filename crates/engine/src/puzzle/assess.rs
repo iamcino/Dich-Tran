@@ -349,11 +349,18 @@ pub fn grade(
 
     let status = goal_status(attempt);
     // Số trong kho đã được vét cạn khi soạn, nên vẫn dùng được khi lần này hết ngân sách sớm.
-    let shortest = match &solution.proof {
-        Proof::Win { shortest, .. } => {
-            Some(findings.shortest.map_or(*shortest, |n| n.min(*shortest)))
+    // Riêng đường chỉ gồm nước chiếu thì làm mốc tính điểm được, nhưng không được gọi là tối ưu.
+    let (shortest, optimal) = match &solution.proof {
+        Proof::Win {
+            shortest,
+            checks_only,
+            ..
+        } => {
+            let best = findings.shortest.map_or(*shortest, |n| n.min(*shortest));
+            let proven = !checks_only || findings.shortest.is_some();
+            (Some(best), proven.then_some(best))
         }
-        Proof::Draw { .. } => None,
+        Proof::Draw { .. } => (None, None),
     };
     let scored = status == GoalStatus::SolvedVerified
         && !attempt.solution_seen
@@ -375,7 +382,7 @@ pub fn grade(
         evidence,
         comparison: comparison(attempt, findings, evidence, solution)?,
         solution_version: solution.solution_version.clone(),
-        optimal_solver_moves: shortest.and_then(|n| NonZeroU16::new(n.try_into().ok()?)),
+        optimal_solver_moves: optimal.and_then(|n| NonZeroU16::new(n.try_into().ok()?)),
         actual_solver_moves: findings
             .verdicts
             .len()

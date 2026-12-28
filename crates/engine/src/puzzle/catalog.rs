@@ -96,8 +96,12 @@ pub struct PuzzleSolution {
 #[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub enum Proof {
     Win {
-        /// Số nước của Đỏ khi hai bên đều đi tốt nhất.
+        /// Số nước của Đỏ khi hai bên đều đi tốt nhất. Xem thêm `checks_only`.
         shortest: u32,
+        /// Đường thắng chỉ gồm nước chiếu, và `shortest` cùng `lines` chỉ xét các đường như vậy.
+        /// Thắng thì đã chứng minh, còn có nước lặng nào nhanh hơn không thì chưa biết.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        checks_only: bool,
         /// Mọi nước đầu đạt `shortest`, mỗi nước một cây đủ nước đáp.
         lines: Vec<WinNode>,
         /// Các bộ luật mà cây thắng đã được kiểm.
@@ -321,6 +325,7 @@ pub fn verify(entry: &Entry, solution: &PuzzleSolution) -> Result<(), CatalogErr
                 shortest,
                 lines,
                 rulesets,
+                ..
             },
             PuzzleGoal::RedWin,
         ) => {
@@ -371,16 +376,24 @@ pub fn verify(entry: &Entry, solution: &PuzzleSolution) -> Result<(), CatalogErr
 }
 
 /// Vét cạn lại: không có đường nhanh hơn `shortest`, và `lines` kể đủ mọi nước đầu đạt được nó.
+/// Với bằng chứng `checks_only` thì chỉ vét các đường chiếu liên tục.
 /// `None` khi hết ngân sách. Thế hòa không có gì để kiểm ở đây.
 pub fn verify_shortest(entry: &Entry, solution: &PuzzleSolution, work: &mut Work) -> Option<bool> {
     let Proof::Win {
-        shortest, lines, ..
+        shortest,
+        checks_only,
+        lines,
+        ..
     } = &solution.proof
     else {
         return Some(true);
     };
     let pos = entry.position().ok()?;
-    let mut forcer = Forcer::new(pos.turn(), work);
+    let mut forcer = if *checks_only {
+        Forcer::checking(pos.turn(), work)
+    } else {
+        Forcer::new(pos.turn(), work)
+    };
     let mut best = BTreeSet::new();
     for (mv, force) in forcer.moves(&pos, *shortest) {
         match force {

@@ -13,7 +13,8 @@ use dt_rules::{Color, Position, Terms};
 use serde::Serialize;
 
 use super::{
-    Catalog, CatalogError, Entry, HoldTable, Packed, Proof, PuzzleSolution, Solutions, WinNode,
+    BookPuzzle, Catalog, CatalogError, Entry, HoldTable, Packed, Proof, PuzzleSolution, Solutions,
+    WinNode,
     catalog::{SOLUTIONS_FORMAT, name, rules_move, unmirrored},
     digest,
     proof::board_text,
@@ -24,6 +25,8 @@ use super::{
 const MAX_LINES: usize = 200;
 /// Mã nguồn trong `catalog.json` của các thế engine tự đấu ra.
 const SELF_PLAY: &str = "tu-dau";
+/// Mã nguồn của các thế trong sách.
+const BOOK: &str = "thich-tinh-nha-thu";
 
 /// Kho đã kiểm. Host giữ kho này và quyết định ai được đọc phần nào.
 pub struct Library {
@@ -38,7 +41,7 @@ pub struct Library {
 /// cần tới, vì kiểm cả nghìn thế thì mở ứng dụng chậm.
 struct Shelf {
     entry: Entry,
-    packed: Option<(&'static str, Id)>,
+    packed: Option<(Packed<'static>, Id)>,
     /// `None` khi bằng chứng hỏng.
     answer: OnceLock<Option<Answer>>,
 }
@@ -46,8 +49,8 @@ struct Shelf {
 impl Shelf {
     fn answer(&self) -> Option<&Answer> {
         let read = || {
-            let (line, version) = self.packed.as_ref()?;
-            let solution = Packed::parse(line)?.solution(version)?;
+            let (packed, version) = self.packed.as_ref()?;
+            let solution = packed.solution(&self.entry.puzzle_id, version)?;
             Answer::new(&self.entry, solution).ok()
         };
         self.answer.get_or_init(read).as_ref()
@@ -88,7 +91,8 @@ pub struct Study {
 }
 
 impl Library {
-    /// Kho nằm trong chính chương trình: các thế soạn tay, rồi các thế engine tự đấu ra.
+    /// Kho nằm trong chính chương trình: các thế soạn tay, các thế trong sách, rồi các thế engine tự
+    /// đấu ra.
     pub fn bundled() -> Result<Self, CatalogError> {
         let read = |e: serde_json::Error| CatalogError::Format(e.to_string());
         let catalog: Catalog =
@@ -97,34 +101,59 @@ impl Library {
             catalog.clone(),
             serde_json::from_str(include_str!("../../puzzles/solutions.json")).map_err(read)?,
         )?;
-        library.add_packed(&catalog, include_str!("../../puzzles/self-play.txt"))?;
+        let like = catalog.puzzles.first();
+        let like = like.ok_or_else(|| CatalogError::Format("kho trống".into()))?;
+        let id = |text: &str| Id::try_from(text.to_owned()).expect("mã cố định hợp lệ");
+        let (book, own) = (id(BOOK), id(SELF_PLAY));
+        library.add_packed(
+            &catalog,
+            "sách",
+            include_str!("../../puzzles/book-solved.txt"),
+            |_, line| {
+                let puzzle = BookPuzzle::parse(line)?;
+                Some((puzzle.entry(&book, like), puzzle.packed))
+            },
+        )?;
+        library.add_packed(
+            &catalog,
+            "tự đấu",
+            include_str!("../../puzzles/self-play.txt"),
+            |i, line| {
+                let packed = Packed::parse(line)?;
+                Some((packed.entry(i + 1, &own, like), packed))
+            },
+        )?;
         Ok(library)
     }
 
     /// Xếp thêm các thế của tệp gọn. Chỉ kiểm mã, bàn cờ và phần công khai, xem [`Shelf`].
-    fn add_packed(&mut self, catalog: &Catalog, text: &'static str) -> Result<(), CatalogError> {
-        let source = Id::try_from(SELF_PLAY.to_owned()).expect("mã cố định hợp lệ");
+    fn add_packed(
+        &mut self,
+        catalog: &Catalog,
+        file: &str,
+        text: &'static str,
+        read: impl Fn(usize, &'static str) -> Option<(Entry, Packed<'static>)>,
+    ) -> Result<(), CatalogError> {
         let version = Id::try_from("solution-1".to_owned()).expect("mã cố định hợp lệ");
-        let like = catalog.puzzles.first();
-        let like = like.ok_or_else(|| CatalogError::Format("kho trống".into()))?;
         let mut boards: HashSet<_> = self
             .shelves
             .iter()
             .map(|shelf| Ok(unmirrored(shelf.entry.position()?.board())))
             .collect::<Result<_, CatalogError>>()?;
         for (i, line) in text.lines().enumerate() {
-            let bad = |why: &str| CatalogError::Format(format!("thế tự đấu {}: {why}", i + 1));
-            let packed = Packed::parse(line).ok_or_else(|| bad("sai dạng"))?;
-            let entry = packed.entry(i + 1, &source, like);
+            let bad = |why: &str| CatalogError::Format(format!("thế {file} dòng {}: {why}", i + 1));
+            let (entry, packed) = read(i, line).ok_or_else(|| bad("sai dạng"))?;
             if !boards.insert(unmirrored(entry.position()?.board())) {
                 return Err(bad("trùng bàn cờ với thế khác"));
             }
-            self.places
-                .insert(entry.puzzle_id.clone(), self.puzzles.len());
+            let place = self.puzzles.len();
+            if self.places.insert(entry.puzzle_id.clone(), place).is_some() {
+                return Err(CatalogError::Duplicate(name(&entry.puzzle_id)));
+            }
             self.puzzles.push(catalog.public(&entry)?);
             self.shelves.push(Shelf {
                 entry,
-                packed: Some((line, version.clone())),
+                packed: Some((packed, version.clone())),
                 answer: OnceLock::new(),
             });
         }

@@ -102,6 +102,7 @@ fn simple(fen: &str, first: &[&str], moves: u32) -> (Entry, PuzzleSolution) {
         solution_version: id("solution-1"),
         proof: Proof::Win {
             shortest: moves,
+            checks_only: false,
             lines: first
                 .iter()
                 .map(|mv| forcer.tree(&start, mv.parse().unwrap(), moves).unwrap())
@@ -658,6 +659,91 @@ fn the_bundled_library_matches_the_files() {
     }
 }
 
+/// Thế trong sách: có bằng chứng đủ mọi nước đáp. Khi chỉ xét nước chiếu thì cả cây phải chỉ gồm
+/// nước chiếu.
+#[test]
+fn every_solved_book_puzzle_has_a_whole_proof() {
+    fn all_checks(pos: &mut Position, node: &WinNode) -> bool {
+        pos.try_make(node.mv.parse().unwrap()).unwrap();
+        let good = pos.in_check()
+            && node.replies.iter().all(|(reply, next)| {
+                pos.try_make(reply.parse().unwrap()).unwrap();
+                let good = all_checks(pos, next);
+                pos.unmake();
+                good
+            });
+        pos.unmake();
+        good
+    }
+
+    let library = Library::bundled().unwrap();
+    let like = &catalog().puzzles[0];
+    let mut names = std::collections::HashSet::new();
+    for line in include_str!("../puzzles/book-solved.txt").lines() {
+        let entry = BookPuzzle::parse(line)
+            .unwrap()
+            .entry(&like.source_id, like);
+        let name = entry.title.as_str();
+        assert!(names.insert(entry.original_title.clone()), "{name}");
+        let puzzle = library
+            .puzzles()
+            .iter()
+            .find(|puzzle| puzzle.key.puzzle_id == entry.puzzle_id)
+            .expect(name);
+        assert!(puzzle.can_start_mvp(), "{name}");
+        // `None` khi bằng chứng không qua được `verify`.
+        let solution = library.solution(&puzzle.key).expect(name);
+        let Proof::Win {
+            checks_only, lines, ..
+        } = &solution.proof
+        else {
+            panic!("{name}");
+        };
+        let mut pos = entry.position().unwrap();
+        assert!(
+            !checks_only || lines.iter().all(|line| all_checks(&mut pos, line)),
+            "{name}"
+        );
+    }
+}
+
+/// Thắng bằng chiếu liên tục là thắng thật, nhưng chưa chắc nhanh nhất. Báo cáo chỉ gọi số nước
+/// là tối ưu khi lần chấm này tự vét cạn được.
+#[test]
+fn a_checking_win_is_not_called_the_shortest() {
+    let (easy, mut solution) = simple("4k4/R8/9/9/9/9/9/9/1R7/3K5 w", &["b1b9"], 1);
+    let start = easy.position().unwrap();
+    let mut few = Work::new(0, CancelToken::default());
+    assert!(matches!(
+        Forcer::checking(Color::Red, &mut few).solve(&start, 5),
+        Force::Unknown { .. }
+    ));
+    let mut work = work();
+    assert_eq!(
+        Forcer::checking(Color::Red, &mut work).solve(&start, 5),
+        Force::Win(1)
+    );
+    let Proof::Win { checks_only, .. } = &mut solution.proof else {
+        panic!();
+    };
+    *checks_only = true;
+    verify(&easy, &solution).unwrap();
+    assert_eq!(verify_shortest(&easy, &solution, &mut work), Some(true));
+
+    let job = job(attempt_at(&easy, &["b1b9".into()], None));
+    let mut findings = assess(&job, &CancelToken::default()).unwrap().unwrap();
+    let mut optimal = |shortest| {
+        findings.shortest = shortest;
+        let report = grade(&job, Some(&findings), easy.difficulty, &solution).unwrap();
+        let result = report.attempt_assessment.unwrap();
+        assert_eq!(result.status, GoalStatus::SolvedVerified);
+        assert!(result.points.is_some());
+        result.optimal_solver_moves
+    };
+    assert_eq!(optimal(None), None);
+    assert_eq!(optimal(Some(1)).map(u16::from), Some(1));
+}
+
 /// Thế engine tự đấu ra: thế nào cũng có bằng chứng đủ mọi nước đáp, đúng một nước đầu nhanh
 /// nhất, và biến để học đi tới Đỏ thắng.
 #[test]
@@ -689,18 +775,34 @@ fn every_self_play_puzzle_has_a_whole_proof() {
 fn packed_lines_round_trip_and_reject_damage() {
     for line in include_str!("../puzzles/self-play.txt").lines().take(50) {
         let packed = Packed::parse(line).unwrap();
-        let solution = packed.solution(&id("v")).unwrap();
+        let solution = packed.solution(&packed.id(), &id("v")).unwrap();
         let Proof::Win {
             shortest, lines, ..
         } = &solution.proof
         else {
             panic!("{line}");
         };
-        assert_eq!(Packed::line(*shortest, packed.board, lines), line);
-        let cut = Packed::parse(&line[..line.len() - 1]).and_then(|p| p.solution(&id("v")));
+        assert_eq!(Packed::line(*shortest, false, packed.board, lines), line);
+        let cut =
+            Packed::parse(&line[..line.len() - 1]).and_then(|p| p.solution(&p.id(), &id("v")));
         assert!(cut.is_none(), "{line}");
     }
     assert!(Packed::parse("3 4k4").is_none());
+    for line in include_str!("../puzzles/book-solved.txt").lines().take(50) {
+        let packed = BookPuzzle::parse(line).unwrap().packed;
+        let solution = packed.solution(&packed.id(), &id("v")).unwrap();
+        let Proof::Win {
+            shortest,
+            checks_only,
+            lines,
+            ..
+        } = &solution.proof
+        else {
+            panic!("{line}");
+        };
+        let again = Packed::line(*shortest, *checks_only, packed.board, lines);
+        assert!(line.ends_with(&format!("\t{again}")), "{line}");
+    }
 }
 
 #[test]

@@ -4,8 +4,12 @@
 //! <số nước> <bàn cờ theo FEN> <cây thắng>[|<cây thắng>...]
 //! ```
 //!
+//! Số nước có dấu `+` ở cuối, như `12+`, là bằng chứng chỉ gồm nước chiếu, xem [`Proof::Win`].
+//!
 //! Cây viết liền: nước của Đỏ, rồi trong ngoặc là mọi nước đáp của Đen, mỗi nước kèm cây tiếp
 //! theo. Ví dụ `f6d7(a5d5f8f9,a5f5d7e9)`. Đỏ luôn đi trước, và thế nào cũng là Đỏ thắng.
+//!
+//! Thế trong sách có thêm ba cột ở trước, xem [`BookPuzzle`].
 
 use dt_protocol::{
     Id, Ruleset,
@@ -15,8 +19,10 @@ use dt_protocol::{
 use super::{Entry, Proof, PuzzleSolution, WinNode};
 
 /// Một thế trong tệp gọn. Bằng chứng chưa đọc, để mở kho cho nhanh.
+#[derive(Clone, Copy)]
 pub struct Packed<'a> {
     pub shortest: u32,
+    pub checks_only: bool,
     pub board: &'a str,
     trees: &'a str,
 }
@@ -24,16 +30,20 @@ pub struct Packed<'a> {
 impl<'a> Packed<'a> {
     pub fn parse(line: &'a str) -> Option<Self> {
         let mut parts = line.split(' ');
+        let moves = parts.next()?;
+        let checks_only = moves.ends_with('+');
         let packed = Self {
-            shortest: parts.next()?.parse().ok()?,
+            shortest: moves.strip_suffix('+').unwrap_or(moves).parse().ok()?,
+            checks_only,
             board: parts.next()?,
             trees: parts.next()?,
         };
         parts.next().is_none().then_some(packed)
     }
 
-    pub fn line(shortest: u32, board: &str, trees: &[WinNode]) -> String {
-        let mut text = format!("{shortest} {board} ");
+    pub fn line(shortest: u32, checks_only: bool, board: &str, trees: &[WinNode]) -> String {
+        let mark = if checks_only { "+" } else { "" };
+        let mut text = format!("{shortest}{mark} {board} ");
         for (i, tree) in trees.iter().enumerate() {
             if i > 0 {
                 text.push('|');
@@ -73,18 +83,54 @@ impl<'a> Packed<'a> {
     }
 
     /// `None` khi cây viết sai dạng. Đúng hay không thì phải qua [`super::verify`].
-    pub fn solution(&self, version: &Id) -> Option<PuzzleSolution> {
+    pub fn solution(&self, puzzle_id: &Id, version: &Id) -> Option<PuzzleSolution> {
         let lines = self.trees.split('|').map(read_tree);
         Some(PuzzleSolution {
-            puzzle_id: self.id(),
+            puzzle_id: puzzle_id.clone(),
             solution_version: version.clone(),
             proof: Proof::Win {
                 shortest: self.shortest,
+                checks_only: self.checks_only,
                 lines: lines.collect::<Option<_>>()?,
                 rulesets: Ruleset::ALL.to_vec(),
             },
             book_line: Vec::new(),
         })
+    }
+}
+
+/// Một thế trong sách: `<số ván>`, tên tiếng Việt, tên gốc rồi dòng của [`Packed`], cách nhau
+/// bằng dấu tab.
+pub struct BookPuzzle<'a> {
+    number: u32,
+    title: &'a str,
+    original_title: &'a str,
+    pub packed: Packed<'a>,
+}
+
+impl<'a> BookPuzzle<'a> {
+    pub fn parse(line: &'a str) -> Option<Self> {
+        let mut parts = line.split('\t');
+        let puzzle = Self {
+            number: parts.next()?.parse().ok()?,
+            title: parts.next()?,
+            original_title: parts.next()?,
+            packed: Packed::parse(parts.next()?)?,
+        };
+        parts.next().is_none().then_some(puzzle)
+    }
+
+    /// Mã theo số ván của sách.
+    pub fn entry(&self, source_id: &Id, like: &Entry) -> Entry {
+        let number = self.number;
+        Entry {
+            puzzle_id: Id::try_from(format!("thich-tinh-{number}"))
+                .expect("mã sinh ra luôn hợp lệ"),
+            title: self.title.to_owned(),
+            original_title: self.original_title.to_owned(),
+            place: format!("ván {number}"),
+            ..self.packed.entry(0, source_id, like)
+        }
     }
 }
 
