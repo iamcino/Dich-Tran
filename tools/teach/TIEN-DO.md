@@ -189,6 +189,22 @@ Việc đáng thử, sau mạng có quan hệ quân đánh quân:
 - Nhãn tự đấu 3.800 nút đều tay thay cho 800, cùng thời gian máy.
 - Thêm lại các thế có đánh nhau mà bộ lọc hiện bỏ đi, chấm ở thế lặng cuối đường tính, cùng số thế.
 
+## Engine biết gài (2026-12-29), không nhận
+
+Ý tưởng: giữa các nước gần ngang nhau, chọn nước mà câu trả lời trông tự nhiên nhất (nước hay nhất khi chỉ nhìn
+120 nút) lại thua. Đối thủ giả làm người chơi là engine chấm điểm viết tay. Hai bên đánh cùng khai cuộc.
+`dt-teach trap <mạng> <nút mình> <nút đối thủ> <cặp> <đợt> <biên> <phần trăm tin>`.
+
+| Nút mình / đối thủ | Cách chia | Bản thường | Bản gài | Gài hơn thường |
+|---|---|---:|---:|---|
+| 2.000 / 60.000 | cùng tổng số nút | 84,4% | 59,4% | -25,0 ± 14,7 điểm phần trăm |
+| 4.000 / 60.000 | cùng tổng số nút | 98,4% | 71,9% | -26,6 ± 14,7 |
+| 2.000 / 60.000 | mọi nước kiểm kỹ như nước chính, tốn khoảng 9 lần | 84,4% | 89,6% tới 90,6% | +5 tới +6 ± 13 |
+| 8.000 / 400.000 | như trên | 95,3% | 93,8% | -1,6 ± 5,2 |
+
+Mỗi dòng 32 tới 48 ván mỗi bản. Dành cùng thời gian cho việc tính thường thì có lợi hơn nhiều, và ván thắng cũng
+không ngắn hơn. Đối thủ này không phải người thật, nên kết quả chỉ nói về đối thủ kiểu máy.
+
 ## Đang làm
 
 - Mục tiêu gần: hơn bản đang có trong ứng dụng càng nhiều càng tốt, đo ở thời gian thật. Vượt engine đối
