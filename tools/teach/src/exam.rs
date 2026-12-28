@@ -272,3 +272,43 @@ pub fn look(side: &str, limit: &str, fen: &str, moves: &[&str]) -> Result<()> {
     }
     Ok(())
 }
+
+/// Điểm tĩnh của mỗi bên lệch bao nhiêu so với điểm thầy nhìn sâu, tính bằng phần thắng. Dùng điểm
+/// đã chấm sẵn khi thi. Mỗi bên được chọn hệ số điểm hợp nhất, vì hai thang điểm có thể khác nhau.
+pub fn deep(fens: &str, depth: &str, sides: &[&str]) -> Result<()> {
+    let text = fs::read_to_string(fens)?;
+    let fens_list: Vec<&str> = text.lines().collect();
+    let mut known = Vec::new();
+    for line in fs::read_to_string(format!("{fens}.{depth}"))?.lines() {
+        if let [at, "-", score] = line.split(' ').collect::<Vec<_>>()[..] {
+            let (at, score): (usize, i32) = (at.parse()?, score.parse()?);
+            let pos = Position::from_fen(fens_list[at]).map_err(|e| e.to_string())?;
+            if score.abs() < 1_000 && !pos.in_check() {
+                known.push((pos, chance(score)));
+            }
+        }
+    }
+    println!("{} thế", known.len());
+    for side in sides {
+        let player = Player::parse(side)?;
+        let scores: Vec<i32> = known
+            .iter()
+            .map(|(pos, _)| player.net.evaluate(pos))
+            .collect();
+        let miss = |scale: i32| {
+            let each = scores.iter().zip(&known).map(|(&score, (_, truth))| {
+                let guess = 1.0 / (1.0 + (-f64::from(score * scale) / 6_000.0).exp());
+                (guess - truth).powi(2)
+            });
+            (each.sum::<f64>() / known.len() as f64).sqrt()
+        };
+        let best = (4..60).min_by(|&a, &b| miss(a).total_cmp(&miss(b)));
+        let best = best.ok_or("không có thế nào")?;
+        println!(
+            "lệch {:.2}% (hệ số {:.2}): {side}",
+            miss(best) * 100.0,
+            f64::from(best) / 20.0
+        );
+    }
+    Ok(())
+}

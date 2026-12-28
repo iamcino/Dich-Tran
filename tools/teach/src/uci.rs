@@ -37,6 +37,8 @@ pub struct Answer {
     /// Điểm nhìn từ bên đến lượt.
     pub score: i32,
     pub mate: bool,
+    /// Độ sâu engine báo ở dòng cuối.
+    pub depth: u32,
 }
 
 pub struct Uci {
@@ -121,13 +123,21 @@ impl Uci {
         let moves: Vec<String> = moves.iter().map(|mv| self.write(*mv)).collect();
         self.say(&format!("position fen {fen} moves {}", moves.join(" ")))?;
         self.say(&format!("go {limit}"))?;
-        let (mut score, mut mate, mut sure) = (0, false, false);
+        let (mut score, mut mate, mut sure, mut depth) = (0, false, false, 0);
         loop {
             let line = self.line()?;
             let words: Vec<&str> = line.split_whitespace().collect();
             if let ["bestmove", mv, ..] = words[..] {
                 let mv = self.read(mv)?;
-                return Ok(Answer { mv, score, mate });
+                return Ok(Answer {
+                    mv,
+                    score,
+                    mate,
+                    depth,
+                });
+            }
+            if let ["info", "depth", now, ..] = words[..] {
+                depth = now.parse()?;
             }
             // Hết nút giữa chừng thì dòng cuối chỉ là cận trên hay cận dưới, có thể lệch rất xa.
             let bound = words.iter().any(|w| w.ends_with("bound"));

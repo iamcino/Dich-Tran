@@ -1,5 +1,7 @@
 //! Thử các kiểu mạng: chỉ so sai số trên phần dữ liệu để riêng, chưa đổi sang số nguyên.
 
+#![allow(clippy::needless_range_loop)]
+
 use std::{fs, thread, time::Instant};
 
 use dt_engine::learn::random;

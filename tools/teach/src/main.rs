@@ -48,6 +48,8 @@ const HELP: &str = "cách dùng:
   dt-teach trial <bên mới> <bên cũ> <giới hạn> <số cặp nhiều nhất> <đợt> <Elo mong đợi>
   dt-teach own  <bên> <giây> <nút> <hạt giống> <thư mục>    # engine tự đấu, tự chấm
   dt-teach tune <bên> <mạng ra> <số vòng> <bước học> <phần học theo điểm> <tệp dữ liệu...>
+  dt-teach relabel <Fairy-Stockfish> <nút> <giây> <hạt giống> <thư mục> <tệp dữ liệu...>    # chấm lại sâu hơn
+  dt-teach deep <tệp thế đã thi> <số nút của thầy> <bên...>    # điểm tĩnh lệch bao nhiêu so với thầy nhìn sâu
   dt-teach check <bên> <tệp dữ liệu>    # sai số của mạng số nguyên
   dt-teach spread <bên> <giới hạn> <tệp dữ liệu>
   dt-teach look <bên> <giới hạn> <FEN> [nước...]
@@ -83,6 +85,10 @@ fn main() -> ExitCode {
         ["tune", side, out, epochs, rate, trust, ref files @ ..] if !files.is_empty() => {
             own::tune(side, out, epochs, rate, trust, files)
         }
+        ["relabel", engine, nodes, seconds, seed, dir, ref files @ ..] if !files.is_empty() => {
+            relabel(engine, nodes, seconds, seed, dir, files)
+        }
+        ["deep", fens, depth, ref sides @ ..] => exam::deep(fens, depth, sides),
         ["check", side, file] => arena::check(side, file),
         ["spread", side, limit, file] => exam::spread(side, limit, file),
         ["look", side, limit, fen, ref moves @ ..] => exam::look(side, limit, fen, moves),
@@ -175,6 +181,79 @@ fn make(
         next.into_inner()
     );
     Ok(())
+}
+
+/// Chấm lại các thế đã có bằng thầy nhìn sâu hơn, lấy thế rải đều trong các tệp. Giữ kết quả ván cũ.
+fn relabel(
+    engine: &str,
+    nodes: &str,
+    seconds: &str,
+    seed: &str,
+    dir: &str,
+    files: &[&str],
+) -> Result<()> {
+    let end = Instant::now() + Duration::from_secs(seconds.parse()?);
+    let first: u64 = seed.parse()?;
+    let limit = format!("nodes {}", nodes.parse::<u64>()?);
+    let mut known = Vec::new();
+    for file in files {
+        known.extend(fs::read(file)?);
+    }
+    let count = known.len() / BYTES;
+    fs::create_dir_all(dir)?;
+    let total = AtomicU64::new(0);
+    everywhere(|worker| {
+        let mut uci =
+            Uci::start_with(Teacher::Fairy, Path::new(engine), 16).map_err(|e| e.to_string())?;
+        let path = Path::new(dir).join(format!("fairy-{nodes}-{first}-{worker}"));
+        let mut file = BufWriter::new(File::create_new(path)?);
+        let mut below = random(first * 64 + worker as u64);
+        while Instant::now() < end {
+            let old = unpack(&known[below(count) * BYTES..][..BYTES], 1.0);
+            let fen = fen(&old);
+            let pos = Position::from_fen(&fen).map_err(|e| e.to_string())?;
+            if pos.outcome_under(terms()).is_some() {
+                continue;
+            }
+            let answer = uci.think(&fen, &[], &limit).map_err(|e| e.to_string())?;
+            if let Some(mut new) = calm(&pos, &answer) {
+                new.result = old.result;
+                file.write_all(&pack(&new))?;
+                total.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Ok(file.flush()?)
+    })?;
+    println!("{} thế", total.into_inner());
+    Ok(())
+}
+
+fn fen(sample: &Sample) -> String {
+    let rows = (0..10).map(|row| {
+        let (mut text, mut empty) = (String::new(), 0);
+        for &cell in &sample.board[row * 9..][..9] {
+            if cell == 0 {
+                empty += 1;
+                continue;
+            }
+            if empty > 0 {
+                text += &empty.to_string();
+                empty = 0;
+            }
+            let letter = b"kabnrcp"[usize::from(cell.unsigned_abs()) - 1] as char;
+            text.push(if cell > 0 {
+                letter.to_ascii_uppercase()
+            } else {
+                letter
+            });
+        }
+        if empty > 0 {
+            text += &empty.to_string();
+        }
+        text
+    });
+    let turn = if sample.red_to_move { 'w' } else { 'b' };
+    format!("{} {turn} - - 0 1", rows.collect::<Vec<_>>().join("/"))
 }
 
 /// Một ván của thầy. Bỏ thế đang bị chiếu, thế có nước bắt quân, và thế đã thấy chiếu hết.
@@ -318,7 +397,11 @@ fn learn(out: &str, epochs: &str, rate: &str, scale: &str, files: &[&str]) -> Re
     Ok(fs::write(out, done.net.to_bytes())?)
 }
 
+/// `100ms` hay `2000` nút cho cả hai bên. `100ms:800ms` là bên kia 100 ms, bên mình 800 ms.
 fn limits(text: &str) -> Result<(String, Limits)> {
+    if let Some((theirs, ours)) = text.split_once(':') {
+        return Ok((limits(theirs)?.0, limits(ours)?.1));
+    }
     let mut limits = Limits::default();
     let theirs = match text.strip_suffix("ms") {
         Some(ms) => {
@@ -444,10 +527,31 @@ fn play(
         } else {
             let moves: Vec<Move> = pos.moves().collect();
             let answer = uci.think(fen, &moves, theirs).map_err(|e| e.to_string())?;
-            story += &format!("{}/{}/- ", answer.mv, answer.score);
+            story += &format!("{}/{}/{} ", answer.mv, answer.score, answer.depth);
             answer.mv
         };
         pos.try_make(mv).map_err(|e| e.to_string())?;
     }
     Ok((1, format!("TooLong\t{story}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_turns_back_into_the_same_position() {
+        for seed in 0..50 {
+            let pos = opening(seed, 20, terms());
+            let sample = Sample {
+                board: *pos.board(),
+                red_to_move: pos.turn() == Color::Red,
+                score: 0,
+                result: 1,
+            };
+            let same = Position::from_fen(&fen(&sample)).unwrap();
+            assert_eq!(same.board(), pos.board());
+            assert_eq!(same.turn(), pos.turn());
+        }
+    }
 }
