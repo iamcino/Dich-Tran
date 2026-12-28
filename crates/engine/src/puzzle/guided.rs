@@ -125,16 +125,12 @@ impl<'a> Guide<'a> {
             nodes,
             ..Limits::default()
         };
-        let mut options = Options::default();
-        if self.way > 0 {
-            options.losing_captures = false;
-            options.carry_over = false;
-            options.tune.swap_take = 0;
-            options.tune.swap_quiet = 0;
-            options.tune.checks = 1;
-            options.tune.mate_look = 1;
-            options.tune.few_replies = 1;
-            options.tune.single = if self.way == 2 { 6 } else { 0 };
+        let mut options = match self.way {
+            0 => Options::default(),
+            _ => Options::daring(),
+        };
+        if self.way == 2 {
+            options.tune.single = 6;
         }
         let found = self
             .searcher

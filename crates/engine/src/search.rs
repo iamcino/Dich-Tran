@@ -146,6 +146,22 @@ impl Default for Options {
 }
 
 impl Options {
+    /// Cách tìm để phá cục: xét đủ nước thí, xét cả nước chiếu ở cuối đường tính, để ý bên thủ đang
+    /// bị dọa chiếu bí, và nhìn thêm một lượt khi bên thủ chỉ còn một nước đáp.
+    pub(crate) fn daring() -> Self {
+        let mut options = Self {
+            losing_captures: false,
+            carry_over: false,
+            ..Self::default()
+        };
+        options.tune.swap_take = 0;
+        options.tune.swap_quiet = 0;
+        options.tune.checks = 1;
+        options.tune.mate_look = 1;
+        options.tune.few_replies = 1;
+        options
+    }
+
     /// Cách tìm của bản đầu tiên. Thang điểm người chơi, nhận xét nước đi và độ khó của kho thế
     /// đều đã đo bằng bản này, nên phải giữ nguyên để số cũ và số mới so được với nhau.
     pub const FIRST: Self = Self {
@@ -298,6 +314,8 @@ pub struct Searcher {
     others: Vec<Memory>,
     /// Đối phương trong ván này, khi gài.
     foe: Option<Box<Foe>>,
+    /// Tìm đòn kết liễu theo lối của bộ giải cờ thế.
+    striker: Option<Box<Searcher>>,
 }
 
 /// Những gì học được về thứ tự nước đi, dùng tiếp cho nước sau của cùng ván.
@@ -348,6 +366,7 @@ impl Searcher {
             memory: Memory::default(),
             others: Vec::new(),
             foe: None,
+            striker: None,
         }
     }
 
@@ -429,6 +448,10 @@ impl Searcher {
                 same_terms == terms && same == options && continues(pos, &last)
             });
         self.table.start_search(keep);
+        if options.tune.strike > 0 && self.striker.is_none() {
+            let striker = Self::maybe_with_net(8 << 20, self.net.as_ref());
+            self.striker = Some(Box::new(striker));
+        }
         let mut memory = mem::take(&mut self.memory);
         memory.renew(keep, options);
         let table = &self.table;
@@ -445,6 +468,7 @@ impl Searcher {
         self.others.resize_with(helpers, Memory::default);
         let others = &mut self.others;
         let foe = &mut self.foe;
+        let striker = self.striker.as_deref_mut();
         let (report, mut run) = thread::scope(|scope| {
             // Cả khi luồng chính lỗi, luồng phụ vẫn phải dừng.
             let _done = Done(&team);
@@ -463,7 +487,11 @@ impl Searcher {
                     });
             }
             let mut run = begin(memory);
-            let share = options.tune.trap.clamp(0, 90) as u32;
+            let (trap, strike) = (
+                options.tune.trap.clamp(0, 45),
+                options.tune.strike.clamp(0, 45),
+            );
+            let share = (trap + strike) as u32;
             if share == 0 || only.is_some() {
                 return (run.deepen(&mut on_depth), run);
             }
@@ -473,7 +501,10 @@ impl Searcher {
             run.limits = limits;
             if let Some(report) = &mut report {
                 run.stopped = false;
-                run.set_trap(foe, report);
+                let struck = striker.is_some_and(|s| run.strike(s, strike as u32, report));
+                if !struck && trap > 0 {
+                    run.set_trap(foe, report);
+                }
             }
             (report, run)
         });
@@ -853,6 +884,11 @@ impl<'a> Run<'a> {
 
     pub(crate) fn undo(&mut self) {
         self.unmake();
+    }
+
+    /// Giới hạn và lệnh hủy của lần tìm này, để việc phụ dùng chung.
+    pub(crate) fn budget(&self) -> (Limits, &CancelToken) {
+        (self.limits, self.cancel)
     }
 
     pub(crate) fn out_of_time(&self) -> bool {

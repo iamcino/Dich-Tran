@@ -113,6 +113,51 @@ fn scatter(a: u64, b: u64) -> u64 {
 }
 
 impl Run<'_> {
+    /// Thế đã chín thì tìm đòn kết liễu theo lối của bộ giải cờ thế, xét cả những nước thí mà cách tìm
+    /// thường bỏ qua. Thấy chiếu hết thì đổi `report` sang nước đó.
+    pub(crate) fn strike(
+        &mut self,
+        striker: &mut Searcher,
+        share: u32,
+        report: &mut Report,
+    ) -> bool {
+        if share == 0 || report.value.abs() >= MATE_BOUND || !self.ripe() {
+            return false;
+        }
+        let (limits, cancel) = self.budget();
+        let limits = Limits {
+            nodes: limits.nodes / 100 * u64::from(share),
+            time: limits.time.map(|time| time * share / 100),
+            threads: 1,
+            ..limits
+        };
+        let (pos, terms) = (self.position(), self.terms());
+        match striker.search(pos, terms, limits, Options::daring(), cancel, |_| {}) {
+            Finish::Best { report: found, .. } if found.value >= MATE_BOUND => {
+                *report = found;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Bên đến lượt có ít nhất hai quân mạnh đã qua sông, hoặc Tướng bên kia đã mất Sĩ hay Tượng.
+    fn ripe(&self) -> bool {
+        let (board, sign) = (self.position().board(), self.position().turn().sign());
+        let (mut over, mut guards, mut strong) = (0, 0, 0);
+        for (sq, &cell) in board.iter().enumerate() {
+            match cell * sign {
+                4..=6 => {
+                    strong += 1;
+                    over += usize::from((sq < 45) == (sign > 0));
+                }
+                -3..=-2 => guards += 1,
+                _ => {}
+            }
+        }
+        over >= 2 || strong >= 2 && guards < 4
+    }
+
     /// Đổi nước trong `report` sang một nước gài, nếu có.
     pub(crate) fn set_trap(&mut self, foe: &mut Option<Box<Foe>>, report: &mut Report) {
         let tune = self.options().tune;

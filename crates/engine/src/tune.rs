@@ -142,6 +142,8 @@ tune! {
     /// Gài: phần trăm thời gian dành để tìm nước gài, sau khi đã tìm xong nước hay nhất. 0 là không
     /// gài. Xem `trap.rs`.
     trap = 0, 0, 40;
+    /// Phần trăm thời gian dành để tìm đòn kết liễu theo lối của bộ giải cờ thế, khi thế đã chín.
+    strike = 0, 0, 40;
     /// Nước gài được kém nước hay nhất nhiều nhất chừng này, kể cả khi đối phương trả lời đúng.
     trap_margin = 0, 0, 60;
     /// Được kém thêm nhiều nhất chừng này khi đối phương trong ván này hay mất điểm.
