@@ -46,11 +46,11 @@ impl Level {
     /// giằng co.
     pub fn wanted(self, points: i32) -> Option<u32> {
         match self {
-            Level::Easy => Some(70),
-            Level::Medium => Some(58),
+            Level::Easy => Some(72),
+            Level::Medium => Some(60),
             Level::Hard => Some(48),
-            // Từ 66 ở người mới xuống 52 ở người có 1.800 điểm.
-            Level::Auto => Some((66 - points.clamp(400, 1_800) / 100 + 4).clamp(52, 66) as u32),
+            // Từ 68 ở người mới xuống 54 ở người có 2.200 điểm.
+            Level::Auto => Some(68 - (points.clamp(800, 2_200) - 800) as u32 / 100),
             Level::Master => None,
         }
     }

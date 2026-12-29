@@ -10,7 +10,7 @@ use std::{
 };
 
 use dt_engine::{
-    CancelToken, Finish, Limits, Model, Options, Searcher,
+    CancelToken, Finish, Level, Limits, Model, Options, Searcher,
     gentle::{Manner, Rating, Strength, choose, rival},
     learn::opening,
 };
@@ -206,11 +206,11 @@ pub fn ladder(pairs: &str, round: &str, sides: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Mỗi người chơi giả đánh `games` ván liền với máy tự chỉnh, để họ được chừng `wanted` phần trăm
-/// số điểm. Làm lại `copies` lần. Người chơi bắt đầu như người mới: máy chưa biết gì về họ.
-pub fn climb(wanted: &str, games: &str, copies: &str, players: &[&str]) -> Result<()> {
-    let (wanted, games, copies): (u32, usize, u64) =
-        (wanted.parse()?, games.parse()?, copies.parse()?);
+/// Mỗi người chơi giả đánh `games` ván liền với máy ở mức `level`, là một trong bốn mức tự chỉnh. Làm lại `copies` lần. Người chơi bắt đầu như người mới: máy chưa biết gì về họ.
+pub fn climb(level: &str, games: &str, copies: &str, players: &[&str]) -> Result<()> {
+    let level = Level::ALL.into_iter().find(|l| l.as_str() == level);
+    let level = level.ok_or("không có mức này")?;
+    let (games, copies): (usize, u64) = (games.parse()?, copies.parse()?);
     println!("người chơi | ván 1–5 | 6–10 | 11–20 | 21 về sau: thắng-hòa-thua | điểm cuối | máy | dài");
     for (number, player) in players.iter().enumerate() {
         let kind = Kind::parse(player)?;
@@ -228,7 +228,9 @@ pub fn climb(wanted: &str, games: &str, copies: &str, players: &[&str]) -> Resul
                 let mut long = 0;
                 let mut machine = Strength::LEAST;
                 for turn in 0..games {
-                    machine = rival(rating, wanted);
+                    machine = level
+                        .wanted(rating.points())
+                        .map_or(Strength::FULL, |wanted| rival(rating, wanted));
                     let (mut us, mut them) = (Seat::at(machine), Seat::new(kind));
                     let id = (number as u64 + 1) * 10_000_000 + copy * 10_000 + turn as u64;
                     let start = Position::initial();

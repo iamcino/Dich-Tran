@@ -852,6 +852,16 @@ impl<'a> Run<'a> {
         self.scratch.len() as i32 <= few
     }
 
+    /// Luồng này có canh lời dọa chiếu bí không. Canh ở mọi luồng thì đánh cả ván yếu đi, nên khi
+    /// chơi cờ chỉ giao cho một luồng phụ.
+    fn watching(&self) -> bool {
+        match self.options.tune.mate_look {
+            0 => false,
+            1 => true,
+            _ => self.helper == Some(0),
+        }
+    }
+
     /// Bên đến lượt mà đi nước vu vơ thì có bị chiếu bí ngay không. Điểm tĩnh không thấy được điều
     /// này, nên cắt theo điểm tĩnh sẽ bỏ sót những đòn thí quân.
     fn mated_if_idle(&mut self, ply: usize, cut: bool) -> bool {
@@ -915,13 +925,31 @@ impl<'a> Run<'a> {
     fn static_score(&mut self) -> i32 {
         let turn = self.pos.turn();
         let plain = self.top().red * i32::from(turn.sign());
+        let tension = self.tension();
         match self.net {
             Some(net) => {
                 let score = plain + net.correction(self.current_sums(net), turn);
                 debug_assert_eq!(score, net.evaluate(&self.pos));
-                score
+                score + tension
             }
-            None => plain,
+            None => plain + tension,
+        }
+    }
+
+    /// Bên ở gốc muốn giữ thế căng: mỗi quân mạnh mất đi kể từ gốc, của bên nào cũng vậy, thì bên
+    /// đó kém đi một ít. Bàn càng ít quân thì đối thủ càng dễ đi đúng và ván càng dễ hòa.
+    fn tension(&self) -> i32 {
+        let tension = self.options.tune.tension;
+        if tension == 0 {
+            return 0;
+        }
+        let count = |index: usize| self.frames[index].heavy.map(i32::from).iter().sum::<i32>();
+        let now = self.frames.len() - 1;
+        let gone = count(self.root) - count(now);
+        if (now - self.root).is_multiple_of(2) {
+            -tension * gone
+        } else {
+            tension * gone
         }
     }
 
@@ -1245,7 +1273,7 @@ impl<'a> Run<'a> {
                 if score - step * depth + less >= beta
                     && score >= beta
                     && self.pos.has_legal_move()
-                    && !(tune.mate_look > 0 && self.mated_if_idle(ply, cut))
+                    && !(self.watching() && self.mated_if_idle(ply, cut))
                 {
                     return Value::board(score);
                 }

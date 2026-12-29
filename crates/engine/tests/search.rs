@@ -259,10 +259,10 @@ fn levels_grow_in_strength() {
     for points in [0, 600, 1_500, 3_000] {
         assert!(wanted(Level::Easy, points) > wanted(Level::Medium, points));
         assert!(wanted(Level::Medium, points) > 50 && wanted(Level::Hard, points) <= 50);
-        assert!((52..=66).contains(&wanted(Level::Auto, points)));
+        assert!((54..=68).contains(&wanted(Level::Auto, points)));
         assert_eq!(Level::Master.wanted(points), None);
     }
-    assert!(wanted(Level::Auto, 400) > wanted(Level::Auto, 1_800));
+    assert!(wanted(Level::Auto, 400) > wanted(Level::Auto, 2_200));
     // Dễ vẫn phải tìm xong ít nhất một vòng ở khai cuộc.
     let (_, report) = best(&Position::initial(), CASUAL, nodes(easy.nodes));
     assert!(report.depth >= 1);

@@ -966,10 +966,11 @@ mod engine {
         }
     }
 
-    /// Sức mà máy dùng ở ván `name`, theo số nút của nước kế tiếp.
+    /// Máy cẩn thận tới đâu ở nước kế tiếp của ván `name`, hoặc `None` khi dùng hết sức.
     fn effort(host: &Host, name: &str) -> Option<u64> {
         let job = host.engine_turn(&id("r"), &id(name)).unwrap();
-        job.manner.map(|manner| manner.nodes)
+        let care = |m: dt_engine::gentle::Manner| m.nodes + 1_000 - u64::from(m.lapse);
+        job.manner.map(care)
     }
 
     #[test]
@@ -1391,7 +1392,9 @@ mod engine {
                 };
                 assert!(receipt.ok, "{reason} {ply}: {receipt:?}");
             }
-            let job = host.engine_turn(&id("r"), &name).unwrap();
+            let mut job = host.engine_turn(&id("r"), &name).unwrap();
+            // Ở đây cần nước đúng nhất, không cần nương tay.
+            (job.manner, job.cunning) = (None, false);
             assert!(host.submit_best(think(&engine, job)).unwrap().unwrap().ok);
             let state = host.state(&name).unwrap().snapshot;
             assert_eq!(state.status, Status::Finished, "{reason}");
