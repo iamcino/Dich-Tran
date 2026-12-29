@@ -370,8 +370,18 @@ việc khác 9,2%, bỏ lỡ nước bắt 9,1%, quên củng cố quanh Tướn
 chiếu (sâu thêm 0,3 lượt, nước đi không khác), `late_slope` 200 (sâu thêm 0,8 lượt, nước đi không khác), `hint_low=1` (+0,13 ±
 0,12% với n4, −0,00 ± 0,12% và +0,09 ± 0,12% khi thử lại với mạng mới).
 
-**Nhóm đối chứng đang làm:** cùng mạng gốc k4, cùng 5,8 triệu thế mới nhưng từ ván tự đấu thường, rồi cho hai bản đấu nhau, để biết
-cách dạy từ ghế người thua có hơn cách dạy thường không.
+**Nhóm đối chứng** (2026-12-29, sau PR 54): cùng mạng gốc k4, cùng 5,8 triệu thế mới, nhưng từ ván tự đấu thường (1.000 nút, bắt
+đầu từ khai cuộc) thành mạng `doi-thuong`. Mỗi dòng là 600 ván từ trung cuộc (6.000 nút) cộng 600 ván từ khai cuộc (8.000 nút):
+
+| Trận | Trung cuộc | Khai cuộc | Cộng |
+|---|---|---|---|
+| Ghế người thua với ván thường | 134-326-140 | 123-320-157 | **257-646-297**, chừng −12 ± 13 Elo |
+| Ván thường với k4 | 142-345-113 | 141-332-127 | 283-677-240, chừng +12 ± 12 |
+| Ghế người thua với k4 | 139-335-126 | 140-325-135 | 279-660-261, chừng +5 ± 12 |
+
+Vậy ở cùng số thế, dạy từ ghế người thua **chưa hơn** cách dạy thường; hai cách ngang nhau trong sai số, nghiêng về cách thường.
+Điểm tĩnh thì ngược lại (`deep`: 8,26% so với 8,34%), nên **đừng chọn mạng chỉ bằng `deep`** khi hai bản cách nhau dưới 0,1 điểm.
+Chưa đo: hai cách gộp lại, và ghế người thua khi đánh lại từ chỗ ngoặt của mạng mới hơn.
 
 ### Bản bện trên mạng mới
 
