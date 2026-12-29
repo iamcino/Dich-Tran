@@ -22,6 +22,7 @@ mod table;
 mod tactics;
 mod trap;
 mod tune;
+mod weave;
 
 pub use eval::{EVAL_VERSION, evaluate};
 pub use level::Level;

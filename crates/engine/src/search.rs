@@ -19,7 +19,7 @@ use crate::{
     eval::{VALUE, can_attack, cell_score},
     net::{Net, Sums},
     table::{Bound, Entry, Table},
-    trap::Foe,
+    trap::{Foe, ripe},
     tune::Tune,
 };
 
@@ -452,6 +452,12 @@ impl Searcher {
             let striker = Self::maybe_with_net(8 << 20, self.net.as_ref());
             self.striker = Some(Box::new(striker));
         }
+        // Từ đây là các con số của riêng lần tìm này.
+        let asked = options;
+        let options = match &self.foe {
+            Some(foe) if options.tune.weave > 0 => foe.mood.tuned(options, ripe(pos)),
+            _ => options,
+        };
         let mut memory = mem::take(&mut self.memory);
         memory.renew(keep, options);
         let table = &self.table;
@@ -501,9 +507,17 @@ impl Searcher {
             run.limits = limits;
             if let Some(report) = &mut report {
                 run.stopped = false;
-                let struck = striker.is_some_and(|s| run.strike(s, strike as u32, report));
+                let before = report.value;
+                let found = striker.and_then(|s| run.strike(s, strike as u32, report));
+                let struck = found.as_ref().is_some_and(|f| f.value >= MATE_BOUND);
+                if let (Some(found), Some(foe)) = (found, foe.as_mut()) {
+                    foe.mood.near_miss(&found, before);
+                }
                 if !struck && trap > 0 {
-                    run.set_trap(foe, report);
+                    match options.tune.weave > 0 {
+                        true => run.weave(foe, report),
+                        false => run.set_trap(foe, report),
+                    }
                 }
             }
             (report, run)
@@ -523,7 +537,7 @@ impl Searcher {
         };
         self.memory = run.memory();
         if carry {
-            self.last = Some((pos.clone(), terms, options));
+            self.last = Some((pos.clone(), terms, asked));
         }
         finish
     }

@@ -1,0 +1,308 @@
+//! Bện các kỹ năng lại: một bức tranh chung về ván, và một chỗ quyết định chung.
+//!
+//! Trước đây mỗi kỹ năng tự đổi nước đi, với phần được phép kém của riêng nó. Ở đây mọi kỹ năng cùng
+//! chấm một danh sách nước, tính bằng cùng một đơn vị là điểm mong được thêm, và cùng tiêu một ngân
+//! sách. Mỗi kỹ năng vừa đọc vừa ghi [`Mood`]:
+//!
+//! - **Biết địch** ghi đối phương mất bao nhiêu điểm và khi nào. Nó định mọi kỹ năng khác được liều
+//!   tới đâu, được dùng bao nhiêu thời gian, và ghét hòa tới đâu. Đầu ván coi đối phương là người
+//!   chắc tay, chỉ liều dần khi thật sự thấy họ sai.
+//! - **Gài** tính bằng lợi khi họ mắc, nhân tỉ lệ họ đã mắc trong ván này.
+//! - **Nhịp độ** thích nhịp mà đối phương này hay sai, dồn dập hay khoan thai.
+//! - **Đòn kết liễu** thấy gần ra đòn thì báo cho gài và nhịp độ dồn thêm.
+//! - **Điểm yếu** là một bảng chung theo ô cờ: kỹ năng nào thấy chỗ yếu của đối phương thì ghi vào,
+//!   mọi kỹ năng cùng đọc để dồn quân tới đó. Bảng còn qua nhiều nước, phai dần nếu không ai thấy
+//!   lại. Cách tìm chính vẫn quyết định sau cùng: nước nào kém quá ngân sách thì không được chọn.
+//! - **Khó đoán** chỉ chọn giữa những nước gần ngang nhau.
+
+use dt_rules::{Move, Position};
+
+use crate::attack::wins;
+use crate::search::{MATE_BOUND, Options, Report, Run};
+use crate::trap::{Foe, GLANCES, LOSING, scatter};
+
+/// Kém đi ít hơn chừng này thì chỉ là hai lần tính lệch nhau, không phải lỗi.
+const NOISE: i32 = 30;
+/// Một nước chỉ tính mất nhiều nhất chừng này.
+const SLIP: i32 = 250;
+/// Mất trung bình chừng này mỗi nước là người hay sai.
+const CARELESS: i32 = 10;
+/// Đòn thí thấy hơn cách tìm thường chừng này thì coi như gần ra đòn.
+const NEAR: i32 = 100;
+/// Một ô yếu nhiều nhất chừng này.
+const SURE: i32 = 100;
+/// Dồn thêm quân vào các ô yếu thì được tính nhiều nhất chừng này điểm.
+const PRESS: i32 = 12;
+
+/// Điều các kỹ năng cùng biết về ván này. Hết ván là quên.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Mood {
+    /// Số nước của đối phương sau nước khoan thai và nước dồn dập của mình, và số điểm họ mất.
+    asked: [i32; 2],
+    lost: [i32; 2],
+    baits: i32,
+    bitten: i32,
+    /// Nước vừa rồi của mình: có gài không, có dồn không.
+    baited: bool,
+    pressed: bool,
+    /// Còn mấy nước nữa thì thôi coi là gần ra đòn.
+    heat: i32,
+    /// Điểm của mình ở lượt trước.
+    value: i32,
+    /// Chắc tới đâu rằng ô này là chỗ yếu của đối phương.
+    weak: [i32; 90],
+}
+
+impl Default for Mood {
+    fn default() -> Self {
+        Self {
+            asked: [0; 2],
+            lost: [0; 2],
+            baits: 0,
+            bitten: 0,
+            baited: false,
+            pressed: false,
+            heat: 0,
+            value: 0,
+            weak: [0; 90],
+        }
+    }
+}
+
+impl Mood {
+    /// Ghi nước đối phương vừa đi, theo điểm của mình trước và sau nước đó.
+    pub(crate) fn watch(&mut self, before: i32, value: i32, bite: i32) {
+        self.value = value;
+        self.heat = (self.heat - 1).max(0);
+        let baited = std::mem::take(&mut self.baited);
+        if before.abs() >= MATE_BOUND || value.abs() >= MATE_BOUND {
+            return;
+        }
+        let pace = usize::from(self.pressed);
+        self.asked[pace] += 1;
+        self.lost[pace] += (value - before - NOISE).clamp(0, SLIP);
+        self.baits += i32::from(baited);
+        self.bitten += i32::from(baited && value - before >= bite);
+    }
+
+    /// Đối phương hay sai tới đâu, từ 0 là chắc tay tới 1024.
+    fn careless(&self) -> i32 {
+        let (asked, lost) = (
+            self.asked.iter().sum::<i32>(),
+            self.lost.iter().sum::<i32>(),
+        );
+        (lost * 1024 / ((asked + 8) * CARELESS)).min(1024)
+    }
+
+    /// Một số, giảm còn một phần tư khi gặp người chắc tay.
+    fn scaled(&self, most: i32) -> i32 {
+        most * (256 + self.careless() * 3 / 4) / 1024
+    }
+
+    /// Phần 1024 số lần họ mắc khi mình gài. Chưa biết gì thì đoán là một phần tư.
+    fn bite(&self) -> i32 {
+        (self.bitten + 1) * 1024 / (self.baits + 4)
+    }
+
+    /// Đối phương mất thêm bao nhiêu điểm mỗi nước khi mình đi theo nhịp này.
+    fn tempo(&self, pressing: bool) -> i32 {
+        let all = self.lost.iter().sum::<i32>() / (self.asked.iter().sum::<i32>() + 8);
+        let pace = usize::from(pressing);
+        (self.lost[pace] + 6 * all) / (self.asked[pace] + 6) - all
+    }
+
+    /// Các con số cho lần tìm này. Gặp người chắc tay thì dành gần hết sức cho cách tìm chính; đang
+    /// hơn thì mới ghét hòa, đang kém thì hòa là tốt.
+    pub(crate) fn tuned(&self, mut options: Options, ripe: bool) -> Options {
+        let tune = &mut options.tune;
+        tune.trap = self.scaled(tune.trap).max(2);
+        tune.strike = if ripe { tune.strike } else { 0 };
+        tune.dislike_draw = match self.value {
+            ..=-50 => 0,
+            50.. => tune.dislike_draw,
+            _ => self.scaled(tune.dislike_draw),
+        };
+        options
+    }
+
+    /// Đòn kết liễu chưa ra, nhưng `found` là điểm mà lối dám thí thấy được.
+    pub(crate) fn near_miss(&mut self, found: &Report, value: i32) {
+        if found.value - value < NEAR {
+            return;
+        }
+        self.heat = 3;
+        for mv in found.pv.iter().step_by(2).take(4) {
+            self.expose(mv.to(), 30);
+        }
+    }
+
+    fn expose(&mut self, sq: u8, sure: i32) {
+        let weak = &mut self.weak[usize::from(sq)];
+        *weak = (*weak + sure).min(SURE);
+    }
+
+    /// Xem lại bảng ở thế mới: phai dần, bỏ chỗ không còn quân, rồi ghi những chỗ thấy ngay được.
+    fn look_over(&mut self, pos: &Position) {
+        let (board, sign) = (pos.board(), pos.turn().sign());
+        let guards = board
+            .iter()
+            .filter(|&&cell| matches!(cell * sign, -3..=-2))
+            .count();
+        for (sq, weak) in self.weak.iter_mut().enumerate() {
+            let palace = matches!(sq % 9, 3..=5) && (sq / 9 <= 2 || sq / 9 >= 7);
+            *weak = if board[sq] * sign < 0 || palace {
+                *weak * 3 / 4
+            } else {
+                0
+            };
+            if board[sq] * sign == -1 {
+                // Tướng thiếu Sĩ Tượng thì càng thiếu càng yếu.
+                *weak = (*weak + 8 * (4 - guards.min(4)) as i32).min(SURE);
+            }
+        }
+        for mv in pos.legal_moves() {
+            let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+            if board[to] != 0 && wins(board, from, to, 200) {
+                self.expose(mv.to(), 15);
+            }
+        }
+    }
+
+    /// Quân của bên đến lượt đang nhắm vào các ô yếu nhiều tới đâu.
+    fn aim(&self, pos: &Position) -> i32 {
+        let mut seen = [0i32; 90];
+        let targets = pos.legal_moves();
+        targets
+            .iter()
+            .for_each(|mv| seen[usize::from(mv.to())] += 1);
+        let pairs = self.weak.iter().zip(seen);
+        pairs.map(|(weak, seen)| weak * seen.min(2)).sum()
+    }
+}
+
+impl Run<'_> {
+    /// Mọi kỹ năng cùng chấm các nước không kém quá ngân sách chung, rồi đổi `report` sang nước
+    /// được nhiều nhất.
+    pub(crate) fn weave(&mut self, foe: &mut Option<Box<Foe>>, report: &mut Report) {
+        let tune = self.options().tune;
+        let (best, value, depth) = (report.pv[0], report.value, report.depth as i32);
+        let foe = foe.get_or_insert_with(|| Box::new(Foe::new()));
+        foe.watch(self.position(), self.terms(), value, tune.trap_gain);
+        if value.abs() >= MATE_BOUND || depth < 8 {
+            return;
+        }
+        let shared = tune.weave > 1;
+        if shared {
+            foe.mood.look_over(self.position());
+        }
+        let mood = foe.mood;
+        let aim = mood.aim(self.position());
+        let small = mood.scaled(tune.vary);
+        let mut budget = small + tune.trap_bold * mood.careless() / 1024;
+        if value < LOSING {
+            // Đằng nào cũng đang thua thì càng thua càng liều.
+            budget += (LOSING - value).min(tune.trap_desperate);
+        } else {
+            // Chưa thua thì liều gì cũng không được rơi xuống thế thua.
+            budget = budget.min(value - LOSING);
+        }
+        let floor = value - budget;
+        let (ply, luck) = (self.position().ply() as u64, u64::from(tune.luck as u32));
+        // Mỗi đoạn năm nước, lúc dồn lúc thả, không theo quy luật nào nhìn ra được.
+        let wave = scatter(luck, ply / 10).is_multiple_of(2);
+        let mut chosen = (0, 0u32, best, self.forcing(best));
+        let (mut first, mut lure) = (true, 0);
+        let mut moves = self.position().legal_moves();
+        moves.retain(|&mv| mv != best);
+        moves.insert(0, best);
+        for mv in moves {
+            if self.out_of_time() {
+                break;
+            }
+            if mv != best && !self.reaches(&[mv], depth - 5, floor) {
+                continue;
+            }
+            let mut next = self.position().clone();
+            next.make(mv);
+            if next.outcome_under(self.terms()).is_some() {
+                continue;
+            }
+            let pressing = self.forcing(mv);
+            let (hope, fooled, lured) = self.bait(foe, mv, &next, value, depth);
+            let mut worth = hope * mood.bite() / 1024;
+            if shared {
+                // Nhử được quân về đúng chỗ đang yếu thì bẫy đáng hơn.
+                worth += worth * mood.weak[usize::from(lured)] / (2 * SURE);
+                let mut again = next.clone();
+                again.pass();
+                worth += ((mood.aim(&again) - aim) / 8).clamp(-PRESS, PRESS);
+            }
+            worth += mood.tempo(pressing);
+            if mood.heat > 0 && pressing {
+                worth += worth / 4 + 5;
+            }
+            if pressing == wave {
+                worth += small / 2;
+            }
+            worth += (scatter(luck ^ ply, u64::from(mv.from()) << 8 | u64::from(mv.to()))
+                % (small as u64 / 2 + 1)) as i32;
+            if !first && worth <= chosen.0 {
+                continue;
+            }
+            let price = match mv == best {
+                true => Some(0),
+                false => self.price(mv, depth - 1, value, floor),
+            };
+            if let Some(price) = price
+                && (first || worth - price > chosen.0)
+            {
+                chosen = (worth - price, fooled, mv, pressing);
+                lure = lured;
+            }
+            first = false;
+        }
+        report.trap = chosen.1;
+        foe.mood.baited = chosen.1 > 0;
+        foe.mood.pressed = chosen.3;
+        if chosen.1 > 0 {
+            foe.mood.expose(lure, 20);
+        }
+        if chosen.2 != best {
+            report.pv = vec![chosen.2];
+            report.value = floor;
+        }
+    }
+
+    /// Lợi trung bình khi đối phương trả lời như người nghĩ nông, số độ sâu cùng mắc, và ô mà nước
+    /// mắc bẫy đi tới.
+    fn bait(
+        &mut self,
+        foe: &mut Foe,
+        mv: Move,
+        next: &Position,
+        value: i32,
+        depth: i32,
+    ) -> (i32, u32, u8) {
+        let least = self.options().tune.trap_gain;
+        let (mut hope, mut fooled, mut lured) = (0, 0u32, 0);
+        let mut known: Vec<(Move, i32)> = Vec::new();
+        for (index, reply) in foe.glances(next, self.terms()).into_iter().enumerate() {
+            let Some(reply) = reply else { continue };
+            let gain = match known.iter().find(|(mv, _)| *mv == reply) {
+                Some(&(_, gain)) => gain,
+                None => {
+                    let gain = self.gain(&[mv, reply], depth - 3, value, least);
+                    known.push((reply, gain));
+                    gain
+                }
+            };
+            hope += gain * foe.share(index);
+            if gain > 0 {
+                fooled += 1;
+                lured = reply.to();
+            }
+        }
+        let total: i32 = (0..GLANCES).map(|index| foe.share(index)).sum();
+        (hope / total.max(1024), fooled, lured)
+    }
+}
