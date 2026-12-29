@@ -147,7 +147,7 @@ pub fn tune(
     trust: &str,
     files: &[&str],
 ) -> Result<()> {
-    let sources = source::check(files, Kind::Own)?;
+    let sources = source::known(files)?;
     let player = (side != "0").then(|| Player::parse(side)).transpose()?;
     let bytes = files.iter().map(|f| Ok(fs::metadata(f)?.len() as usize));
     let bytes = bytes.sum::<std::io::Result<usize>>()?;
