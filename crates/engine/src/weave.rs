@@ -28,9 +28,9 @@ use crate::trap::{Foe, GLANCES, LOSING, scatter};
 /// Kém đi ít hơn chừng này thì chỉ là hai lần tính lệch nhau, không phải lỗi.
 const NOISE: i32 = 30;
 /// Một nước chỉ tính mất nhiều nhất chừng này.
-const SLIP: i32 = 250;
+const SLIP: i32 = 120;
 /// Mất trung bình chừng này mỗi nước là người hay sai.
-const CARELESS: i32 = 10;
+const CARELESS: i32 = 15;
 /// Một nước của đối phương đếm bằng chừng này, để phai dần mà không mất phần lẻ.
 const UNIT: i32 = 64;
 /// Đòn thí thấy hơn cách tìm thường chừng này thì coi như gần ra đòn.
@@ -127,7 +127,7 @@ impl Mood {
         }
         // Nước gần đây nặng hơn, để đối phương đổi sức giữa ván là thấy ngay.
         for number in self.asked.iter_mut().chain(&mut self.lost) {
-            *number -= *number / 16;
+            *number -= *number / 12;
         }
         let pace = usize::from(self.pressed);
         self.asked[pace] += UNIT;
@@ -515,5 +515,80 @@ impl Run<'_> {
         }
         let total: i32 = (0..GLANCES).map(|index| foe.share(index)).sum();
         (hope / total.max(1024), fooled, lured)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Đối phương đi `moves` nước, mất `loss` điểm ở mỗi nước.
+    fn after(mood: &mut Mood, moves: usize, loss: i32) {
+        for _ in 0..moves {
+            mood.watch(0, loss, 80);
+        }
+    }
+
+    #[test]
+    fn boldness_follows_what_the_opponent_shows() {
+        let mut mood = Mood::default();
+        assert_eq!(mood.careless(), 0);
+        after(&mut mood, 10, 20);
+        assert_eq!(mood.careless(), 0, "chênh nhỏ chỉ là sai số");
+        after(&mut mood, 10, 100);
+        let bold = mood.careless();
+        assert!(bold > 500, "{bold}");
+        // Giả yếu lúc đầu rồi đánh chắc thì sự liều phải nguội đi.
+        after(&mut mood, 20, 0);
+        assert!(mood.careless() < bold / 2);
+    }
+
+    #[test]
+    fn dodged_baits_make_cheap_mistakes_suspect() {
+        let (mut honest, mut sly) = (Mood::default(), Mood::default());
+        for (mood, step) in [(&mut honest, 100), (&mut sly, 50)] {
+            for turn in 0..16 {
+                mood.baited = turn % 2 == 0;
+                mood.watch(0, step, 80);
+            }
+        }
+        assert!(honest.bite() > sly.bite());
+        assert!(honest.careless() > 2 * sly.careless());
+    }
+
+    #[test]
+    fn a_weak_point_needs_two_witnesses() {
+        let mut mood = Mood {
+            checked: true,
+            ..Mood::default()
+        };
+        mood.expose(4, 30, BY_TAKING);
+        assert_eq!(mood.weakness(4), 0);
+        mood.expose(4, 30, BY_TAKING);
+        assert_eq!(
+            mood.weakness(4),
+            0,
+            "cùng một người thấy hai lần thì vẫn là một"
+        );
+        mood.expose(4, 30, BY_STRIKE);
+        assert_eq!(mood.weakness(4), 90);
+    }
+
+    #[test]
+    fn draws_are_welcome_when_worse() {
+        let options = Options {
+            tune: crate::Tune::default().cunning(),
+            ..Options::default()
+        };
+        let at = |value| {
+            let mood = Mood {
+                value,
+                ..Mood::default()
+            };
+            mood.tuned(options, false).tune
+        };
+        assert_eq!(at(-200).dislike_draw, 0);
+        assert!(at(0).dislike_draw < at(100).dislike_draw);
+        assert_eq!(at(0).strike, 0);
     }
 }
