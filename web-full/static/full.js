@@ -1,10 +1,13 @@
 import {openEngine} from "./wasi.js";
 import {SoundDesk} from "./audio.js";
+import {createResultSeal,resultInfo} from "./result.mjs";
 import {HostTransportError,NativeHostClient,projectSnapshot,coordinate} from "./client.mjs";
 import {eligibleContribution,contributionPayload} from "./contribution.mjs";
 import {contributionResult,declaredActors,withConsentV2} from "./consent.mjs";
 const $=id=>document.getElementById(id),board=$("board"),wrap=$("boardWrap"),ctx=board.getContext("2d",{alpha:true});
 const host=new NativeHostClient();
+const resultSeal=createResultSeal($);let freshResultKey=null;
+function setHint(text){$("hint").textContent=text;$("hint").hidden=!text}
 const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard"];
 const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",beginner:"Đang làm quen"};
 let e,sound,match=null,covered=false,flipped=false,busy=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null,studyLine=null,studyPly=0;
@@ -70,14 +73,20 @@ function render(paint=true){
  if(screen==="menu")$("menuStatus").textContent=ready?"":notice?"Chưa kết nối được kỳ đài.":"Đang mở kỳ đài…";
  if(paint)paintBoard();
  const s=snap(),active=s?.status==="active",paused=s?.status==="paused",inplay=active||paused;
- $("status").textContent=statusText();$("redClock").textContent=clock(match?.clock?.red_ms);$("blackClock").textContent=clock(match?.clock?.black_ms);
+ const resultLive=screen==="game"&&!editing&&review===null&&studyLine===null&&s?.status==="finished";
+ const outcome=resultLive?resultInfo(s.winner,s.reason,attempt?null:machine()?.side):null;
+ const resultKey=outcome?s.match_id+":"+s.rev:null;
+ $("status").textContent=outcome?.title||statusText();
+ resultSeal.update(outcome,resultKey,{show:!busy,animate:freshResultKey===resultKey});
+ if(outcome&&!busy)freshResultKey=null;
+ $("redClock").textContent=clock(match?.clock?.red_ms);$("blackClock").textContent=clock(match?.clock?.black_ms);
  $("redPlayer").classList.toggle("active",active&&s.turn==="red");$("blackPlayer").classList.toggle("active",active&&s.turn==="black");
  $("redName").textContent=machine()?.side==="red"?"Máy":machine()?"Bạn":"Người chơi";
  $("blackName").textContent=machine()?.side==="black"?"Máy":machine()?"Bạn":"Người chơi";
  $("redCaptured").textContent="Đỏ ăn: "+(editing?0:e.dt_capture_count(0));$("blackCaptured").textContent="Xanh ăn: "+(editing?0:e.dt_capture_count(1));
  $("plyLabel").textContent=(s?.ply||0)+" nước";
- let hint=!ready&&notice?.retry?"Tạm dừng thao tác, thử kết nối lại để đồng bộ ván.":studyLine!==null?"Biến học riêng. Không đổi nước đi, điểm hay đồng hồ của lượt giải.":editing==="piece_odds"?"Chạm trực tiếp quân của bên chấp để bỏ hoặc đặt lại.":editing==="move_odds"?"Chọn 2–3 nước Đỏ, khác quân, không bắt quân, không qua sông.":review!==null?"Chỉ xem lịch sử. Đồng hồ là thời gian ván thật.":!s?"Bắt đầu ván hoặc mở lại ván đã lưu.":paused?"Tiếp tục để chơi.":busy?"Đang xử lý trên Host…":machineTurn()?"Máy đang tìm nước hợp lệ.":e.dt_selected()>=0?"Chạm ô đích hoặc chọn quân khác.":"Chạm quân rồi chạm ô muốn tới.";
- $("hint").textContent=hint;
+ let hint=!ready&&notice?.retry?"Tạm dừng thao tác, thử kết nối lại để đồng bộ ván.":studyLine!==null?"Biến học riêng. Không đổi nước đi, điểm hay đồng hồ của lượt giải.":editing==="piece_odds"?"Chạm trực tiếp quân của bên chấp để bỏ hoặc đặt lại.":editing==="move_odds"?"Chọn 2–3 nước Đỏ, khác quân, không bắt quân, không qua sông.":review!==null?"Chỉ xem lịch sử. Đồng hồ là thời gian ván thật.":!s?"Bắt đầu ván hoặc mở lại ván đã lưu.":paused?"Tiếp tục để chơi.":busy?"Đang xử lý trên Host…":machineTurn()?"Máy đang tìm nước hợp lệ.":"";
+ setHint(hint);
  const available=ready&&!busy;enable("homeOpen",available);
  const reviewable=!!s&&s.status==="finished"&&!covered&&!attempt;
  renderContribution(available);
@@ -98,7 +107,7 @@ function render(paint=true){
  enable("resign",gameplay&&active&&!attempt&&!machineTurn());
  enable("requestHint",gameplay&&active&&!covered&&!machineTurn());
  const offer=!attempt&&!!match?.draw_offer;for(const id of ["accept","decline"]){$(id).hidden=!offer;enable(id,gameplay&&active&&!machineTurn())}
- if(offer&&review===null&&!editing)$("hint").textContent=labels[match.draw_offer.offered_by]+" đề nghị hòa.";
+ if(offer&&review===null&&!editing)setHint(labels[match.draw_offer.offered_by]+" đề nghị hòa.");
  $("reviewPosition").textContent=review===null?"Ván thật":"Nước "+review+" / "+s.ply;
  enable("reviewBack",available&&studyLine===null&&!editing&&!!s&&(review??s.ply)>0&&!machineTurn());
  enable("reviewForward",available&&studyLine===null&&review!==null&&review<s.ply);
@@ -196,6 +205,7 @@ function setMatch(next,cov=covered,before=null,clockOnly=false){
    throw new Error("Host trả sai góc nhìn Cờ úp");
  }
  const old=snap(),s=next.snapshot;
+ if(old&&old.match_id===s.match_id&&old.status!=="finished"&&s.status==="finished")freshResultKey=s.match_id+":"+s.rev;
  if(old&&old.match_id===s.match_id&&covered===cov&&cov&&old.viewer!==s.viewer)throw new Error("Host đổi góc nhìn giữa ván");
  const changed=!old||old.match_id!==s.match_id||cov!==covered||old.rev!==s.rev;
  if(!old||old.match_id!==s.match_id||cov!==covered){review=null;$("gameResult").replaceChildren();projectSnapshot(e,s,viewer);}
@@ -375,7 +385,7 @@ $("requestHint").addEventListener("click",async()=>{if(review!==null||editing||s
  if(attempt){
   const marked=await host.attemptCommand(attempt,{op:"hint",level:"move"});requireReceipt(marked.receipt);attempt=marked.attempt;
   reply=await host.request({op:"attempt_hint",attempt_id:attempt.attempt_id});
- }else reply=await host.request({op:"hint",match_id:snap().match_id,level:machine()?.level||"medium"});const best=reply.hint;text=best?.move||best?.pv?.[0]||null},{stable:true});if(text)$("hint").textContent="Gợi ý: "+text});
+ }else reply=await host.request({op:"hint",match_id:snap().match_id,level:machine()?.level||"medium"});const best=reply.hint;text=best?.move||best?.pv?.[0]||null},{stable:true});if(text)setHint("Gợi ý: "+text)});
 for(const id of ["boardMaterial","pieceMaterial"])$(id).addEventListener("change",()=>{prefs.board=+$("boardMaterial").value;prefs.piece=+$("pieceMaterial").value;save();e.dt_materials(prefs.board,prefs.piece);render()});
 function theme(){document.documentElement.dataset.theme=prefs.day?"light":"dark";$("light").textContent=prefs.day?"Đèn · Ngày":"Đèn · Đêm";$("light").setAttribute("aria-pressed",String(prefs.day));e.dt_light(+prefs.day)}
 $("light").addEventListener("click",()=>{if(!e)return;prefs.day=!prefs.day;save();theme();render()});
@@ -537,7 +547,7 @@ function studyAt(line,ply){
  if(!ptr)throw new Error("Lời giải quá lớn");
  new Uint8Array(e.memory.buffer,ptr,data.length).set(data);
  const outcome=e.dt_study_step(line,ply);
- if(!outcome){$("hint").textContent="Biến học không khớp luật";return;}
+ if(!outcome){setHint("Biến học không khớp luật");return;}
  if(studyLine!==line)lastFocusedScreen=null;studyLine=line;studyPly=ply;
  const total=study.view.lines[line].moves.length,kind=line<study.book_lines?"Biến sách":"Biến chứng minh";
  $("studyPosition").textContent=kind+" · "+ply+"/"+total+" nước"+(ply===total&&outcome>1?" · "+({2:"Đỏ thắng",3:"Xanh thắng",4:"Hòa"}[outcome]):"");

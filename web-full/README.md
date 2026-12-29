@@ -60,3 +60,5 @@ Chạy kiểm tra bố cục bằng Chromium thật sau khi build:
     node web-full/browser-test.mjs <cino-host> <Chrome hoặc Edge>
 
 Test tạo đúng hai nước qua bàn cờ và Host thật, kiểm tiêu đề kỳ phổ ở 320/390/844/1280 CSS px, link luật mở thẻ đúng mục, quay về menu qua logo và không còn Chơi nhanh trong ván. Chỉ lưu ảnh khi đặt `DT_QA_SCREENSHOTS`.
+
+Kết ván: ấn chương thắng/thua/hòa theo snapshot Host, có lý do tiếng Việt, chỉ đóng dấu sau khi nước cuối được xác nhận và animation đi quân xong; có thể đóng để xem bàn cờ. Không lặp lại hiệu ứng khi xem lại, poll hoặc mở ván cũ, hỗ trợ prefers-reduced-motion. Bỏ nhắc chạm quân khi chơi bình thường; vẫn giữ gợi ý theo yêu cầu, lỗi, lượt máy, chiếu và thông báo kết nối.

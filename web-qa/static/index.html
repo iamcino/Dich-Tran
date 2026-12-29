@@ -3,7 +3,7 @@
 <meta name="theme-color" content="#1a130d"><meta name="description" content="Bản web thử nghiệm bàn cờ và engine Dịch Trận, chạy Rust WebAssembly thật.">
 <title>Dịch Trận · Kỳ đài</title><link rel="icon" href="./logo.png">
 <link rel="stylesheet" href="./cino-material/material.css"><link rel="stylesheet" href="./cino-material/tet.css">
-<link rel="stylesheet" href="./style.css"></head>
+<link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./result.css"></head>
 <body>
 <header class="masthead"><div class="brand"><img src="./logo-full.png" alt="" width="56" height="56"><div><h1>Dịch Trận</h1><span>Sở Hà · Hán Giới</span></div></div>
 <div class="header-actions"><button id="light" class="quiet-key" type="button" aria-pressed="false">Đèn · Đêm</button><button id="audioOpen" class="quiet-key" type="button" aria-controls="audioPanel" aria-expanded="false">Âm thanh</button></div></header>
@@ -11,10 +11,10 @@
 <section class="table" aria-label="Bàn cờ">
 <div class="players"><div class="player red" id="redPlayer"><span class="dot" aria-hidden="true"></span><strong>Đỏ</strong><small id="redName">Người chơi</small></div>
 <div class="player blue" id="blackPlayer"><span class="dot" aria-hidden="true"></span><strong>Xanh</strong><small id="blackName">Máy</small></div></div>
-<div class="status" id="status" role="status" aria-live="polite">Đang tải luật và engine…</div>
-<div class="board" id="boardWrap"><canvas id="board" tabindex="0" aria-label="Bàn cờ tướng. Chạm quân rồi chạm đích; dùng phím mũi tên và Enter."></canvas><div id="loading" class="loading">Đang mở kỳ án…</div></div>
+<div class="status-stack"><div class="status" id="status" role="status" aria-live="polite">Đang tải luật và engine…</div>
+<p id="resultNote" class="result-note" aria-live="polite" hidden></p></div><div class="board" id="boardWrap"><canvas id="board" tabindex="0" aria-label="Bàn cờ tướng. Chạm quân rồi chạm đích; dùng phím mũi tên và Enter."></canvas><div id="loading" class="loading">Đang mở kỳ án…</div><div id="resultBanner" class="result-banner" role="group" aria-labelledby="resultTitle" hidden><span id="resultSeal" class="result-seal" aria-hidden="true"></span><strong id="resultTitle" class="result-title"></strong><span id="resultReason" class="result-reason"></span><button id="resultClose" class="result-close cino-piece-off" type="button">Xem bàn cờ</button></div></div>
 <div class="trays"><span id="redCaptured">Đỏ ăn: 0</span><span id="blackCaptured">Xanh ăn: 0</span></div>
-<p class="instructions" id="hint">Chạm quân rồi chạm ô muốn tới.</p><div class="sr" id="focusLabel" aria-live="polite"></div>
+<p class="instructions" id="hint" hidden></p><div class="sr" id="focusLabel" aria-live="polite"></div>
 <div class="action-rail" aria-label="Thao tác ván">
 <button class="cino-piece-off" id="undo" type="button">Đi lại</button><button class="cino-piece-off" id="flip" type="button">Đổi góc</button>
 </div>

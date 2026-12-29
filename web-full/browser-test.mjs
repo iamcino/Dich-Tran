@@ -61,6 +61,41 @@ try {
  await ev("document.getElementById('brandHome').click()");
  await wait("!document.getElementById('mainMenu').hidden&&!document.getElementById('menuQuick').disabled");assert.equal(await ev("document.getElementById('menuContinue').hidden"),false);
  console.log('PASS logo returns to menu with saved game and no Quick Play in game');
+ // Mate-in-one with the actual Host: human as Đỏ wins, human as Xanh loses.
+ const mateFen='4k4/R8/1R7/9/9/9/7p1/9/9/3K5 w - - 0 1';
+ async function mateSetup(side){
+  await ev("document.getElementById('menuMachine').click()");
+  await wait("document.getElementById('gameShell').dataset.screen==='setup'");
+  await ev(`(()=>{const $=id=>document.getElementById(id);$('side').value='${side}';$('rule').value='0';$('level').value='0';$('control').value='none';$('startType').value='fen';$('startType').dispatchEvent(new Event('change'));$('fen').value=${JSON.stringify(mateFen)};$('new').click()})()`);
+ }
+ await size(390);await mateSetup('red');focus=85;
+ await wait("document.getElementById('gameShell').dataset.screen==='game'&&document.getElementById('plyLabel').textContent==='0 nước'&&!document.getElementById('new').disabled");
+ assert.equal(await ev("document.getElementById('hint').hidden"),true);
+ await at(19);assert.equal(await ev("document.getElementById('hint').hidden"),true);await at(1);
+ await wait("!document.getElementById('resultBanner').hidden&&document.getElementById('resultTitle').textContent==='Bạn thắng'");
+ assert.equal(await ev("document.getElementById('resultReason').textContent"),'Chiếu hết');
+ assert.equal(await ev("document.getElementById('resultBanner').dataset.tone"),'win');
+ for(const width of [320,390,844]){
+  await size(width);
+  const box=await ev("(()=>{const b=document.getElementById('resultBanner').getBoundingClientRect(),w=document.getElementById('boardWrap').getBoundingClientRect();return {b:b.toJSON(),w:w.toJSON(),animation:getComputedStyle(document.getElementById('resultBanner')).animationName}})()");
+  assert.ok(box.b.left>=box.w.left&&box.b.right<=box.w.right&&box.b.top>=box.w.top&&box.b.bottom<=box.w.bottom);
+  assert.equal(box.animation,'result-stamp');
+ }
+ await size(390);await ev("document.getElementById('boardWrap').scrollIntoView({block:'center'})");await shot('preview-win.png');
+ await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+ assert.equal(await ev("getComputedStyle(document.getElementById('resultBanner')).animationName"),'none');
+ await send('Emulation.setEmulatedMedia',{features:[]});
+ await ev("document.getElementById('resultClose').click()");
+ assert.equal(await ev("document.getElementById('resultBanner').hidden&&document.getElementById('resultNote').textContent==='Chiếu hết'"),true);
+ await ev("document.getElementById('brandHome').click()");
+ await wait("!document.getElementById('mainMenu').hidden&&!document.getElementById('menuQuick').disabled");
+ await mateSetup('black');
+ await wait("!document.getElementById('resultBanner').hidden&&document.getElementById('resultTitle').textContent==='Bạn thua'");
+ assert.equal(await ev("document.getElementById('resultReason').textContent"),'Chiếu hết');
+ assert.equal(await ev("document.getElementById('resultBanner').dataset.tone"),'loss');
+ await ev("document.getElementById('boardWrap').scrollIntoView({block:'center'})");await sleep(400);await shot('preview-loss.png');
+ console.log('PASS actual mate-in-one both perspectives, clear reason, no tap reminder, reduced motion and dismiss');
+
  // Navigate same controlled tab to the guide and run width/layout checks.
  await send('Page.navigate',{url:g.url+'/rules.html#cxa-2020'});await wait("document.querySelector('#cxa-2020')!==null");
  for(const width of [320,390,844]){await size(width);const r=await ev("({scroll:document.documentElement.scrollWidth,viewport:innerWidth,sections:document.querySelectorAll('.rules-guide section').length})");assert.ok(r.scroll<=width+1);assert.equal(r.sections,5);console.log('PASS rule guide',width);}

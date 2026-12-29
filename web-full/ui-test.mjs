@@ -113,7 +113,7 @@ try{
  // must not reach Host until that poll response has been applied.
  holdNextState=true;await wait(()=>heldState);
  assert.ok(!el('hint').textContent.includes('Đang xử lý trên Host'));
- at(70);assert.match(el('hint').textContent,/Chạm ô đích/);
+ at(70);assert.equal(el('hint').hidden,true);assert.equal(el('hint').textContent,'');
  at(67);await sleep(100);assert.equal(moveRequests,0);assert.ok(el('new').disabled);
  releaseState();await wait(()=>/Mất kết nối/.test(el('connectionStatus').textContent));
  assert.ok(el('new').disabled);assert.equal(history().length,0);assert.equal(moveRequests,1);
@@ -317,7 +317,7 @@ try{
  const square=coord=>(9-Number(coord[1]))*9+coord.charCodeAt(0)-97;
  const repetition=['b0c2','b9c7','c2b0','c7b9','b0c2','b9c7','c2b0','c7b9'];
  for(const [i,m] of repetition.entries()){at(square(m.slice(0,2)));at(square(m.slice(2)));await wait(()=>history().length===i+1&&!el('new').disabled);}
- assert.equal(el('status').textContent,'Hòa cờ');assert.equal(el('contributionPanel').hidden,false);assert.equal(donations.length,0);
+ assert.equal(el('status').textContent,'Hòa cờ');assert.equal(el('resultBanner').hidden,false);assert.equal(el('resultTitle').textContent,'Hòa cờ');assert.equal(el('resultReason').textContent,'Lặp thế cờ');assert.equal(el('resultBanner').dataset.tone,'draw');assert.equal(el('contributionPanel').hidden,false);assert.equal(donations.length,0);
  click('contributionPrepare');await wait(()=>!el('contributionForm').hidden&&!el('new').disabled);
  assert.equal(el('contributionSend').disabled,true);click('contributionSend');assert.equal(donations.length,0);
  el('contributionRedActor').value='agent';el('contributionRedActor').dispatch('change');
@@ -388,5 +388,25 @@ try{
  assert.equal(frames.size,0);
  delete globalThis.requestAnimationFrame;delete globalThis.cancelAnimationFrame;motionTrace=null;
  console.log('PASS: real committed move starts at origin, display-clock motion, settled end; clock-only polls do not repaint');
+ // Actual terminal result is from Host, not a guessed check or player color.
+ const mateFen='4k4/R8/1R7/9/9/9/7p1/9/9/3K5 w - - 0 1';
+ el('startType').value='fen';el('fen').value=mateFen;
+ await start('machine','red','0','none');
+ assert.equal(el('hint').hidden,true);assert.equal(el('resultBanner').hidden,true);
+ at(19);assert.equal(el('hint').hidden,true);at(1);
+ await wait(()=>!el('resultBanner').hidden&&!el('new').disabled);
+ let mate=await raw({op:'get_state',match_id:creates.at(-1).match_id});
+ assert.equal(mate.snapshot.status,'finished');assert.equal(mate.snapshot.reason,'checkmate');assert.equal(mate.snapshot.winner,'red');
+ assert.equal(el('resultTitle').textContent,'Bạn thắng');assert.equal(el('resultReason').textContent,'Chiếu hết');
+ assert.equal(el('resultBanner').dataset.tone,'win');assert.equal(el('resultBanner').dataset.animate,'true');
+ click('resultClose');assert.equal(el('resultBanner').hidden,true);assert.equal(el('resultNote').textContent,'Chiếu hết');assert.equal(el('status').textContent,'Bạn thắng');
+ click('reviewBack');assert.equal(el('resultBanner').hidden,true);click('reviewLive');assert.equal(el('resultBanner').hidden,true);
+ el('startType').value='fen';el('fen').value=mateFen;
+ await start('machine','black','0','none');
+ await wait(()=>!el('resultBanner').hidden&&!el('new').disabled);
+ mate=await raw({op:'get_state',match_id:creates.at(-1).match_id});
+ assert.equal(mate.snapshot.status,'finished');assert.equal(mate.snapshot.reason,'checkmate');assert.equal(mate.snapshot.winner,'red');
+ assert.equal(el('resultTitle').textContent,'Bạn thua');assert.equal(el('resultReason').textContent,'Chiếu hết');assert.equal(el('resultBanner').dataset.tone,'loss');
+ console.log('PASS: actual Host mate-in-one win and loss, draw result, reason, dismiss/review and no tap reminder');
  console.log('PASS: saved clock parking and refused replacement, hidden-tab polling, nonblocking queued poll, stale action rejection, old-poll/new-game ordering, 429/503 recovery, authoritative lost-receipt recovery without reissue, explicit main menu, real puzzle catalog/reveal/retry, full browser UI handlers, read-only review and direct handicap, timed native match/pause/resume/undo, WXF gate, Cờ úp, actual machine opening, saved and profile');
 }finally{WebAssembly.instantiate=instantiate;releaseState?.();for(const id of intervals)clearInterval(id);await g.close();await rm(root,{recursive:true,force:true})}
