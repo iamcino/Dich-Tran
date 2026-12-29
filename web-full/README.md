@@ -2,7 +2,7 @@
 Cino yêu cầu đủ chức năng desktop; domain cotuong.cino.work do đội VPS quản lý. Đội A bàn giao phiên bản build/API; không SSH, không tự triển khai public. Không chuyển dữ liệu test vào engine nếu không có đồng ý và bộ nhập/kiểm lại của đội B.
 
 ## Kiến trúc
-- UI và renderer Cino UI/WASM cùng mã chia sẻ với Web QA; **đừng dùng Position cục bộ để thay Host** trong chế độ đầy đủ. WASM nhận snapshot v1 hoặc Co-up v2 đã được kiểm tra bằng dt-protocol, dùng legal moves do Host cung cấp và trả intent; mọi lệnh/revision/receipt do Host thật xử lý. Chỉ góc nhìn public của cờ úp.
+- UI và renderer Cino UI/WASM cùng mã chia sẻ với Web QA; **đừng dùng Position cục bộ để thay Host** trong chế độ đầy đủ. WASM nhận snapshot v1 hoặc Co-up v2 đã được kiểm tra bằng dt-protocol, dùng legal moves do Host cung cấp và trả intent; mọi lệnh/revision/receipt do Host thật xử lý. Cờ úp tại chỗ dùng public; đấu máy dùng view ghế người chơi do Host xác thực, không nhận view ghế máy.
 - Cầu HTTP same-origin thử nghiệm gọi binary cino-host nguyên bản từng dòng JSON. Mỗi cookie khách riêng (ngẫu nhiên 256 bit, HttpOnly/SameSite Strict/Secure dưới TLS), một cơ sở SQLite riêng, identity cố định phía server. Chặn subscribe trộn dòng, giới hạn worker/body/session, giữ idempotency và receipt. Loopback mặc định. Mở lại từ SQLite, không dùng localStorage giả lịch sử. Chưa là server production: phải triển khai quản trị vòng đời DB/retention, rate limiting IP, quota disk, HTTPS reverse proxy, capacity test, session revocation, chính sách quyền riêng tư trước public. Không ghi telemetry ngoài các game/hồ sơ cần thiết của phiên.
 - Web QA tĩnh vẫn chạy riêng không server; web-full sẽ có UI riêng sử dụng cùng tài sản, không đưa thông báo đầy đủ khi còn thiếu.
 
@@ -23,7 +23,7 @@ Chạy cầu HTTP thử nghiệm:
 ```bash
 node web-full/gateway.mjs target/debug/cino-host /path/private-dt-dev-data web-full/dist
 ```
-Cầu chỉ listen 127.0.0.1, port 4174. Dùng native Host thật. Web Full có bản UI W2 đang phát triển: ván thường/đấu máy/Cờ úp, đồng hồ/lưu/mở lại, FEN, hồ sơ thật; chưa đạt toàn bộ W2–W4. Web QA tĩnh không tự chuyển sang chế độ full. Không đưa các tệp DB vào thư mục dist.
+Cầu chỉ listen 127.0.0.1, port 4174. Dùng native Host thật. Web Full có bản UI W2 đang phát triển: ván thường/đấu máy/Cờ úp, đồng hồ/lưu/mở lại, FEN, hồ sơ thật; chưa đạt toàn bộ W2–W4. Web Full có Cờ úp với máy thật, chọn màu và Dễ/Vừa/Khó; chưa có Auto hoặc gợi ý Cờ úp. Web QA tĩnh không tự chuyển sang chế độ full. Không đưa các tệp DB vào thư mục dist.
 
 ### Gate W4 vòng đời dữ liệu
 Kiểm thử hết hạn phiên phải giải phóng slot; không xóa Host đang bận hay ván còn được phép khôi phục. Chính sách retention/xóa tài khoản và quota disk phải được đội vận hành chốt trước public. Telemetry tự nguyện tách khỏi lưu ván; pilot engine đánh giá các kết quả giải/gợi ý/bỏ cuộc trên tập thế có pin phiên bản, không tự promote model.
@@ -41,3 +41,13 @@ moves, 48 polls, idle worker recycling and preserved independent databases
 with the same match id. The local run on Linux returned 4 accepted/4
 capacity refusals, engine calls 85–303 ms, poll p50 16.5 ms/p95 59.9 ms.
 This is a capacity/functional gate, not production VPS sizing or SLA.
+
+### Cờ úp đấu máy (Host thật)
+
+- Menu chính → Cờ úp → Đối thủ: Đấu với máy. Chọn Đỏ/Xanh và Dễ/Vừa/Khó, Đỏ đi trước. Khi chơi Xanh máy tự đi khai cuộc. Ván được lưu độc lập và mở lại với ghế máy.
+- HTTP `create_co_up` nhận `engine: {side,level}` như đấu thường. Khi tới lượt máy dùng `co_up_engine_move` kèm `expected_rev`; chỉ nhận biên nhận, không bao giờ gửi job hoặc PV của ghế máy. Đọc `view` (không truyền `viewer`) để nhận đúng snapshot v2 do Host định quyền.
+- Khi hai người tại chỗ, Host trả public. Khi một người đấu máy, Host trả đúng ghế người chơi. Mọi yêu cầu `viewer` tường minh qua HTTP đều bị hạ về public, kể cả yêu cầu ghế máy. `view_history` cùng quy tắc. Gateway không nhận raw journal, subscribe, dữ liệu engine job, hay danh tính do client tự chọn.
+- WASM entrypoint public vẫn từ chối private view. Full client kiểm tra ghế đã được Host phân công, rồi commit đúng projection v2; khay quân úp vẫn niêm mặt. Chỉ hiện danh tính quân úp **người chơi đã tự bắt** ở nhãn riêng; review lùi trước capture sẽ ẩn. Máy không đọc board bí mật, Web không mô phỏng nước đi.
+- Cờ úp không có Auto, hint, chấp quân/nước, đóng góp kỳ phổ hoặc chấm điểm ván thường; không thay lựa chọn Chơi nhanh của cờ thường.
+
+Kiểm qua `gateway-test.mjs`: hai màu × ba mức, giao việc và nước máy thật, rev cũ và lượt sai bị từ chối, receipt không mang dữ kiện bí mật, view công khai/ghế hợp lệ, khôi phục SQLite. `ui-test.mjs`: chọn chế độ, hai màu, mất biên nhận máy sau commit, khôi phục không gửi lại, xem lại và mở ván lưu. Chạy với binary Host và WASM đã build.
