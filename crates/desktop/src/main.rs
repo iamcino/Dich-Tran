@@ -5155,10 +5155,10 @@ impl App {
                     !adaptive && seat.level == Level::Medium,
                 ),
                 (Click::Hard, "Khó", !adaptive && seat.level == Level::Hard),
-                (Click::AutoLevel, "Tự động", adaptive),
+                (Click::AutoLevel, "Thích nghi", adaptive),
                 (
                     Click::Master,
-                    "Kiện tướng",
+                    "Kỳ Tiên",
                     !adaptive && seat.level == Level::Master,
                 ),
             ]
@@ -7763,7 +7763,7 @@ mod view_tests {
             .find(|h| h.action == Click::QuickPlay)
             .unwrap();
         let pt = hit.rect.center();
-        assert!(hit.label.contains("Tự động · Đen · Không giờ"));
+        assert!(hit.label.contains("Thích nghi · Đen · Không giờ"));
         app.touch_pointer(1, TouchPhase::Started, pt);
         app.touch_pointer(1, TouchPhase::Ended, pt);
         assert_eq!(app.model.human_side(), Some(Side::Black));

@@ -157,9 +157,10 @@ impl Mood {
         most * (256 + self.careless() * 3 / 4) / 1024
     }
 
-    /// Phần 1024 số lần họ mắc khi mình gài. Chưa biết gì thì đoán là một phần tư.
+    /// Phần 1024 số lần họ mắc khi mình gài. Chưa gài đủ thì đoán theo mức hay sai của họ.
     fn bite(&self) -> i32 {
-        (self.bitten + 1) * 1024 / (self.baits + 4)
+        let guess = 64 + self.careless() * 3 / 4;
+        (self.bitten * 1024 + 4 * guess) / (self.baits + 4)
     }
 
     /// Đối phương mất thêm bao nhiêu điểm mỗi nước khi mình đi theo nhịp này.

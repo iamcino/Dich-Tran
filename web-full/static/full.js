@@ -6,7 +6,7 @@ import {contributionResult,declaredActors,withConsentV2} from "./consent.mjs";
 const $=id=>document.getElementById(id),board=$("board"),wrap=$("boardWrap"),ctx=board.getContext("2d",{alpha:true});
 const host=new NativeHostClient();
 const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard","master"];
-const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",auto:"Tự động",master:"Kiện tướng",beginner:"Đang làm quen"};
+const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",auto:"Thích nghi",master:"Kỳ Tiên",beginner:"Đang làm quen"};
 let e,sound,match=null,covered=false,flipped=false,busy=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null,studyLine=null,studyPly=0;
 let lastFocusedScreen=null,publicIntake=false,initialised=false,connecting=false,notice=null,clockPollStarted=false,pollTask=null,pollFailures=0;
 function showNotice(text,retry=false,expired=false){
@@ -48,6 +48,7 @@ function rulesUI(){
  enable("side",vsMachine);enable("level",vsMachine);enable("rule",!cov);enable("startType",!cov);
  for(const id of["autoLevel","masterLevel"]){$(id).disabled=cov;$(id).hidden=cov}
  if(cov&&["auto","3"].includes($("level").value))$("level").value="0";
+ $("levelNote").hidden=!vsMachine||$("level").value!=="3";
  $("fenLabel").hidden=cov||$("startType").value!=="fen";
  $("setupSummary").textContent=cov?"Cờ úp · "+(vsMachine?"Đấu máy":"Đấu tại chỗ"):vsMachine?"Đấu máy":"Đấu tại chỗ";
 }

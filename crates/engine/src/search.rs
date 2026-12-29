@@ -19,6 +19,7 @@ use crate::{
     eval::{VALUE, can_attack, cell_score},
     known::Known,
     net::{Net, Sums},
+    shapes::{EVEN, Shapes, shape},
     table::{Bound, Entry, Table},
     trap::{Foe, ripe},
     tune::Tune,
@@ -273,6 +274,8 @@ struct Frame {
     attackers: u8,
     /// Số Xe, Pháo, Mã của Đỏ và của Đen.
     heavy: [u8; 2],
+    /// Hệ số của nhóm quân, xem `shapes.rs`.
+    factor: i32,
     captured: i8,
     /// Nước dẫn tới thế này: mã quân đi, ô đi, ô đến.
     moved: (i8, u8, u8),
@@ -661,6 +664,7 @@ impl<'a> Run<'a> {
             key: start.key(),
             red: cells().map(|(sq, &cell)| cell_score(cell, sq)).sum(),
             attackers: cells().filter(|&(_, &cell)| can_attack(cell)).count() as u8,
+            factor: Shapes::bundled().factor(shape(start.board())),
             heavy: [1, -1].map(|side| cells().filter(|&(_, &c)| is_heavy(c * side)).count() as u8),
             captured: 0,
             moved: (0, 0, 0),
@@ -938,6 +942,21 @@ impl<'a> Run<'a> {
     }
 
     fn static_score(&mut self) -> i32 {
+        let score = self.raw_score();
+        let share = self.options.tune.shape;
+        if share == 0 {
+            return score;
+        }
+        let heavy = self.top().heavy.map(i32::from);
+        if heavy[0] + heavy[1] > self.options.tune.shape_heavy {
+            return score;
+        }
+        let factor = self.top().factor.min(self.options.tune.shape_most);
+        let factor = EVEN + (factor - EVEN) * share / 64;
+        (score * factor / EVEN).clamp(1 - MATE_BOUND, MATE_BOUND - 1)
+    }
+
+    fn raw_score(&mut self) -> i32 {
         let turn = self.pos.turn();
         let plain = self.top().red * i32::from(turn.sign());
         let tension = self.tension();
@@ -1005,6 +1024,13 @@ impl<'a> Run<'a> {
         }
         let mut heavy = last.heavy;
         heavy[usize::from(captured < 0)] -= u8::from(is_heavy(captured.abs()));
+        // Nhóm quân chỉ đổi khi mất quân hoặc Tốt qua sông.
+        let crossed = moved.abs() == 7 && (from < 45) != (to < 45);
+        let factor = if self.options.tune.shape > 0 && (captured != 0 || crossed) {
+            Shapes::bundled().factor(shape(self.pos.board()))
+        } else {
+            last.factor
+        };
         let mut parts = last.parts;
         for (cell, sq) in [(moved, from), (moved, to), (captured, to)] {
             if cell != 0 {
@@ -1017,6 +1043,7 @@ impl<'a> Run<'a> {
             parts,
             key,
             heavy,
+            factor,
             red: last.red + cell_score(moved, to)
                 - cell_score(moved, from)
                 - cell_score(captured, to),

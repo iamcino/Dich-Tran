@@ -19,6 +19,7 @@ mod review;
 pub mod scoring;
 mod search;
 mod service;
+pub mod shapes;
 mod table;
 mod tactics;
 mod trap;

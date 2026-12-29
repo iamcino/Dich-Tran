@@ -30,6 +30,7 @@ mod levels;
 mod own;
 mod plan;
 mod serve;
+mod shapes;
 mod source;
 mod trap;
 mod uci;
@@ -63,6 +64,7 @@ const HELP: &str = "cách dùng:
   dt-teach exam-new <số thế> <hạt giống> <tệp thế>
   dt-teach exam <giới hạn> <tệp thế> <fairy|pikafish> <engine> <số nút của thầy> <bên làm mốc> <bên khác...>
   dt-teach lure <giới hạn> <tệp thế> <bên chấm> <số nút chấm> <bên làm mốc> <bên khác...>    # nước gài có đáng không
+  dt-teach shapes <tệp ra> <dữ liệu tự đấu...>    # nhóm quân nào hứa thắng mà thật ra hòa
   dt-teach speed <bên> <giới hạn>
   dt-teach ladder <cặp ván> <đợt> <bên...>    # từng nấc sức hơn nhau bao nhiêu điểm
   dt-teach climb <easy|medium|hard|auto> <số ván> <số lần> <người chơi giả...>    # máy theo họ có kịp không
@@ -116,6 +118,7 @@ fn main() -> ExitCode {
         ["tune", side, out, epochs, rate, trust, ref files @ ..] if !files.is_empty() => {
             own::tune(side, out, epochs, rate, trust, files)
         }
+        ["shapes", out, ref files @ ..] if files.len() > 1 => shapes::build(out, files),
         ["relabel", engine, nodes, seconds, seed, dir, ref files @ ..] if !files.is_empty() => {
             relabel(engine, nodes, seconds, seed, dir, files)
         }
