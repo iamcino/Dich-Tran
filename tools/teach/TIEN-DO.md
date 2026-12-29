@@ -343,11 +343,47 @@ sâu, trên 3.000 thế trung cuộc của mình, trong vài giây: bản trong 
 8,36%, k4 8,39%.
 
 **Trung cuộc không thiếu cách tìm nước, mà thiếu cách chấm thế:** 16 cách đổi số tìm nước trên 3.000 thế trung cuộc ở
-16.000 nút, gồm cả các bó nhiều thay đổi cùng lúc, đều trong sai số; chỉ `hint_low=1` hơn 0,134 ± 0,115%, còn phải thử lại.
+16.000 nút, gồm cả các bó nhiều thay đổi cùng lúc, đều trong sai số.
 
-Vì sao thua, 818 chỗ ngoặt đầu tiên (`vi-sao.py` ở máy luyện), 75% ở trung cuộc: đi nhầm quân 27%, đúng quân sai ô 13%,
-đẩy Tốt chậm nhịp 12%, ham tiến không chịu lùi 11%, lo giữ Tướng khi phải đi việc khác 9%, bỏ lỡ nước bắt 9%, quên củng cố
-quanh Tướng 8%, lùi khi phải tiến 7%, tham bắt 5%.
+**Ngồi vào ghế bên thua.** `dt-teach turns` tìm ra 6.550 chỗ ngoặt khác nhau, 73% ở trung cuộc, thành 305.197 bài học. Đánh lại
+từng chỗ nhiều lần, cả với nước sai lẫn nước giữ được, được 5.847.696 thế. Mạng `ghe-ghe` (`net-0ca8e04b17d52f8e`) học thêm hai
+phần đó từ k4, giữ đủ dữ liệu cũ:
+
+| Đấu với | Bắt đầu từ | Thắng-hòa-thua | |
+|---|---|---|---|
+| k4 | Trung cuộc | 139-335-126 | +7,5 ± 17,1 Elo |
+| k4 | Khai cuộc | 140-325-135 | +2,9 ± 17,3 |
+
+Bài `deep` trên `m3000b`: k4 8,39%, chỉ thêm tàn cuộc 8,31%, thêm cả ghế bên thua 8,26%. Thầy tự chấm tĩnh thì lệch 8,13%, nên ở
+thế yên tĩnh mạng đã gần bằng thầy. Nước đi ở 16.000 nút vẫn kém thầy 0,6 điểm phần trăm (thầy mất 1,75%, mình 2,31%), và mỗi
+nước thầy nhìn sâu 10,2 lượt, mình 7,7. Chỗ kém nhiều khả năng nằm ở cách tìm.
+
+Lý do ở các chỗ ngoặt: đi nhầm quân 28,3%, đúng quân sai ô 11,5%, đẩy Tốt chậm nhịp 11,1%, ham tiến 9,3%, lo giữ Tướng khi phải đi
+việc khác 9,2%, bỏ lỡ nước bắt 9,1%, quên củng cố quanh Tướng 8,5%, lùi khi phải tiến 7,4%, tham bắt 5,5%.
+
+Đã đo mà chưa khá hơn, có thể dùng lại khi mạng hay cách tìm đổi: chia lớp ra theo số Xe (8,25%), bỏ hoặc giảm sâu cả nước có
+chiếu (sâu thêm 0,3 lượt, nước đi không khác), `late_slope` 200 (sâu thêm 0,8 lượt, nước đi không khác), `hint_low=1` (+0,13 ±
+0,12% với n4, −0,00 ± 0,12% và +0,09 ± 0,12% khi thử lại với mạng mới).
+
+**Nhóm đối chứng đang làm:** cùng mạng gốc k4, cùng 5,8 triệu thế mới nhưng từ ván tự đấu thường, rồi cho hai bản đấu nhau, để biết
+cách dạy từ ghế người thua có hơn cách dạy thường không.
+
+### Bản bện trên mạng mới
+
+`weave=5`, `guess=1024`, `trap=25`, 100 ms mỗi nước, 200 ván mỗi ô, đối thủ là chính engine này không kỹ năng:
+
+| Đối thủ | Bản bện | Không kỹ năng |
+|---|---|---|
+| Chắc tay | 56-128-16 | 57-127-16 |
+| Đi vội 20% số nước | 161-38-1 | 153-46-1 |
+
+`weave=6` thêm hai người ngồi sang ghế đối phương lúc đánh: nhường thử một lượt để thấy đường thắng của họ, ghi lên bảng chung, rồi
+đếm trong các nước đáp nhìn ổn có bao nhiêu nước thật ra thua. Chưa đấu.
+
+### Giải thế ngược
+
+`cino-puzzle back <tệp> <giây>` gom dần các thế con đã chứng minh rồi đi lùi từ đó về đề, tự đổi giữa xuôi và ngược. Mới chạy 12 thế
+trong 40 giây mỗi thế, chưa ra lời giải nào; có thế gom được hơn 1.000 thế con. Còn phải chạy đủ 143 thế.
 
 ### Mạng của đợt này
 
