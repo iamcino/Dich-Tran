@@ -12,7 +12,7 @@ use std::{
 
 use dt_engine::{
     puzzle::{assess, Library},
-    Engine, EngineJob, Level,
+    Engine, EngineJob, Level, Model,
 };
 use dt_host::{CoUpSetup, EngineSeat, Host, Setup, Start};
 use dt_protocol::{
@@ -122,6 +122,9 @@ fn main() -> ExitCode {
 fn serve(path: &str, who: &str) -> Result<(), Error> {
     let who = Id::try_from(who.to_owned())?;
     let host = Host::open(path)?;
+    // Web Full starts this CLI for each guest. Use the shipped evaluation
+    // network, not the baseline; unlike desktop, guests do not auto-train.
+    host.use_model(Model::bundled())?;
     host.attach_puzzles(Library::bundled()?)?;
     let engine = Engine::start(TABLE_BYTES)?;
     // Đọc theo byte: một dòng không phải UTF-8 chỉ là lệnh sai, không được làm dừng ván.

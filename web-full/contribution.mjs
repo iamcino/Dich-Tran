@@ -1,6 +1,7 @@
 // Projection to #39 public intake: excludes the session, database, clocks,
 // profile and any covered identity. Only an ordinary, naturally finished,
 // standard-start/standard-pace game may be proposed for explicit consent.
+// Intake v2 accepts only easy/medium/hard, not auto/master; never relabel them.
 const RULES=new Set(['casual-v1','wxf-2018','cxa-2020']);
 const NATURAL=new Set(['checkmate','no_moves','repetition','no_capture','perpetual_check','perpetual_chase','early_repetition','no_winning_chance']);
 const COORD=/^[a-i][0-9][a-i][0-9]$/;
@@ -10,7 +11,7 @@ export function eligibleContribution(state,{covered=false,puzzle=false}={}){
   RULES.has(s.ruleset)&&s.ruleset===setup?.ruleset&&rules?.pace==='standard'&&Number.isInteger(rules.rule_edition)&&
   setup.initial_board==null&&setup.initial_turn==null&&s.initial_board==null&&s.initial_turn==null&&
   Array.isArray(s.history)&&s.history.length===s.ply&&s.ply>0&&s.ply<=512&&s.history.every(m=>COORD.test(m))&&
-  ['red','black','draw'].includes(s.winner)&&(!engine||(['red','black'].includes(engine.side)&&['easy','medium','hard','auto','master'].includes(engine.level))));
+  ['red','black','draw'].includes(s.winner)&&(!engine||(['red','black'].includes(engine.side)&&['easy','medium','hard'].includes(engine.level))));
 }
 export function contributionPayload(state,events,build,context){
  if(!eligibleContribution(state,context)||!Array.isArray(events)||!build||!/^[a-f0-9]{40}$/.test(build.head)||!/^[a-f0-9]{64}$/.test(build.wasm_sha256))throw Error('Kỳ phổ không đủ điều kiện');

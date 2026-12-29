@@ -28,6 +28,12 @@ try{
  assert.equal(eligibleContribution(state,{covered:true}),false);assert.equal(eligibleContribution(state,{puzzle:true}),false);
  assert.equal(eligibleContribution({...state,snapshot:{...state.snapshot,reason:'resign'}}),false);
  assert.equal(eligibleContribution({...state,setup:{...state.setup,initial_board:state.snapshot.board}}),false);
+ // This client must not offer a donation the current validator cannot accept.
+ for(const level of ['easy','medium','hard','auto','master','unknown']){
+  const modeled={...state,engine:{side:'red',level}};
+  const allowed=['easy','medium','hard'].includes(level);
+  assert.equal(eligibleContribution(modeled),allowed,level);
+ }
  const events=await post('/api/host',{op:'history',match_id:id}),build=JSON.parse(await readFile('web-full/dist/build.json','utf8'));
  const projection=contributionPayload(state,events,build);assert.deepEqual(projection.moves,moves);assert.equal(projection.undo_count,1);
  assert.throws(()=>contributionPayload(state,events.slice(1),build));

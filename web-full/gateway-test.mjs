@@ -40,7 +40,21 @@ try{
  assert.equal(vs.engine.side,'red');assert.equal(vs.setup.red,'cino-engine');
  const best=await host({op:'engine_move',match_id:'M1'},a.cookie);
  assert.ok(best.receipt&&!best.failed,JSON.stringify(best));
+ const bundled=JSON.parse(await readFile(new URL('../crates/engine/models/bundled.json',import.meta.url),'utf8')).id;
+ assert.notEqual(bundled,'baseline');
+ assert.equal(best.best.model,bundled,'fresh Web Host must select the shipped model');
  assert.equal((await host({op:'get_state',match_id:'M1'},a.cookie)).snapshot.ply,1);
+ // All five current ordinary-game choices must use exactly the shipped
+ // network, including full-strength Kỳ Tiên. Do not infer this from labels.
+ for(const level of ['medium','hard','auto','master']){
+  const id='model-'+level;
+  const start=await host({op:'create',match_id:id,setup:{ruleset:'casual-v1'},engine:{side:'red',level}},a.cookie);
+  assert.equal(start.engine.level,level);
+  const result=await host({op:'engine_move',match_id:id},a.cookie);
+  assert.ok(result.receipt&&!result.failed,JSON.stringify(result));
+  assert.equal(result.best.model,bundled,level);
+  assert.equal((await host({op:'get_state',match_id:id},a.cookie)).snapshot.ply,1);
+ }
  // Cờ úp public projection only: malicious private-view request is normalized.
  const co=await host({op:'create_co_up',match_id:'CU1',setup:{ruleset:'co-up-v1'}},a.cookie);
  assert.ok(co.snapshot,JSON.stringify(co));
