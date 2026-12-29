@@ -27,6 +27,7 @@ mod breaks;
 mod exam;
 mod lab;
 mod levels;
+mod mend;
 mod own;
 mod plan;
 mod serve;
@@ -66,6 +67,7 @@ const HELP: &str = "cách dùng:
   dt-teach exam <giới hạn> <tệp thế> <fairy|pikafish> <engine> <số nút của thầy> <bên làm mốc> <bên khác...>
   dt-teach depths <giới hạn> <tệp thế> <bên...>    # nhìn sâu trung bình mấy lượt
   dt-teach lure <giới hạn> <tệp thế> <bên chấm> <số nút chấm> <bên làm mốc> <bên khác...>    # nước gài có đáng không
+  dt-teach mend <bên> <giây> <nút> <hạt giống> <thư mục>    # ván mà bên thua được lùi về sửa, hai ghế thay nhau
   dt-teach turns <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # đứng bên thua, tìm chỗ ngoặt
   dt-teach shapes <tệp ra> <dữ liệu tự đấu...>    # nhóm quân nào hứa thắng mà thật ra hòa
   dt-teach speed <bên> <giới hạn>
@@ -118,6 +120,7 @@ fn main() -> ExitCode {
         ["own", side, seconds, nodes, seed, dir, ref files @ ..] => {
             own::play(side, seconds, nodes, seed, dir, files)
         }
+        ["mend", side, seconds, nodes, seed, dir] => mend::play(side, seconds, nodes, seed, dir),
         ["turns", side, seconds, nodes, seed, dir, ref files @ ..] if !files.is_empty() => {
             turns::mine(side, seconds, nodes, seed, dir, files)
         }
