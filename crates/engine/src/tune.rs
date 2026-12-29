@@ -155,14 +155,16 @@ tune! {
     /// Bên bị chiếu còn nhiều nhất chừng này nước đáp thì nhìn sâu thêm một lượt. 0 là tắt.
     few_replies = 0, 0, 4;
     /// Trước khi cắt theo điểm tĩnh thì xem có đang bị dọa chiếu bí không. Tốn thời gian ở mọi nút,
-    /// nên chỉ bộ giải cờ thế dùng.
-    mate_look = 0, 0, 1;
+    /// nên 1 (mọi luồng) chỉ để giải cờ thế, còn 2 là giao cho một luồng phụ khi chơi cờ.
+    mate_look = 0, 0, 2;
     /// Được kém nhiều nhất chừng này để đổi nhịp giữa nước dồn dập và nước khoan thai.
     vary = 0, 0, 60;
     /// Số ngẫu nhiên của ván, để hai ván giống nhau không đổi nhịp giống nhau.
     luck = 0, 0, 1000000;
     /// Bên đang tính coi ván hòa là thua chừng này điểm, nên chịu đánh tiếp để tìm thắng.
     dislike_draw = 0, 0, 300;
+    /// Mỗi quân mạnh đổi đi thì bên ở gốc kém chừng này điểm, để tránh đổi quân cho hết cờ.
+    tension = 0, 0, 100;
 }
 
 impl Tune {

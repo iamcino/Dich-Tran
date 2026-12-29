@@ -32,22 +32,49 @@ engine.cancel(&search_id);                  // gọi nhiều lần cũng đượ
 
 ## Mức chơi
 
-| Mức | Số nút | Thời gian tối đa | Bản dùng |
-|---|---:|---:|---|
-| `easy` | 600 | 1 giây | Engine gốc |
-| `medium` | 20.000 | 2 giây | Engine gốc |
-| `hard` | không giới hạn | 5 giây | Bản đã học mới nhất |
+Ván mới có năm mức. Bốn mức đầu dùng cùng một engine đầy đủ và tự chọn sức theo người chơi, để họ được chừng một phần nhất định số điểm. Kiện tướng luôn dùng hết sức.
 
-- Dễ nhìn trước khoảng một đến hai lượt, ngang engine chỉ tìm sâu 1 (54% điểm sau 120 ván) và kém tìm sâu 2 (28%).
-- Dễ và Vừa giữ engine gốc vì người chơi đã quen sức đó, và mức trong hồ sơ đo bằng nó. Chỉ Khó mạnh lên theo từng lần nâng cấp.
-- Khó nghĩ đủ 5 giây, hoặc ít hơn khi ván có đồng hồ, khi chỉ có một nước đi, hay khi đã thấy chiếu hết. Trước đây dừng ở 2 triệu nút, nên engine nhanh lên thì chỉ trả lời sớm hơn chứ không mạnh hơn.
+| Mức | Người chơi được chừng | Ghi chú |
+|---|---:|---|
+| `easy` | 72% số điểm | Nhường nhiều |
+| `medium` | 60% | Máy dưới sức người chơi một chút |
+| `hard` | 48% | Ngang tay |
+| `auto` | 68% khi mới chơi, xuống 54% khi đã giỏi | Theo điểm luyện tập |
+| `master` | không giữ tỉ lệ | 5 giây mỗi nước, nhiều luồng trên Windows |
 
-Ở Dễ và Vừa, số nút quyết định sức chơi, nên cùng thế cờ thì máy nào cũng ra cùng nước, trừ khi hết thời gian trước. Khó thì máy nhanh hơn chơi mạnh hơn. Hệ quả ở Dễ và Vừa là máy đi lại đúng nước cũ nếu người chơi lặp lại đúng ván cũ.
+Một ván thắng là 100%, hòa là 50%.
+
+### Điểm luyện tập
+
+- `gentle::Rating` là điểm của người chơi trước máy, `gentle::Strength` là sức của máy, cùng một thang. Hơn 400 điểm là chừng 10 thắng 1 thua. Thang này đo bằng ván tự đấu giữa các nấc sức trên máy phát triển. Nó không phải Elo thi đấu, và chưa đối chiếu với người thật.
+- Host tính lại điểm từ các ván cờ thường đã xong với máy trong tệp ván. Không gửi đi đâu, không giữ tổng riêng. Cờ chấp, cờ thế, lượt giải thế và ván dưới 10 lượt không tính. Cờ úp chưa có điểm.
+- Điểm cộng trừ theo sức mà máy thật sự dùng trong ván đó, nên thắng máy đang nương tay thì được ít hơn thắng máy mạnh.
+- Sức chốt lúc tạo ván và ghi cùng ván. Mở lại thì vẫn đúng sức cũ, giữa ván không đổi.
+- Người mới bắt đầu ở 800 điểm. Vài ván đầu đổi nhiều để mau tìm đúng sức, về sau đổi chậm, trừ khi thắng hay thua liền nhiều ván hơn hẳn mức bình thường.
+- Ván tạo trước khi có cách này không ghi sức, nên máy vẫn đánh đúng ngân sách cũ trong `Level::limits`. Gợi ý, giải thế và độ khó của kho thế cũng vẫn dùng các số đó.
+
+### Máy nương tay thế nào
+
+`gentle::Manner` nói cách đánh ở một mức sức. Máy vẫn là engine đầy đủ, chỉ nghĩ ít hơn và thỉnh thoảng lơ là như người: có nước chỉ nhìn một tới vài lượt rồi đi, ở mức cho người mới thì có khi đi theo ý thích. Nước lơ là được kiểm lại, và không dùng nếu mất quá mức cho phép hay khi đã thấy chiếu hết. Nhờ vậy máy để lại cơ hội tìm ra được, chứ không cho không quân hay tự dâng ván thắng. Cùng ván, cùng lượt thì vẫn ra cùng nước.
+
+Thử bằng người chơi giả, mỗi người 8 lần, mỗi lần 40 ván liền và máy chưa biết gì về họ. Số là phần trăm điểm người chơi được từ ván 21 trở đi:
+
+| Người chơi giả | Điểm cuối | Dễ | Vừa | Khó | Tự động |
+|---|---:|---:|---:|---:|---:|
+| Mới biết đi quân, nấc 2 | 540 | 72 | 58 | 47 | 68 |
+| 60% số nước nhìn 1–3 lượt, còn lại 100 nút | 900 | 74 | 58 | 47 | 66 |
+| 30% nhìn vội, còn lại 300 nút | 960 | 70 | 60 | 47 | 66 |
+| 20% nhìn vội, còn lại 3.000 nút | 1.200 | 75 | 59 | 50 | 67 |
+| Engine gốc 20.000 nút, là mức Vừa cũ | 1.500 | 75 | 65 | 49 | 61 |
+| Nấc 7 | 1.500 | 74 | 59 | 48 | 62 |
+| Engine đầy đủ 3.000 nút | 2.180 | 75 | 58 | 51 | 57 |
+
+Người yếu và trung bình gần đúng tỉ lệ ngay từ năm ván đầu. Người rất mạnh thì cần chừng 10 tới 20 ván. Đây là người chơi giả, chưa đo với người thật. Chạy lại bằng `dt-teach ladder` và `dt-teach climb`.
 
 ## Cách tìm
 
 - Negamax alpha-beta tìm sâu dần. PVS, giảm độ sâu cho nước xếp cuối, bỏ nhánh có điểm tĩnh quá xa, tìm thêm khi bị chiếu.
-- Có hai cách tìm, chọn bằng `Options`. `Options::FIRST` là cách của bản đầu tiên, đi cùng engine gốc: mức Dễ, mức Vừa, chấm điểm, nhận xét nước đi và độ khó của kho thế đều đo bằng nó nên phải giữ nguyên. Bản đã học dùng cách mặc định, thêm: nhường thử một lượt, giảm độ sâu theo cả độ sâu lẫn thứ tự nước, bỏ nước yên tĩnh xếp cuối, bỏ nước bắt lỗ khi hết độ sâu, cửa sổ hẹp ở gốc, nhớ nước hay theo hai nước vừa đi, nghĩ hết ngân sách, và dùng lại kết quả của nước trước trong cùng ván.
+- Có hai cách tìm, chọn bằng `Options`. `Options::FIRST` là cách của bản đầu tiên, đi cùng engine gốc: mức Dễ và Vừa của các ván cũ, chấm điểm, nhận xét nước đi và độ khó của kho thế đều đo bằng nó nên phải giữ nguyên. Bản đã học dùng cách mặc định, thêm: nhường thử một lượt, giảm độ sâu theo cả độ sâu lẫn thứ tự nước, bỏ nước yên tĩnh xếp cuối, bỏ nước bắt lỗ khi hết độ sâu, cửa sổ hẹp ở gốc, nhớ nước hay theo hai nước vừa đi, nghĩ hết ngân sách, và dùng lại kết quả của nước trước trong cùng ván.
 - Cách mặc định còn có các con số trong `tune.rs`, `Options::FIRST` thì tắt hết. Đang bật: bỏ sớm nước mất quân theo cả chuỗi đổi quân, bù điểm tĩnh theo phần thường sai ở các thế giống nhau, nhớ nước bắt quân hay, giảm độ sâu theo log của độ sâu và thứ tự nước, và thưởng phạt lịch sử nước đi mạnh hơn. Số 0 là phần đang tắt, mới có mã để thử.
 - Các con số đó được chỉnh cùng lúc qua 12.000 ván tự đấu. Bản này hơn bản trước 93,7 ± 20,0 Elo khi mỗi nước 0,1 giây, một luồng, 300 ván từ khai cuộc ngẫu nhiên, hai bên đổi màu.
 - Dùng lại kết quả của nước trước nghĩa là nước đi còn tùy các nước engine đã nghĩ trong ván đó. Cùng ván, cùng thứ tự hỏi thì vẫn ra cùng nước.
@@ -64,7 +91,7 @@ Giới hạn đã biết:
 
 ### Gài bẫy và khai cuộc
 
-Chỉ khi `EngineJob::cunning` bật. Host bật cho ghế máy mức Khó của ván thường. Gợi ý, chấm điểm, phân tích, Giải thế, Dễ và Vừa không bao giờ bật, vì ở đó cần nước đúng nhất hoặc cần giữ nguyên sức đã đo.
+Chỉ khi `EngineJob::cunning` bật. Host bật cho ghế máy của ván thường. Gợi ý, chấm điểm, phân tích và Giải thế không bao giờ bật, vì ở đó cần nước đúng nhất. Máy đang nương tay thường nhìn không đủ sâu để gài, nên bẫy chủ yếu có ở Kiện tướng và khi gặp người mạnh.
 
 - **Gài khi tính nước** (`src/trap.rs`): sau khi đã có nước hay nhất, engine dành một phần thời gian tìm nước mà câu trả lời của người chỉ nhìn một tới sáu lượt làm mình hơn hẳn. Nước gài phải không thua kém nước hay nhất, kể cả khi đối phương trả lời đúng.
 - **Dắt từ khai cuộc** (`src/plan.rs`, `models/plan.bin`): kho nước đầu ván do chính engine dựng, lý lịch ở `models/plan.json`. Không chép sách hay kho ván nào. Mỗi thế có thể có nhiều nước, máy bốc theo mã ván nên các ván không mở giống nhau.

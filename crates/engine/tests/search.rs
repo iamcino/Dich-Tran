@@ -246,13 +246,23 @@ fn slow_tournament_rulings_do_not_break_the_time_limit() {
 
 #[test]
 fn levels_grow_in_strength() {
-    let [easy, medium, hard] = Level::ALL.map(|level| level.limits());
+    let [easy, medium, hard, ..] = Level::ALL.map(|level| level.limits());
     assert!(easy.nodes < medium.nodes && medium.nodes < hard.nodes);
     assert!(easy.time < medium.time && medium.time < hard.time);
-    for (level, name) in Level::ALL.into_iter().zip(["easy", "medium", "hard"]) {
+    let names = ["easy", "medium", "hard", "auto", "master"];
+    for (level, name) in Level::ALL.into_iter().zip(names) {
         assert_eq!(serde_json::to_value(level).unwrap(), name);
         assert_eq!(level.as_str(), name);
     }
+    // Người chơi được phần nhiều ở Dễ, ngang tay ở Khó, và Kiện tướng không giữ tỉ lệ nào.
+    let wanted = |level: Level, points| level.wanted(points).unwrap();
+    for points in [0, 600, 1_500, 3_000] {
+        assert!(wanted(Level::Easy, points) > wanted(Level::Medium, points));
+        assert!(wanted(Level::Medium, points) > 50 && wanted(Level::Hard, points) <= 50);
+        assert!((54..=68).contains(&wanted(Level::Auto, points)));
+        assert_eq!(Level::Master.wanted(points), None);
+    }
+    assert!(wanted(Level::Auto, 400) > wanted(Level::Auto, 2_200));
     // Dễ vẫn phải tìm xong ít nhất một vòng ở khai cuộc.
     let (_, report) = best(&Position::initial(), CASUAL, nodes(easy.nodes));
     assert!(report.depth >= 1);

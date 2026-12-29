@@ -25,7 +25,7 @@ use dt_render::{
 };
 use fontdue::{Font, FontSettings};
 use gpu::Gpu;
-use model::{clock_seconds, GameModel};
+use model::{clock_seconds, level_note, GameModel};
 use starts::{Mode, StartDraft};
 use std::{
     path::PathBuf,
@@ -67,6 +67,7 @@ enum Click {
     Easy,
     Medium,
     Hard,
+    Master,
     Hint,
     GameReview,
     ReviewRed,
@@ -163,6 +164,7 @@ impl Click {
             Self::Untimed => 153,
             Self::QuickPlay => 154,
             Self::AutoLevel => 155,
+            Self::Master => 158,
             Self::Home => 2,
             Self::Standard => 3,
             Self::Rapid => 4,
@@ -1060,11 +1062,12 @@ impl App {
                         };
                     }
                 }
-                Click::Easy | Click::Medium | Click::Hard => {
+                Click::Easy | Click::Medium | Click::Hard | Click::Master => {
                     if let Some(seat) = self.model.engine_choice.as_mut() {
                         seat.level = match action {
                             Click::Easy => Level::Easy,
                             Click::Hard => Level::Hard,
+                            Click::Master => Level::Master,
                             _ => Level::Medium,
                         };
                     }
@@ -1557,6 +1560,7 @@ impl App {
                     | Click::Easy
                     | Click::Medium
                     | Click::Hard
+                    | Click::Master
                     | Click::AutoLevel
             )
         {
@@ -5107,7 +5111,7 @@ impl App {
         );
         let mut yy = y + 56. * s;
         if let Some(seat) = seat {
-            // Hồ sơ đo sức bằng cờ thường, nên cờ úp không có mức tự động.
+            // Điểm luyện tập tính từ cờ thường, nên cờ úp chưa có mức tự động.
             let covered = self.model.co_up_choice;
             let adaptive = self.model.adaptive_choice && !covered;
             c.text(
@@ -5146,7 +5150,8 @@ impl App {
                 false,
             );
             yy += 14. * s;
-            let count = if covered { 3 } else { 4 };
+            // Cờ úp chưa có hai mức sau.
+            let count = if covered { 3 } else { 5 };
             let part = (rw - 6. * s * (count - 1) as f32) / count as f32;
             for (i, (action, label, chosen)) in [
                 (Click::Easy, "Dễ", !adaptive && seat.level == Level::Easy),
@@ -5157,6 +5162,11 @@ impl App {
                 ),
                 (Click::Hard, "Khó", !adaptive && seat.level == Level::Hard),
                 (Click::AutoLevel, "Tự động", adaptive),
+                (
+                    Click::Master,
+                    "Kiện tướng",
+                    !adaptive && seat.level == Level::Master,
+                ),
             ]
             .into_iter()
             .take(count)
@@ -5240,16 +5250,18 @@ impl App {
             self.accent_tone(),
             false,
         );
-        if self.model.adaptive_choice && seat.is_some() && !self.model.co_up_choice {
-            let note = match self.model.adaptive_level() {
-                Some(Level::Easy) => "Tự động: mức Dễ theo hồ sơ",
-                Some(Level::Medium) => "Tự động: mức Vừa theo hồ sơ",
-                Some(Level::Hard) => "Tự động: Khó (trần hiện tại)",
-                None => "Tự động: chưa đủ mẫu, dùng mức gần nhất",
+        if let Some(seat) = seat.filter(|_| !self.model.co_up_choice) {
+            let level = match self.model.adaptive_choice {
+                true => Level::Auto,
+                false => seat.level,
+            };
+            let note = match self.model.rating() {
+                Some((points, _)) => format!("{}. Điểm của bạn: {points}", level_note(level)),
+                None => level_note(level).to_owned(),
             };
             c.text(
                 &self.font,
-                note,
+                &note,
                 [rx, yy + 76. * s],
                 12. * s,
                 self.accent_tone(),
@@ -7732,7 +7744,13 @@ mod view_tests {
             pic.save_png(PathBuf::from(dir).join("quick-auto.png"))
                 .unwrap();
         }
-        for action in [Click::Easy, Click::Medium, Click::Hard, Click::AutoLevel] {
+        for action in [
+            Click::Easy,
+            Click::Medium,
+            Click::Hard,
+            Click::AutoLevel,
+            Click::Master,
+        ] {
             let hit = app.hits.iter().find(|h| h.action == action).unwrap();
             assert!(
                 hit.rect.height >= 44. && hit.rect.width >= 44.,
@@ -7752,11 +7770,11 @@ mod view_tests {
             .find(|h| h.action == Click::QuickPlay)
             .unwrap();
         let pt = hit.rect.center();
-        assert!(hit.label.contains("Tự động · Vừa · Đen · Không giờ"));
+        assert!(hit.label.contains("Tự động · Đen · Không giờ"));
         app.touch_pointer(1, TouchPhase::Started, pt);
         app.touch_pointer(1, TouchPhase::Ended, pt);
         assert_eq!(app.model.human_side(), Some(Side::Black));
-        assert_eq!(app.model.seat().unwrap().level, Level::Medium);
+        assert_eq!(app.model.seat().unwrap().level, Level::Auto);
         assert!(app.model.adaptive_choice);
         assert_eq!(app.model.snapshot().unwrap().ruleset, Ruleset::Wxf2018);
         assert!(app.model.live.as_ref().unwrap().setup.control.is_none());

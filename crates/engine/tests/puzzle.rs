@@ -832,16 +832,17 @@ fn packed_lines_round_trip_and_reject_damage() {
         else {
             panic!("{line}");
         };
-        assert_eq!(
-            Packed::line(
-                *shortest,
-                Claim::Shortest,
-                packed.difficulty,
-                packed.board,
-                lines
-            ),
-            line
+        // Dòng cũ viết đủ mọi nhánh, nay nhánh lặp chỉ ghi một lần, nên so cây chứ không so chữ.
+        let again = Packed::line(
+            *shortest,
+            Claim::Shortest,
+            packed.difficulty,
+            packed.board,
+            lines,
         );
+        assert!(again.len() <= line.len());
+        let read = Packed::parse(&again).unwrap();
+        assert_eq!(read.solution(&packed.id(), &id("v")).unwrap(), solution);
         let cut =
             Packed::parse(&line[..line.len() - 1]).and_then(|p| p.solution(&p.id(), &id("v")));
         assert!(cut.is_none(), "{line}");
@@ -860,7 +861,9 @@ fn packed_lines_round_trip_and_reject_damage() {
             panic!("{line}");
         };
         let again = Packed::line(*shortest, *claim, packed.difficulty, packed.board, lines);
-        assert!(line.ends_with(&format!("\t{again}")), "{line}");
+        assert!(line.rsplit('\t').next().unwrap().len() >= again.len());
+        let read = Packed::parse(&again).unwrap();
+        assert_eq!(read.solution(&packed.id(), &id("v")).unwrap(), solution);
     }
 }
 

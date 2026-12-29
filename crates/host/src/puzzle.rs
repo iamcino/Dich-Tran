@@ -29,7 +29,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::{
-    engine::{self, fresh_id, EngineSeat, ENGINE_ID},
+    engine::{self, fresh_id, Chair, EngineSeat, ENGINE_ID},
     game::{Change, Event, Game, Setup, EDITION},
     host::{corrupt, to_json, wall_ms, Common, Entry, Host, HostError, Result, Worker},
     profile::VERSIONS,
@@ -469,7 +469,7 @@ impl Worker {
             create: Some((new, &dealt.attempt)),
             ..write
         })?;
-        let entry = Common::new(dealt.game.clone(), Some(dealt.seat), true);
+        let entry = Common::new(dealt.game.clone(), Some(Chair::fixed(dealt.seat)), true);
         self.matches.insert(
             dealt.attempt.match_id.clone(),
             Entry::Common(Box::new(entry)),

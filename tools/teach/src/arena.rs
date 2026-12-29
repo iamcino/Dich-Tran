@@ -49,7 +49,7 @@ pub struct Player {
 
 /// Một bên đang ngồi vào bàn.
 pub enum Seat {
-    Here(Box<Searcher>, Options, Terms, usize),
+    Here(Box<Searcher>, Box<Options>, Terms, usize),
     Other(Child, ChildStdin, BufReader<ChildStdout>),
     Teacher(Uci),
 }
@@ -76,7 +76,7 @@ impl Seat {
                 // Luật thi đấu xử xong ván sớm hơn, mà bên này vẫn phải có nước.
                 let over = pos.outcome_under(*terms).is_some();
                 let terms = if over { crate::terms() } else { *terms };
-                match searcher.search(pos, terms, limits, *options, &cancel, |_| {}) {
+                match searcher.search(pos, terms, limits, **options, &cancel, |_| {}) {
                     Finish::Best { mv, report } => Ok((mv, report.value)),
                     _ => Err("engine dừng lạ".into()),
                 }
@@ -166,7 +166,12 @@ impl Player {
         }
         let Some(path) = &self.other else {
             let searcher = Box::new(self.searcher());
-            return Ok(Seat::Here(searcher, self.options, self.terms, self.threads));
+            return Ok(Seat::Here(
+                searcher,
+                Box::new(self.options),
+                self.terms,
+                self.threads,
+            ));
         };
         let mut child = Command::new(path)
             .args(["serve", "-"])

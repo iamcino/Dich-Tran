@@ -26,6 +26,7 @@ mod arena;
 mod breaks;
 mod exam;
 mod lab;
+mod levels;
 mod own;
 mod plan;
 mod serve;
@@ -62,6 +63,8 @@ const HELP: &str = "cách dùng:
   dt-teach exam-new <số thế> <hạt giống> <tệp thế>
   dt-teach exam <giới hạn> <tệp thế> <fairy|pikafish> <engine> <số nút của thầy> <bên làm mốc> <bên khác...>
   dt-teach speed <bên> <giới hạn>
+  dt-teach ladder <cặp ván> <đợt> <bên...>    # từng nấc sức hơn nhau bao nhiêu điểm
+  dt-teach climb <easy|medium|hard|auto> <số ván> <số lần> <người chơi giả...>    # máy theo họ có kịp không
   dt-teach serve <bên>                  # cho 'exe=' dưới đây
   dt-teach spsa <số bắt đầu> <tên=bước,...> <giới hạn> <số bước> <hạt giống> <tệp ghi>
 Mỗi bên trong trial: tệp mạng hoặc '-' cho mạng kèm engine, rồi các số cần đổi, như -:probe=150,razor=0,
@@ -96,6 +99,12 @@ fn main() -> ExitCode {
         ["plan", side, nodes, seconds, sound, out] => plan::run(side, nodes, seconds, sound, out),
         ["traps", side, plain, foe, limit, theirs, pairs, round] => {
             trap::run([side, plain, foe], limit, theirs, pairs, round)
+        }
+        ["ladder", pairs, round, ref sides @ ..] if sides.len() > 1 => {
+            levels::ladder(pairs, round, sides)
+        }
+        ["climb", level, games, copies, ref players @ ..] if !players.is_empty() => {
+            levels::climb(level, games, copies, players)
         }
         ["serve", side] => {
             arena::Player::parse(side).and_then(|p| serve::serve(p.net.as_ref().clone(), p.options))

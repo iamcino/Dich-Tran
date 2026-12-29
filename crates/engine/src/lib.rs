@@ -8,6 +8,7 @@
 mod attack;
 pub mod co_up;
 mod eval;
+pub mod gentle;
 pub mod learn;
 mod level;
 mod net;

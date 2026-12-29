@@ -56,7 +56,7 @@ Thế nào cũng có cây thắng đủ mọi nước đáp của Đen, đã ki�
 | `*` | Engine chọn nước cho Đỏ, có nước lặng | Chỉ biết là thắng | 60 |
 
 - Với hai loại sau, số nước chỉ là mốc tính điểm, và `optimal_solver_moves` để trống trừ khi lần chấm tự vét cạn được.
-- Còn 146 thế sách ghi Đỏ thắng mà chưa chứng minh được, ở `book-open.txt`. Đem cả 191 thế còn lại của đợt trước hỏi Pikafish với 1,5 triệu nút mỗi thế: 76 thế nó thấy Đỏ chiếu hết, 102 thế nó cho Đỏ hơn mà chưa thấy chiếu hết, 13 thế nó không thấy Đỏ hơn. Mười ba thế này có thể đã chép sai từ sách, chưa đối chiếu được. Kết quả đó chỉ để tìm lý do, không đưa vào kho hay dữ liệu học.
+- Còn 146 thế sách ghi Đỏ thắng mà chưa chứng minh được, ở `book-open.txt`. Đem cả 191 thế còn lại của đợt trước hỏi engine đối chứng với 1,5 triệu nút mỗi thế: 76 thế nó thấy Đỏ chiếu hết, 102 thế nó cho Đỏ hơn mà chưa thấy chiếu hết, 13 thế nó không thấy Đỏ hơn. Mười ba thế này có thể đã chép sai từ sách, chưa đối chiếu được. Kết quả đó chỉ để tìm lý do, không đưa vào kho hay dữ liệu học.
 - Tên tiếng Việt là âm Hán Việt do Claude phiên từ tên chữ Hán, chưa có người đọc lại. Chữ phồn thể chuyển bằng máy từ bản chép giản thể.
 - Mã thế theo số ván của sách, dạng `thich-tinh-137`.
 
