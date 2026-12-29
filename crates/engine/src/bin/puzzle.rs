@@ -421,11 +421,17 @@ fn solve(list: &Path) -> Result<()> {
 /// Đường chiếu liên tục dài nhất còn tìm, và cỡ bằng chứng lớn nhất còn nhận.
 const MAX_CHECKS: u32 = 40;
 const MAX_PROOF: usize = 100_000;
+/// Số nước của Đỏ trong cả cây, tính cả các nhánh trùng nhau.
+const MAX_TREE: usize = 300_000;
 /// Số nút để vét cạn thêm khi đã có đường thắng. Thế dài hơn [`MAX_MOVES`] thì không thử.
 const WHOLE: u64 = 1_000_000;
-/// Số nút để engine tìm đường thắng ở thế gốc, rồi ở mỗi thế sau đó, xem [`Guide`].
-const GUIDED: u64 = 12_000_000;
-const FOLLOW: u64 = 300_000;
+/// Số nút để engine tìm đường thắng ở thế gốc, rồi ở mỗi thế sau đó, xem [`Guide`]. Lần này không
+/// ra, hay ra bằng chứng quá dài, thì thử lần sau.
+const GUIDED: [(u64, u64); 3] = [
+    (6_000_000, 300_000),
+    (22_000_000, 1_000_000),
+    (2_000_000, 200_000),
+];
 
 /// Mỗi dòng vào là FEN, tên tiếng Việt, tên gốc, số ván, cách nhau bằng dấu tab. Dòng ra theo
 /// dạng của [`BookPuzzle`]. Tìm đường chiếu liên tục trước, không có thì đi theo engine. Có đường
@@ -445,12 +451,16 @@ fn book(list: &Path) -> Result<()> {
         let found = prove_win(Forcer::checking(pos.turn(), &mut work), &pos, MAX_CHECKS)
             .map(|(moves, trees)| (Claim::ShortestChecks, moves, trees))
             .or_else(|| {
-                let mut guide = Guide::new(searcher, terms(), FOLLOW, MAX_PROOF);
-                let (moves, tree) = guide.prove(&pos, GUIDED)?;
-                Some((Claim::Wins, moves, vec![tree]))
+                GUIDED.into_iter().find_map(|(first, follow)| {
+                    let mut guide = Guide::new(searcher, terms(), follow, MAX_TREE);
+                    let (moves, tree) = guide.prove(&pos, first)?;
+                    let trees = vec![tree];
+                    let short = Packed::line(moves, Claim::Wins, rate(&pos, moves), "", &trees);
+                    (short.len() <= MAX_PROOF).then_some((Claim::Wins, moves, trees))
+                })
             });
         let Some((mut claim, mut moves, mut trees)) = found else {
-            return;
+            return eprintln!("{title}: chưa chứng minh được");
         };
         let mut work = Work::new(WHOLE, CancelToken::default());
         if moves <= MAX_MOVES
@@ -500,7 +510,7 @@ fn each(count: usize, job: impl Fn(usize, &mut Searcher) + Sync) {
     thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
-                let mut searcher = Model::bundled().searcher(32 << 20);
+                let mut searcher = Model::bundled().searcher(256 << 20);
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     if i >= count {

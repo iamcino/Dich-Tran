@@ -23,11 +23,17 @@ use dt_engine::{
 use dt_rules::{Color, Move, Pace, Position, Ruleset, Terms, Winner};
 
 mod arena;
+mod breaks;
 mod exam;
 mod lab;
+mod levels;
 mod own;
+mod plan;
 mod serve;
+mod shapes;
 mod source;
+mod trap;
+mod turns;
 mod uci;
 use source::{Kind, Label};
 use uci::{Teacher, Uci};
@@ -58,7 +64,13 @@ const HELP: &str = "cách dùng:
   dt-teach look <bên> <giới hạn> <FEN> [nước...]
   dt-teach exam-new <số thế> <hạt giống> <tệp thế>
   dt-teach exam <giới hạn> <tệp thế> <fairy|pikafish> <engine> <số nút của thầy> <bên làm mốc> <bên khác...>
+  dt-teach depths <giới hạn> <tệp thế> <bên...>    # nhìn sâu trung bình mấy lượt
+  dt-teach lure <giới hạn> <tệp thế> <bên chấm> <số nút chấm> <bên làm mốc> <bên khác...>    # nước gài có đáng không
+  dt-teach turns <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # đứng bên thua, tìm chỗ ngoặt
+  dt-teach shapes <tệp ra> <dữ liệu tự đấu...>    # nhóm quân nào hứa thắng mà thật ra hòa
   dt-teach speed <bên> <giới hạn>
+  dt-teach ladder <cặp ván> <đợt> <bên...>    # từng nấc sức hơn nhau bao nhiêu điểm
+  dt-teach climb <easy|medium|hard|auto> <số ván> <số lần> <người chơi giả...>    # máy theo họ có kịp không
   dt-teach serve <bên>                  # cho 'exe=' dưới đây
   dt-teach spsa <số bắt đầu> <tên=bước,...> <giới hạn> <số bước> <hạt giống> <tệp ghi>
 Mỗi bên trong trial: tệp mạng hoặc '-' cho mạng kèm engine, rồi các số cần đổi, như -:probe=150,razor=0,
@@ -89,13 +101,30 @@ fn main() -> ExitCode {
             arena::trial([new, old], limit, pairs, round, high)
         }
         ["lab", ref rest @ ..] => lab::run(rest),
+        ["breaks", nodes, file, ref sides @ ..] => breaks::run(nodes, file, sides),
+        ["plan", side, nodes, seconds, sound, out] => plan::run(side, nodes, seconds, sound, out),
+        ["traps", side, plain, foe, limit, theirs, pairs, round] => {
+            trap::run([side, plain, foe], limit, theirs, pairs, round)
+        }
+        ["ladder", pairs, round, ref sides @ ..] if sides.len() > 1 => {
+            levels::ladder(pairs, round, sides)
+        }
+        ["climb", level, games, copies, ref players @ ..] if !players.is_empty() => {
+            levels::climb(level, games, copies, players)
+        }
         ["serve", side] => {
             arena::Player::parse(side).and_then(|p| serve::serve(p.net.as_ref().clone(), p.options))
         }
-        ["own", side, seconds, nodes, seed, dir] => own::play(side, seconds, nodes, seed, dir),
+        ["own", side, seconds, nodes, seed, dir, ref files @ ..] => {
+            own::play(side, seconds, nodes, seed, dir, files)
+        }
+        ["turns", side, seconds, nodes, seed, dir, ref files @ ..] if !files.is_empty() => {
+            turns::mine(side, seconds, nodes, seed, dir, files)
+        }
         ["tune", side, out, epochs, rate, trust, ref files @ ..] if !files.is_empty() => {
             own::tune(side, out, epochs, rate, trust, files)
         }
+        ["shapes", out, ref files @ ..] if files.len() > 1 => shapes::build(out, files),
         ["relabel", engine, nodes, seconds, seed, dir, ref files @ ..] if !files.is_empty() => {
             relabel(engine, nodes, seconds, seed, dir, files)
         }
@@ -106,6 +135,10 @@ fn main() -> ExitCode {
         ["exam-new", count, seed, out] => exam::write(count, seed, out),
         ["exam", limit, fens, teacher, engine, depth, ref sides @ ..] if !sides.is_empty() => {
             exam::run(sides, limit, fens, teacher, engine, depth)
+        }
+        ["depths", limit, fens, ref sides @ ..] => exam::depths(limit, fens, sides),
+        ["lure", limit, fens, judge, nodes, ref sides @ ..] if !sides.is_empty() => {
+            exam::lure(limit, fens, judge, nodes, sides)
         }
         ["speed", side, limit] => arena::speed(side, limit),
         ["spsa", start, names, limit, steps, seed, log] => {
@@ -428,7 +461,8 @@ fn learn(out: &str, epochs: &str, rate: &str, scale: &str, files: &[&str]) -> Re
             let guess = 1.0 / (1.0 + (-f64::from(s.score) / width).exp());
             (guess - f64::from(s.result) / 2.0).powi(2)
         };
-        let some = || samples.iter().step_by(17);
+        let ended = |s: &&Sample| s.result != Sample::STOPPED;
+        let some = || samples.iter().step_by(17).filter(ended);
         let mean = some().map(miss).sum::<f64>() / some().count().max(1) as f64;
         println!("thang {width}: lệch {mean:.4}");
     }

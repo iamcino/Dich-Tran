@@ -63,10 +63,11 @@ try {
  console.log('PASS logo returns to menu with saved game and no Quick Play in game');
  // Mate-in-one with the actual Host: human as Đỏ wins, human as Xanh loses.
  const mateFen='4k4/R8/1R7/9/9/9/7p1/9/9/3K5 w - - 0 1';
+ // Máy nương tay có thể bỏ lỡ chiếu bí, nên máy cầm Đỏ thì dùng Kỳ Tiên.
  async function mateSetup(side){
   await ev("document.getElementById('menuMachine').click()");
   await wait("document.getElementById('gameShell').dataset.screen==='setup'");
-  await ev(`(()=>{const $=id=>document.getElementById(id);$('side').value='${side}';$('rule').value='0';$('level').value='0';$('control').value='none';$('startType').value='fen';$('startType').dispatchEvent(new Event('change'));$('fen').value=${JSON.stringify(mateFen)};$('new').click()})()`);
+  await ev(`(()=>{const $=id=>document.getElementById(id);$('side').value='${side}';$('rule').value='0';$('level').value='${side==='black'?3:0}';$('control').value='none';$('startType').value='fen';$('startType').dispatchEvent(new Event('change'));$('fen').value=${JSON.stringify(mateFen)};$('new').click()})()`);
  }
  await size(390);await mateSetup('red');focus=85;
  await wait("document.getElementById('gameShell').dataset.screen==='game'&&document.getElementById('plyLabel').textContent==='0 nước'&&!document.getElementById('new').disabled");

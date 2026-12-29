@@ -8,17 +8,23 @@
 mod attack;
 pub mod co_up;
 mod eval;
+pub mod gentle;
+pub mod known;
 pub mod learn;
 mod level;
 mod net;
+pub mod plan;
 pub mod puzzle;
 mod review;
 pub mod scoring;
 mod search;
 mod service;
+pub mod shapes;
 mod table;
 mod tactics;
+mod trap;
 mod tune;
+mod weave;
 
 pub use eval::{EVAL_VERSION, evaluate};
 pub use level::Level;

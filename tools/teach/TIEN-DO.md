@@ -181,7 +181,8 @@ nhiều lần không đi cùng sức chơi.
 | Ý tưởng | Ván | Elo |
 |---|---:|---|
 | Mạng nhiều lớp luyện lâu, cùng số nút, mà chậm hơn 2,2 lần | 400 | -3 ± 23 |
-| Gài, chia cùng tổng số nút | 80 | -25 điểm phần trăm, xem dưới |
+| Gài kiểu cũ (`tools/teach/src/trap.rs` ở nhánh `cino/engine-trap`), kiểm quá nông | 80 | -25 điểm phần trăm |
+| Chỉ dạy bằng thế ở lá của cây tìm, bỏ thế trong ván | 192 | -69,7 ± 40,3 |
 
 **Đã đấu, chưa rõ**
 
@@ -191,21 +192,217 @@ nhiều lần không đi cùng sức chơi.
 | `pass_check=10`, 60.000 nút | 300 | +6,9 ± 15,7 | Thêm 1.000 ván |
 | Đổi chỗ khi xếp nước, 60.000 nút | 100 | -13,9 ± 37,3 | Thêm 600 ván |
 | Cách chia việc khác giữa ba luồng, 0,1 giây | 50 | 0,0 ± 27,3 | Thêm 150 ván, cần máy rảnh |
-| Gài mà không tính thời gian tốn thêm | 128 | +5 ± 13 và -1,6 ± 5,2 điểm phần trăm | Thêm ván, và đối thủ giống người hơn |
+| Dạy tiếp mạng kèm engine bằng ván tự đấu cộng 4,9 triệu thế ở lá của cây tìm, 8.000 nút | 600 | +18,5 ± 18,3 | Chặng hai, rồi đo ở thời gian thật |
 
 **Chưa đấu**
 
 | Ý tưởng | Mới biết gì |
 |---|---|
-| Mạng chia 6 nhóm theo ô Tướng | Sai số cao hơn, chưa hề đấu |
-| Dạy bằng thế mà cách tìm đem đi chấm | Ở đó mạng lệch hơn thế trong ván 21%; đang làm dữ liệu |
 | Thêm lại thế đang ăn quân hay bị chiếu, chấm ở thế lặng cuối đường tính, cùng số thế | Chưa chạy |
 | Giải thế sách bằng tìm theo số bằng chứng, tự viết từ cách đã công bố | Chưa chạy |
-| Ván tự đấu dừng ở 240 lượt thì chỉ học từ điểm | Chưa chạy. Mạng hiện nay học 20% từ kết quả ván |
 | Nhãn tự đấu 3.800 nút thay cho 800, cùng thời gian máy | Chưa chạy |
+
+**Ý bản đầu yếu nhưng thêm khả năng mà engine chưa có** (Cino, 2026-12-29: "cái gì mình chưa có thì mang vào bổ sung cho
+cái đang có"). Không bỏ hẳn ý nào ở đây; tìm chỗ nó đáng dùng rồi nuôi tiếp trên bản mới nhất.
+
+| Ý | Khả năng nó thêm | Vì sao bản đầu yếu | Chỗ dùng tiếp |
+|---|---|---|---|
+| Mạng nhiều lớp | Chấm thế rối đúng hơn, sai số thấp hơn | Chậm 2,2 lần ở mọi nút | Chỉ hỏi ở gốc và vài lượt đầu, để chọn giữa các nước gần ngang nhau |
+| Nhìn ra chiếu bí khi có thể chiếu dai, bản nháp của phần đọc Ziga | Thấy đòn thí bị cắt mất vì điểm tĩnh đang cao | Nhường lượt thử ở mọi nút, tốn thời gian | Bộ giải cờ thế; trong ván chỉ khi Tướng của bên sắp cắt bị hở |
+| Chỉ dạy bằng thế ở lá của cây tìm | Chấm đúng những thế mà cách tìm thật sự hỏi | Quên thế trong ván | Đã trộn với ván tự đấu và hơn, xem bảng "chưa rõ" |
+| Gài kiểu cũ | Biết câu trả lời nào trông hay mà thua | Kiểm quá nông, tốn gần hết thời gian | Đã viết lại trong engine, xem mục Binh pháp |
+| Mạng biết quân nào bị đánh, được giữ | Thấy quân lơ lửng mà không cần tìm | Mới học 10 triệu thế | Học đủ dữ liệu; hoặc dùng làm điểm cộng khi chọn nước dọa |
+| Tìm riêng cho nước chiếu (`checks`), xét đủ nước mất quân | Thấy đòn thí dài | Rộng cây, nông hơn | Đã dùng làm lối thứ hai của bộ giải, thêm 7 thế mà lối thường không giải được |
 
 Kho thế gài làm sẵn: 0 trên 6.000 thế trong ván thật trùng 1.322 thế trong kho, 0,02% cách trong hai ô, nên không có
 chỗ để dùng. Đây là phép đếm, không phải trận đấu.
+
+## Binh pháp: gài, khai cuộc và độ liều (đang làm, nhánh `cino/engine-sets-traps`)
+
+Cino, 2026-12-29: engine **phải** biết gài, dắt từ khai cuộc, không ngại thí hay đổi để ra hòa; thủ thì khó
+thắng nhất, công thì khó đoán nhất. Số đo quyết định làm thế nào, không quyết định có làm hay không. Chỉ mức Khó
+lúc ngồi đánh với người; gợi ý, chấm điểm, phân tích, Giải thế, Dễ và Vừa không đổi.
+
+| Phần | Ở đâu | Số trong `Tune` |
+|---|---|---|
+| Gài khi tính nước: sau vòng chính, tìm nước mà câu trả lời của người nhìn 1 tới 6 lượt làm mình hơn thêm | `trap.rs` | `trap` (% thời gian), `trap_margin`, `trap_gain` |
+| Biết địch: trong ván, đếm đối thủ đi giống người nhìn mấy lượt và mất bao nhiêu điểm mỗi nước | `trap.rs`, `Foe` | `trap_bold` |
+| Tử địa: đang thua thì càng thua càng liều; chưa thua thì không được liều xuống dưới -120 | `trap.rs` | `trap_desperate` |
+| Chê hòa để đánh tiếp tìm thắng | `search.rs`, `drawn` | `dislike_draw` |
+| Dắt từ khai cuộc: cây lấy nước có kỳ vọng cao nhất khi đối thủ chỉ đi đúng một nửa số lần | `plan.rs`, `dt-teach plan` | |
+
+Kho khai cuộc `models/plan.bin` dựng từ chính các lần tìm của engine, không chép sách hay kho ván nào:
+
+```sh
+dt-teach plan - 40000 1500 0.5 plan.bin   # nút mỗi thế, giây, phần đối thủ đi đúng, tệp ra
+```
+
+Đo bằng `dt-teach traps <bản gài> <bản thường> <đối thủ> <nút của mình> <nút của họ> <số khai cuộc> <đợt>`. Mỗi khai
+cuộc đánh bốn ván: hai bản, mỗi bản cầm hai màu, cùng một đối thủ. Đối thủ `rush=25,-` là chính engine này, 25% số
+nước chỉ nhìn một tới bốn lượt rồi đi luôn. Đây là người chơi giả, chưa đo với người thật.
+
+### Bản đầy đủ và ba thước đo
+
+Bản đầy đủ là `Options::default()` cộng `Tune::cunning()`, dùng cho Kỳ Tiên và làm nền cho mọi lần thử sau. Mỗi
+bản đầy đủ được xét theo ba hàng: **sức** (thắng, hòa, thua ở thời gian thật), **độ quái** (đối thủ mắc bẫy, đổi hòa
+thành thắng, thế khó giải được), **trải nghiệm** (người chơi các trình độ được đúng phần điểm của mức mình chọn).
+
+| Hàng | Phép đo | Kết quả | Loại số |
+|---|---|---|---|
+| Sức | Bản đầy đủ và cùng engine tắt hết kỹ năng, cùng đánh một đối thủ 20% nước đi vội; 0,1 giây, đối thủ 0,25 giây; 120 ván mỗi bản | 86-33-1 và 88-32-0 | Người chơi giả |
+| Độ quái | Như trên nhưng 20.000 nút, đối thủ 60.000 nút; 200 ván mỗi bản | 134-56-10 và 119-72-9, hơn 3,5 ± 4,9 điểm phần trăm; đối thủ lỗi 9,2% sau bẫy, 1,2% sau nước thường | Người chơi giả |
+| Trải nghiệm | `climb`, bảy người chơi giả, 8 lần 40 ván | Dễ 70–75%, Vừa 58–65%, Khó 47–51%, Thích nghi 57–68% | Người chơi giả |
+
+Ở 0,1 giây chỉ 4% số nước là bẫy, ở số nút cố định là 27%: gài cần thời gian. Kỳ Tiên nghĩ 5 giây nên giống cột
+số nút hơn, nhưng chưa đo ở 5 giây.
+
+### Bảng kỹ năng
+
+Mỗi chặng nâng hàng yếu nhất. Số trong ngoặc là số ván hoặc số thế.
+
+| Kỹ năng | Thước đo | Hiện giờ | Việc kế |
+|---|---|---|---|
+| Khai cuộc | Bỏ kho khỏi bản đầy đủ | Không có kho thì kém bản thường 3,2 ± 5,9; có kho thì hơn 3,5 ± 4,9 (200) | Kho rộng hơn, dựng bằng mạng mới |
+| Trung cuộc nước 20–30 | Điểm mất từ nước 20 tới 30 trong ván thua đối chứng | 82 trên 110 ván thua là đuối dần ở đoạn này | Chỉnh số ở nhiều nút hơn; mạng theo ô Tướng |
+| Gài | Lỗi của đối thủ sau bẫy | 9,2% so với 1,2% (200) | Cân bằng cái giá thật và tỉ lệ mắc trong ván (`trap_price`) |
+| Biết địch | Như trên | Chưa đo riêng | Cùng phép thử `trap_price` |
+| Nhịp độ | Bỏ `vary` khỏi bản đầy đủ | Đang đo | |
+| Giữ thế không thua | Số ván thua của bản đầy đủ | 10 trên 200 | |
+| Đổi hòa thành thắng | Bỏ `dislike_draw` | Đang đo; giữ bàn căng (`tension`) thì không giúp: 10 là +0,5 ± 6,6, 25 là −11 ± 9,4 (100) | |
+| Thí quân, giải thế | Thế sách thấy thắng trong 300.000 nút | 245 trên 279, cách thường 234 | Nhân phụ canh nước thí (`mate_look`) |
+| Tàn cuộc | Chưa có thước riêng | | Bộ thế tàn cuộc từ ván của mình |
+| Luật thi đấu | Điểm trước đối chứng theo luật thi đấu | 8,0%, luật thường 39,5% | Dùng luật cấm chiếu dai, hết nước là thua làm vũ khí |
+
+### Adaptive Thinking Engine (`weave.rs`)
+
+Tên do Cino đặt, 2026-12-29. Mỗi kỹ năng là một luồng suy nghĩ trên nền mạng và cách tìm chính. Trước đó chúng nối
+tiếp nhau, cái nào cũng tự đổi nước với phần liều của riêng nó. Chỗ hỏng lộ ra khi gặp đối thủ chắc tay ngang sức
+(chính engine này, 20.000 nút, 200 ván mỗi bản, cùng các khai cuộc):
+
+| Bản | Thắng-hòa-thua | So với tắt hết |
+|---|---|---|
+| Tắt hết | 66-119-15 | |
+| Chỉ kho khai cuộc | 68-119-13 | +1,0 ± 5,0 điểm phần trăm |
+| Chỉ gài | 38-135-27 | −11,0 ± 4,8 so với bản chỉ có kho |
+| Đủ, nối tiếp nhau | 51-119-30 | **−7,5 ± 5,6** |
+
+Vậy gài là chỗ gây thua: liều cả với người không sai. Cino: không bỏ kỹ năng nào, dạy nó lúc nào và bao nhiêu. Số
+trong `weave`:
+
+| `weave` | Cách quyết định |
+|---|---|
+| 0 | Nối tiếp như cũ |
+| 1 | Mọi kỹ năng chấm cùng danh sách nước, cùng ngân sách, trừ cái giá thật của nước đó |
+| 2 | Thêm bảng điểm yếu chung theo ô cờ, giữ qua nhiều nước, phai dần |
+| 3 | Kiểm chéo rồi bỏ phiếu: chỗ yếu cần hai người thấy, đổi nước cần ít nhất hai phiếu thuận và không bị phủ quyết |
+| 4 | Thêm người khuyên nhẫn: đưa quân đứng bí nhất ra chỗ thoáng khi chưa có đòn |
+| 5 | Lá phiếu nặng nhẹ theo ngũ hành (Mộc ra quân, Hỏa tấn công, Thổ giữ chắc, Kim dứt điểm, Thủy đọc đối thủ): có hành dẫn, sinh thì đỡ, khắc thì ghìm; chưa đấu |
+
+Chấm 600 thế ở 300.000 nút, phần thắng hơn bản tắt hết khi đối thủ đi vội 0, 20, 50, 100% số nước: nối tiếp
+−0,03 / +0,03 / +0,12 / +0,27; `weave=1` với `trap=25` −0,05 / +0,09 / +0,29 / +0,62 (±0,10 tới 0,29). Gài cần đủ thời gian.
+
+Bảng nhóm quân (`shapes.rs`, học từ ván của mình) đoán kết quả ván chưa học đúng hơn 16%, nhưng nhân thẳng vào điểm thì
+yếu hơn: −27,9 ± 22,0 rồi −18,5 ± 14,8 Elo (300 ván mỗi bản). Để tắt, sẽ thử làm một lá phiếu.
+
+Đọc đối thủ: đầu ván coi là người chắc tay; nước gần đây nặng hơn; sai chỗ rẻ mà né được bẫy thì nghi là giả yếu.
+Đo với ba đối thủ: chắc tay (`rush=0`), hay vội (`rush=20`), giả yếu (`heo=40`: bốn mươi lượt đầu vội, rồi đánh
+hết sức).
+
+**Cẩn thận khi đo:** ván bắt đầu từ thế gốc mà đối thủ không đi vội thì nhiều ván trùng hệt nhau. Lần đo đầu ra
+32 so với 68 ván thắng chỉ từ bốn, năm ván lặp lại; đã sửa trong `careless`. Đặt biến môi trường `VAN` để in từng ván.
+Các lần nhìn nông của đối thủ giả định không tính vào số nút, nên kết quả ở số nút cố định phải đo lại ở cùng thời gian.
+
+### Luyện suy ngược
+
+Cino, 2026-12-29: trung cuộc mạnh nhờ tàn cuộc suy ngược và khai cuộc suy xuôi; và phải ngồi ở ghế người thua mới biết
+vì sao thua (âm dương). Công cụ trong `dt-teach`:
+
+| Lệnh | Việc |
+|---|---|
+| `CHANG=0-3 dt-teach own …` | Tự đấu bắt đầu từ thế còn từng ấy quân mạnh (Xe, Pháo, Mã cả hai bên) |
+| `THE=tệp dt-teach own …` | Tự đấu từ các thế trong tệp, mỗi lần nghĩ lâu một khác |
+| `THE=tệp dt-teach trial …` | Đấu hai bản từ các thế đó, hai bên đổi màu |
+| `dt-teach tune … suy0.9@lui …` | Điểm của mỗi thế trộn với điều xảy ra sau đó trong ván, chỉ với tệp có `lui` trong đường dẫn |
+| `dt-teach turns …` | Từ ván thua, tìm thế cuối còn giữ được, nước giữ được và nước nhìn tự nhiên (1.000 nút) mà thua |
+
+Kết quả, so với n4, 4.000 nút mỗi nước:
+
+| Bản | Tàn cuộc (0–3 quân mạnh) | Trung tàn (4–7) | Trung cuộc (8–12) | Từ khai cuộc, 8.000 nút |
+|---|---|---|---|---|
+| Suy ngược 0,9 trên mọi ván cũ | | | | −12,2 ± 21,0 (400) |
+| Chỉ học tàn cuộc mới, không giữ dữ liệu cũ | 7-179-14 | 18-155-27 | 40-102-58 | −123 ± 57 (50) |
+| Dữ liệu cũ + 1,5 triệu thế tàn cuộc, suy ngược 0,97 | 17-269-14 | 36-233-31 | 57-174-69 | +1,2 ± 24,2 (300) |
+| Như trên, học theo điểm | 14-279-7 | 32-233-35 | 58-170-72 | +1,2 ± 22,2 (300) |
+| Như trên, suy ngược 0,8 | 16-274-10 | 36-230-34 | 65-170-65 | +5,8 ± 22,8 (300) |
+
+Bài học: **luôn giữ đủ dữ liệu cũ khi thêm chặng mới**, nếu không mạng quên và thua đậm. Thêm tàn cuộc thì đánh tàn cuộc
+khá lên (47-822-31 gộp ba bản); trung cuộc chưa đổi.
+
+**Thước đo nhanh nhất:** `dt-teach deep data/m3000b.txt 60000 mạng…` cho biết điểm tĩnh lệch bao nhiêu so với thầy nhìn
+sâu, trên 3.000 thế trung cuộc của mình, trong vài giây: bản trong ứng dụng 8,89%, n2 8,81%, n4 8,44%, thêm tàn cuộc
+8,36%, k4 8,39%.
+
+**Trung cuộc không thiếu cách tìm nước, mà thiếu cách chấm thế:** 16 cách đổi số tìm nước trên 3.000 thế trung cuộc ở
+16.000 nút, gồm cả các bó nhiều thay đổi cùng lúc, đều trong sai số.
+
+**Ngồi vào ghế bên thua.** `dt-teach turns` tìm ra 6.550 chỗ ngoặt khác nhau, 73% ở trung cuộc, thành 305.197 bài học. Đánh lại
+từng chỗ nhiều lần, cả với nước sai lẫn nước giữ được, được 5.847.696 thế. Mạng `ghe-ghe` (`net-0ca8e04b17d52f8e`) học thêm hai
+phần đó từ k4, giữ đủ dữ liệu cũ:
+
+| Đấu với | Bắt đầu từ | Thắng-hòa-thua | |
+|---|---|---|---|
+| k4 | Trung cuộc | 139-335-126 | +7,5 ± 17,1 Elo |
+| k4 | Khai cuộc | 140-325-135 | +2,9 ± 17,3 |
+
+Đấu với mạng trong ứng dụng (`net-0db257f4c20e6cae`), 20.000 nút, 2.000 ván: **474-1.174-352, +21,2 ± 8,6 Elo**. Kèm ứng dụng từ PR 54.
+
+Bài `deep` trên `m3000b`: k4 8,39%, chỉ thêm tàn cuộc 8,31%, thêm cả ghế bên thua 8,26%. Thầy tự chấm tĩnh thì lệch 8,13%, nên ở
+thế yên tĩnh mạng đã gần bằng thầy. Nước đi ở 16.000 nút vẫn kém thầy 0,6 điểm phần trăm (thầy mất 1,75%, mình 2,31%), và mỗi
+nước thầy nhìn sâu 10,2 lượt, mình 7,7. Chỗ kém nhiều khả năng nằm ở cách tìm.
+
+Lý do ở các chỗ ngoặt: đi nhầm quân 28,3%, đúng quân sai ô 11,5%, đẩy Tốt chậm nhịp 11,1%, ham tiến 9,3%, lo giữ Tướng khi phải đi
+việc khác 9,2%, bỏ lỡ nước bắt 9,1%, quên củng cố quanh Tướng 8,5%, lùi khi phải tiến 7,4%, tham bắt 5,5%.
+
+Đã đo mà chưa khá hơn, có thể dùng lại khi mạng hay cách tìm đổi: chia lớp ra theo số Xe (8,25%), bỏ hoặc giảm sâu cả nước có
+chiếu (sâu thêm 0,3 lượt, nước đi không khác), `late_slope` 200 (sâu thêm 0,8 lượt, nước đi không khác), `hint_low=1` (+0,13 ±
+0,12% với n4, −0,00 ± 0,12% và +0,09 ± 0,12% khi thử lại với mạng mới).
+
+**Nhóm đối chứng đang làm:** cùng mạng gốc k4, cùng 5,8 triệu thế mới nhưng từ ván tự đấu thường, rồi cho hai bản đấu nhau, để biết
+cách dạy từ ghế người thua có hơn cách dạy thường không.
+
+### Bản bện trên mạng mới
+
+`weave=5`, `guess=1024`, `trap=25`, 100 ms mỗi nước, 200 ván mỗi ô, đối thủ là chính engine này không kỹ năng:
+
+| Đối thủ | Bản bện | Không kỹ năng |
+|---|---|---|
+| Chắc tay | 56-128-16 | 57-127-16 |
+| Đi vội 20% số nước | 161-38-1 | 153-46-1 |
+
+`weave=6` thêm hai người ngồi sang ghế đối phương lúc đánh: nhường thử một lượt để thấy đường thắng của họ, ghi lên bảng chung, rồi
+đếm trong các nước đáp nhìn ổn có bao nhiêu nước thật ra thua. Bài `lure`, 600 thế, 300.000 nút, phần trăm hơn bản không kỹ năng khi
+đối phương đi vội 0, 20, 50, 100% số nước: `weave=5` −0,07, +0,09, +0,34, +0,74 (± 0,2 tới 0,3); `weave=6` −0,02, +0,09, +0,26, +0,54.
+Chưa hơn vì tốn thời gian nghĩ, còn phải làm nhẹ.
+
+### Giải thế ngược
+
+`cino-puzzle back <tệp> <giây>` gom dần các thế con đã chứng minh rồi đi lùi từ đó về đề, tự đổi giữa xuôi và ngược. Mới chạy 12 thế
+trong 40 giây mỗi thế, chưa ra lời giải nào; có thế gom được hơn 1.000 thế con. Còn phải chạy đủ 143 thế.
+
+### Mạng của đợt này
+
+8.000 nút mỗi nước, khai cuộc ngẫu nhiên, đấu với mạng trong ứng dụng:
+
+| Mạng | Học từ | Kết quả |
+|---|---|---|
+| n3 | Chỉ ván mới, ván dừng không tính là hòa | −27,9 ± 18,2 Elo |
+| n4 | Dữ liệu cũ lẫn ván mới | +6,4 ± 17,1 (600 ván) |
+| k4 | Như n4, chia bốn nhóm theo ô Tướng | **+12,7 ± 12,4 (1.200 ván)**, còn phải đấu ở thời gian thật |
+
+### Cờ úp
+
+Cùng cách nương tay và cùng năm mức, nhưng thang sức và điểm người chơi riêng. Đo bằng `cino-co-up climb`, sáu người
+chơi giả, 8 lần 40 ván, từ ván 21: Dễ 70–78%, Vừa 58–64%, Khó 44–53%, Thích nghi 54–66%.
 
 ## Báo cáo ngoài đã đọc
 

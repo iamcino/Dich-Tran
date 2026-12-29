@@ -6,7 +6,7 @@ use super::games::{Sample, random};
 use crate::{
     Net,
     eval::cell_score,
-    net::{HIDDEN, INPUTS, OUTPUT_MOST, QA, QB, SCALE, STAGES, features, stage},
+    net::{GROUPS, HIDDEN, INPUTS, OUTPUT_MOST, QA, QB, SCALE, STAGES, features, groups, stage},
 };
 
 /// Giới hạn trọng số, để tổng 32 quân luôn vừa số 16 bit sau khi đổi.
@@ -14,7 +14,7 @@ const MOST: f32 = 3.8;
 /// Như trên, cho lớp ra.
 const OUTPUT_LIMIT: f32 = OUTPUT_MOST as f32 / QB as f32;
 const WEIGHTS: usize = LAST + STAGES;
-const BIAS: usize = INPUTS * HIDDEN;
+const BIAS: usize = GROUPS * INPUTS * HIDDEN;
 const OUTPUT: usize = BIAS + HIDDEN;
 const LAST: usize = OUTPUT + STAGES * 2 * HIDDEN;
 
@@ -71,22 +71,27 @@ fn row(sample: &Sample, recipe: &Recipe, mirror: bool) -> Row {
     let mut on = [[0; 32]; 2];
     let (mut count, mut red) = (0, 0);
     let us = usize::from(!sample.red_to_move);
+    let first = groups(&sample.board).map(|group| group * INPUTS);
     for (sq, &cell) in sample.board.iter().enumerate() {
         if cell != 0 && count < 32 {
             let sq = if mirror { sq / 9 * 9 + 8 - sq % 9 } else { sq };
             let both = features(cell, sq);
-            on[0][count] = both[us] as u16;
-            on[1][count] = both[1 - us] as u16;
+            on[0][count] = (first[us] + both[us]) as u16;
+            on[1][count] = (first[1 - us] + both[1 - us]) as u16;
             red += cell_score(cell, sq);
             count += 1;
         }
     }
     let searched = sigmoid(f32::from(sample.score) / recipe.width);
+    let target = match sample.result {
+        Sample::STOPPED => searched,
+        result => recipe.trust * searched + (1.0 - recipe.trust) * f32::from(result) / 2.0,
+    };
     Row {
         on,
         count: count as u8,
         plain: if sample.red_to_move { red } else { -red } as f32,
-        target: recipe.trust * searched + (1.0 - recipe.trust) * f32::from(sample.result) / 2.0,
+        target,
     }
 }
 

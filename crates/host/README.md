@@ -64,6 +64,7 @@ Qua `cino-host`, thêm `start` vào lệnh `create`:
 let engine = Engine::start(64 << 20)?;                  // dt-engine, một luồng, giữ suốt đời ứng dụng
 let seat = EngineSeat { side: Side::Black, level: Level::Medium };
 host.create_vs_engine(&match_id, setup, seat)?;         // Host tự đặt danh tính máy vào ghế Đen
+let rating = host.rating(&who)?;                        // điểm luyện tập với máy, không phải Elo
 
 let job = host.engine_turn(&who, &match_id)?;           // khi đến lượt máy
 engine.search(job, move |event| { /* chuyển event về luồng giao diện */ })?;

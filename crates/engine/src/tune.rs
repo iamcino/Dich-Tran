@@ -139,6 +139,72 @@ tune! {
     quiet_late = 0, 0, 1;
     /// Tìm lại sâu hơn một lượt khi nước giảm hóa ra hơn hẳn.
     deeper = 0, 0, 150;
+    /// Gài: phần trăm thời gian dành để tìm nước gài, sau khi đã tìm xong nước hay nhất. 0 là không
+    /// gài. Xem `trap.rs`.
+    trap = 0, 0, 40;
+    /// Phần trăm thời gian dành để tìm đòn kết liễu theo lối của bộ giải cờ thế, khi thế đã chín.
+    strike = 0, 0, 40;
+    /// Nước gài được kém nước hay nhất nhiều nhất chừng này, kể cả khi đối phương trả lời đúng.
+    trap_margin = 0, 0, 60;
+    /// Được kém thêm nhiều nhất chừng này khi đối phương trong ván này hay mất điểm.
+    trap_bold = 0, 0, 100;
+    /// 1 là cân bẫy bằng cái giá thật và tỉ lệ đối phương mắc bẫy trong ván, thay vì trừ cả
+    /// phần được phép kém.
+    trap_price = 0, 0, 1;
+    /// 1 là mọi kỹ năng cùng chấm một danh sách nước và cùng tiêu một ngân sách, 2 là thêm bảng
+    /// điểm yếu chung, 3 là các kỹ năng kiểm chéo nhau rồi bỏ phiếu, 4 là thêm
+    /// người khuyên nhẫn, 5 là lá phiếu nặng nhẹ theo vòng ngũ hành, 6 là thêm hai người ngồi sang
+    /// ghế đối phương. Xem `weave.rs`.
+    weave = 0, 0, 6;
+    /// 1 là tra kho thế đã biết chắc thắng ở mỗi nút, xem `known.rs`.
+    known = 0, 0, 1;
+    /// Dùng bao nhiêu phần bảng nhóm quân học từ ván của mình, 64 là đủ. Xem `shapes.rs`.
+    shape = 0, 0, 128;
+    /// Hệ số nhóm quân không vượt quá chừng này; 64 là chỉ bớt điểm chứ không thêm.
+    shape_most = 64, 64, 96;
+    /// Chỉ dùng bảng khi hai bên còn nhiều nhất chừng này Xe, Mã, Pháo.
+    shape_heavy = 4, 0, 12;
+    /// Chưa thấy gì về đối phương thì đoán họ hay sai tới đâu, từ 0 là chắc tay tới 1024.
+    guess = 0, 0, 1024;
+    /// Nước yên tĩnh lùi về phía mình thì giảm độ sâu ít hơn, tính bằng phần 1024 của một lượt.
+    retreat = 0, 0, 2048;
+    /// Được kém thêm nhiều nhất chừng này khi mình đang thua.
+    trap_desperate = 0, 0, 200;
+    /// Đối phương mắc bẫy thì mình phải hơn thêm ít nhất chừng này.
+    trap_gain = 0, 50, 500;
+    /// Bên bị chiếu còn nhiều nhất chừng này nước đáp thì nhìn sâu thêm một lượt. 0 là tắt.
+    few_replies = 0, 0, 4;
+    /// Trước khi cắt theo điểm tĩnh thì xem có đang bị dọa chiếu bí không. Tốn thời gian ở mọi nút,
+    /// nên 1 (mọi luồng) chỉ để giải cờ thế, còn 2 là giao cho một luồng phụ khi chơi cờ.
+    mate_look = 0, 0, 2;
+    /// Được kém nhiều nhất chừng này để đổi nhịp giữa nước dồn dập và nước khoan thai.
+    vary = 0, 0, 60;
+    /// Số ngẫu nhiên của ván, để hai ván giống nhau không đổi nhịp giống nhau.
+    luck = 0, 0, 1000000;
+    /// Bên đang tính coi ván hòa là thua chừng này điểm, nên chịu đánh tiếp để tìm thắng.
+    dislike_draw = 0, 0, 300;
+    /// Mỗi quân mạnh đổi đi thì bên ở gốc kém chừng này điểm, để tránh đổi quân cho hết cờ.
+    tension = 0, 0, 100;
+}
+
+impl Tune {
+    /// Thêm phần gài bẫy, cho lúc ngồi đánh với người.
+    pub(crate) const fn cunning(self) -> Self {
+        Self {
+            weave: 5,
+            guess: 1024,
+            trap: 25,
+            trap_margin: 0,
+            trap_gain: 80,
+            trap_bold: 60,
+            trap_desperate: 120,
+            strike: 8,
+            vary: 10,
+            dislike_draw: 30,
+            mate_look: 2,
+            ..self
+        }
+    }
 }
 
 impl Tune {

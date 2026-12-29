@@ -79,32 +79,39 @@ fn write_quick_settings(path: &Path, value: QuickSettings) -> std::io::Result<()
     }
     res
 }
-fn select_strength(seat: EngineSeat, adaptive: bool, estimate: Option<Level>) -> EngineSeat {
-    if adaptive {
-        EngineSeat {
-            level: estimate.unwrap_or(seat.level),
-            ..seat
-        }
-    } else {
-        seat
+/// Thích nghi là một mức của Host: Host tự chọn sức theo điểm luyện tập, ở đây chỉ gọi tên mức.
+fn select_strength(seat: EngineSeat, adaptive: bool) -> EngineSeat {
+    EngineSeat {
+        level: if adaptive { Level::Auto } else { seat.level },
+        ..seat
     }
 }
-fn rank_level(profile: &ProfileSummary) -> Option<Level> {
-    let estimate = profile.estimate.as_ref()?;
-    // The band is B's actual, versioned training estimate; never calculate
-    // a competitive rank from raw quality or puzzle points in the UI.
-    if estimate.confidence == dt_protocol::analysis::Confidence::Unknown {
-        return None;
+
+/// Tên mức chơi như trên các nút.
+pub fn level_name(level: Level) -> &'static str {
+    match level {
+        Level::Easy => "Dễ",
+        Level::Medium => "Vừa",
+        Level::Hard => "Khó",
+        Level::Auto => "Thích nghi",
+        Level::Master => "Kỳ Tiên",
     }
-    match estimate.band.as_str() {
-        // Host currently exposes three actual strengths. A known beginner
-        // should get the lowest available strength, never a saved Hard
-        // fallback; do not invent a fourth engine level.
-        "beginner" | "easy" => Some(Level::Easy),
-        "medium" => Some(Level::Medium),
-        "hard" => Some(Level::Hard),
-        _ => None,
+}
+
+/// Một câu nói mức này đánh thế nào với người chơi.
+pub fn level_note(level: Level) -> &'static str {
+    match level {
+        Level::Easy => "Máy theo sức bạn và nhường nhiều",
+        Level::Medium => "Máy theo sức bạn, nhẹ tay hơn một chút",
+        Level::Hard => "Máy theo sức bạn, ngang tay",
+        Level::Auto => "Máy theo sức bạn, mới chơi thì nương tay nhiều",
+        Level::Master => "Độc cô cầu bại",
     }
+}
+
+fn rating_of(host: &Host, who: &Id) -> Option<(i32, u32)> {
+    let rating = host.rating(who).ok()?;
+    (rating.games() > 0).then(|| (rating.points(), rating.games()))
 }
 
 /// Captured material only; the vector belongs to the capturer, not the
@@ -248,7 +255,8 @@ pub struct GameModel {
     pub adaptive_choice: bool,
     last_machine: QuickSettings,
     quick_path: PathBuf,
-    adaptive_level: Option<Level>,
+    /// Điểm luyện tập với máy, và số ván đã tính. Không phải Elo thi đấu.
+    rating: Option<(i32, u32)>,
     pub hint_move: Option<Move>,
     pub hint_origin: Option<Square>,
     pub hint_depth: Option<u32>,
@@ -386,18 +394,7 @@ impl GameModel {
         };
         let time = control.unwrap_or(TimeControl::RAPID);
         let untimed_choice = !home && control.is_none();
-        let adaptive_level = host
-            .profile(&who)
-            .ok()
-            .filter(|p| {
-                p.profile_id == who
-                    && p.model.as_str() == dt_engine::MODEL
-                    && p.eval_version.as_str() == dt_engine::REVIEW_VERSION
-                    && p.scoring_version.as_str() == dt_engine::scoring::SCORING_VERSION
-                    && p.validate().is_ok()
-            })
-            .as_ref()
-            .and_then(rank_level);
+        let rating = rating_of(&host, &who);
         Ok(Self {
             engine: None,
             search: None,
@@ -407,7 +404,7 @@ impl GameModel {
             adaptive_choice: last_machine.adaptive,
             last_machine,
             quick_path,
-            adaptive_level,
+            rating,
             hint_move: None,
             hint_origin: None,
             hint_depth: None,
@@ -852,7 +849,7 @@ impl GameModel {
                                     {
                                         self.game_analysis = session;
                                         self.game_report = Some(saved);
-                                        self.refresh_adaptive_level();
+                                        self.refresh_rating();
                                         self.message =
                                             "Lần chấm lại tạm tính; giữ báo cáo đầy đủ trước."
                                                 .into();
@@ -861,7 +858,7 @@ impl GameModel {
                                 }
                             }
                             self.game_report = Some(report);
-                            self.refresh_adaptive_level();
+                            self.refresh_rating();
                             return Ok(true);
                         }
                         Ok(_) => {
@@ -935,7 +932,7 @@ impl GameModel {
                         };
                         let saved = self.host.finish_review(review)?;
                         if saved.is_some() {
-                            self.refresh_adaptive_level();
+                            self.refresh_rating();
                             // Update the open finished game, if still the same
                             // subject. The authoritative saved Host projection
                             // may retain an older complete report.
@@ -1136,8 +1133,8 @@ impl GameModel {
         self.study_line = 0;
         self.study_ply = 0;
     }
-    fn refresh_adaptive_level(&mut self) {
-        self.adaptive_level = self.training_profile().ok().as_ref().and_then(rank_level);
+    fn refresh_rating(&mut self) {
+        self.rating = rating_of(&self.host, &self.who);
     }
     fn save_machine_settings(&mut self, settings: QuickSettings) {
         if self.last_machine != settings || !self.quick_path.exists() {
@@ -1163,6 +1160,7 @@ impl GameModel {
     }
     pub fn choose_machine(&mut self) {
         self.co_up_choice = false;
+        self.refresh_rating();
         let q = self.last_machine;
         self.engine_choice = Some(q.seat);
         self.adaptive_choice = q.adaptive;
@@ -1175,24 +1173,25 @@ impl GameModel {
     pub fn toggle_co_up_machine(&mut self) {
         self.engine_choice = match self.engine_choice {
             Some(_) => None,
-            None => Some(self.last_machine.seat),
+            None => {
+                let mut seat = self.last_machine.seat;
+                if seat.level == Level::Master {
+                    seat.level = Level::Hard;
+                }
+                Some(seat)
+            }
         };
     }
     pub fn choose_adaptive(&mut self, adaptive: bool) {
         self.adaptive_choice = adaptive;
         if adaptive {
-            self.refresh_adaptive_level();
+            self.refresh_rating();
         }
         self.remember_machine_settings();
     }
-    pub fn adaptive_level(&self) -> Option<Level> {
-        self.adaptive_level
-    }
-    fn effective_seat(&mut self, seat: EngineSeat, adaptive: bool) -> EngineSeat {
-        if adaptive {
-            self.refresh_adaptive_level();
-        }
-        select_strength(seat, adaptive, self.adaptive_level)
+    /// Điểm luyện tập với máy và số ván đã tính, khi đã có ván nào.
+    pub fn rating(&self) -> Option<(i32, u32)> {
+        self.rating
     }
     pub fn quick_play(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         // Refresh last machine preferences only from a machine setup editor.
@@ -1214,21 +1213,7 @@ impl GameModel {
         } else {
             self.last_machine
         };
-        let level = if q.adaptive {
-            self.adaptive_level.unwrap_or(q.seat.level)
-        } else {
-            q.seat.level
-        };
-        let level = match level {
-            Level::Easy => "Dễ",
-            Level::Medium => "Vừa",
-            Level::Hard => "Khó",
-        };
-        let mode = if q.adaptive {
-            format!("Tự động · {level}")
-        } else {
-            level.into()
-        };
+        let mode = level_name(select_strength(q.seat, q.adaptive).level);
         let human = if q.seat.side == Side::Black {
             "Đỏ"
         } else {
@@ -1299,7 +1284,7 @@ impl GameModel {
             ruleset: setup.ruleset,
             adaptive: self.adaptive_choice,
         });
-        let seat = preferences.map(|q| self.effective_seat(q.seat, q.adaptive));
+        let seat = preferences.map(|q| select_strength(q.seat, q.adaptive));
         self.leave_puzzle()?;
         self.create_match(setup, seat)?;
         if let Some(q) = preferences {
@@ -1324,7 +1309,7 @@ impl GameModel {
         };
         let mut setup = live.setup.clone();
         let original_seat = live.engine;
-        let seat = original_seat.map(|seat| self.effective_seat(seat, self.adaptive_choice));
+        let seat = original_seat.map(|seat| select_strength(seat, self.adaptive_choice));
         setup.red = self.who.clone();
         setup.black = self.who.clone();
         self.engine_choice = if self.adaptive_choice && original_seat.is_some() {
@@ -2688,13 +2673,9 @@ mod tests {
         assert!(!model.adaptive_choice);
         model.home = true;
         model.choose_adaptive(true);
-        assert!(model.adaptive_level().is_none());
+        assert!(model.rating().is_none());
         model.quick_play().unwrap();
-        assert_eq!(
-            model.seat().unwrap().level,
-            Level::Medium,
-            "no estimate uses manual fallback"
-        );
+        assert_eq!(model.seat().unwrap().level, Level::Auto);
         assert!(model.adaptive_choice);
         drop(model);
         let mut model = GameModel::open(&file).unwrap();
@@ -2702,7 +2683,7 @@ mod tests {
         assert_eq!(model.last_machine.seat.level, Level::Medium);
         model.home = true;
         model.quick_play().unwrap();
-        assert_eq!(model.seat().unwrap().level, Level::Medium);
+        assert_eq!(model.seat().unwrap().level, Level::Auto);
         assert_eq!(model.training_profile().unwrap().estimate, None);
     }
 
@@ -2747,7 +2728,7 @@ mod tests {
         let file = temp.0.join("game.sqlite");
         let mut model = GameModel::open_for_app(&file).unwrap();
         assert!(model._upgrade.is_some(), "{:?}", model.learning_status());
-        assert_eq!(model.puzzles.len(), 1_304);
+        assert_eq!(model.puzzles.len(), 1_318);
         let learning = file.with_extension("learning-v1");
         assert!(learning.join("models").is_dir());
         assert!(learning.join("data").is_dir());
@@ -2775,51 +2756,17 @@ mod tests {
     }
 
     #[test]
-    fn only_auto_mode_changes_strength_from_a_real_profile_band() {
-        let temp = Temp::new();
-        let model = GameModel::open(&temp.0.join("bands.sqlite")).unwrap();
-        let mut sample = model.training_profile().unwrap();
-        assert_eq!(rank_level(&sample), None);
+    fn auto_mode_is_a_level_and_keeps_the_manual_choice() {
         let manual = EngineSeat {
             side: Side::Red,
             level: Level::Easy,
         };
-        assert_eq!(select_strength(manual, true, None), manual);
-        // Unit fixture ONLY: verify mapping for a valid versioned B band.
-        // Runtime never synthesizes this estimate.
-        sample.games_assessed = 5;
-        sample.scored_moves = 30;
-        sample.quality = Some(90);
-        sample.estimate = Some(dt_protocol::analysis::SkillEstimate {
-            band: "hard".to_owned().try_into().unwrap(),
-            confidence: dt_protocol::analysis::Confidence::Medium,
-        });
-        assert!(sample.validate().is_ok());
-        assert_eq!(rank_level(&sample), Some(Level::Hard));
-        assert_eq!(select_strength(manual, false, rank_level(&sample)), manual);
-        assert_eq!(
-            select_strength(manual, true, rank_level(&sample)),
-            EngineSeat {
-                side: Side::Red,
-                level: Level::Hard
-            }
-        );
-        sample.estimate.as_mut().unwrap().band = "beginner".to_owned().try_into().unwrap();
-        let hard = EngineSeat {
-            side: Side::Red,
-            level: Level::Hard,
-        };
-        assert_eq!(rank_level(&sample), Some(Level::Easy));
-        assert_eq!(
-            select_strength(hard, true, rank_level(&sample)).level,
-            Level::Easy
-        );
-        assert_eq!(
-            select_strength(hard, false, rank_level(&sample)).level,
-            Level::Hard
-        );
-        sample.estimate.as_mut().unwrap().confidence = dt_protocol::analysis::Confidence::Unknown;
-        assert_eq!(rank_level(&sample), None);
+        assert_eq!(select_strength(manual, false), manual);
+        let auto = select_strength(manual, true);
+        assert_eq!((auto.side, auto.level), (Side::Red, Level::Auto));
+        for level in Level::ALL {
+            assert!(!level_name(level).is_empty() && !level_note(level).is_empty());
+        }
     }
 
     #[test]

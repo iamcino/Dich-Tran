@@ -56,8 +56,9 @@ Không hiển thị trạng thái đã giải giả; kết thúc ván vẫn theo
 ## Đấu máy và Cờ thế
 
 Chơi nhanh dùng thiết lập đấu máy gần nhất; chọn bên, độ khó và đồng hồ
-trong Đấu máy. Tự động chọn mức phù hợp hồ sơ trong ba mức thực có
-(Dễ/Vừa/Khó); chưa có mức vượt Khó. Ván WXF/CXA tính giờ giữa hai danh
+trong Đấu máy. Dễ, Vừa, Khó và Thích nghi đều chỉnh sức theo điểm luyện tập
+với máy, do Host tính; Kỳ Tiên luôn dùng hết sức. Màn hình ghi một câu
+cho mức đang chọn và điểm của người chơi, không gọi đó là Elo. Ván WXF/CXA tính giờ giữa hai danh
 tính khác nhau không tự tạm dừng. Đề nghị hòa/gợi ý/nước máy chịu kiểm
 tra của Host.
 

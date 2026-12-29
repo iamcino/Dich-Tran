@@ -966,6 +966,88 @@ mod engine {
         }
     }
 
+    /// Máy cẩn thận tới đâu ở nước kế tiếp của ván `name`, hoặc `None` khi dùng hết sức.
+    fn effort(host: &Host, name: &str) -> Option<u64> {
+        let job = host.engine_turn(&id("r"), &id(name)).unwrap();
+        let care = |m: dt_engine::gentle::Manner| m.nodes + 1_000 - u64::from(m.lapse);
+        job.manner.map(care)
+    }
+
+    #[test]
+    fn the_machine_follows_the_player() {
+        let dir = Dir::new();
+        let start = |host: &Host, name: &str, level| {
+            let seat = EngineSeat {
+                side: Side::Red,
+                level,
+            };
+            host.create_vs_engine(&id(name), alone(None), seat).unwrap();
+            effort(host, name)
+        };
+        let later;
+        {
+            let host = Host::open(dir.db()).unwrap();
+            assert_eq!(host.rating(&id("r")).unwrap().games(), 0);
+            let new = start(&host, "auto-0", Level::Auto).unwrap();
+            let [easy, medium, hard] = [Level::Easy, Level::Medium, Level::Hard]
+                .map(|level| start(&host, level.as_str(), level).unwrap());
+            assert!(easy < medium && medium < hard, "{easy} {medium} {hard}");
+            // Kỳ Tiên luôn dùng hết sức, dù người chơi mới tới đâu.
+            assert_eq!(start(&host, "master", Level::Master), None);
+
+            // Bỏ ván ngay từ đầu thì không tính.
+            play_out(&host, "easy", 0);
+            assert_eq!(host.rating(&id("r")).unwrap().games(), 0);
+            // Thua liền mấy ván thì máy nhẹ tay dần, nhưng ván đang đánh thì không đổi.
+            for name in ["auto-0", "medium", "hard"] {
+                play_out(&host, name, 12);
+            }
+            let rating = host.rating(&id("r")).unwrap();
+            assert_eq!(rating.games(), 3);
+            later = start(&host, "auto-1", Level::Auto).unwrap();
+            assert!(later < new, "{later} {new}");
+        }
+        // Mở lại thì ván cũ vẫn đúng sức cũ.
+        let host = Host::open(dir.db()).unwrap();
+        let mut on = command(
+            "resume",
+            host.state(&id("auto-1")).unwrap().snapshot.rev,
+            "on",
+            None,
+        );
+        on.match_id = id("auto-1");
+        assert!(host.submit(&id("r"), on).unwrap().ok);
+        assert_eq!(effort(&host, "auto-1"), Some(later));
+        assert_eq!(host.rating(&id("r")).unwrap().games(), 3);
+        assert_eq!(host.rating(&id("ai-khac")).unwrap().games(), 0);
+    }
+
+    /// Đi `plies` lượt đầu rồi người chơi xin thua.
+    fn play_out(host: &Host, name: &str, plies: u64) {
+        let engine = Engine::start(1 << 20).unwrap();
+        let state = |host: &Host| host.state(&id(name)).unwrap().snapshot;
+        for ply in 0..plies {
+            let now = state(host);
+            if now.turn == Side::Red {
+                let job = host.engine_turn(&id("r"), &id(name)).unwrap();
+                let best = think(&engine, job);
+                assert!(host.submit_best(best).unwrap().unwrap().ok);
+            } else {
+                let job = host.hint(&id("r"), &id(name), Level::Easy).unwrap();
+                let EngineEvent::Best { mv: Some(mv), .. } = think(&engine, job) else {
+                    panic!("không có gợi ý");
+                };
+                let mut mine = command("pause", now.rev, &format!("m{ply}"), None);
+                mine.match_id = id(name);
+                mine.action = dt_protocol::Action::Move { mv };
+                assert!(host.submit(&id("r"), mine).unwrap().ok);
+            }
+        }
+        let mut end = command("resign", state(host).rev, "end", None);
+        end.match_id = id(name);
+        assert!(host.submit(&id("r"), end).unwrap().ok);
+    }
+
     #[test]
     fn a_new_model_only_serves_games_opened_after_it() {
         let dir = Dir::new();
@@ -989,9 +1071,10 @@ mod engine {
             level: Level::Easy,
             ..red
         };
+        // Mức nào của ván mới cũng dùng bản đang có, chỉ khác sức.
         host.create_vs_engine(&id("easy"), alone(None), easy)
             .unwrap();
-        assert_eq!(model_of(&host, "easy"), MODEL);
+        assert_eq!(model_of(&host, "easy"), model.id());
 
         // Một engine phục vụ cả hai ván, và chỉ nhận đúng bản ghi trong yêu cầu.
         let engine = Engine::start(1 << 20).unwrap();
@@ -1313,7 +1396,9 @@ mod engine {
                 };
                 assert!(receipt.ok, "{reason} {ply}: {receipt:?}");
             }
-            let job = host.engine_turn(&id("r"), &name).unwrap();
+            let mut job = host.engine_turn(&id("r"), &name).unwrap();
+            // Ở đây cần nước đúng nhất, không cần nương tay.
+            (job.manner, job.cunning) = (None, false);
             assert!(host.submit_best(think(&engine, job)).unwrap().unwrap().ok);
             let state = host.state(&name).unwrap().snapshot;
             assert_eq!(state.status, Status::Finished, "{reason}");

@@ -11,7 +11,11 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use dt_engine::{puzzle::Library, EngineJob, Level, Model};
+use dt_engine::{
+    gentle::{Rating, Strength},
+    puzzle::Library,
+    EngineJob, Level, Model,
+};
 use dt_protocol::{
     co_up::{CoUpHistory, CoUpSnapshot, Viewer},
     Action, Command, DrawOffer, EngineEvent, ErrorCode, Id, Receipt, Side, Snapshot, Status,
@@ -21,9 +25,9 @@ use dt_storage::{Answered, Attempt, Commit, NewMatch, Saved, Store};
 use serde::Serialize;
 
 use crate::{
-    clock::SavedClock,
+    clock::{opposite, SavedClock},
     co_up::{self, system_dice, CoUpSetup, CoUpState, CoUpSummary, Dice},
-    engine::{self, EngineSeat, RuleContext, Searches},
+    engine::{self, Chair, EngineSeat, RuleContext, Searches},
     game::{Change, Event, Game, Setup, EDITION},
     puzzle::{self, Assessments},
 };
@@ -33,6 +37,9 @@ pub(crate) const SUBSCRIBER_BACKLOG: usize = 256;
 
 /// Khoảng chờ trước khi thử ghi lại kết quả hết giờ, sau khi ghi đĩa lỗi.
 const RETRY: Duration = Duration::from_secs(1);
+
+/// Ván ngắn hơn chừng này lượt thì chưa nói lên sức của ai, nên không tính điểm.
+const LEAST_PLIES: u32 = 10;
 
 #[derive(Debug)]
 pub enum HostError {
@@ -184,6 +191,13 @@ impl Host {
     ) -> Result<MatchState> {
         let id = match_id.clone();
         self.call(move |w, now| w.create(id, setup, Some(seat), now))
+    }
+
+    /// Điểm luyện tập của `who` tại máy này, tính từ các ván cờ thường đã xong với máy. Đây không
+    /// phải Elo thi đấu.
+    pub fn rating(&self, who: &Id) -> Result<Rating> {
+        let who = who.clone();
+        self.call(move |w, _| w.rating(&who))
     }
 
     /// Việc tìm nước cho lượt của máy, để đưa cho `dt_engine::Engine`.
@@ -385,7 +399,7 @@ fn lock(gate: &Mutex<()>) -> MutexGuard<'_, ()> {
 
 pub(crate) struct Common {
     pub game: Game,
-    pub engine: Option<EngineSeat>,
+    pub engine: Option<Chair>,
     /// Bộ đánh giá của ván này, không đổi khi Host nhận bản mới.
     pub model: Model,
     pub searches: Searches,
@@ -397,7 +411,7 @@ pub(crate) struct Common {
 
 impl Common {
     /// Ván vừa tạo. Đồng hồ do nơi gọi cho chạy.
-    pub fn new(game: Game, engine: Option<EngineSeat>, puzzle: bool) -> Self {
+    pub fn new(game: Game, engine: Option<Chair>, puzzle: bool) -> Self {
         Self {
             game,
             engine,
@@ -451,7 +465,7 @@ impl Common {
         MatchState {
             snapshot: self.game.snapshot(),
             setup: self.game.setup().clone(),
-            engine: self.engine,
+            engine: self.engine.map(Chair::seat),
             rules: self.game.terms().into(),
             clock: self.game.saved_clock(now),
             draw_offer: self.game.draw_offer(),
@@ -632,6 +646,13 @@ impl Worker {
         let setup = engine::seat(setup, engine).map_err(HostError::BadSetup)?;
         let mut game = Game::new(id.clone(), setup).map_err(HostError::BadSetup)?;
         let setup = to_json(game.setup())?;
+        let engine = match engine {
+            Some(seat) => {
+                let human = engine::holder(game.setup(), opposite(seat.side));
+                Some(Chair::new(seat, self.rating(human)?))
+            }
+            None => None,
+        };
         let seat = engine.as_ref().map(to_json).transpose()?;
         let new = NewMatch {
             setup: &setup,
@@ -656,6 +677,7 @@ impl Worker {
     ) -> Result<CoUpState> {
         engine::take_seat([&mut setup.red, &mut setup.black], engine)
             .map_err(HostError::BadSetup)?;
+        let engine = engine.map(Chair::fixed);
         let seat = engine.as_ref().map(to_json).transpose()?;
         let saved = to_json(&setup)?;
         let mut game = co_up::Game::new(id.clone(), setup);
@@ -739,14 +761,17 @@ impl Worker {
             .filter(|_| entry.game.seated(who) && who.as_str() != engine::ENGINE_ID)
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
         engine::ready(&entry.game, seat.side)?;
-        let model = engine::opponent(seat.level, &entry.model);
-        let job = engine::job(
-            &entry.game,
-            seat.level,
-            &model,
-            engine::threads(seat.level),
-            now,
-        )?;
+        let model = engine::opponent(seat, &entry.model);
+        let threads = engine::threads(seat.full());
+        // Máy đang nương tay thì nghĩ nhiều nhất hai giây, vì số nút mới quyết định sức của nó.
+        let level = match (seat.strength, seat.full()) {
+            (Some(_), true) => Level::Master,
+            (Some(_), false) => Level::Medium,
+            (None, _) => seat.level,
+        };
+        let mut job = engine::job(&entry.game, level, &model, threads, now)?;
+        job.manner = seat.strength.and_then(Strength::manner);
+        job.cunning = !entry.puzzle && (seat.strength.is_some() || seat.full());
         entry.searches.play(&job);
         Ok(job)
     }
@@ -758,7 +783,7 @@ impl Worker {
             return Err(HostError::Refused(ErrorCode::Forbidden));
         }
         let game = &entry.game;
-        let own = engine::own_side(game, who, entry.engine)
+        let own = engine::own_side(game, who, entry.engine.map(Chair::seat))
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
         engine::ready(game, own)?;
         let job = engine::job(game, level, &entry.model, NonZeroU16::MIN, now)?;
@@ -1026,7 +1051,7 @@ impl Worker {
                 Some(Summary {
                     match_id: row.match_id.try_into().ok()?,
                     setup: serde_json::from_str(&row.setup).ok()?,
-                    engine: parse_seat(row.engine.as_deref()).ok()?,
+                    engine: parse_seat(row.engine.as_deref()).ok()?.map(Chair::seat),
                     status: snapshot.status,
                     ply: snapshot.ply,
                     winner: snapshot.winner,
@@ -1035,6 +1060,39 @@ impl Worker {
                 })
             })
             .collect())
+    }
+
+    /// Điểm luyện tập của `who`, tính lại từ mọi ván cờ thường đã xong với máy.
+    ///
+    /// Không tính cờ chấp, cờ thế và lượt giải thế, vì ở đó hai bên không ngang quân. Ván bỏ ngay từ
+    /// đầu cũng không tính.
+    fn rating(&self, who: &Id) -> Result<Rating> {
+        let mut rating = Rating::default();
+        for row in self.store.list()?.into_iter().rev() {
+            let Ok(Some(chair)) = parse_seat(row.engine.as_deref()) else {
+                continue;
+            };
+            let Ok(setup) = serde_json::from_str::<Setup>(&row.setup) else {
+                continue;
+            };
+            let human = opposite(chair.side);
+            if setup.initial_board.is_some() || engine::holder(&setup, human) != who {
+                continue;
+            }
+            let Ok(end) = Snapshot::decode(row.snapshot.as_bytes()) else {
+                continue;
+            };
+            let half = match end.winner {
+                Some(Winner::Draw) => 1,
+                Some(Winner::Red) => 2 * u32::from(human == Side::Red),
+                Some(Winner::Black) => 2 * u32::from(human == Side::Black),
+                None => continue,
+            };
+            if end.status == Status::Finished && end.ply >= LEAST_PLIES {
+                rating = rating.after(chair.strength(), half);
+            }
+        }
+        Ok(rating)
     }
 
     fn list_co_up(&self) -> Result<Vec<CoUpSummary>> {
@@ -1046,7 +1104,7 @@ impl Worker {
                 Some(CoUpSummary {
                     match_id: row.match_id.try_into().ok()?,
                     setup: serde_json::from_str(&row.setup).ok()?,
-                    engine: parse_seat(row.engine.as_deref()).ok()?,
+                    engine: parse_seat(row.engine.as_deref()).ok()?.map(Chair::seat),
                     status: image.status,
                     ply: image.ply,
                     winner: image.winner,
@@ -1058,7 +1116,7 @@ impl Worker {
     }
 }
 
-fn parse_seat(json: Option<&str>) -> serde_json::Result<Option<EngineSeat>> {
+fn parse_seat(json: Option<&str>) -> serde_json::Result<Option<Chair>> {
     json.map(serde_json::from_str).transpose()
 }
 

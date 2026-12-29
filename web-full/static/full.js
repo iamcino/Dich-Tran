@@ -8,8 +8,8 @@ const $=id=>document.getElementById(id),board=$("board"),wrap=$("boardWrap"),ctx
 const host=new NativeHostClient();
 const resultSeal=createResultSeal($);let freshResultKey=null;
 function setHint(text){$("hint").textContent=text;$("hint").hidden=!text}
-const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard"];
-const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",beginner:"Đang làm quen"};
+const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard","master"];
+const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",auto:"Thích nghi",master:"Kỳ Tiên",beginner:"Đang làm quen"};
 let e,sound,match=null,covered=false,flipped=false,busy=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null,studyLine=null,studyPly=0;
 let lastFocusedScreen=null,publicIntake=false,initialised=false,connecting=false,notice=null,clockPollStarted=false,pollTask=null,pollFailures=0;
 function showNotice(text,retry=false,expired=false){
@@ -51,8 +51,9 @@ function rulesUI(){
  enable("side",vsMachine);enable("level",vsMachine);enable("rule",!cov);enable("startType",!cov);
  $("rule").hidden=cov;$("coveredRuleText").hidden=!cov;
  $("ruleHelp").href="./rules.html#"+(cov?"co-up-v1":RULES[Number($("rule").value)]||"casual-v1");
- $("autoLevel").disabled=cov;$("autoLevel").hidden=cov;
- if(cov&&$("level").value==="auto")$("level").value="0";
+ for(const id of["autoLevel","masterLevel"]){$(id).disabled=cov;$(id).hidden=cov}
+ if(cov&&["auto","3"].includes($("level").value))$("level").value="0";
+ $("levelNote").hidden=!vsMachine||$("level").value!=="3";
  $("fenLabel").hidden=cov||$("startType").value!=="fen";
  $("setupSummary").textContent=cov?"Cờ úp · "+(vsMachine?"Đấu máy":"Đấu tại chỗ"):vsMachine?"Đấu máy":"Đấu tại chỗ";
 }
@@ -344,8 +345,8 @@ async function parkCurrentMatch(){
 async function newMatch(c){
  let control;if(c.control!=="none"){const [base_s,increment_s]=c.control.split("+").map(Number);control={base_s,increment_s}}
  const id="web-"+crypto.randomUUID(),cov=c.mode==="covered",vsMachine=c.mode==="machine"||cov&&c.coveredOpponent==="machine",setup={ruleset:cov?"co-up-v1":RULES[+c.rule],...(control?{control}:{}),allow_undo:!cov&&c.rule==="0"};
- let level=LEVELS[+c.level];if(c.mode==="machine"&&c.level==="auto"){profile=await host.request({op:"profile"});const band=profile.estimate?.band;level=LEVELS.includes(band)?band:"easy"}
- if(cov&&vsMachine&&!LEVELS.includes(level))throw new Error("Cờ úp chỉ có Dễ, Vừa và Khó");
+ const level=c.level==="auto"?"auto":LEVELS[+c.level];
+ if(cov&&vsMachine&&!["easy","medium","hard"].includes(level))throw new Error("Cờ úp chỉ có Dễ, Vừa và Khó");
  let start=cov?undefined:c.start;if(c.startType==="fen"&&!cov){if(!c.fen)throw new Error("Nhập FEN");start={kind:"fen",fen:c.fen}}
  const engine=vsMachine?{side:c.side==="red"?"black":"red",level}:undefined;
  await parkCurrentMatch();

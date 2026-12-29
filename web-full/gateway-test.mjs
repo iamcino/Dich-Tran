@@ -114,7 +114,7 @@ try{
  console.log('PASS: six Cờ úp machine games, real legal moves, viewer/receipt isolation, stale/opponent rejection, private capture and public WASM gate');
  assert.equal((await post('/api/host',{op:'subscribe',match_id:'W1'},a.cookie)).status,400);
  const puzzles=await host({op:'puzzles'},a.cookie);
- assert.ok(puzzles.length>=1304);console.log('Catalog from real Host:',puzzles.length);
+ assert.ok(puzzles.length>=1318);console.log('Catalog from real Host:',puzzles.length);
  // The actual printed one-move excerpt has no terminal outcome. The study
  // board is separate, validated against the explicit attempt and cannot move.
  const book=puzzles.find(p=>p.key.puzzle_id==='thu-binh-bai-chien');assert.ok(book);

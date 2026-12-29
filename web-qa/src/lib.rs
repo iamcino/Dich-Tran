@@ -411,8 +411,8 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
 // Easy/Medium strengths remain calibrated to the original evaluator/search.
 fn qa_opponent(level: Level) -> Model {
     match level {
-        Level::Easy | Level::Medium => Model::default(),
-        Level::Hard => Model::bundled(),
+        Level::Easy | Level::Medium | Level::Auto => Model::default(),
+        Level::Hard | Level::Master => Model::bundled(),
     }
 }
 
@@ -422,6 +422,7 @@ pub extern "C" fn dt_engine_move(level: u32) -> u32 {
         if g.remote.is_some() {
             return 0xffff;
         }
+        // Trang thử này chỉ có ba mức cố định, không biết điểm người chơi.
         let level = Level::ALL[(level as usize).min(2)];
         let model = qa_opponent(level);
         let mut searcher = model.searcher(16 << 20);

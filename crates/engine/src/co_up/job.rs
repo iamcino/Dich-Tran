@@ -29,8 +29,8 @@ impl Job {
     pub fn limits(level: Level) -> Limits {
         let (nodes, ms) = match level {
             Level::Easy => (300, 1_000),
-            Level::Medium => (10_000, 2_000),
-            Level::Hard => (u64::MAX, 5_000),
+            Level::Medium | Level::Auto => (10_000, 2_000),
+            Level::Hard | Level::Master => (u64::MAX, 5_000),
         };
         Limits {
             nodes,

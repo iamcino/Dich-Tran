@@ -32,22 +32,49 @@ engine.cancel(&search_id);                  // gọi nhiều lần cũng đượ
 
 ## Mức chơi
 
-| Mức | Số nút | Thời gian tối đa | Bản dùng |
-|---|---:|---:|---|
-| `easy` | 600 | 1 giây | Engine gốc |
-| `medium` | 20.000 | 2 giây | Engine gốc |
-| `hard` | không giới hạn | 5 giây | Bản đã học mới nhất |
+Ván mới có năm mức. Bốn mức đầu dùng cùng một engine đầy đủ và cùng một cách thích nghi với sức người chơi, chỉ khác phần điểm mà người chơi được. Thích nghi còn đổi cả phần đó theo trình độ. Kỳ Tiên không chỉnh sức theo ai, luôn dùng hết sức.
 
-- Dễ nhìn trước khoảng một đến hai lượt, ngang engine chỉ tìm sâu 1 (54% điểm sau 120 ván) và kém tìm sâu 2 (28%).
-- Dễ và Vừa giữ engine gốc vì người chơi đã quen sức đó, và mức trong hồ sơ đo bằng nó. Chỉ Khó mạnh lên theo từng lần nâng cấp.
-- Khó nghĩ đủ 5 giây, hoặc ít hơn khi ván có đồng hồ, khi chỉ có một nước đi, hay khi đã thấy chiếu hết. Trước đây dừng ở 2 triệu nút, nên engine nhanh lên thì chỉ trả lời sớm hơn chứ không mạnh hơn.
+| Mức | Người chơi được chừng | Ghi chú |
+|---|---:|---|
+| `easy` | 72% số điểm | Nhường nhiều |
+| `medium` | 60% | Máy dưới sức người chơi một chút |
+| `hard` | 48% | Ngang tay |
+| `auto` | 68% khi mới chơi, xuống 54% khi đã giỏi | Theo điểm luyện tập |
+| `master` | không giữ tỉ lệ | 5 giây mỗi nước, nhiều luồng trên Windows |
 
-Ở Dễ và Vừa, số nút quyết định sức chơi, nên cùng thế cờ thì máy nào cũng ra cùng nước, trừ khi hết thời gian trước. Khó thì máy nhanh hơn chơi mạnh hơn. Hệ quả ở Dễ và Vừa là máy đi lại đúng nước cũ nếu người chơi lặp lại đúng ván cũ.
+Một ván thắng là 100%, hòa là 50%.
+
+### Điểm luyện tập
+
+- `gentle::Rating` là điểm của người chơi trước máy, `gentle::Strength` là sức của máy, cùng một thang. Hơn 400 điểm là chừng 10 thắng 1 thua. Thang này đo bằng ván tự đấu giữa các nấc sức trên máy phát triển. Nó không phải Elo thi đấu, và chưa đối chiếu với người thật.
+- Host tính lại điểm từ các ván cờ thường đã xong với máy trong tệp ván. Không gửi đi đâu, không giữ tổng riêng. Cờ chấp, cờ thế, lượt giải thế và ván dưới 10 lượt không tính. Cờ úp chưa có điểm.
+- Điểm cộng trừ theo sức mà máy thật sự dùng trong ván đó, nên thắng máy đang nương tay thì được ít hơn thắng máy mạnh.
+- Sức chốt lúc tạo ván và ghi cùng ván. Mở lại thì vẫn đúng sức cũ, giữa ván không đổi.
+- Người mới bắt đầu ở 800 điểm. Vài ván đầu đổi nhiều để mau tìm đúng sức, về sau đổi chậm, trừ khi thắng hay thua liền nhiều ván hơn hẳn mức bình thường.
+- Ván tạo trước khi có cách này không ghi sức, nên máy vẫn đánh đúng ngân sách cũ trong `Level::limits`. Gợi ý, giải thế và độ khó của kho thế cũng vẫn dùng các số đó.
+
+### Máy nương tay thế nào
+
+`gentle::Manner` nói cách đánh ở một mức sức. Máy vẫn là engine đầy đủ, chỉ nghĩ ít hơn và thỉnh thoảng lơ là như người: có nước chỉ nhìn một tới vài lượt rồi đi, ở mức cho người mới thì có khi đi theo ý thích. Nước lơ là được kiểm lại, và không dùng nếu mất quá mức cho phép hay khi đã thấy chiếu hết. Nhờ vậy máy để lại cơ hội tìm ra được, chứ không cho không quân hay tự dâng ván thắng. Cùng ván, cùng lượt thì vẫn ra cùng nước.
+
+Thử bằng người chơi giả, mỗi người 8 lần, mỗi lần 40 ván liền và máy chưa biết gì về họ. Số là phần trăm điểm người chơi được từ ván 21 trở đi:
+
+| Người chơi giả | Điểm cuối | Dễ | Vừa | Khó | Thích nghi |
+|---|---:|---:|---:|---:|---:|
+| Mới biết đi quân, nấc 2 | 540 | 72 | 58 | 47 | 68 |
+| 60% số nước nhìn 1–3 lượt, còn lại 100 nút | 900 | 74 | 58 | 47 | 66 |
+| 30% nhìn vội, còn lại 300 nút | 960 | 70 | 60 | 47 | 66 |
+| 20% nhìn vội, còn lại 3.000 nút | 1.200 | 75 | 59 | 50 | 67 |
+| Engine gốc 20.000 nút, là mức Vừa cũ | 1.500 | 75 | 65 | 49 | 61 |
+| Nấc 7 | 1.500 | 74 | 59 | 48 | 62 |
+| Engine đầy đủ 3.000 nút | 2.180 | 75 | 58 | 51 | 57 |
+
+Người yếu và trung bình gần đúng tỉ lệ ngay từ năm ván đầu. Người rất mạnh thì cần chừng 10 tới 20 ván. Đây là người chơi giả, chưa đo với người thật. Chạy lại bằng `dt-teach ladder` và `dt-teach climb`.
 
 ## Cách tìm
 
 - Negamax alpha-beta tìm sâu dần. PVS, giảm độ sâu cho nước xếp cuối, bỏ nhánh có điểm tĩnh quá xa, tìm thêm khi bị chiếu.
-- Có hai cách tìm, chọn bằng `Options`. `Options::FIRST` là cách của bản đầu tiên, đi cùng engine gốc: mức Dễ, mức Vừa, chấm điểm, nhận xét nước đi và độ khó của kho thế đều đo bằng nó nên phải giữ nguyên. Bản đã học dùng cách mặc định, thêm: nhường thử một lượt, giảm độ sâu theo cả độ sâu lẫn thứ tự nước, bỏ nước yên tĩnh xếp cuối, bỏ nước bắt lỗ khi hết độ sâu, cửa sổ hẹp ở gốc, nhớ nước hay theo hai nước vừa đi, nghĩ hết ngân sách, và dùng lại kết quả của nước trước trong cùng ván.
+- Có hai cách tìm, chọn bằng `Options`. `Options::FIRST` là cách của bản đầu tiên, đi cùng engine gốc: mức Dễ và Vừa của các ván cũ, chấm điểm, nhận xét nước đi và độ khó của kho thế đều đo bằng nó nên phải giữ nguyên. Bản đã học dùng cách mặc định, thêm: nhường thử một lượt, giảm độ sâu theo cả độ sâu lẫn thứ tự nước, bỏ nước yên tĩnh xếp cuối, bỏ nước bắt lỗ khi hết độ sâu, cửa sổ hẹp ở gốc, nhớ nước hay theo hai nước vừa đi, nghĩ hết ngân sách, và dùng lại kết quả của nước trước trong cùng ván.
 - Cách mặc định còn có các con số trong `tune.rs`, `Options::FIRST` thì tắt hết. Đang bật: bỏ sớm nước mất quân theo cả chuỗi đổi quân, bù điểm tĩnh theo phần thường sai ở các thế giống nhau, nhớ nước bắt quân hay, giảm độ sâu theo log của độ sâu và thứ tự nước, và thưởng phạt lịch sử nước đi mạnh hơn. Số 0 là phần đang tắt, mới có mã để thử.
 - Các con số đó được chỉnh cùng lúc qua 12.000 ván tự đấu. Bản này hơn bản trước 93,7 ± 20,0 Elo khi mỗi nước 0,1 giây, một luồng, 300 ván từ khai cuộc ngẫu nhiên, hai bên đổi màu.
 - Dùng lại kết quả của nước trước nghĩa là nước đi còn tùy các nước engine đã nghĩ trong ván đó. Cùng ván, cùng thứ tự hỏi thì vẫn ra cùng nước.
@@ -60,7 +87,20 @@ Giới hạn đã biết:
 
 - Đuổi dai chỉ được xét khi luật thật sự xử, nên máy có thể đuổi vài vòng rồi mới đổi nước. Điều chín hiệp tấn công chỉ xét ở nước sắp đi và nước đáp, vì phân xử tốn cỡ một mili giây.
 - Một lần phân xử CXA có thể mất tới 0,13 giây, và lệnh hủy phải chờ xong lần đó. Chỉ xảy ra khi thế đã lặp nhiều.
-- Chưa có sách khai cuộc và bảng tàn cuộc.
+- Chưa có bảng tàn cuộc.
+
+### Gài bẫy và khai cuộc
+
+Chỉ khi `EngineJob::cunning` bật. Host bật cho ghế máy của ván thường. Gợi ý, chấm điểm, phân tích và Giải thế không bao giờ bật, vì ở đó cần nước đúng nhất. Máy đang nương tay thường nhìn không đủ sâu để gài, nên bẫy chủ yếu có ở Kỳ Tiên và khi gặp người mạnh.
+
+- **Adaptive Thinking Engine** (`src/weave.rs`): cách tìm chính, với mạng làm nền, tìm nước hay nhất trước. Sau đó gài, nhịp độ, điểm yếu, luật, đòn kết liễu, nhẫn và một lần xem lại bằng engine gốc cùng chấm các nước không kém quá phần được phép, rồi bỏ phiếu.
+  - Mỗi kỹ năng chấm riêng. Chỗ yếu của đối phương ghi vào một bảng chung, có hai kỹ năng thấy theo hai cách thì mới dùng.
+  - Đổi nước cần ít nhất hai phiếu thuận và không ai phủ quyết, rồi phải qua một lần tìm sâu hơn. Không đủ thì đi nước của cách tìm chính.
+  - Lá phiếu nặng nhẹ theo vòng ngũ hành: Mộc ra quân, Hỏa tấn công và gài, Thổ giữ chắc, Kim dứt điểm, Thủy đọc đối thủ. Hành đang dẫn nặng nhất, sinh thì chuyền tay, khắc thì ghìm bớt chứ không gạt bỏ.
+  - Được liều tới đâu là theo những gì đối phương đã đi trong ván này. Họ đánh chắc thì engine cũng đánh chắc.
+- **Gài khi tính nước** (`src/trap.rs`): tìm nước mà câu trả lời của người chỉ nhìn một tới sáu lượt làm mình hơn hẳn.
+- **Dắt từ khai cuộc** (`src/plan.rs`, `models/plan.bin`): kho nước đầu ván do chính engine dựng, lý lịch ở `models/plan.json`. Không chép sách hay kho ván nào. Mỗi thế có thể có nhiều nước, máy bốc theo mã ván nên các ván không mở giống nhau.
+- Những gì engine để ý về đối phương chỉ nằm trong bộ nhớ của ván đang đánh, không lưu lại.
 
 ## Tự nâng cấp
 
@@ -73,9 +113,9 @@ let upgrade = AutoUpgrade::start(&host, &dir, |event| { /* UpgradeEvent, có th�
 
 - Học từ ván thật: `Host::played` đưa 2.000 ván gần nhất, gồm người với người, người với máy và lượt giải thế. Engine tự chấm từng thế rồi ghép với kết quả ván. Cứ năm ván tự đấu có một ván đi tiếp từ giữa một ván thật. Ván hết giờ chỉ lấy thế cờ, không lấy kết quả. Tệp học không mang tên người hay mã ván. Cờ úp chưa có, vì engine chưa chơi cờ úp.
 - Dùng một luồng ở nền. Một đợt không hơn được bản cũ thì nghỉ 10 phút, rồi gấp đôi dần tới 6 giờ.
-- Ứng dụng kèm sẵn một bản đã học (`models/bundled.net`, lý lịch ở `bundled.json`), xem mục "Bản kèm ứng dụng". Kho trống hay hỏng thì dùng bản này. Mạng theo dạng tệp cũ không đọc được nữa, nên máy đã tự học bằng bản trước cũng chuyển sang bản này.
+- Ứng dụng kèm sẵn một bản đã học (`models/bundled.net`, lý lịch ở `bundled.json`), xem mục "Bản kèm ứng dụng". Kho trống hay hỏng thì dùng bản này. Khi ứng dụng kèm bản mới, máy đã tự học từ bản kèm trước cũng chuyển sang bản mới rồi học tiếp từ đó, vì bản tự học chỉ được chứng minh là hơn bản kèm cũ.
 - Mỗi đợt, bản đang dùng thử giải 16 thế trong `puzzles/book-open.txt`, là các thế sách mà engine của dự án chưa giải được. Chỉ thế có cây thắng đủ mọi nước đáp, kiểm lại bằng luật, mới tính là giải được. Thế đã giải, cả ở đợt này lẫn trong kho, thành dữ liệu học. Bản mạnh hơn thì thử lại từ đầu các thế còn mở.
-- Mạng (`net.rs`, 512 nút ẩn mỗi bên, 8 lớp ra theo số quân còn lại, tệp 1,3 MB) chỉ học phần chênh so với `eval.rs`. Mạng toàn số 0 chơi đúng như engine gốc. Tính bằng số nguyên, nên máy nào cũng ra cùng điểm.
+- Mạng (`net.rs`, 512 nút ẩn mỗi bên, 4 bộ trọng số vào theo ô Tướng đứng, 8 lớp ra theo số quân còn lại, tệp 5,2 MB) chỉ học phần chênh so với `eval.rs`. Mạng toàn số 0 chơi đúng như engine gốc. Tính bằng số nguyên, nên máy nào cũng ra cùng điểm.
 - Học theo điểm tìm được của từng thế, không trộn kết quả ván. Học tiếp một bản có sẵn thì bước học bằng một phần mười khi học từ đầu, và thế trong các cây thắng chỉ bằng một phần hai mươi số thế của ván đấu: nhiều hơn thì bản mới đánh ván thường kém đi và không lần nào được nhận.
 - Một đợt gồm 4.000 ván tự đấu, luyện, rồi kiểm định. Cứ năm ván có một ván bắt đầu từ thế trong sách (`puzzles/book.txt`) hoặc thế engine từng tự đấu ra (`puzzles/self-play.txt`): engine chỉ nhận thế cờ, không có lời giải, và tự tìm cách thắng.
 - Dữ liệu của 16.000 ván gần nhất được giữ cho các đợt sau. Mỗi ván làm lại được từ hạt giống của nó. Thế trùng bị bỏ. Sai số đo trên các ván để riêng.
@@ -86,7 +126,14 @@ let upgrade = AutoUpgrade::start(&host, &dir, |event| { /* UpgradeEvent, có th�
 
 ### Bản kèm ứng dụng
 
-Bản này học từ thầy ngoài rồi tự học thêm một đợt, đều trên máy phát triển, không phải trên máy người chơi. Ứng dụng không chứa và không gọi engine ngoài nào.
+Bản này học từ thầy ngoài rồi tự học thêm nhiều đợt, đều trên máy phát triển, không phải trên máy người chơi. Ứng dụng không chứa và không gọi engine ngoài nào.
+
+Đợt suy ngược, kèm ứng dụng từ PR 54 (`net-0ca8e04b17d52f8e`):
+
+- Thêm bốn bộ trọng số vào theo ô Tướng của mỗi bên đứng.
+- Học từ tàn cuộc trở lui, rồi từ ghế của bên thua: tìm thế cuối cùng còn giữ được trong các ván thua, đánh lại từ đó với cả nước sai lẫn nước giữ được. Mọi dữ liệu cũ vẫn được giữ, để mạng không quên.
+- Kiểm định với bản kèm ứng dụng trước (`net-0db257f4c20e6cae`), cùng cách tìm, 1.000 cặp ván, 20.000 nút: thắng 474, hòa 1.174, thua 352, được 53,0%, cận dưới 51,8%.
+- Từng bước, dữ liệu và mã SHA-256 ở [`tools/teach/NGUON.md`](../../tools/teach/NGUON.md).
 
 Đợt tự học, không có engine ngoài:
 

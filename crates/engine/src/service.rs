@@ -16,11 +16,15 @@ use dt_rules::{Color, Position, Terms};
 
 use crate::{
     Net, co_up,
+    gentle::{Manner, choose},
+    plan::Plan,
     search::{CancelToken, Finish, Limits, Options, Report, STACK, Searcher},
 };
 
 /// Mã `model` của engine gốc: đánh giá viết tay, không cần tệp trọng số.
 pub const MODEL: &str = "baseline";
+/// Nghĩ nhiều nhất chừng này khi nước đã có trong kho khai cuộc.
+const PLANNED: Duration = Duration::from_millis(700);
 
 /// Bộ đánh giá để chơi: engine gốc (mặc định), hoặc engine gốc cộng một mạng đã học.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +91,11 @@ pub struct EngineJob {
     pub terms: Terms,
     /// Phải mang đúng mã `model` trong yêu cầu.
     pub model: Model,
+    /// Đang ngồi đánh với người, nên được gài bẫy và đi theo kho khai cuộc riêng. Gợi ý, chấm
+    /// điểm và phân tích thì luôn để `false`, vì ở đó cần nước đúng nhất.
+    pub cunning: bool,
+    /// Đánh vừa sức người chơi. `None` là dùng hết giới hạn của yêu cầu.
+    pub manner: Option<Manner>,
     /// Host giữ một bản để dừng tìm ngay khi ván đổi.
     pub cancel: CancelToken,
 }
@@ -127,6 +136,8 @@ struct Task {
     pos: Position,
     terms: Terms,
     limits: Limits,
+    cunning: bool,
+    manner: Option<Manner>,
     cancel: CancelToken,
 }
 
@@ -170,8 +181,28 @@ impl Task {
                     .min(thread::available_parallelism().map_or(1, usize::from)),
                 ..Limits::default()
             },
+            cunning: job.cunning,
+            manner: job.manner,
             cancel: job.cancel,
         })
+    }
+
+    /// Nước trong kho khai cuộc. Bốc theo mã ván, nên mỗi ván một khác mà đi lại vẫn ra nước cũ.
+    fn planned(&self) -> Option<dt_rules::Move> {
+        if !self.pos.from_opening() {
+            return None;
+        }
+        Plan::bundled().pick(&self.pos, self.luck(self.pos.ply()))
+    }
+
+    /// Số ngẫu nhiên của ván này ở lượt `ply`. Đi lại thì vẫn ra số cũ.
+    fn luck(&self, ply: usize) -> u64 {
+        let mut seed = 0xcbf2_9ce4_8422_2325u64;
+        for byte in self.match_id.as_str().bytes() {
+            seed = (seed ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+        seed = (seed ^ ply as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        seed >> 24
     }
 
     fn run(self, searcher: &mut Searcher, emit: &mut dyn FnMut(EngineEvent)) {
@@ -188,14 +219,38 @@ impl Task {
             elapsed_ms: millis(report.elapsed),
             model: self.model.clone(),
         };
-        let finish = searcher.search(
-            &self.pos,
-            self.terms,
-            self.limits,
-            self.player.options(),
-            &self.cancel,
-            |report| emit(info(report)),
-        );
+        let mut options = self.player.options();
+        let mut limits = self.limits;
+        let planned = self.cunning.then(|| self.planned()).flatten();
+        if self.cunning {
+            options.tune = options.tune.cunning();
+            // Cả ván dùng một số, vì đổi `options` giữa ván là mất những gì đã tính.
+            options.tune.luck = (self.luck(0) % 1_000_000) as i32;
+        }
+        let on_depth = |report: &Report| emit(info(report));
+        let (pos, terms, cancel) = (&self.pos, self.terms, &self.cancel);
+        let finish = match planned {
+            // Nước đã chọn sẵn, chỉ cần tính đủ để biết điểm.
+            Some(mv) => {
+                limits.time = limits.time.map(|time| time.min(PLANNED));
+                searcher.search_move(pos, terms, mv, limits, options, cancel, on_depth)
+            }
+            None => match self.manner {
+                Some(manner) => choose(
+                    searcher,
+                    &mut self.player.searcher(1 << 20),
+                    pos,
+                    terms,
+                    manner,
+                    limits.time,
+                    options,
+                    self.luck(pos.ply()),
+                    cancel,
+                    on_depth,
+                ),
+                None => searcher.search(pos, terms, limits, options, cancel, on_depth),
+            },
+        };
         let (mv, reason, report) = match finish {
             Finish::Cancelled => {
                 emit(EngineEvent::Cancelled {
@@ -217,6 +272,7 @@ impl Task {
                     depth: 0,
                     nodes: 0,
                     elapsed: started.elapsed(),
+                    trap: 0,
                 };
                 (None, Some(end.reason.as_str().to_owned()), report)
             }

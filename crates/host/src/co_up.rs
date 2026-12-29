@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     clock::{Clock, SavedClock, TimeControl},
-    engine::{self, EngineSeat},
+    engine::{self, Chair, EngineSeat},
     game::{self, rules_move, side, tick, winner_over, wire_move, Change, Event},
     host::{HostError, SUBSCRIBER_BACKLOG},
 };
@@ -369,14 +369,14 @@ impl Drop for Search {
 /// Một ván đang mở cùng nhật ký bí mật và những người theo dõi.
 pub(crate) struct Table {
     pub game: Game,
-    pub engine: Option<EngineSeat>,
+    pub engine: Option<Chair>,
     search: Option<Search>,
     records: Vec<Record>,
     subscribers: Vec<(Viewer, SyncSender<CoUpState>)>,
 }
 
 impl Table {
-    pub fn new(game: Game, engine: Option<EngineSeat>, records: Vec<Record>) -> Self {
+    pub fn new(game: Game, engine: Option<Chair>, records: Vec<Record>) -> Self {
         Self {
             game,
             engine,
@@ -398,7 +398,7 @@ impl Table {
         Ok(CoUpState {
             snapshot: self.game.snapshot(viewer)?,
             setup: self.game.setup.clone(),
-            engine: self.engine,
+            engine: self.engine.map(Chair::seat),
             clock: self.game.clock.map(|clock| clock.save(now)),
         })
     }

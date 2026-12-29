@@ -17,8 +17,11 @@ use dt_rules::{Color, Move, Outcome, Position, Ruleset, Terms, Winner};
 use crate::{
     attack::{defended, wins},
     eval::{VALUE, can_attack, cell_score},
-    net::{Net, Sums},
+    known::Known,
+    net::{Net, Sums, regroups},
+    shapes::{EVEN, Shapes, shape},
     table::{Bound, Entry, Table},
+    trap::{Foe, ripe},
     tune::Tune,
 };
 
@@ -26,7 +29,7 @@ use crate::{
 pub const MATE: i32 = 30_000;
 /// Số lượt xa nhất tính từ gốc.
 pub const MAX_PLY: usize = 96;
-const MATE_BOUND: i32 = MATE - 1_000;
+pub(crate) const MATE_BOUND: i32 = MATE - 1_000;
 const INFINITY: i32 = MATE + 1;
 /// Điểm của bên không phải đổi nước khi đối phương chiếu dai trong luật thi đấu.
 /// Dưới ngưỡng chiếu hết, vì bên kia còn được đổi nước.
@@ -145,6 +148,22 @@ impl Default for Options {
 }
 
 impl Options {
+    /// Cách tìm để phá cục: xét đủ nước thí, xét cả nước chiếu ở cuối đường tính, để ý bên thủ đang
+    /// bị dọa chiếu bí, và nhìn thêm một lượt khi bên thủ chỉ còn một nước đáp.
+    pub(crate) fn daring() -> Self {
+        let mut options = Self {
+            losing_captures: false,
+            carry_over: false,
+            ..Self::default()
+        };
+        options.tune.swap_take = 0;
+        options.tune.swap_quiet = 0;
+        options.tune.checks = 1;
+        options.tune.mate_look = 1;
+        options.tune.few_replies = 1;
+        options
+    }
+
     /// Cách tìm của bản đầu tiên. Thang điểm người chơi, nhận xét nước đi và độ khó của kho thế
     /// đều đã đo bằng bản này, nên phải giữ nguyên để số cũ và số mới so được với nhau.
     pub const FIRST: Self = Self {
@@ -193,6 +212,9 @@ pub struct Report {
     pub depth: u32,
     pub nodes: u64,
     pub elapsed: Duration,
+    /// Nước này là một cái bẫy: trong sáu cách nhìn nông, chừng này cách sẽ trả lời bằng nước
+    /// thua. 0 là nước thường.
+    pub trap: u32,
 }
 
 impl Report {
@@ -252,6 +274,8 @@ struct Frame {
     attackers: u8,
     /// Số Xe, Pháo, Mã của Đỏ và của Đen.
     heavy: [u8; 2],
+    /// Hệ số của nhóm quân, xem `shapes.rs`.
+    factor: i32,
     captured: i8,
     /// Nước dẫn tới thế này: mã quân đi, ô đi, ô đến.
     moved: (i8, u8, u8),
@@ -292,6 +316,10 @@ pub struct Searcher {
     memory: Memory,
     /// Như `memory`, của từng luồng phụ.
     others: Vec<Memory>,
+    /// Đối phương trong ván này, khi gài.
+    foe: Option<Box<Foe>>,
+    /// Tìm đòn kết liễu theo lối của bộ giải cờ thế.
+    striker: Option<Box<Searcher>>,
 }
 
 /// Những gì học được về thứ tự nước đi, dùng tiếp cho nước sau của cùng ván.
@@ -341,6 +369,8 @@ impl Searcher {
             last: None,
             memory: Memory::default(),
             others: Vec::new(),
+            foe: None,
+            striker: None,
         }
     }
 
@@ -422,6 +452,16 @@ impl Searcher {
                 same_terms == terms && same == options && continues(pos, &last)
             });
         self.table.start_search(keep);
+        if options.tune.strike > 0 && self.striker.is_none() {
+            let striker = Self::maybe_with_net(8 << 20, self.net.as_ref());
+            self.striker = Some(Box::new(striker));
+        }
+        // Từ đây là các con số của riêng lần tìm này.
+        let asked = options;
+        let options = match &self.foe {
+            Some(foe) if options.tune.weave > 0 => foe.mood.tuned(options, ripe(pos)),
+            _ => options,
+        };
         let mut memory = mem::take(&mut self.memory);
         memory.renew(keep, options);
         let table = &self.table;
@@ -437,6 +477,8 @@ impl Searcher {
         let helpers = limits.threads.saturating_sub(1);
         self.others.resize_with(helpers, Memory::default);
         let others = &mut self.others;
+        let foe = &mut self.foe;
+        let striker = self.striker.as_deref_mut();
         let (report, mut run) = thread::scope(|scope| {
             // Cả khi luồng chính lỗi, luồng phụ vẫn phải dừng.
             let _done = Done(&team);
@@ -455,7 +497,34 @@ impl Searcher {
                     });
             }
             let mut run = begin(memory);
-            (run.deepen(&mut on_depth), run)
+            let (trap, strike) = (
+                options.tune.trap.clamp(0, 45),
+                options.tune.strike.clamp(0, 45),
+            );
+            let share = (trap + strike) as u32;
+            if share == 0 || only.is_some() {
+                return (run.deepen(&mut on_depth), run);
+            }
+            run.limits.time = limits.time.map(|time| time * (100 - share) / 100);
+            run.limits.nodes = limits.nodes / 100 * u64::from(100 - share);
+            let mut report = run.deepen(&mut on_depth);
+            run.limits = limits;
+            if let Some(report) = &mut report {
+                run.stopped = false;
+                let before = report.value;
+                let found = striker.and_then(|s| run.strike(s, strike as u32, report));
+                let struck = found.as_ref().is_some_and(|f| f.value >= MATE_BOUND);
+                if let (Some(found), Some(foe)) = (found, foe.as_mut()) {
+                    foe.mood.near_miss(&found, before);
+                }
+                if !struck && trap > 0 {
+                    match options.tune.weave > 0 {
+                        true => run.weave(foe, report),
+                        false => run.set_trap(foe, report),
+                    }
+                }
+            }
+            (report, run)
         });
         if cancel.is_cancelled() {
             return Finish::Cancelled;
@@ -472,14 +541,14 @@ impl Searcher {
         };
         self.memory = run.memory();
         if carry {
-            self.last = Some((pos.clone(), terms, options));
+            self.last = Some((pos.clone(), terms, asked));
         }
         finish
     }
 }
 
 /// `pos` có phải là `last` đi thêm vài nước không.
-fn continues(pos: &Position, last: &Position) -> bool {
+pub(crate) fn continues(pos: &Position, last: &Position) -> bool {
     let more = pos.ply().saturating_sub(last.ply());
     let mut back = pos.clone();
     (0..more).for_each(|_| {
@@ -508,7 +577,7 @@ impl Drop for Done<'_> {
     }
 }
 
-struct Run<'a> {
+pub(crate) struct Run<'a> {
     table: &'a Table,
     team: &'a Team,
     /// Số thứ tự của luồng phụ. Trống là luồng chính.
@@ -595,6 +664,7 @@ impl<'a> Run<'a> {
             key: start.key(),
             red: cells().map(|(sq, &cell)| cell_score(cell, sq)).sum(),
             attackers: cells().filter(|&(_, &cell)| can_attack(cell)).count() as u8,
+            factor: Shapes::bundled().factor(shape(start.board())),
             heavy: [1, -1].map(|side| cells().filter(|&(_, &c)| is_heavy(c * side)).count() as u8),
             captured: 0,
             moved: (0, 0, 0),
@@ -700,6 +770,7 @@ impl<'a> Run<'a> {
                 depth,
                 nodes: self.total(),
                 elapsed: self.started.elapsed(),
+                trap: 0,
             };
             on_depth(&report);
             done = Some(report);
@@ -785,8 +856,90 @@ impl<'a> Run<'a> {
                 depth: 0,
                 nodes: self.total(),
                 elapsed: self.started.elapsed(),
+                trap: 0,
             },
         }
+    }
+
+    /// Bên bị chiếu chỉ còn vài nước đáp thì nhìn thêm một lượt: chặn hết đường lui rồi mới đánh.
+    fn cornered(&mut self, ply: usize) -> bool {
+        let few = self.options.tune.few_replies;
+        if few == 0 || ply as u32 > self.depth * 2 {
+            return false;
+        }
+        self.pos.legal_moves_into(&mut self.scratch);
+        self.scratch.len() as i32 <= few
+    }
+
+    /// Luồng này có canh lời dọa chiếu bí không. Canh ở mọi luồng thì đánh cả ván yếu đi, nên khi
+    /// chơi cờ chỉ giao cho một luồng phụ.
+    fn watching(&self) -> bool {
+        match self.options.tune.mate_look {
+            0 => false,
+            1 => true,
+            _ => self.helper == Some(0),
+        }
+    }
+
+    /// Bên đến lượt mà đi nước vu vơ thì có bị chiếu bí ngay không. Điểm tĩnh không thấy được điều
+    /// này, nên cắt theo điểm tĩnh sẽ bỏ sót những đòn thí quân.
+    fn mated_if_idle(&mut self, ply: usize, cut: bool) -> bool {
+        if ply == 0 || self.top().moved.0 == 0 {
+            return false;
+        }
+        self.pass();
+        let value = self.child(1, -MATE_BOUND, 1 - MATE_BOUND, ply, !cut);
+        self.unmake();
+        !self.stopped && value.score <= -MATE_BOUND
+    }
+
+    // Những chỗ mà `trap.rs` cần.
+
+    pub(crate) fn options(&self) -> Options {
+        self.options
+    }
+
+    pub(crate) fn terms(&self) -> Terms {
+        self.terms
+    }
+
+    pub(crate) fn position(&self) -> &Position {
+        &self.pos
+    }
+
+    pub(crate) fn play(&mut self, mv: Move) {
+        self.make(mv);
+    }
+
+    pub(crate) fn undo(&mut self) {
+        self.unmake();
+    }
+
+    /// Nếu mình nhường lượt thì đối phương muốn đi đường nào, và khi đó mình được bao nhiêu điểm.
+    /// Trống khi đang bị chiếu hoặc hết giờ.
+    pub(crate) fn their_plan(&mut self, depth: i32) -> Option<(Vec<Move>, i32)> {
+        if self.pos.in_check() {
+            return None;
+        }
+        self.pass();
+        let score = -self.worth(depth.max(1), -MATE_BOUND, MATE_BOUND, 1);
+        let line = self.pv[1].clone();
+        self.unmake();
+        (!self.stopped && !line.is_empty()).then_some((line, score))
+    }
+
+    /// Giới hạn và lệnh hủy của lần tìm này, để việc phụ dùng chung.
+    pub(crate) fn budget(&self) -> (Limits, &CancelToken) {
+        (self.limits, self.cancel)
+    }
+
+    pub(crate) fn out_of_time(&self) -> bool {
+        self.stopped
+    }
+
+    /// Điểm của bên đến lượt ở thế hiện tại, cách gốc `ply` lượt.
+    pub(crate) fn worth(&mut self, depth: i32, alpha: i32, beta: i32, ply: usize) -> i32 {
+        self.node(depth, alpha, beta, ply, false).score
     }
 
     fn top(&self) -> &Frame {
@@ -802,15 +955,48 @@ impl<'a> Run<'a> {
     }
 
     fn static_score(&mut self) -> i32 {
+        let score = self.raw_score();
+        let share = self.options.tune.shape;
+        if share == 0 {
+            return score;
+        }
+        let heavy = self.top().heavy.map(i32::from);
+        if heavy[0] + heavy[1] > self.options.tune.shape_heavy {
+            return score;
+        }
+        let factor = self.top().factor.min(self.options.tune.shape_most);
+        let factor = EVEN + (factor - EVEN) * share / 64;
+        (score * factor / EVEN).clamp(1 - MATE_BOUND, MATE_BOUND - 1)
+    }
+
+    fn raw_score(&mut self) -> i32 {
         let turn = self.pos.turn();
         let plain = self.top().red * i32::from(turn.sign());
+        let tension = self.tension();
         match self.net {
             Some(net) => {
                 let score = plain + net.correction(self.current_sums(net), turn);
                 debug_assert_eq!(score, net.evaluate(&self.pos));
-                score
+                score + tension
             }
-            None => plain,
+            None => plain + tension,
+        }
+    }
+
+    /// Bên ở gốc muốn giữ thế căng: mỗi quân mạnh mất đi kể từ gốc, của bên nào cũng vậy, thì bên
+    /// đó kém đi một ít. Bàn càng ít quân thì đối thủ càng dễ đi đúng và ván càng dễ hòa.
+    fn tension(&self) -> i32 {
+        let tension = self.options.tune.tension;
+        if tension == 0 {
+            return 0;
+        }
+        let count = |index: usize| self.frames[index].heavy.map(i32::from).iter().sum::<i32>();
+        let now = self.frames.len() - 1;
+        let gone = count(self.root) - count(now);
+        if (now - self.root).is_multiple_of(2) {
+            -tension * gone
+        } else {
+            tension * gone
         }
     }
 
@@ -834,6 +1020,11 @@ impl<'a> Run<'a> {
     fn make(&mut self, mv: Move) {
         let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
         let (moved, captured) = (self.pos.board()[from], self.pos.board()[to]);
+        // Các thế trước phải tính xong khi còn biết bàn cờ, rồi thế sau nước này tính từ đầu.
+        let regroup = self.net.filter(|_| regroups(moved, from, to));
+        if let Some(net) = regroup {
+            self.current_sums(net);
+        }
         self.pos.make(mv);
         let last = *self.top();
         let key = self.pos.key();
@@ -851,6 +1042,13 @@ impl<'a> Run<'a> {
         }
         let mut heavy = last.heavy;
         heavy[usize::from(captured < 0)] -= u8::from(is_heavy(captured.abs()));
+        // Nhóm quân chỉ đổi khi mất quân hoặc Tốt qua sông.
+        let crossed = moved.abs() == 7 && (from < 45) != (to < 45);
+        let factor = if self.options.tune.shape > 0 && (captured != 0 || crossed) {
+            Shapes::bundled().factor(shape(self.pos.board()))
+        } else {
+            last.factor
+        };
         let mut parts = last.parts;
         for (cell, sq) in [(moved, from), (moved, to), (captured, to)] {
             if cell != 0 {
@@ -863,6 +1061,7 @@ impl<'a> Run<'a> {
             parts,
             key,
             heavy,
+            factor,
             red: last.red + cell_score(moved, to)
                 - cell_score(moved, from)
                 - cell_score(captured, to),
@@ -875,6 +1074,11 @@ impl<'a> Run<'a> {
             repeated,
             path: mix(last.path ^ key),
         });
+        if let Some(net) = regroup {
+            self.sums.truncate(self.known);
+            self.sums.push(Sums::new(net, self.pos.board()));
+            self.known += 1;
+        }
     }
 
     /// Nhường lượt. Hoàn tác bằng [`Run::unmake`] như một nước thường.
@@ -967,7 +1171,7 @@ impl<'a> Run<'a> {
         let back = frame
             .before
             .filter(|&i| self.options.cycles && i >= self.root)?;
-        Some(Value::historic(self.cycle_score(back)))
+        Some(Value::historic(self.cycle_score(back, ply)))
     }
 
     fn verdict(&mut self, path: u64) -> Option<Outcome> {
@@ -994,7 +1198,7 @@ impl<'a> Run<'a> {
     fn ended(&self, end: Outcome, ply: usize) -> i32 {
         let us = self.pos.turn();
         if end.winner == Winner::Draw {
-            0
+            self.drawn(ply)
         } else if end.winner == winner(us) {
             MATE - ply as i32
         } else {
@@ -1002,10 +1206,21 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Điểm của ván hòa, nhìn từ bên đang đến lượt ở nút cách gốc `ply` lượt. Bên ở gốc có thể
+    /// chê hòa để đi tìm thắng.
+    fn drawn(&self, ply: usize) -> i32 {
+        let dislike = self.options.tune.dislike_draw;
+        if ply.is_multiple_of(2) {
+            -dislike
+        } else {
+            dislike
+        }
+    }
+
     /// Điểm khi hai bên cứ đi mãi vòng lặp từ `back` đến nút này.
-    fn cycle_score(&self, back: usize) -> i32 {
+    fn cycle_score(&self, back: usize, ply: usize) -> i32 {
         if self.terms.ruleset == Ruleset::CasualV1 {
-            return 0;
+            return self.drawn(ply);
         }
         // Thế có cùng lượt với nút này cách nhau số chẵn. `check` ở đó nghĩa là đối
         // phương vừa chiếu.
@@ -1016,7 +1231,7 @@ impl<'a> Run<'a> {
         match (they, we) {
             (true, false) => PERPETUAL,
             (false, true) => -PERPETUAL,
-            _ => 0,
+            _ => self.drawn(ply),
         }
     }
 
@@ -1036,7 +1251,7 @@ impl<'a> Run<'a> {
         };
         let until = self.options.tune.check_depth;
         let extend = check && self.options.check_extension && (until == 0 || depth < until);
-        let depth = depth + i32::from(extend);
+        let depth = depth + i32::from(extend) + i32::from(extend && self.cornered(ply));
         if depth > 0 {
             return self.inside(depth, alpha, beta, ply, check, cut);
         }
@@ -1066,6 +1281,14 @@ impl<'a> Run<'a> {
         let narrow = beta - alpha == 1;
         let without = self.without[ply];
         let whole = without.is_none();
+        if tune.known > 0
+            && ply > 0
+            && whole
+            && let Some(moves) = Known::bundled().moves(self.pos.key())
+        {
+            // Cây lời giải đã xét mọi nước đáp, nên không cần tìm nữa.
+            return Value::board(MATE - (ply + 2 * moves as usize - 1) as i32);
+        }
         let key = self.table_key(depth);
         let known = options.table.then(|| self.table.get(key)).flatten();
         if let Some(known) = known
@@ -1120,7 +1343,10 @@ impl<'a> Run<'a> {
             let less = if improving { tune.margin_better } else { 0 };
             if depth <= deepest {
                 let score = guess.unwrap_or_else(|| self.static_score());
-                if score - step * depth + less >= beta && score >= beta && self.pos.has_legal_move()
+                if score - step * depth + less >= beta
+                    && score >= beta
+                    && self.pos.has_legal_move()
+                    && !(self.watching() && self.mated_if_idle(ply, cut))
                 {
                     return Value::board(score);
                 }
@@ -1367,8 +1593,13 @@ impl<'a> Run<'a> {
                 value = self.child(next, alpha, beta, ply, narrow && !cut);
             } else {
                 let less = if tune.late_slope > 0 {
+                    // Lùi một bước thường bị xếp cuối, nhưng ở trung cuộc hay là nước đúng.
+                    let (from, to) = (mv.from() / 9, mv.to() / 9);
+                    let red = self.pos.turn() == Color::Black;
+                    let back = tune.retreat > 0 && quiet && (to > from) == red && to != from;
+                    let calm = if back { tune.retreat } else { 0 };
                     self.lateness(
-                        ply, depth, index, rank, quiet, improving, narrow, cut, hint_takes,
+                        ply, depth, index, rank, quiet, improving, narrow, cut, hint_takes, calm,
                     )
                     .clamp(0, (next - 1).max(0))
                 } else {
@@ -1497,6 +1728,7 @@ impl<'a> Run<'a> {
         narrow: bool,
         cut: bool,
         hint_takes: bool,
+        calm: i32,
     ) -> i32 {
         let tune = self.options.tune;
         let early = if tune.late_first > 0 { (2, 1) } else { (3, 2) };
@@ -1504,7 +1736,7 @@ impl<'a> Run<'a> {
             return 0;
         }
         let logs = log2(depth as usize) * log2(index) / 1024;
-        let mut less = tune.late_base + logs * tune.late_slope / 1024;
+        let mut less = tune.late_base + logs * tune.late_slope / 1024 - calm;
         if !improving {
             less += tune.late_worse;
         }

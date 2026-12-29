@@ -1,0 +1,15 @@
+{
+  "format": "dt-plan-1",
+  "sha256": "f044673976da6a9ac52456972079aa80895e71b58e745f6dc4b1074ea29c88db",
+  "spots": 1354,
+  "model": "net-0db257f4c20e6cae",
+  "ruleset": "casual-v1",
+  "recipe": {
+    "tool": "dt-teach plan",
+    "nodes": 40000,
+    "seconds": 1500,
+    "sound": 0.5,
+    "last_ply": 24
+  },
+  "source": "Chỉ từ các lần tìm của engine này, bắt đầu từ thế gốc. Không dùng sách, kho ván hay engine ngoài. Dựng lại không ra đúng từng byte vì phụ thuộc thời gian và số nhân."
+}

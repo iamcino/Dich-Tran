@@ -5,7 +5,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dt_engine::{CancelToken, EngineJob, Level, Model};
+use dt_engine::{
+    gentle::{rival, Rating, Strength},
+    CancelToken, EngineJob, Level, Model,
+};
 use dt_protocol::{EngineRequest, ErrorCode, Id, Limits, Side, Status};
 use dt_rules::{Pace, Terms};
 use serde::{Deserialize, Serialize};
@@ -25,6 +28,66 @@ pub const ENGINE_ID: &str = "cino-engine";
 pub struct EngineSeat {
     pub side: Side,
     pub level: Level,
+}
+
+/// Ghế máy như ghi trong tệp ván: thêm sức mà máy dùng trong ván đó.
+///
+/// Sức chốt lúc tạo ván và không đổi giữa ván. Ván tạo từ trước khi có cách chỉnh thì không ghi
+/// sức, và máy vẫn đánh ở đúng mức cũ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Chair {
+    pub side: Side,
+    pub level: Level,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strength: Option<Strength>,
+}
+
+impl Chair {
+    /// Ghế cho ván mới, với sức hợp người chơi có `rating`.
+    pub fn new(seat: EngineSeat, rating: Rating) -> Self {
+        let strength = match seat.level.wanted(rating.points()) {
+            Some(wanted) => rival(rating, wanted),
+            None => Strength::FULL,
+        };
+        Self {
+            strength: Some(strength),
+            ..Self::fixed(seat)
+        }
+    }
+
+    /// Ghế không chỉnh sức, như khi giải thế.
+    pub fn fixed(seat: EngineSeat) -> Self {
+        Self {
+            side: seat.side,
+            level: seat.level,
+            strength: None,
+        }
+    }
+
+    pub fn seat(self) -> EngineSeat {
+        EngineSeat {
+            side: self.side,
+            level: self.level,
+        }
+    }
+
+    /// Sức để tính điểm người chơi. Ván cũ thì lấy sức đo được của mức cũ.
+    pub fn strength(self) -> Strength {
+        self.strength.unwrap_or(match self.level {
+            Level::Easy => Strength::OLD_EASY,
+            Level::Medium | Level::Auto => Strength::OLD_MEDIUM,
+            Level::Hard | Level::Master => Strength::FULL,
+        })
+    }
+
+    /// Máy đang dùng hết sức.
+    pub fn full(self) -> bool {
+        match self.strength {
+            Some(strength) => strength.manner().is_none(),
+            None => matches!(self.level, Level::Hard | Level::Master),
+        }
+    }
 }
 
 /// Bối cảnh luật thật của ván, đi kèm snapshot v1 khi giao cho engine.
@@ -135,15 +198,17 @@ pub(crate) fn job(
         },
         terms: game.terms(),
         model: model.clone(),
+        cunning: false,
+        manner: None,
         cancel: CancelToken::default(),
     })
 }
 
-/// Số luồng cho ghế máy. Khó nghĩ hết giờ nên thêm luồng là mạnh hơn. Dễ và Vừa phải ra cùng
-/// nước trên mọi máy, nên luôn một luồng.
-pub(crate) fn threads(level: Level) -> NonZeroU16 {
-    let cores = match level {
-        Level::Hard if cfg!(windows) => std::thread::available_parallelism().map_or(1, |n| n.get()),
+/// Số luồng cho ghế máy. Máy dùng hết sức (`full`) thì nghĩ hết giờ, nên thêm luồng là mạnh hơn.
+/// Máy nương tay phải ra cùng nước trên mọi máy tính, nên luôn một luồng.
+pub(crate) fn threads(full: bool) -> NonZeroU16 {
+    let cores = match full {
+        true if cfg!(windows) => std::thread::available_parallelism().map_or(1, |n| n.get()),
         _ => 1,
     };
     share_of_cores(cores)
@@ -159,12 +224,12 @@ fn share_of_cores(cores: usize) -> NonZeroU16 {
     NonZeroU16::new(used as u16).unwrap_or(NonZeroU16::MIN)
 }
 
-/// Bản engine ngồi ghế máy. Dễ và Vừa giữ engine gốc: người chơi đã quen sức đó, và mức trong hồ
-/// sơ đo bằng nó. Gợi ý không qua đây, nên luôn dùng bản của ván.
-pub(crate) fn opponent(level: Level, model: &Model) -> Model {
-    match level {
-        Level::Easy | Level::Medium => Model::default(),
-        Level::Hard => model.clone(),
+/// Bản engine ngồi ghế máy. Ván cũ ở mức Dễ và Vừa giữ engine gốc như lúc tạo. Gợi ý không qua
+/// đây, nên luôn dùng bản của ván.
+pub(crate) fn opponent(chair: Chair, model: &Model) -> Model {
+    match chair.strength.is_some() || chair.full() {
+        true => model.clone(),
+        false => Model::default(),
     }
 }
 
@@ -245,7 +310,7 @@ mod tests {
     fn leaves_a_core_for_the_rest_of_the_machine() {
         let used = [0, 1, 2, 3, 4, 6, 8, 16, 64].map(|n| share_of_cores(n).get());
         assert_eq!(used, [1, 1, 1, 2, 3, 3, 4, 8, 8]);
-        assert_eq!(threads(Level::Medium).get(), 1);
+        assert_eq!(threads(false).get(), 1);
     }
 
     #[test]

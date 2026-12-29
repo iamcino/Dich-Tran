@@ -10,9 +10,11 @@ use std::{
 };
 
 use dt_engine::{
-    CancelToken,
-    learn::{Recipe, Sample, fit, self_play, start},
+    CancelToken, Finish, Limits, Options, Searcher,
+    learn::{Recipe, Sample, fit, random, self_play, start},
+    plan::Plan,
 };
+use dt_rules::{Color, Position};
 
 use crate::{
     BYTES, Result,
@@ -22,8 +24,106 @@ use crate::{
     terms, unpack,
 };
 
-/// Tự đấu trong `seconds` giây, mỗi nước `nodes` nút.
-pub fn play(side: &str, seconds: &str, nodes: &str, seed: &str, dir: &str) -> Result<()> {
+/// Trung cuộc còn từng này quân mạnh (Xe, Pháo, Mã của cả hai bên) là chỗ engine hay đuối dần.
+const MIDDLE: std::ops::RangeInclusive<usize> = 9..=12;
+
+/// Biến môi trường `CHANG=2-4` đổi cả số quân mạnh của thế bắt đầu và cho mọi ván bắt đầu từ đó.
+/// Luyện suy ngược thì bắt đầu từ tàn cuộc rồi lùi dần về trung cuộc.
+fn leg() -> Result<Option<std::ops::RangeInclusive<usize>>> {
+    let Ok(text) = std::env::var("CHANG") else {
+        return Ok(None);
+    };
+    let (low, high) = text.split_once('-').ok_or("CHANG phải có dạng 2-4")?;
+    Ok(Some(low.parse()?..=high.parse()?))
+}
+
+/// Thế trung cuộc ngang nhau trong các ván tự đấu trước.
+fn middles(files: &[&str]) -> Result<Vec<Position>> {
+    let leg = leg()?;
+    // Ở tàn cuộc, hơn chừng này điểm vẫn hay là hòa, nên phải học cả chúng.
+    let close = if leg.is_some() { 400 } else { 100 };
+    let only_leg = leg.is_some();
+    let strongs = leg.unwrap_or(MIDDLE);
+    let mut found = Vec::new();
+    for file in files {
+        let bytes = fs::read(file)?;
+        // Cách nhau một số lẻ thế, để không lấy nhiều thế của cùng một ván.
+        for bytes in bytes
+            .chunks_exact(BYTES)
+            .step_by(if only_leg { 37 } else { 301 })
+        {
+            let sample = unpack(bytes, 1.0);
+            let kinds = sample.board.iter().map(|cell| cell.unsigned_abs());
+            let strong = kinds.filter(|kind| (4..=6).contains(kind)).count();
+            let color = if sample.red_to_move {
+                Color::Red
+            } else {
+                Color::Black
+            };
+            if strongs.contains(&strong) && sample.score.abs() < close {
+                found.extend(Position::from_board(sample.board, color).ok());
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Đi theo kho khai cuộc của mình, còn đối phương đáp như người nghĩ nông, tới khi hết kho.
+fn led(seed: u64) -> Position {
+    let mut below = random(seed);
+    let ours = if below(2) == 0 {
+        Color::Red
+    } else {
+        Color::Black
+    };
+    let mut foe = Searcher::new(1 << 20);
+    let mut pos = Position::initial();
+    while pos.ply() < 24 {
+        let mv = if pos.turn() == ours {
+            Plan::bundled().pick(&pos, below(1 << 30) as u64)
+        } else {
+            let limits = Limits {
+                depth: 1 + below(5) as u32,
+                nodes: 20_000,
+                ..Limits::default()
+            };
+            let cancel = CancelToken::default();
+            match foe.search(&pos, terms(), limits, Options::FIRST, &cancel, |_| {}) {
+                Finish::Best { mv, .. } => Some(mv),
+                _ => None,
+            }
+        };
+        let Some(mv) = mv else { break };
+        pos.make(mv);
+    }
+    pos
+}
+
+/// Tự đấu trong `seconds` giây, mỗi nước `nodes` nút. Có `files` thì theo lối binh pháp: một phần ba
+/// số ván bắt đầu từ kho khai cuộc, một phần ba từ trung cuộc của các ván trong `files`.
+pub fn play(
+    side: &str,
+    seconds: &str,
+    nodes: &str,
+    seed: &str,
+    dir: &str,
+    files: &[&str],
+) -> Result<()> {
+    // `THE` là tệp thế để mọi ván bắt đầu, chẳng hạn các thế quanh chỗ ngoặt.
+    let given = std::env::var("THE").ok().map(fs::read_to_string);
+    let given = given.transpose()?;
+    let middles = match &given {
+        Some(text) => {
+            let each = text.lines().map(Position::from_fen);
+            each.collect::<std::result::Result<_, _>>()
+                .map_err(|e| e.to_string())?
+        }
+        None => middles(files)?,
+    };
+    let only = given.is_some() || leg()?.is_some();
+    if only && middles.is_empty() {
+        return Err("không có thế nào để bắt đầu".into());
+    }
     let player = Player::parse(side)?;
     let (nodes, first): (u64, u64) = (nodes.parse()?, seed.parse()?);
     let end = Instant::now() + Duration::from_secs(seconds.parse()?);
@@ -46,8 +146,19 @@ pub fn play(side: &str, seconds: &str, nodes: &str, seed: &str, dir: &str) -> Re
         let mut file = BufWriter::new(File::create_new(&path)?);
         while Instant::now() < end {
             let seed = next.fetch_add(1, Ordering::Relaxed);
-            let from = start(seed, terms());
+            let from = match seed % 3 {
+                _ if only => middles[random(seed)(middles.len())].clone(),
+                0 if !middles.is_empty() => led(seed),
+                1 if !middles.is_empty() => middles[random(seed)(middles.len())].clone(),
+                _ => start(seed, terms()),
+            };
             let cancel = CancelToken::default();
+            // Đánh lại một thế nhiều lần thì mỗi lần nghĩ lâu một khác, để không ra cùng một ván.
+            let nodes = if given.is_some() {
+                nodes * (75 + random(seed ^ 0x7e)(51) as u64) / 100
+            } else {
+                nodes
+            };
             let samples = self_play(Some(&player.net), from, nodes, terms(), &cancel);
             for sample in &samples {
                 file.write_all(&pack(sample))?;
@@ -65,6 +176,41 @@ pub fn play(side: &str, seconds: &str, nodes: &str, seed: &str, dir: &str) -> Re
     Ok(())
 }
 
+/// Hai thế liền nhau trong tệp có thuộc cùng một ván không: quân chỉ bớt đi, và bàn cờ khác ít ô.
+pub fn same_game(before: &Sample, after: &Sample) -> bool {
+    let differ = before.board.iter().zip(&after.board);
+    let differ = differ.filter(|(a, b)| a != b).count();
+    let count = |s: &Sample| s.board.iter().filter(|&&cell| cell != 0).count();
+    differ <= 16 && count(after) <= count(before)
+}
+
+/// Suy ngược từ tàn cuộc: đi từ cuối ván về đầu, điểm của mỗi thế được trộn với điều đã thật sự
+/// xảy ra sau đó. `far` là phần giữ lại qua mỗi thế, 0 là chỉ tin điểm của chính thế đó.
+fn look_back(samples: &mut [Sample], far: f32) {
+    const WIDTH: f32 = 300.0;
+    let hope = |score: i16| 1.0 / (1.0 + (-f32::from(score) / WIDTH).exp());
+    // Phần thắng của Đỏ, tính tới thế đứng sau.
+    let mut later: Option<f32> = None;
+    for at in (0..samples.len()).rev() {
+        if at + 1 < samples.len() && !same_game(&samples[at], &samples[at + 1]) {
+            later = None;
+        }
+        let sample = &samples[at];
+        let red = |hope: f32| if sample.red_to_move { hope } else { 1.0 - hope };
+        let seen = red(hope(sample.score));
+        let after = later.unwrap_or(match sample.result {
+            Sample::STOPPED => seen,
+            result => red(f32::from(result) / 2.0),
+        });
+        let now = seen + (after - seen) * far;
+        later = Some(now);
+        let mine = red(now).clamp(0.002, 0.998);
+        let score = (WIDTH * (mine / (1.0 - mine)).ln()).round() as i16;
+        samples[at].score = score;
+        samples[at].result = Sample::STOPPED;
+    }
+}
+
 /// Học tiếp từ mạng `side`, hoặc từ đầu khi `side` là `0`. `rate` là bước học thật, `trust` là phần
 /// học theo điểm, còn lại theo kết quả ván. Phần cuối của tệp cuối cùng để đo sai số.
 pub fn tune(
@@ -75,14 +221,30 @@ pub fn tune(
     trust: &str,
     files: &[&str],
 ) -> Result<()> {
-    let sources = source::check(files, Kind::Own)?;
+    let sources = source::known(files)?;
+    // `suy0.9` là suy ngược từ cuối ván, xem [`look_back`]. `suy0.9@lui` là chỉ với các tệp có
+    // `lui` trong đường dẫn, các tệp khác học theo điểm của chúng.
+    let (back, whose) = match trust.strip_prefix("suy") {
+        Some(rest) => {
+            let (far, whose) = rest.split_once('@').unwrap_or((rest, ""));
+            (Some(far.parse::<f32>()?), whose)
+        }
+        None => (None, ""),
+    };
+    let trust = if back.is_some() { "1" } else { trust };
     let player = (side != "0").then(|| Player::parse(side)).transpose()?;
     let bytes = files.iter().map(|f| Ok(fs::metadata(f)?.len() as usize));
     let bytes = bytes.sum::<std::io::Result<usize>>()?;
     let mut samples: Vec<Sample> = Vec::with_capacity(bytes / BYTES);
     for file in files {
         let bytes = fs::read(file)?;
+        let first = samples.len();
         samples.extend(bytes.chunks_exact(BYTES).map(|b| unpack(b, 1.0)));
+        // Chỉ tệp tự đấu mới ghi các thế theo thứ tự trong ván.
+        let ordered = source::check(&[file], Kind::Own).is_ok();
+        if let Some(far) = back.filter(|_| ordered && file.contains(whose)) {
+            look_back(&mut samples[first..], far);
+        }
     }
     println!("{} thế", samples.len());
     let recipe = Recipe {
@@ -104,4 +266,31 @@ pub fn tune(
     fs::write(out, done.net.to_bytes())?;
     let parent = from.map(|net| net.to_bytes());
     source::record_net(Path::new(out), parent.as_deref(), &sources)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lessons_flow_back_from_the_end() {
+        let sample = |red_to_move, score, result| Sample {
+            board: *Position::initial().board(),
+            red_to_move,
+            score,
+            result,
+        };
+        // Đỏ thắng ván này dù lúc đầu tưởng ngang nhau.
+        let mut game = [
+            sample(true, 0, 2),
+            sample(false, 0, 0),
+            sample(true, 300, 2),
+        ];
+        look_back(&mut game, 0.5);
+        assert!(game[2].score > 300 && game[1].score < 0 && game[0].score > 0);
+        assert!(game[0].score < game[2].score);
+        let mut still = [sample(true, 40, 1)];
+        look_back(&mut still, 0.0);
+        assert_eq!(still[0].score, 40);
+    }
 }

@@ -10,7 +10,12 @@
 //! Cây viết liền: nước của Đỏ, rồi trong ngoặc là mọi nước đáp của Đen, mỗi nước kèm cây tiếp
 //! theo. Ví dụ `f6d7(a5d5f8f9,a5f5d7e9)`. Đỏ luôn đi trước, và thế nào cũng là Đỏ thắng.
 //!
+//! Nhiều lối đi về cùng một thế, nên một nhánh đã viết rồi thì lần sau chỉ ghi `=<số>`. Số đếm từ
+//! 0, theo thứ tự các nhánh có ngoặc viết xong trong dòng. Cây đọc ra vẫn đủ như viết liền.
+//!
 //! Thế trong sách có thêm ba cột ở trước, xem [`BookPuzzle`].
+
+use std::collections::HashMap;
 
 use dt_protocol::{
     Id, Ruleset,
@@ -61,11 +66,12 @@ impl<'a> Packed<'a> {
         trees: &[WinNode],
     ) -> String {
         let mut text = String::new();
+        let mut seen = HashMap::new();
         for (i, tree) in trees.iter().enumerate() {
             if i > 0 {
                 text.push('|');
             }
-            write_tree(tree, &mut text);
+            write_tree(tree, &mut text, &mut seen);
         }
         head(shortest, claim, difficulty, board) + &text
     }
@@ -100,16 +106,22 @@ impl<'a> Packed<'a> {
         }
     }
 
+    /// Các cây thắng, mỗi nước đầu một cây.
+    pub(crate) fn trees(&self) -> Option<Vec<WinNode>> {
+        let mut seen = Vec::new();
+        let trees = self.trees.split('|');
+        trees.map(|tree| read_tree(tree, &mut seen)).collect()
+    }
+
     /// `None` khi cây viết sai dạng. Đúng hay không thì phải qua [`super::verify`].
     pub fn solution(&self, puzzle_id: &Id, version: &Id) -> Option<PuzzleSolution> {
-        let lines = self.trees.split('|').map(read_tree);
         Some(PuzzleSolution {
             puzzle_id: puzzle_id.clone(),
             solution_version: version.clone(),
             proof: Proof::Win {
                 shortest: self.shortest,
                 claim: self.claim,
-                lines: lines.collect::<Option<_>>()?,
+                lines: self.trees()?,
                 rulesets: Ruleset::ALL.to_vec(),
             },
             book_line: Vec::new(),
@@ -166,26 +178,55 @@ fn head(shortest: u32, claim: Claim, difficulty: Difficulty, board: &str) -> Str
     format!("{shortest}{claim} {difficulty} {board} ")
 }
 
-fn write_tree(node: &WinNode, text: &mut String) {
+/// Trả về nhánh viết liền, để nhận ra lần gặp sau.
+fn write_tree(node: &WinNode, text: &mut String, seen: &mut HashMap<String, usize>) -> String {
+    let start = text.len();
     text.push_str(&node.mv);
+    let mut whole = node.mv.clone();
     if node.replies.is_empty() {
-        return;
+        return whole;
     }
+    let before = seen.len();
     for (i, (reply, next)) in node.replies.iter().enumerate() {
-        text.push(if i == 0 { '(' } else { ',' });
+        let open = if i == 0 { '(' } else { ',' };
+        text.push(open);
         text.push_str(reply);
-        write_tree(next, text);
+        whole.push(open);
+        whole.push_str(reply);
+        whole += &write_tree(next, text, seen);
     }
     text.push(')');
+    whole.push(')');
+    match seen.get(&whole) {
+        // Cả nhánh đã có thì mọi nhánh con cũng đã có, nên không có số nào bị bỏ phí.
+        Some(index) => {
+            debug_assert_eq!(seen.len(), before);
+            text.truncate(start);
+            text.push('=');
+            text.push_str(&index.to_string());
+        }
+        None => {
+            seen.insert(whole.clone(), seen.len());
+        }
+    }
+    whole
 }
 
-fn read_tree(text: &str) -> Option<WinNode> {
+fn read_tree(text: &str, seen: &mut Vec<WinNode>) -> Option<WinNode> {
     let mut rest = text;
-    let node = read_node(&mut rest)?;
+    let node = read_node(&mut rest, seen)?;
     rest.is_empty().then_some(node)
 }
 
-fn read_node(rest: &mut &str) -> Option<WinNode> {
+fn read_node(rest: &mut &str, seen: &mut Vec<WinNode>) -> Option<WinNode> {
+    if let Some(after) = rest.strip_prefix('=') {
+        let end = after
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(after.len());
+        let (index, after) = after.split_at(end);
+        *rest = after;
+        return seen.get(index.parse::<usize>().ok()?).cloned();
+    }
     let mut node = WinNode {
         mv: read_move(rest)?,
         replies: Default::default(),
@@ -194,7 +235,7 @@ fn read_node(rest: &mut &str) -> Option<WinNode> {
         *rest = after;
         loop {
             let reply = read_move(rest)?;
-            node.replies.insert(reply, read_node(rest)?);
+            node.replies.insert(reply, read_node(rest, seen)?);
             let end = rest.chars().next()?;
             *rest = &rest[end.len_utf8()..];
             match end {
@@ -203,6 +244,7 @@ fn read_node(rest: &mut &str) -> Option<WinNode> {
                 _ => return None,
             }
         }
+        seen.push(node.clone());
     }
     Some(node)
 }
@@ -211,4 +253,24 @@ fn read_move(rest: &mut &str) -> Option<String> {
     let (mv, after) = rest.split_at_checked(4)?;
     *rest = after;
     Some(mv.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repeated_branch_is_written_once_and_read_back_whole() {
+        let whole = "a0a1(b0b1c0c1(d0d1e0e1),b0b2c0c1(d0d1e0e1),b0b3c0c2(d0d1e0e1,d0d2e0e2))";
+        let mut seen = Vec::new();
+        let tree = read_tree(whole, &mut seen).unwrap();
+        let mut short = String::new();
+        assert_eq!(write_tree(&tree, &mut short, &mut HashMap::new()), whole);
+        assert_eq!(
+            short,
+            "a0a1(b0b1c0c1(d0d1e0e1),b0b2=0,b0b3c0c2(d0d1e0e1,d0d2e0e2))"
+        );
+        assert_eq!(read_tree(&short, &mut Vec::new()), Some(tree));
+        assert_eq!(read_tree("a0a1(b0b1=0)", &mut Vec::new()), None);
+    }
 }

@@ -36,6 +36,8 @@ fn job(name: &str, state: Snapshot, time_ms: u64, nodes: u64) -> EngineJob {
             model: id(MODEL),
         },
         terms: Terms::new(Ruleset::CasualV1, Pace::Standard),
+        cunning: false,
+        manner: None,
         cancel: CancelToken::default(),
     }
 }

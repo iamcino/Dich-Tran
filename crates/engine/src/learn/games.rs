@@ -23,12 +23,14 @@ pub struct Sample {
     pub board: [i8; 90],
     pub red_to_move: bool,
     pub score: i16,
-    /// 2 là thắng, 1 là hòa, 0 là thua.
+    /// 2 là thắng, 1 là hòa, 0 là thua, [`Self::STOPPED`] là ván bị dừng nên không có kết quả.
     pub result: u8,
 }
 
 impl Sample {
     pub const BYTES: usize = 49;
+    /// Ván đi tới [`LONGEST`] lượt mà chưa xong. Đó không phải là hòa, nên chỉ học theo điểm.
+    pub const STOPPED: u8 = 3;
 
     /// 45 byte bàn cờ, mỗi ô bốn bit, rồi lượt, điểm, kết quả.
     pub fn to_bytes(&self) -> [u8; Self::BYTES] {
@@ -49,7 +51,8 @@ impl Sample {
             pair[0] = (byte >> 4) as i8 - 7;
             pair[1] = (byte & 15) as i8 - 7;
         }
-        let good = board.iter().all(|&cell| cell <= 7) && bytes[45] <= 1 && bytes[48] <= 2;
+        let good =
+            board.iter().all(|&cell| cell <= 7) && bytes[45] <= 1 && bytes[48] <= Self::STOPPED;
         good.then(|| Self {
             board,
             red_to_move: bytes[45] == 1,
@@ -275,10 +278,10 @@ pub fn self_play(
     let mut sure = 0;
     let winner = loop {
         if let Some(end) = pos.outcome_under(terms) {
-            break end.winner;
+            break Some(end.winner);
         }
         if pos.ply() >= LONGEST {
-            break Winner::Draw;
+            break None;
         }
         let Some((mv, report)) = think(&mut searcher, &pos, nodes, terms, cancel) else {
             return Vec::new();
@@ -291,10 +294,10 @@ pub fn self_play(
             _ => 0,
         };
         if sure >= SURE_PLIES {
-            break Winner::Red;
+            break Some(Winner::Red);
         }
         if sure <= -SURE_PLIES {
-            break Winner::Black;
+            break Some(Winner::Black);
         }
         if let Some(sample) = quiet(&pos, mv, &report) {
             kept.push((sample, turn));
@@ -303,7 +306,7 @@ pub fn self_play(
     };
     kept.into_iter()
         .map(|(sample, turn)| Sample {
-            result: result(winner, turn),
+            result: winner.map_or(Sample::STOPPED, |winner| result(winner, turn)),
             ..sample
         })
         .collect()
