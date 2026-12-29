@@ -15,7 +15,9 @@ use dt_rules::{Position, Terms};
 use crate::search::{CancelToken, Finish, Limits, MATE_BOUND, Options, Report, Searcher};
 
 /// Một mức sức, từ [`Strength::LEAST`] tới [`Strength::FULL`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(transparent)]
 pub struct Strength(u16);
 
@@ -272,7 +274,11 @@ mod tests {
         for pair in manners.windows(2) {
             assert!(pair[0].nodes <= pair[1].nodes);
             assert!(pair[0].lapse >= pair[1].lapse && pair[0].slack >= pair[1].slack);
-            assert!(pair[0].whim >= pair[1].whim && pair[0].glance <= pair[1].glance && pair[0].trades <= pair[1].trades);
+            assert!(
+                pair[0].whim >= pair[1].whim
+                    && pair[0].glance <= pair[1].glance
+                    && pair[0].trades <= pair[1].trades
+            );
         }
         assert_eq!(Strength::FULL.manner(), None);
         assert_eq!(Strength::new(i32::MAX), Strength::FULL);

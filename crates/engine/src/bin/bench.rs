@@ -445,7 +445,10 @@ fn player(word: &str) -> Result<Player> {
             time: None,
             ..level.limits()
         };
-        return Ok(Player::Engine(limits, matches!(level, Level::Hard | Level::Master)));
+        return Ok(Player::Engine(
+            limits,
+            matches!(level, Level::Hard | Level::Master),
+        ));
     }
     let limits = Limits {
         nodes: numbers(&[word])?[0],

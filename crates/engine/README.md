@@ -57,7 +57,19 @@ Một ván thắng là 100%, hòa là 50%.
 
 `gentle::Manner` nói cách đánh ở một mức sức. Máy vẫn là engine đầy đủ, chỉ nghĩ ít hơn và thỉnh thoảng lơ là như người: có nước chỉ nhìn một tới vài lượt rồi đi, ở mức cho người mới thì có khi đi theo ý thích. Nước lơ là được kiểm lại, và không dùng nếu mất quá mức cho phép hay khi đã thấy chiếu hết. Nhờ vậy máy để lại cơ hội tìm ra được, chứ không cho không quân hay tự dâng ván thắng. Cùng ván, cùng lượt thì vẫn ra cùng nước.
 
-BANG
+Thử bằng người chơi giả, mỗi người 8 lần, mỗi lần 40 ván liền và máy chưa biết gì về họ. Số là phần trăm điểm người chơi được từ ván 21 trở đi:
+
+| Người chơi giả | Điểm cuối | Dễ | Vừa | Khó |
+|---|---:|---:|---:|---:|
+| Mới biết đi quân, nấc 2 | 540 | 72 | 58 | 47 |
+| 60% số nước nhìn 1–3 lượt, còn lại 100 nút | 900 | 74 | 58 | 47 |
+| 30% nhìn vội, còn lại 300 nút | 960 | 70 | 60 | 47 |
+| 20% nhìn vội, còn lại 3.000 nút | 1.200 | 75 | 59 | 50 |
+| Engine gốc 20.000 nút, là mức Vừa cũ | 1.500 | 75 | 65 | 49 |
+| Nấc 7 | 1.500 | 74 | 59 | 48 |
+| Engine đầy đủ 3.000 nút | 2.180 | 75 | 58 | |
+
+Người yếu và trung bình gần đúng tỉ lệ ngay từ năm ván đầu. Người rất mạnh thì cần chừng 10 tới 20 ván. Đây là người chơi giả, chưa đo với người thật. Chạy lại bằng `dt-teach ladder` và `dt-teach climb`.
 
 ## Cách tìm
 

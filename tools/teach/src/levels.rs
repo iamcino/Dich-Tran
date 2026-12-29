@@ -206,17 +206,27 @@ pub fn ladder(pairs: &str, round: &str, sides: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Một lượt đánh liền của một người chơi giả.
+struct Climb {
+    /// Nửa điểm của từng ván.
+    halves: Vec<u64>,
+    plies: usize,
+    rating: i32,
+    machine: i32,
+}
+
 /// Mỗi người chơi giả đánh `games` ván liền với máy ở mức `level`, là một trong bốn mức tự chỉnh. Làm lại `copies` lần. Người chơi bắt đầu như người mới: máy chưa biết gì về họ.
 pub fn climb(level: &str, games: &str, copies: &str, players: &[&str]) -> Result<()> {
     let level = Level::ALL.into_iter().find(|l| l.as_str() == level);
     let level = level.ok_or("không có mức này")?;
     let (games, copies): (usize, u64) = (games.parse()?, copies.parse()?);
-    println!("người chơi | ván 1–5 | 6–10 | 11–20 | 21 về sau: thắng-hòa-thua | điểm cuối | máy | dài");
+    println!(
+        "người chơi | ván 1–5 | 6–10 | 11–20 | 21 về sau: thắng-hòa-thua | điểm cuối | máy | dài"
+    );
     for (number, player) in players.iter().enumerate() {
         let kind = Kind::parse(player)?;
         let next = AtomicU64::new(0);
-        // Mỗi lần: nửa điểm từng ván, số lượt, điểm cuối.
-        let runs = Mutex::new(Vec::new());
+        let runs = Mutex::new(Vec::<Climb>::new());
         everywhere(|_| {
             loop {
                 let copy = next.fetch_add(1, Ordering::Relaxed);
@@ -246,23 +256,29 @@ pub fn climb(level: &str, games: &str, copies: &str, players: &[&str]) -> Result
                     rating = rating.after(machine, half as u32);
                     halves.push(half);
                 }
-                let one = (halves, long, rating.points(), machine.points());
+                let one = Climb {
+                    halves,
+                    plies: long,
+                    rating: rating.points(),
+                    machine: machine.points(),
+                };
                 runs.lock().map_err(|e| e.to_string())?.push(one);
             }
         })?;
         let runs = runs.into_inner().map_err(|e| e.to_string())?;
         let part = |from: usize, to: usize| {
-            let halves = runs.iter().flat_map(|run| run.0.get(from..to.min(games)));
+            let halves = runs
+                .iter()
+                .flat_map(|run| run.halves.get(from..to.min(games)));
             let halves: Vec<u64> = halves.flatten().copied().collect();
             halves.iter().sum::<u64>() as f64 * 50.0 / halves.len().max(1) as f64
         };
         let late = |want: u64| {
-            let late = runs.iter().flat_map(|run| run.0.iter().skip(20));
+            let late = runs.iter().flat_map(|run| run.halves.iter().skip(20));
             late.filter(|&&half| half == want).count()
         };
-        let mean = |f: fn(&(Vec<u64>, usize, i32, i32)) -> f64| {
-            runs.iter().map(f).sum::<f64>() / runs.len().max(1) as f64
-        };
+        let mean =
+            |f: fn(&Climb) -> f64| runs.iter().map(f).sum::<f64>() / runs.len().max(1) as f64;
         println!(
             "{player} | {:.0}% | {:.0}% | {:.0}% | {:.0}%: {}-{}-{} | {:.0} | {:.0} | {:.0}",
             part(0, 5),
@@ -272,9 +288,9 @@ pub fn climb(level: &str, games: &str, copies: &str, players: &[&str]) -> Result
             late(2),
             late(1),
             late(0),
-            mean(|run| f64::from(run.2)),
-            mean(|run| f64::from(run.3)),
-            mean(|run| run.1 as f64) / games.max(1) as f64,
+            mean(|run| f64::from(run.rating)),
+            mean(|run| f64::from(run.machine)),
+            mean(|run| run.plies as f64) / games.max(1) as f64,
         );
     }
     Ok(())

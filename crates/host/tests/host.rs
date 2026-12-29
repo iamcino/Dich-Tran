@@ -981,8 +981,7 @@ mod engine {
                 side: Side::Red,
                 level,
             };
-            host.create_vs_engine(&id(name), alone(None), seat)
-                .unwrap();
+            host.create_vs_engine(&id(name), alone(None), seat).unwrap();
             effort(host, name)
         };
         let later;
@@ -1010,7 +1009,12 @@ mod engine {
         }
         // Mở lại thì ván cũ vẫn đúng sức cũ.
         let host = Host::open(dir.db()).unwrap();
-        let mut on = command("resume", host.state(&id("auto-1")).unwrap().snapshot.rev, "on", None);
+        let mut on = command(
+            "resume",
+            host.state(&id("auto-1")).unwrap().snapshot.rev,
+            "on",
+            None,
+        );
         on.match_id = id("auto-1");
         assert!(host.submit(&id("r"), on).unwrap().ok);
         assert_eq!(effort(&host, "auto-1"), Some(later));
