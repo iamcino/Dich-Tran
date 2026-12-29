@@ -11,7 +11,7 @@ use std::{
 
 use dt_engine::{
     CancelToken, Finish, Level, Limits, Model, Options, Searcher,
-    gentle::{Manner, Rating, Strength, choose, rival},
+    gentle::{Manner, Scale, Strength, choose},
     learn::opening,
 };
 use dt_rules::{Color, Move, Position, Winner};
@@ -72,7 +72,7 @@ impl Seat {
 
     /// Bản máy ở mức sức `strength`. Hết sức thì tính bằng một triệu nút cho nhanh.
     fn at(strength: Strength) -> Self {
-        Self::new(match strength.manner() {
+        Self::new(match Scale::COMMON.manner(strength) {
             Some(manner) => Kind::Step(manner),
             None => Kind::Full(1_000_000),
         })
@@ -233,14 +233,12 @@ pub fn climb(level: &str, games: &str, copies: &str, players: &[&str]) -> Result
                 if copy >= copies {
                     return Ok(());
                 }
-                let mut rating = Rating::default();
+                let mut rating = Scale::COMMON.newcomer();
                 let mut halves = Vec::with_capacity(games);
                 let mut long = 0;
-                let mut machine = Strength::LEAST;
+                let mut machine = Strength::new(0);
                 for turn in 0..games {
-                    machine = level
-                        .wanted(rating.points())
-                        .map_or(Strength::FULL, |wanted| rival(rating, wanted));
+                    machine = Scale::COMMON.machine(level, rating);
                     let (mut us, mut them) = (Seat::at(machine), Seat::new(kind));
                     let id = (number as u64 + 1) * 10_000_000 + copy * 10_000 + turn as u64;
                     let start = Position::initial();

@@ -89,7 +89,8 @@ edition đã lưu. Windows CI và kiểm thử desktop thật là hai cổng ri�
 Chọn Cờ úp trong bộ luật trên trang chủ để chơi hai người cùng máy, từ thế
 chuẩn. Host chịu trách nhiệm nước hợp lệ, bốc quân và lưu SQLite; với
 hai người, desktop chỉ nhận projection công khai dù cùng một danh tính giữ hai ghế.
-Nút “Đổi: đấu máy” chuyển sang đấu với máy, chọn bên và mức Dễ, Vừa hoặc Khó.
+Nút “Đổi: đấu máy” chuyển sang đấu với máy, chọn bên và một trong năm mức như cờ thường.
+Mức Thích nghi đi theo điểm cờ úp, tính riêng với điểm cờ thường.
 Khi đó desktop chỉ nhận góc nhìn của ghế người chơi, và máy chỉ nhận góc nhìn
 của ghế máy, nên không bên nào biết hơn luật cho phép.
 Quân úp không có chữ chỉ danh tính; sau nước được commit mới xuất hiện mặt

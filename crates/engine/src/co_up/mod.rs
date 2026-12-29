@@ -6,11 +6,13 @@
 pub mod arena;
 mod eval;
 mod job;
+mod play;
 mod search;
 mod view;
 
 pub use eval::Weights;
 pub(crate) use job::Task;
 pub use job::{Job, MODEL};
+pub use play::Player;
 pub use search::{Best, Knobs, Searcher, WIN, change};
 pub use view::View;

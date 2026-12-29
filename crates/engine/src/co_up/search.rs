@@ -17,7 +17,7 @@ use crate::{
 
 /// Thắng ngay. Trừ số lượt tới lúc thắng.
 pub const WIN: i32 = 20_000;
-const WIN_BOUND: i32 = WIN - 1_000;
+pub(super) const WIN_BOUND: i32 = WIN - 1_000;
 const INFINITY: i32 = 30_000;
 /// Khi lấy trung bình, thắng chắc cũng chỉ tính bằng chừng này, để một khả năng hiếm không át hết.
 const MOST: i32 = 3_000;
@@ -109,10 +109,35 @@ impl Searcher {
         view: &View,
         limits: Limits,
         cancel: &CancelToken,
+        on_depth: impl FnMut(&Best),
+    ) -> Option<Best> {
+        self.run(view, None, limits, cancel, on_depth)
+    }
+
+    /// Như [`Searcher::search`], nhưng ở gốc chỉ xét `only`. `only` phải là nước hợp lệ.
+    pub fn search_move(
+        &mut self,
+        view: &View,
+        only: Move,
+        limits: Limits,
+        cancel: &CancelToken,
+    ) -> Option<Best> {
+        self.run(view, Some(only), limits, cancel, |_| {})
+    }
+
+    fn run(
+        &mut self,
+        view: &View,
+        only: Option<Move>,
+        limits: Limits,
+        cancel: &CancelToken,
         mut on_depth: impl FnMut(&Best),
     ) -> Option<Best> {
         self.table.start_search(true);
-        let moves = view.legal_moves();
+        let moves = match only {
+            Some(only) => vec![only],
+            None => view.legal_moves(),
+        };
         let &first = moves.first()?;
         let mut run = Run {
             view: view.weighed(self.weights),
@@ -123,6 +148,7 @@ impl Searcher {
             started: Instant::now(),
             nodes: 0,
             stopped: false,
+            only,
             root: Some((-INFINITY, first)),
             killers: [[None; 2]; DEEPEST + 2],
             history: vec![0; super::view::CODES * 90],
@@ -151,7 +177,8 @@ impl Searcher {
             let late = limits
                 .time
                 .is_some_and(|t| run.started.elapsed() > t * 3 / 5);
-            if moves.len() == 1 || value.abs() >= WIN_BOUND || late {
+            let forced = moves.len() == 1 && only.is_none();
+            if forced || value.abs() >= WIN_BOUND || late {
                 break;
             }
         }
@@ -168,6 +195,8 @@ struct Run<'a> {
     started: Instant,
     nodes: u64,
     stopped: bool,
+    /// Nước duy nhất được xét ở gốc.
+    only: Option<Move>,
     /// Nước tốt nhất ở gốc của vòng đang tìm.
     root: Option<(i32, Move)>,
     killers: [[Option<Move>; 2]; DEEPEST + 2],
@@ -289,6 +318,9 @@ impl Run<'_> {
 
         let mut moves = std::mem::take(&mut self.buffers[ply]);
         self.rank(ply, hint, false, &mut moves);
+        if let Some(only) = self.only.filter(|_| ply == 0) {
+            moves.retain(|&(_, mv)| mv == only);
+        }
         let first_alpha = alpha;
         let (mut best, mut best_move, mut tried) = (-INFINITY, None, 0);
         for index in 0..moves.len() {
@@ -367,13 +399,11 @@ impl Run<'_> {
         } else {
             Bound::Upper
         };
-        self.table.put(
-            key,
-            depth as u8,
-            bound,
-            to_table(best, ply),
-            Some(best_move),
-        );
+        if ply > 0 || self.only.is_none() {
+            let score = to_table(best, ply);
+            self.table
+                .put(key, depth as u8, bound, score, Some(best_move));
+        }
         best
     }
 

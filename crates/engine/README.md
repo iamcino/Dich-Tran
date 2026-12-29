@@ -9,8 +9,9 @@ Engine Cờ tướng của Dịch Trận, do đội B phụ trách. Viết bằn
 - Máy chỉ nhận `CoUpSnapshot` đã lọc cho ghế của nó, đúng những gì một người ngồi chỗ đó được thấy. Nó không biết quân úp nào là quân gì, và không biết quân úp nào của mình đã bị ăn.
 - Nước lật quân có nhiều kết quả. Điểm của nó là trung bình theo xác suất từng quân còn trong túi. Mỗi nước lật thử trước với một quân "giá trung bình", nước nào có vẻ hơn mới xét từng khả năng.
 - Chấm điểm bằng tay: giá quân, chỗ đứng, và quân úp tính 60% giá trung bình của túi. Tính cao hơn thì máy ngại lật quân. Chưa có mạng học.
-- Dễ tìm 300 nút, Vừa 10.000 nút, Khó nghĩ 5 giây. Đều một luồng.
-- Các mức cách nhau rõ: Dễ thắng cả 80 ván trước máy đi bừa và được 66,7 ± 6,9% trước máy chỉ nhìn một lượt; Vừa được 90,8 ± 4,9% trước Dễ (120 ván); 60.000 nút, ít hơn mức Khó thật, được 82,5 ± 8,4% trước Vừa (60 ván). Chưa đo với người chơi hay engine cờ úp khác.
+- Năm mức chơi như cờ thường, cùng tỉ lệ thắng nhắm tới, xem [Mức chơi](#mức-chơi). Điểm luyện tập tính riêng, vì giỏi cờ thường chưa chắc giỏi cờ úp. Người mới bắt đầu ở 400 điểm. Đều một luồng. Ván tạo trước khi có cách này vẫn là 300 nút, 10.000 nút và 5 giây.
+- Kỳ Tiên biết gài (`src/co_up/play.rs`), nhưng chỉ khi đối thủ trong ván này đã mất trung bình từ 20 điểm mỗi nước, không tính lượt có quân vừa lật. Không gài bằng nước lật quân. Số đo ở `tools/teach/TIEN-DO.md`.
+- Các ngân sách cũ cách nhau rõ: 300 nút thắng cả 80 ván trước máy đi bừa và được 66,7 ± 6,9% trước máy chỉ nhìn một lượt; 10.000 nút được 90,8 ± 4,9% trước 300 nút (120 ván); 60.000 nút được 82,5 ± 8,4% trước 10.000 nút (60 ván). Chưa đo với người chơi hay engine cờ úp khác.
 - `cino-co-up match <A> <B> <nút hoặc 100ms> <số cặp> <đợt>` cho hai bộ số đấu nhau. Mỗi cặp đánh hai ván đổi màu với cùng thứ tự bốc quân.
 
 ## Dùng từ desktop
@@ -47,7 +48,7 @@ Một ván thắng là 100%, hòa là 50%.
 ### Điểm luyện tập
 
 - `gentle::Rating` là điểm của người chơi trước máy, `gentle::Strength` là sức của máy, cùng một thang. Hơn 400 điểm là chừng 10 thắng 1 thua. Thang này đo bằng ván tự đấu giữa các nấc sức trên máy phát triển. Nó không phải Elo thi đấu, và chưa đối chiếu với người thật.
-- Host tính lại điểm từ các ván cờ thường đã xong với máy trong tệp ván. Không gửi đi đâu, không giữ tổng riêng. Cờ chấp, cờ thế, lượt giải thế và ván dưới 10 lượt không tính. Cờ úp chưa có điểm.
+- Host tính lại điểm từ các ván cờ thường đã xong với máy trong tệp ván. Không gửi đi đâu, không giữ tổng riêng. Cờ chấp, cờ thế, lượt giải thế và ván dưới 10 lượt không tính. Cờ úp có điểm riêng, tính từ các ván cờ úp với máy.
 - Điểm cộng trừ theo sức mà máy thật sự dùng trong ván đó, nên thắng máy đang nương tay thì được ít hơn thắng máy mạnh.
 - Sức chốt lúc tạo ván và ghi cùng ván. Mở lại thì vẫn đúng sức cũ, giữa ván không đổi.
 - Người mới bắt đầu ở 800 điểm. Vài ván đầu đổi nhiều để mau tìm đúng sức, về sau đổi chậm, trừ khi thắng hay thua liền nhiều ván hơn hẳn mức bình thường.
