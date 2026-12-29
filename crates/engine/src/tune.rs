@@ -148,6 +148,9 @@ tune! {
     trap_margin = 0, 0, 60;
     /// Được kém thêm nhiều nhất chừng này khi đối phương trong ván này hay mất điểm.
     trap_bold = 0, 0, 100;
+    /// 1 là cân bẫy bằng cái giá thật và tỉ lệ đối phương mắc bẫy trong ván, thay vì trừ cả
+    /// phần được phép kém.
+    trap_price = 0, 0, 1;
     /// Được kém thêm nhiều nhất chừng này khi mình đang thua.
     trap_desperate = 0, 0, 200;
     /// Đối phương mắc bẫy thì mình phải hơn thêm ít nhất chừng này.

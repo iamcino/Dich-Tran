@@ -241,6 +241,53 @@ dt-teach plan - 40000 1500 0.5 plan.bin   # nút mỗi thế, giây, phần đ�
 cuộc đánh bốn ván: hai bản, mỗi bản cầm hai màu, cùng một đối thủ. Đối thủ `rush=25,-` là chính engine này, 25% số
 nước chỉ nhìn một tới bốn lượt rồi đi luôn. Đây là người chơi giả, chưa đo với người thật.
 
+### Bản đầy đủ và ba thước đo
+
+Bản đầy đủ là `Options::default()` cộng `Tune::cunning()`, dùng cho Kiện tướng và làm nền cho mọi lần thử sau. Mỗi
+bản đầy đủ được xét theo ba hàng: **sức** (thắng, hòa, thua ở thời gian thật), **độ quái** (đối thủ mắc bẫy, đổi hòa
+thành thắng, thế khó giải được), **trải nghiệm** (người chơi các trình độ được đúng phần điểm của mức mình chọn).
+
+| Hàng | Phép đo | Kết quả | Loại số |
+|---|---|---|---|
+| Sức | Bản đầy đủ và cùng engine tắt hết kỹ năng, cùng đánh một đối thủ 20% nước đi vội; 0,1 giây, đối thủ 0,25 giây; 120 ván mỗi bản | 86-33-1 và 88-32-0 | Người chơi giả |
+| Độ quái | Như trên nhưng 20.000 nút, đối thủ 60.000 nút; 200 ván mỗi bản | 134-56-10 và 119-72-9, hơn 3,5 ± 4,9 điểm phần trăm; đối thủ lỗi 9,2% sau bẫy, 1,2% sau nước thường | Người chơi giả |
+| Trải nghiệm | `climb`, bảy người chơi giả, 8 lần 40 ván | Dễ 70–75%, Vừa 58–65%, Khó 47–51%, Tự động 57–68% | Người chơi giả |
+
+Ở 0,1 giây chỉ 4% số nước là bẫy, ở số nút cố định là 27%: gài cần thời gian. Kiện tướng nghĩ 5 giây nên giống cột
+số nút hơn, nhưng chưa đo ở 5 giây.
+
+### Bảng kỹ năng
+
+Mỗi chặng nâng hàng yếu nhất. Số trong ngoặc là số ván hoặc số thế.
+
+| Kỹ năng | Thước đo | Hiện giờ | Việc kế |
+|---|---|---|---|
+| Khai cuộc | Bỏ kho khỏi bản đầy đủ | Không có kho thì kém bản thường 3,2 ± 5,9; có kho thì hơn 3,5 ± 4,9 (200) | Kho rộng hơn, dựng bằng mạng mới |
+| Trung cuộc nước 20–30 | Điểm mất từ nước 20 tới 30 trong ván thua đối chứng | 82 trên 110 ván thua là đuối dần ở đoạn này | Chỉnh số ở nhiều nút hơn; mạng theo ô Tướng |
+| Gài | Lỗi của đối thủ sau bẫy | 9,2% so với 1,2% (200) | Cân bằng cái giá thật và tỉ lệ mắc trong ván (`trap_price`) |
+| Biết địch | Như trên | Chưa đo riêng | Cùng phép thử `trap_price` |
+| Nhịp độ | Bỏ `vary` khỏi bản đầy đủ | Đang đo | |
+| Giữ thế không thua | Số ván thua của bản đầy đủ | 10 trên 200 | |
+| Đổi hòa thành thắng | Bỏ `dislike_draw` | Đang đo; giữ bàn căng (`tension`) thì không giúp: 10 là +0,5 ± 6,6, 25 là −11 ± 9,4 (100) | |
+| Thí quân, giải thế | Thế sách thấy thắng trong 300.000 nút | 245 trên 279, cách thường 234 | Nhân phụ canh nước thí (`mate_look`) |
+| Tàn cuộc | Chưa có thước riêng | | Bộ thế tàn cuộc từ ván của mình |
+| Luật thi đấu | Điểm trước đối chứng theo luật thi đấu | 8,0%, luật thường 39,5% | Dùng luật cấm chiếu dai, hết nước là thua làm vũ khí |
+
+### Mạng của đợt này
+
+8.000 nút mỗi nước, khai cuộc ngẫu nhiên, đấu với mạng trong ứng dụng:
+
+| Mạng | Học từ | Kết quả |
+|---|---|---|
+| n3 | Chỉ ván mới, ván dừng không tính là hòa | −27,9 ± 18,2 Elo |
+| n4 | Dữ liệu cũ lẫn ván mới | +6,4 ± 17,1 (600 ván) |
+| k4 | Như n4, chia bốn nhóm theo ô Tướng | **+12,7 ± 12,4 (1.200 ván)**, còn phải đấu ở thời gian thật |
+
+### Cờ úp
+
+Cùng cách nương tay và cùng năm mức, nhưng thang sức và điểm người chơi riêng. Đo bằng `cino-co-up climb`, sáu người
+chơi giả, 8 lần 40 ván, từ ván 21: Dễ 70–78%, Vừa 58–64%, Khó 44–53%, Tự động 54–66%.
+
 ## Báo cáo ngoài đã đọc
 
 Các báo cáo học từ cờ vua, cờ vây và cờ Shogi (Cino gửi, 2026-12-28 tới 29) là điều cần kiểm, không phải kết quả
