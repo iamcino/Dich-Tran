@@ -4121,7 +4121,10 @@ impl App {
             self.home_mode_tile(
                 c,
                 row,
-                (&entry.title, &format!("{goal} · {difficulty}")),
+                (
+                    entry.title.split(" (").next().unwrap_or(&entry.title),
+                    &format!("{goal} · {difficulty}"),
+                ),
                 Click::PuzzleSelect(i),
                 self.puzzle_selected == i,
                 s,
@@ -4177,27 +4180,45 @@ impl App {
             PuzzleGoal::RedWin => "Mục tiêu: Đỏ thắng",
             PuzzleGoal::Draw => "Mục tiêu: giữ hòa",
         };
+        let (title, meaning) = entry
+            .title
+            .split_once(" (")
+            .map_or((entry.title.as_str(), None), |(title, meaning)| {
+                (title, meaning.strip_suffix(')'))
+            });
         c.text(
             &self.heading,
-            &entry.title,
+            title,
             [rx, r.y + 30. * s],
             23. * s,
             self.text_tone(),
             false,
         );
+        let mut detail_y = r.y + 52. * s;
+        if let Some(meaning) = meaning {
+            self.puzzle_text(
+                c,
+                meaning,
+                [rx, rw - 8. * s],
+                &mut detail_y,
+                s,
+                self.muted_tone(),
+            );
+        }
         c.text(
             &self.font,
             goal,
-            [rx, r.y + 61. * s],
+            [rx, detail_y + 9. * s],
             17. * s,
             self.accent_tone(),
             false,
         );
+        let preview_top = detail_y + 23. * s;
         let preview = Rect {
             x: rx,
-            y: r.y + 75. * s,
+            y: preview_top,
             width: rw,
-            height: r.height - 201. * s,
+            height: (bottom - 126. * s - preview_top).max(1.),
         };
         if let Some(geo) = BoardGeometry::fit(preview, Orientation::RedBelow) {
             self.material_preview.paint(
@@ -4307,7 +4328,14 @@ impl App {
             s,
             self.accent_tone(),
         );
-        self.rail_text(c, &title, [left, rail], &mut yy, s, self.text_tone());
+        self.rail_text(
+            c,
+            title.split(" (").next().unwrap_or(&title),
+            [left, rail],
+            &mut yy,
+            s,
+            self.text_tone(),
+        );
         yy += 8. * s;
         self.rail_text(
             c,
@@ -6048,13 +6076,13 @@ impl App {
         let s = l.scale;
         self.board.paint_capture_drawer(c, r, s);
         let name = if side == Side::Red {
-            "Đỏ bắt"
+            "Đỏ ăn"
         } else {
-            "Đen bắt"
+            "Xanh ăn"
         };
         c.text(
             &self.heading,
-            &format!("{name} · {}", cells.len()),
+            &format!("{name}: {}", cells.len()),
             [r.x + 10. * s, r.y + 14. * s],
             14. * s,
             IVORY,
@@ -7690,7 +7718,7 @@ mod view_tests {
         let tree = app.accessibility_tree(&Layout::new(size, 1., app.orientation).unwrap());
         assert!(tree.nodes.iter().any(|(_, node)| node
             .label()
-            .is_some_and(|label| label.contains("Đỏ bắt 1 quân: Tốt Đen"))));
+            .is_some_and(|label| label.contains("Đỏ đã ăn 1 quân: Tốt Đen"))));
         assert_eq!(app.model.snapshot().unwrap(), &original);
         if let Some(dir) = std::env::var_os("DT_CAPTURE_EVIDENCE_DIR") {
             std::fs::create_dir_all(&dir).unwrap();

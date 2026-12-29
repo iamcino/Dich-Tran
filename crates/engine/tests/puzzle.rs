@@ -630,7 +630,20 @@ fn the_bundled_library_matches_the_files() {
     assert_eq!(library.version(), &catalog.catalog_version);
     assert!(library.puzzles().len() > catalog.puzzles.len());
     for (puzzle, entry) in library.puzzles().iter().zip(&catalog.puzzles) {
-        assert_eq!(*puzzle, catalog.public(entry).unwrap());
+        // The bundled UI projects Vietnamese names without changing the source
+        // catalog, keys, rule terms, positions, or proof references.
+        let mut expected = catalog.public(entry).unwrap();
+        expected.title = match (entry.puzzle_id.as_str(), entry.original_title.as_str()) {
+            ("song-lo-khuy-ngu", "雙鷺窺魚") => "Song lộ khuy ngư (Hai cò rình cá)".into(),
+            ("thu-binh-bai-chien", "收兵罷戰") => {
+                "Thu binh bãi chiến (Thu quân, ngừng trận)".into()
+            }
+            ("hong-mon-toai-dau", "鴻門碎斗") => {
+                "Hồng Môn toái đẩu (Đập đấu ở Hồng Môn)".into()
+            }
+            _ => expected.title,
+        };
+        assert_eq!(*puzzle, expected, "{}", entry.puzzle_id.as_str());
         assert!(puzzle.can_start_mvp());
         let Study {
             view: study,

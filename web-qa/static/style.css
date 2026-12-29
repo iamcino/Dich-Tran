@@ -60,3 +60,24 @@ footer details{max-width:850px}footer summary{color:var(--paper);min-height:44px
 
 .consent{width:100%;max-width:760px;border:1px solid var(--line);padding:14px;display:grid;gap:12px;color:var(--paper);background:var(--surface)}.consent[hidden],#consentBoth[hidden]{display:none}.consent label{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--paper)}.consent pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;color:var(--muted)}footer a{color:var(--gold)}
 @media(orientation:landscape) and (max-height:550px) and (min-width:600px){.consent{grid-column:1/-1}}
+
+/* The journal header is one row at every viewport; keep the live ply count
+   alongside its label instead of inheriting the wrapping ledger subtitles. */
+.ledger.journal > summary{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center}
+.ledger.journal > summary > span{min-width:0;overflow-wrap:anywhere}
+.ledger.journal > summary > small{white-space:nowrap;text-align:right;min-width:max-content;font-variant-numeric:tabular-nums;flex:none}
+.ledger.journal > summary::after{justify-self:end}
+/* Information is a secondary action; 44px touch target, not a tiny glyph. */
+.rule-field{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:4px 8px;align-items:center;min-width:0;grid-column:1/-1}
+.rule-field > label{grid-column:1/-1}
+.rule-field select,.covered-rule-note{grid-column:1;grid-row:2;min-width:0;width:100%}
+.rule-info{grid-column:2;grid-row:2;justify-self:end;display:grid;place-items:center;width:44px;height:44px;border:1px solid var(--line);border-radius:50%;color:var(--gold);background:var(--surface);font:600 1.15rem/1 Georgia,serif;text-decoration:none}
+.rule-info:hover{filter:brightness(1.1)}
+.rule-info:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+.covered-rule-note{margin:0;font-size:.95rem;color:var(--paper)}
+.trays span{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+.action-rail{grid-template-columns:repeat(2,minmax(0,1fr))}
+.setup #quick{grid-column:1/-1}
+
+@media(max-width:500px){.setup .ledger-body > label:has(#control),.setup .ledger-body > label:has(#startType){grid-column:1/-1}}

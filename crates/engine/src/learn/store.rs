@@ -36,6 +36,10 @@ struct Pointer {
     /// Không có là bản kèm ứng dụng.
     current: Option<String>,
     previous: Option<String>,
+    /// Bản kèm ứng dụng lúc ghi. Ứng dụng kèm bản khác thì các bản tự học trước đó thôi được dùng,
+    /// vì chúng chỉ hơn bản kèm cũ.
+    #[serde(default)]
+    bundled: String,
 }
 
 /// Thư mục chứa các mạng đã qua kiểm định. Chỉ một tiến trình ghi một lúc.
@@ -101,7 +105,9 @@ impl ModelStore {
         fs::read(self.dir.join("active.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .filter(|pointer: &Pointer| pointer.schema == SCHEMA)
+            .filter(|pointer: &Pointer| {
+                pointer.schema == SCHEMA && pointer.bundled == Model::bundled().id()
+            })
             .unwrap_or_default()
     }
 
@@ -110,6 +116,7 @@ impl ModelStore {
             schema: SCHEMA,
             current,
             previous,
+            bundled: Model::bundled().id().to_owned(),
         };
         write_whole(
             &self.dir.join("active.json"),

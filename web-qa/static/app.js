@@ -1,7 +1,10 @@
 import {openEngine} from "./wasi.js";
 import {SoundDesk} from "./audio.js";
+import {createResultSeal,resultInfo} from "./result.mjs";
 import {contributionResult,declaredActors,withConsentV2} from "./consent.mjs";
 const $=id=>document.getElementById(id), canvas=$("board"), wrap=$("boardWrap"), ctx=canvas.getContext("2d",{alpha:true});
+const resultSeal=createResultSeal($);let lastTerminal=null;
+function setHint(text){$("hint").textContent=text;$("hint").hidden=!text}
 let e, soundDesk, motion=null, motionGeneration=0, matchSerial=0, worker, generation=0, pending=false, flipped=false, focusSq=85, ptr=null;
 let game={mode:"machine",side:"red",level:1,rule:0}, config={...game};
 let undoCount=0, consentDecided=false, consentPayload=null, consentPending=false, consentSending=false, consentKey=null,consentFinal=null;
@@ -11,7 +14,7 @@ function savePrefs(){try{localStorage.setItem("dt-web-qa-preferences",JSON.strin
 const coord=n=>String.fromCharCode(97+n%9)+(9-Math.floor(n/9));
 function configFromUI(){return {mode:$("mode").value,side:$("side").value,level:+$("level").value,rule:+$("rule").value};}
 function updateSetup(){
-  config=configFromUI();const machine=config.mode==="machine";$("side").disabled=!machine;$("level").disabled=!machine;
+  config=configFromUI();$("ruleHelp").href="./rules.html#"+(["casual-v1","wxf-2018","cxa-2020"][config.rule]||"casual-v1");const machine=config.mode==="machine";$("side").disabled=!machine;$("level").disabled=!machine;
   $("setupSummary").textContent=(machine?"Đấu máy":"Đấu tại chỗ")+" · "+["Phổ thông","WXF 2018","CXA 2020"][config.rule];
 }
 function materialSummary(){ $("materialSummary").textContent=["Gỗ mật","Sơn mài","Giấy mực","Khảm trai"][prefs.board]+" · "+["Sứ","Gỗ khắc","Ngọc","Đồng"][prefs.piece];}
@@ -64,12 +67,17 @@ function paintBoard(){
 function render(){
   if(!e)return;paintBoard();
   const turn=e.dt_turn(),status=e.dt_status(),ply=e.dt_ply(),captR=e.dt_capture_count(0),captB=e.dt_capture_count(1);
-  $("redCaptured").textContent="Đỏ bắt · "+captR;$("blackCaptured").textContent="Xanh bắt · "+captB;
+  $("redCaptured").textContent="Đỏ ăn: "+captR;$("blackCaptured").textContent="Xanh ăn: "+captB;
   $("redPlayer").classList.toggle("active",turn===0&&status<2);$("blackPlayer").classList.toggle("active",turn===1&&status<2);
   $("redName").textContent=game.mode==="local"?"Người chơi":game.side==="red"?"Bạn":"Máy";
   $("blackName").textContent=game.mode==="local"?"Người chơi":game.side==="black"?"Bạn":"Máy";
   $("status").textContent=status>=2?["","","Đỏ thắng","Xanh thắng","Hòa cờ"][status]:pending?"Máy đang nghĩ…":(turn===0?"Đỏ":"Xanh")+" đến lượt"+(status===1?" · Bị chiếu":"");
-  $("hint").textContent=status>=2?"Bắt đầu ván mới để chơi tiếp.":pending?"Máy đang tìm nước hợp lệ.":e.dt_selected()>=0?"Chạm ô đích hoặc chọn quân khác.":"Chạm quân rồi chạm ô muốn tới.";
+  const outcome=status>=2?resultInfo(["","","red","black","draw"][status],null,game.mode==="machine"?(game.side==="red"?"black":"red"):null):null;
+  const key=outcome?matchSerial+":"+status:null;
+  if(outcome)$("status").textContent=outcome.title;
+  resultSeal.update(outcome,key,{show:!motion,animate:key!==lastTerminal});
+  if(outcome&&!motion)lastTerminal=key;
+  setHint(pending?"Máy đang tìm nước hợp lệ.":"");
   $("undo").disabled=!canUndo();
   maybeConsent(status);
   $("plyLabel").textContent=ply+" nước";
@@ -166,7 +174,7 @@ function requestMachine(){
     pending=false;
     const priorCapture=e.dt_capture_count(0)+e.dt_capture_count(1);
     if(m.error||m.ply!==e.dt_ply()||!machineTurn()||m.move===65535||!e.dt_apply_move(m.move>>>7,m.move&127)){
-      render();$("status").textContent="Máy chưa đi được";$("hint").textContent=m.error?"Lỗi engine trong trình duyệt. Thử bắt đầu ván mới.":"Không có nước máy được xác nhận.";return;
+      render();$("status").textContent="Máy chưa đi được";setHint(m.error?"Lỗi engine trong trình duyệt. Thử bắt đầu ván mới.":"Không có nước máy được xác nhận.");return;
     }
     presentMove(priorCapture);
   };
@@ -216,4 +224,4 @@ try{
   e=await openEngine();soundDesk=new SoundDesk(e,prefs,savePrefs,$("voiceStatus"),$("musicStatus"));applyPrefs();e.dt_materials(prefs.board,prefs.piece);$("loading").hidden=true;
   for(const id of ["new","quick","flip","boardMaterial","pieceMaterial"])$(id).disabled=false;
   start(configFromUI());
-}catch(error){$("loading").textContent="Không mở được bản web";$("status").textContent="Lỗi tải WebAssembly";$("hint").textContent=String(error.message||error);}
+}catch(error){$("loading").textContent="Không mở được bản web";$("status").textContent="Lỗi tải WebAssembly";setHint(String(error.message||error));}

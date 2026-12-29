@@ -191,7 +191,9 @@ impl Tune {
     /// Thêm phần gài bẫy, cho lúc ngồi đánh với người.
     pub(crate) const fn cunning(self) -> Self {
         Self {
-            trap: 10,
+            weave: 5,
+            guess: 1024,
+            trap: 25,
             trap_margin: 0,
             trap_gain: 80,
             trap_bold: 60,

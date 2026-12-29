@@ -155,6 +155,12 @@ struct Tried {
     model: String,
     nodes: u64,
     boards: HashSet<String>,
+    /// Đợt đang thử và các thế đã thử xong trong đợt đó, để bị dừng rồi chạy tiếp thì đợt vẫn thử
+    /// đúng chừng ấy thế.
+    #[serde(default)]
+    round: u64,
+    #[serde(default)]
+    now: HashSet<String>,
 }
 
 /// Nơi tự học: `dir` giữ dữ liệu tự đấu và chỗ đang làm dở.
@@ -349,7 +355,7 @@ impl Learner {
     ) -> Result<(), LearnError> {
         let solved: HashSet<String> = self.solved()?.iter().map(|line| board(line)).collect();
         let path = self.dir.join("tried.json");
-        let tried: Tried = fs::read(&path)
+        let mut tried: Tried = fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .filter(|tried: &Tried| {
@@ -359,14 +365,23 @@ impl Learner {
                 model: model.id().to_owned(),
                 nodes: plan.puzzle_nodes,
                 boards: HashSet::new(),
+                round,
+                now: HashSet::new(),
             });
+        if tried.round != round {
+            tried.round = round;
+            tried.now.clear();
+        }
         let all: Vec<&str> = self.open.lines().collect();
         // Mỗi đợt bắt đầu ở một chỗ khác, để bản nào cũng có lúc tới các thế cuối danh sách.
         let first = (round as usize).wrapping_mul(plan.puzzles) % all.len().max(1);
         let turn = || all.iter().cycle().skip(first).take(all.len());
         let new =
             |fen: &&&str| !solved.contains(&board(fen)) && !tried.boards.contains(&board(fen));
-        let list: Vec<&str> = turn().filter(new).take(plan.puzzles).copied().collect();
+        let now = |fen: &&&str| tried.now.contains(&board(fen));
+        let turn = turn().filter(|fen| now(fen) || new(fen));
+        let list = turn.take(plan.puzzles).filter(|fen| !now(fen));
+        let list: Vec<&str> = list.copied().collect();
         let of = list.len();
         let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let tried = Mutex::new(tried);
@@ -394,6 +409,7 @@ impl Learner {
                 }
                 let mut tried = tried.lock().unwrap_or_else(PoisonError::into_inner);
                 tried.boards.insert(board(fen));
+                tried.now.insert(board(fen));
                 write_whole(&path, &serde_json::to_vec(&*tried)?)?;
                 drop(tried);
                 let done = done.fetch_add(1, Ordering::Relaxed) + 1;

@@ -3,7 +3,7 @@
 <meta name="theme-color" content="#1a130d"><meta name="description" content="Bản web thử nghiệm bàn cờ và engine Dịch Trận, chạy Rust WebAssembly thật.">
 <title>Dịch Trận · Kỳ đài</title><link rel="icon" href="./logo.png">
 <link rel="stylesheet" href="./cino-material/material.css"><link rel="stylesheet" href="./cino-material/tet.css">
-<link rel="stylesheet" href="./style.css"></head>
+<link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./result.css"></head>
 <body>
 <header class="masthead"><div class="brand"><img src="./logo-full.png" alt="" width="56" height="56"><div><h1>Dịch Trận</h1><span>Sở Hà · Hán Giới</span></div></div>
 <div class="header-actions"><button id="light" class="quiet-key" type="button" aria-pressed="false">Đèn · Đêm</button><button id="audioOpen" class="quiet-key" type="button" aria-controls="audioPanel" aria-expanded="false">Âm thanh</button></div></header>
@@ -11,12 +11,12 @@
 <section class="table" aria-label="Bàn cờ">
 <div class="players"><div class="player red" id="redPlayer"><span class="dot" aria-hidden="true"></span><strong>Đỏ</strong><small id="redName">Người chơi</small></div>
 <div class="player blue" id="blackPlayer"><span class="dot" aria-hidden="true"></span><strong>Xanh</strong><small id="blackName">Máy</small></div></div>
-<div class="status" id="status" role="status" aria-live="polite">Đang tải luật và engine…</div>
-<div class="board" id="boardWrap"><canvas id="board" tabindex="0" aria-label="Bàn cờ tướng. Chạm quân rồi chạm đích; dùng phím mũi tên và Enter."></canvas><div id="loading" class="loading">Đang mở kỳ án…</div></div>
-<div class="trays"><span id="redCaptured">Đỏ bắt · 0</span><span id="blackCaptured">Xanh bắt · 0</span></div>
-<p class="instructions" id="hint">Chạm quân rồi chạm ô muốn tới.</p><div class="sr" id="focusLabel" aria-live="polite"></div>
+<div class="status-stack"><div class="status" id="status" role="status" aria-live="polite">Đang tải luật và engine…</div>
+<p id="resultNote" class="result-note" aria-live="polite" hidden></p></div><div class="board" id="boardWrap"><canvas id="board" tabindex="0" aria-label="Bàn cờ tướng. Chạm quân rồi chạm đích; dùng phím mũi tên và Enter."></canvas><div id="loading" class="loading">Đang mở kỳ án…</div><div id="resultBanner" class="result-banner" role="group" aria-labelledby="resultTitle" hidden><span id="resultSeal" class="result-seal" aria-hidden="true"></span><strong id="resultTitle" class="result-title"></strong><span id="resultReason" class="result-reason"></span><button id="resultClose" class="result-close cino-piece-off" type="button">Xem bàn cờ</button></div></div>
+<div class="trays"><span id="redCaptured">Đỏ ăn: 0</span><span id="blackCaptured">Xanh ăn: 0</span></div>
+<p class="instructions" id="hint" hidden></p><div class="sr" id="focusLabel" aria-live="polite"></div>
 <div class="action-rail" aria-label="Thao tác ván">
-<button class="cino-piece-off" id="undo" type="button">Đi lại</button><button class="cino-piece-off" id="flip" type="button">Đổi góc</button><button class="cino-piece-off" id="quick" type="button">Chơi nhanh</button>
+<button class="cino-piece-off" id="undo" type="button">Đi lại</button><button class="cino-piece-off" id="flip" type="button">Đổi góc</button>
 </div>
 <section class="consent" id="consent" hidden aria-label="Đóng góp kỳ phổ">
 <h3>Đóng góp kỳ phổ</h3>
@@ -35,8 +35,8 @@
 <label>Chế độ<select class="cino-piece-well" id="mode"><option value="machine">Đấu với máy</option><option value="local">Đấu tại chỗ (hai người)</option></select></label>
 <div class="pair"><label>Bên người chơi<select class="cino-piece-well" id="side"><option value="red">Đỏ</option><option value="black">Xanh (Đen)</option></select></label>
 <label>Độ khó<select class="cino-piece-well" id="level"><option value="0">Dễ</option><option value="1" selected>Vừa</option><option value="2">Khó</option></select></label></div>
-<label>Luật<select class="cino-piece-well" id="rule"><option value="0">Phổ thông</option><option value="1">WXF 2018</option><option value="2">CXA 2020</option></select></label>
-<button class="cino-piece-key" id="new" type="button">Bắt đầu ván</button>
+<div class="rule-field"><label for="rule">Luật</label><a id="ruleHelp" class="rule-info" href="./rules.html#casual-v1" target="_blank" rel="noopener" aria-label="Xem luật chơi tóm tắt (mở thẻ mới)" title="Xem luật chơi tóm tắt">i</a><select class="cino-piece-well" id="rule"><option value="0">Phổ thông</option><option value="1">WXF 2018</option><option value="2">CXA 2020</option></select></div>
+<button class="cino-piece-key" id="new" type="button">Bắt đầu ván</button><button class="cino-piece-off" id="quick" type="button">Chơi nhanh</button>
 <p class="quiet">Ván thử không tính giờ.</p></div></details>
 <details class="tools ledger" id="toolsPanel" open><summary><span>02 · Chất liệu</span><small id="materialSummary">Gỗ mật · Sứ</small></summary><div class="ledger-body">
 <label>Bàn cờ<select class="cino-piece-well" id="boardMaterial"><option value="0">Gỗ mật</option><option value="1">Sơn mài</option><option value="2">Giấy mực</option><option value="3">Khảm trai</option></select></label>
@@ -53,6 +53,6 @@
 <p id="musicStatus" role="status" class="quiet">Trúc Vân</p><button id="musicNext" type="button">Bản tiếp</button>
 </div></details>
 </main>
-<footer><details><summary>Bản kiểm thử có gì?</summary><p>Bàn, quân, vân gỗ và luật đi được vẽ/chạy từ cùng các crate Rust của Dịch Trận; máy dùng model kèm sẵn của engine, tìm nước trong WebAssembly Worker. Ván thử hiện ở trình duyệt, chưa nối Host, hồ sơ, Cờ úp, kho Giải thế hay tự học. Kỳ phổ chỉ tải lên khi bạn đồng ý sau ván kết thúc; xem trang Quyền riêng tư.</p></details><small>QA · SOURCE</small> <a href="./privacy.html">Quyền riêng tư</a></footer>
+<footer><details><summary>Bản kiểm thử có gì?</summary><p>Bàn, quân, vân gỗ và luật đi được vẽ/chạy từ cùng các crate Rust của Dịch Trận; máy dùng model kèm sẵn của engine, tìm nước trong WebAssembly Worker. Ván thử hiện ở trình duyệt, chưa nối Host, hồ sơ, Cờ úp, kho Giải thế hay tự học. Kỳ phổ chỉ tải lên khi bạn đồng ý sau ván kết thúc; xem trang Quyền riêng tư.</p></details><small>QA · SOURCE</small> <a href="./rules.html" target="_blank" rel="noopener">Luật chơi</a> <a href="./privacy.html">Quyền riêng tư</a></footer>
 <script src="./cino-material/material.js" defer></script><script type="module" src="./app.js"></script>
 </body></html>
