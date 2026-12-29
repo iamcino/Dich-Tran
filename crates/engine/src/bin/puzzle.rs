@@ -10,6 +10,7 @@
 //! cino-puzzle draw   <FEN>                      giải đúng một thế ít quân
 //! cino-puzzle solve  <tệp FEN>                  engine tự giải từng thế, in thế có đường thắng đã chứng minh
 //! cino-puzzle book   <tệp thế>                  như solve, cho thế trong sách; thử thêm hai cách cho thế dài
+//! cino-puzzle back   <tệp thế> <giây>           như book, nhưng chỉ giải ngược, mỗi thế chừng ấy giây
 //! cino-puzzle rate   <tệp gọn>                 in lại tệp với độ khó đo lại
 //! cino-puzzle mine   <ván đầu> <số ván>         như solve, với thế nảy ra khi engine tự đấu
 //! ```
@@ -24,6 +25,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use dt_engine::{
@@ -65,7 +67,11 @@ fn main() -> ExitCode {
         ["win", fen, moves] => win(fen, moves),
         ["draw", fen] => draw(fen),
         ["solve", list] => solve(Path::new(list)),
-        ["book", list] => book(Path::new(list)),
+        ["book", list] => book(Path::new(list), None),
+        ["back", list, seconds] => match seconds.parse() {
+            Ok(seconds) => book(Path::new(list), Some(Duration::from_secs(seconds))),
+            Err(_) => Err("số giây sai".into()),
+        },
         ["rate", list] => rate_file(Path::new(list)),
         ["mine", first, games] => mine(first, games),
         _ => Err("cách dùng ở đầu src/bin/puzzle.rs".into()),
@@ -426,11 +432,13 @@ const GUIDED: [(u64, u64); 3] = [
     (22_000_000, 1_000_000),
     (2_000_000, 200_000),
 ];
+/// Số nút mỗi lần hỏi engine khi giải ngược, tăng dần khi kẹt.
+const BACK: u64 = 20_000;
 
 /// Mỗi dòng vào là FEN, tên tiếng Việt, tên gốc, số ván, cách nhau bằng dấu tab. Dòng ra theo
 /// dạng của [`BookPuzzle`]. Tìm đường chiếu liên tục trước, không có thì đi theo engine. Có đường
 /// thắng rồi vẫn vét cạn thêm, để nếu được thì chứng minh luôn số nước ít nhất.
-fn book(list: &Path) -> Result<()> {
+fn book(list: &Path, back: Option<Duration>) -> Result<()> {
     let text = fs::read_to_string(list)?;
     let lines: Vec<&str> = text.lines().collect();
     each(lines.len(), |i, searcher| {
@@ -441,18 +449,36 @@ fn book(list: &Path) -> Result<()> {
         let Ok(pos) = Position::from_fen(fen) else {
             return eprintln!("dòng {}: FEN sai", i + 1);
         };
+        let started = Instant::now();
         let mut work = Work::new(PROVE, CancelToken::default());
-        let found = prove_win(Forcer::checking(pos.turn(), &mut work), &pos, MAX_CHECKS)
-            .map(|(moves, trees)| (Claim::ShortestChecks, moves, trees))
-            .or_else(|| {
-                GUIDED.into_iter().find_map(|(first, follow)| {
-                    let mut guide = Guide::new(searcher, terms(), follow, MAX_TREE);
-                    let (moves, tree) = guide.prove(&pos, first)?;
-                    let trees = vec![tree];
-                    let short = Packed::line(moves, Claim::Wins, rate(&pos, moves), "", &trees);
-                    (short.len() <= MAX_PROOF).then_some((Claim::Wins, moves, trees))
+        let backward = |searcher: &mut Searcher, time| {
+            let mut guide = Guide::new(searcher, terms(), BACK, MAX_TREE);
+            guide.watch = std::env::var_os("XEM").is_some();
+            let (moves, tree) = guide.prove_backward(&pos, time)?;
+            let trees = vec![tree];
+            let short = Packed::line(moves, Claim::Wins, rate(&pos, moves), "", &trees);
+            (short.len() <= MAX_PROOF).then_some((Claim::Wins, moves, trees))
+        };
+        let forward = |searcher: &mut Searcher, work: &mut Work| {
+            prove_win(Forcer::checking(pos.turn(), work), &pos, MAX_CHECKS)
+                .map(|(moves, trees)| (Claim::ShortestChecks, moves, trees))
+                .or_else(|| {
+                    GUIDED.into_iter().find_map(|(first, follow)| {
+                        let mut guide = Guide::new(searcher, terms(), follow, MAX_TREE);
+                        let (moves, tree) = guide.prove(&pos, first)?;
+                        let trees = vec![tree];
+                        let short = Packed::line(moves, Claim::Wins, rate(&pos, moves), "", &trees);
+                        (short.len() <= MAX_PROOF).then_some((Claim::Wins, moves, trees))
+                    })
                 })
-            });
+        };
+        let found = match back {
+            Some(time) => backward(searcher, time),
+            None => forward(searcher, &mut work),
+        };
+        if found.is_some() {
+            eprintln!("{title}: xong sau {:.0?}", started.elapsed());
+        }
         let Some((mut claim, mut moves, mut trees)) = found else {
             return eprintln!("{title}: chưa chứng minh được");
         };
