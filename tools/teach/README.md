@@ -18,7 +18,7 @@ Dành cho người làm tiếp mà chưa đọc gì trước đó. `dt-teach` l�
   - **pikafish**, nhánh thử. [Giấy phép](https://github.com/official-pikafish/Networks): chỉ dùng hợp pháp, và "No commercial use without permission", áp cho cả mạng "further derived". Giấy phép không nói rõ về mạng chỉ học điểm chấm, dự án coi như có áp. Ứng dụng hiện chưa thu tiền, tương lai chưa biết. Nếu đưa mạng này vào repo thì ghi nguồn và điều kiện ngay cạnh tệp mạng.
 - Fairy-Stockfish và Pikafish theo GPLv3. Không chép mã của họ, chỉ dùng kỹ thuật đã công bố rộng rãi.
 - Không đưa lời giải của sách hay của engine ngoài vào kho thế hoặc dữ liệu học. Chỉ bằng chứng do bộ giải của dự án tìm ra mới tính.
-- Không đổi `Options::FIRST`, `eval.rs` và hai mức Dễ, Vừa. Thang điểm và độ khó thế đo bằng chúng.
+- Không đổi `Options::FIRST` và `eval.rs`. Thang điểm, độ khó thế và các ván cũ ở mức Dễ, Vừa đo bằng chúng. Các mức của ván mới ở `gentle.rs`.
 - Không thêm thư viện. Chỉ Cino merge PR.
 
 ## Chuẩn bị

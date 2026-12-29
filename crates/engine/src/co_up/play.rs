@@ -17,8 +17,8 @@ const GAIN: i32 = 100;
 const PRIZE: i32 = 600;
 /// Dưới điểm này thì coi như đang thua.
 const LOSING: i32 = -150;
-/// Phần trăm ngân sách dành để gài.
-const SHARE: u64 = 15;
+/// Phần trăm ngân sách dành để gài. Một nửa để tìm bẫy, một nửa để kiểm lại cái bẫy đã chọn.
+const SHARE: u64 = 16;
 const GLANCES: u32 = 3;
 /// Xét nhiều nhất chừng này nước để gài.
 const TRIED: usize = 12;
@@ -33,6 +33,10 @@ struct Foe {
     value: i32,
     moves: i32,
     lost: i32,
+    /// Nước vừa rồi của mình có phải là bẫy không, và trong ván đã gài mấy lần, dính mấy lần.
+    baited: bool,
+    baits: i32,
+    bitten: i32,
 }
 
 /// Người chơi cờ úp của máy.
@@ -121,13 +125,18 @@ impl Player {
         let checks = 4 * TRIED as u64;
         let small = Limits {
             depth: best.depth - 1,
-            nodes: (limits.nodes / 100 * SHARE / checks).max(200),
+            nodes: (limits.nodes / 100 * SHARE / 2 / checks).max(200),
             time: limits
                 .time
-                .map(|time| time * SHARE as u32 / 100 / checks as u32),
+                .map(|time| time * SHARE as u32 / 200 / checks as u32),
             ..limits
         };
-        let floor = best.value - margin;
+        // Tìm nông thì điểm khác tìm sâu, nên chỉ so với nước hay nhất khi nhìn cùng ngân sách này.
+        let base = self
+            .searcher
+            .search_move(view, best.mv, small, cancel)?
+            .value;
+        let bite = (self.foe.bitten + 1) * 1024 / (self.foe.baits + 3);
         let mut chosen = (0, None);
         let mut moves = view.legal_moves();
         moves.retain(|&mv| mv != best.mv && !view.flips(mv) && !view.takes_dark(mv));
@@ -147,9 +156,11 @@ impl Player {
         let others = ranked.into_iter().map(|(_, mv)| mv).take(TRIED);
         for mv in first.into_iter().chain(others) {
             let plain = mv == best.mv;
+            let mut price = 0;
             if !plain {
                 let value = self.searcher.search_move(view, mv, small, cancel)?.value;
-                if value < floor {
+                price = (base - value).max(0);
+                if price > margin {
                     continue;
                 }
             }
@@ -165,24 +176,41 @@ impl Player {
                     continue;
                 }
                 let after = self.searcher.search_move(&next, reply, small, cancel)?;
-                let gain = -after.value - best.value;
+                let gain = -after.value - base;
                 if gain >= GAIN {
                     hope += gain.min(PRIZE);
                 }
             }
-            let worth = hope / (GLANCES as i32 + 2) - if plain { 0 } else { margin };
+            // Lợi khi họ mắc, theo tỉ lệ họ đã mắc trong ván này, phải hơn cái giá khi họ đáp đúng.
+            let worth = hope / GLANCES as i32 * bite / 1024 - price;
             if worth > chosen.0 {
                 chosen = (worth, Some(mv));
             }
         }
-        Some(match chosen.1 {
-            Some(mv) if mv != best.mv => Best {
-                mv,
-                value: floor,
-                ..best
-            },
-            _ => best,
-        })
+        let Some(mv) = chosen.1 else {
+            return Some(best);
+        };
+        let value = if mv == best.mv {
+            best.value
+        } else {
+            let check = Limits {
+                depth: best.depth,
+                nodes: (limits.nodes / 100 * SHARE / 4).max(200),
+                time: limits.time.map(|time| time * SHARE as u32 / 400),
+                ..limits
+            };
+            let plain = self
+                .searcher
+                .search_move(view, best.mv, check, cancel)?
+                .value;
+            let value = self.searcher.search_move(view, mv, check, cancel)?.value;
+            if value < plain - margin {
+                return Some(best);
+            }
+            best.value - (plain - value).max(0)
+        };
+        self.foe.baited = true;
+        Some(Best { mv, value, ..best })
     }
 
     fn glance(&mut self, view: &View, depth: u32, cancel: &CancelToken) -> Option<Move> {
@@ -206,7 +234,10 @@ impl Player {
         } else if value.abs() < WIN_BOUND && foe.value.abs() < WIN_BOUND {
             foe.moves += 1;
             foe.lost += (value - foe.value).clamp(0, SLIP);
+            foe.baits += i32::from(foe.baited);
+            foe.bitten += i32::from(foe.baited && value - foe.value >= GAIN);
         }
+        foe.baited = false;
         (foe.ply, foe.value) = (view.plies(), value);
         COST + BOLD * (foe.lost / (foe.moves + 6)).min(CARELESS) / CARELESS
     }
