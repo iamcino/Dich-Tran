@@ -65,7 +65,7 @@ try{
  // single-seat view is chosen by Host; explicit viewer overrides are public.
  const cuMachine=[];
  assert.ok((await host({op:'co_up_engine_move',match_id:'CU1',expected_rev:after.snapshot.rev},a.cookie)).failed);
- for(const side of ['red','black'])for(const level of ['easy','medium','hard']){
+ for(const [side,level] of ['red','black'].flatMap(side=>['easy','medium','hard'].map(level=>[side,level])).concat([['red','auto'],['black','master']])){
   const id='CU-'+side+'-'+level,opponent=side==='red'?'black':'red',viewCode=side==='red'?1:2;
   let state=await host({op:'create_co_up',match_id:id,setup:{red:'spoof',black:'cino-engine',ruleset:'co-up-v1',control:{base_s:300,increment_s:3}},engine:{side:opponent,level}},a.cookie);
   assert.deepEqual(state.engine,{side:opponent,level});assert.equal(state.snapshot.viewer,side);
@@ -111,7 +111,7 @@ try{
  }
  const machineList=await host({op:'list_co_up'},a.cookie);
  for(const saved of cuMachine)assert.deepEqual(machineList.find(x=>x.match_id===saved.id).engine,{side:saved.side==='red'?'black':'red',level:saved.level});
- console.log('PASS: six Cờ úp machine games, real legal moves, viewer/receipt isolation, stale/opponent rejection, private capture and public WASM gate');
+ console.log('PASS: eight Cờ úp machine games, real legal moves, viewer/receipt isolation, stale/opponent rejection, private capture and public WASM gate');
  assert.equal((await post('/api/host',{op:'subscribe',match_id:'W1'},a.cookie)).status,400);
  const puzzles=await host({op:'puzzles'},a.cookie);
  assert.ok(puzzles.length>=1321);console.log('Catalog from real Host:',puzzles.length);
