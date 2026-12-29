@@ -347,6 +347,9 @@ impl Hasher for Plain {
     }
 }
 
+/// Số chỗ nhớ điểm mạng chấm, đủ 16 bit thấp của khóa để hai thế khác nhau không lẫn. 1 MB mỗi luồng.
+const CORRECTIONS: usize = 1 << 17;
+
 /// Những gì học được về thứ tự nước đi, dùng tiếp cho nước sau của cùng ván.
 #[derive(Default)]
 struct Memory {
@@ -355,6 +358,8 @@ struct Memory {
     taken: Vec<i16>,
     fixes: Vec<i16>,
     soil: Vec<i16>,
+    /// Xem [`Run::corrections`]. Mạng của một `Searcher` không đổi nên không phải quên.
+    corrections: Vec<u64>,
 }
 
 impl Memory {
@@ -365,6 +370,7 @@ impl Memory {
             table.resize(size, 0);
         };
         let when = |used: bool, size: usize| if used { size } else { 0 };
+        self.corrections.resize(CORRECTIONS, 0);
         self.history.clear();
         self.history.resize(15, [0; 90]);
         clear(
@@ -674,6 +680,9 @@ pub(crate) struct Run<'a> {
     fixes: Vec<i16>,
     /// Như `history`, nhưng theo cả chỗ đứng của Tốt hai bên.
     soil: Vec<i16>,
+    /// Phần mạng chấm của các thế vừa gặp: nửa trên của khóa, rồi điểm ở 16 bit cuối. Một thế được
+    /// hỏi lại nhiều lần, mà mạng là phần tốn nhất của một nút.
+    corrections: Vec<u64>,
     /// Quân của bên đến lượt đang bị dọa ăn có lời và cái giá, ở nút đang xếp nước.
     hanging: Vec<(u8, i32)>,
     /// Nước không được xét ở mỗi lượt, khi đang hỏi các nước khác có kém hẳn không.
@@ -775,6 +784,7 @@ impl<'a> Run<'a> {
             taken: memory.taken,
             fixes: memory.fixes,
             soil: memory.soil,
+            corrections: memory.corrections,
             hanging: Vec::new(),
             without: vec![None; MAX_PLY + 2],
             doubled: vec![0; MAX_PLY + 3],
@@ -798,6 +808,7 @@ impl<'a> Run<'a> {
             taken: mem::take(&mut self.taken),
             fixes: mem::take(&mut self.fixes),
             soil: mem::take(&mut self.soil),
+            corrections: mem::take(&mut self.corrections),
         }
     }
 
@@ -1135,7 +1146,7 @@ impl<'a> Run<'a> {
         let tension = self.tension();
         match self.net {
             Some(net) => {
-                let score = plain + net.correction(self.current_sums(net), turn);
+                let score = plain + self.correction(net, turn);
                 debug_assert_eq!(score, net.evaluate(&self.pos));
                 #[cfg(feature = "peek")]
                 crate::learn::note(self.pos.board(), turn == Color::Red, score);
@@ -1143,6 +1154,20 @@ impl<'a> Run<'a> {
             }
             None => plain + tension,
         }
+    }
+
+    /// Phần chênh của mạng cho thế hiện tại, nhớ lại nếu vừa tính.
+    fn correction(&mut self, net: &Net, turn: Color) -> i32 {
+        const LOW: u64 = u16::MAX as u64;
+        let key = self.top().key;
+        let slot = key as usize % CORRECTIONS;
+        let known = self.corrections[slot];
+        if (known ^ key) & !LOW == 0 {
+            return i32::from(known as i16);
+        }
+        let score = net.correction(self.current_sums(net), turn);
+        self.corrections[slot] = key & !LOW | u64::from(score as i16 as u16);
+        score
     }
 
     /// Bên ở gốc muốn giữ thế căng: mỗi quân mạnh mất đi kể từ gốc, của bên nào cũng vậy, thì bên
@@ -1238,7 +1263,10 @@ impl<'a> Run<'a> {
         });
         if let Some(net) = regroup {
             self.sums.truncate(self.known);
-            self.sums.push(Sums::new(net, self.pos.board()));
+            let mut sums = self.sums[self.known - 1].clone();
+            sums.follow(&self.sums[self.known - 1], net, moved, from, to, captured);
+            sums.regroup(net, self.pos.board(), moved < 0);
+            self.sums.push(sums);
             self.known += 1;
         }
     }

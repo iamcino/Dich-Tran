@@ -89,6 +89,25 @@ static HORSE: [([(u8, u8); 8], u8); 90] = {
     moves
 };
 
+/// Mã ở đâu thì đi được tới mỗi ô: ô chân Mã, nằm sát con Mã, rồi ô Mã đứng, và số chỗ.
+static HORSED: [([(u8, u8); 8], u8); 90] = {
+    let mut from = [([(0, 0); 8], 0); 90];
+    let mut sq = 0;
+    while sq < 90 {
+        let (moves, count) = HORSE[sq];
+        let mut i = 0;
+        while i < count as usize {
+            let (leg, to) = moves[i];
+            let list = &mut from[to as usize];
+            list.0[list.1 as usize] = (leg, sq as u8);
+            list.1 += 1;
+            i += 1;
+        }
+        sq += 1;
+    }
+    from
+};
+
 /// Các ô mà quân nhà đi khỏi hay đi vào thì có thể làm Tướng bị chiếu, mỗi ô một bit. Chỉ đúng
 /// khi Tướng `color` đang không bị chiếu. Nước không chạm ô nào ở đây và không phải nước Tướng
 /// thì chắc chắn an toàn.
@@ -166,16 +185,13 @@ pub(crate) fn general_attacked(board: &Board, general: usize, color: Color) -> b
         }
     }
 
-    // Chân Mã nằm sát con Mã, không phải sát Tướng.
-    for (dr, dc) in DIAGONAL {
-        for (horse, leg) in [((2 * dr, dc), (dr, dc)), ((dr, 2 * dc), (dr, dc))] {
-            if let Some(from) = offset(general, horse.0, horse.1)
-                && board[from] == cell(Piece::Horse)
-                && offset(general, leg.0, leg.1).is_some_and(|s| board[s] == 0)
-            {
-                return true;
-            }
-        }
+    let (horses, count) = &HORSED[general];
+    let horse = cell(Piece::Horse);
+    if horses[..usize::from(*count)]
+        .iter()
+        .any(|&(leg, from)| board[usize::from(from)] == horse && board[usize::from(leg)] == 0)
+    {
+        return true;
     }
 
     // Tốt địch đứng trước mặt, hoặc đứng ngang sau khi qua sông.

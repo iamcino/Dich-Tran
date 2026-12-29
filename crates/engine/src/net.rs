@@ -340,6 +340,21 @@ impl Sums {
         sums
     }
 
+    /// Tính lại góc nhìn của bên vừa đổi bộ trọng số. Góc nhìn kia không đổi theo Tướng này.
+    pub fn regroup(&mut self, net: &Net, board: &[i8; 90], black: bool) {
+        let side = usize::from(black);
+        self.groups[side] = groups(board)[side];
+        let first = self.groups[side] * INPUTS;
+        let sums = &mut self.sides[side];
+        *sums = net.bias;
+        for (sq, &cell) in board.iter().enumerate() {
+            if cell != 0 {
+                let row = net.row(first + features(cell, sq)[side]);
+                sums.iter_mut().zip(row).for_each(|(s, w)| *s += w);
+            }
+        }
+    }
+
     /// Thành thế sau khi quân `moved` đi từ `from` tới `to` ở thế `last`, bắt `captured` nếu khác
     /// 0. `moved` là 0 khi nhường lượt.
     #[allow(unsafe_code)]
@@ -439,7 +454,7 @@ mod tests {
                 sums.follow(&last, &net, moved, from, to, pos.board()[to]);
                 pos.make(mv);
                 if regroups(moved, from, to) {
-                    sums = Sums::new(&net, pos.board());
+                    sums.regroup(&net, pos.board(), moved < 0);
                 }
                 assert_eq!(sums, Sums::new(&net, pos.board()));
             }

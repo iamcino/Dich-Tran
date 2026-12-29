@@ -446,10 +446,32 @@ mạng cha. `CUOI=1` lấy vòng cuối, rồi để trận đấu phân xử. `
 | 4.000 | 3,59% | 6,74% | 3,09% |
 | 16.000 | 2,78% | 5,37% | 2,00% |
 
-Cùng một cách tìm mà điểm viết tay thì cũng khá lên chậm như mình. Vậy chỗ kém nằm ở điểm, không ở cách tìm; chín cách đổi cách tìm
-(kéo dài khi bị chiếu, giảm sâu mạnh tay hơn, nước hơn hẳn) trên 3.000 thế ở 16.000 nút cũng không khá hơn. Ở thế trong ván điểm tĩnh
-của mình lệch 8,56%, của thầy 8,13%. Ở thế nằm giữa đường tính thì 15,81% và 15,08%, xa hơn. `dt-teach leaves` lấy đúng những thế ấy
-để `relabel` chấm rồi học.
+Đọc bảng này lúc đầu mình kết luận chỗ kém nằm ở điểm, không ở cách tìm. Đo tách hẳn hai phần thì thấy kết luận ấy chưa đủ: cho cách
+tìm của mình dùng điểm tĩnh của thầy (chỉ để đo, trên máy luyện, không nằm trong mã này), 600 thế, giám khảo 600.000 nút:
+
+| Nút | Cách tìm và điểm của thầy | Cách tìm của mình, điểm của thầy | Cách tìm của mình, mạng `la2` |
+|---:|---:|---:|---:|
+| 16.000 | 2,00% | 2,24% | 2,59% |
+| 64.000 | 1,41% | 1,55% | 1,90% |
+
+Ở 64.000 nút thì chừng bảy phần chỗ kém nằm ở điểm, ba phần ở cách tìm. Độ sâu in ra của hai cách tìm không so được với nhau. Chín
+cách đổi cách tìm (kéo dài khi bị chiếu, giảm sâu mạnh tay hơn, nước hơn hẳn) và bốn cách xếp nước (`soil`, `flee`, `enter`, `give`,
+đều tắt sẵn) trên 3.000 thế ở 16.000 nút chưa khá hơn rõ; `soil=1024` nhích +0,05 ± 0,14.
+
+### Dạy thế nằm giữa đường tính
+
+Điểm tĩnh lệch so với thầy nhìn sâu, thế trong ván và thế giữa đường tính: mạng ứng dụng 8,56% và 15,81%, `la1` 8,64% và 15,61%,
+`la2` 8,54% và 15,35%, điểm tĩnh của thầy 8,13% và 15,08%. `dt-teach leaves` lấy đúng những thế ấy để `relabel` chấm rồi học; dạy
+tiếp từ mạng đã thấy phần giữ lại thì đặt `CUOI=1`, nếu không `tune` trả lại mạng cũ. Đấu ở 8.000 nút, 1.200 ván mỗi cặp:
+
+| Cặp | Thắng-hòa-thua |
+|---|---|
+| `la1` với mạng ứng dụng | 281-685-234 |
+| `la2` với `la1` | 261-669-270 |
+| `la2` với mạng ứng dụng | 295-653-252 |
+
+`dt-teach glance` lấy điểm tĩnh của thầy: 55 triệu thế trong bảy phút, trên bản Fairy-Stockfish dựng riêng ở máy luyện có thêm vài dòng để
+`eval` chỉ in một số. Mạng chỉ học điểm ấy (`li1`) đấu `la2` 800 ván: 161-447-192, chưa hơn.
 
 ### Tìm nước đi ngược lúc đánh
 
