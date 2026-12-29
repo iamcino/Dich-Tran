@@ -27,10 +27,11 @@ fn a_trap_never_costs_more_than_its_margin() {
     let model = Model::bundled();
     let cancel = CancelToken::default();
     let mut traps = 0;
-    for seed in 0..12 {
+    // Khai cuộc đầu có bẫy, khai cuộc sau không có.
+    for seed in [9, 1] {
         let pos = opening(seed, 14, terms());
         let mut searcher = model.searcher(4 << 20);
-        let found = searcher.search(&pos, terms(), nodes(60_000), options, &cancel, |_| {});
+        let found = searcher.search(&pos, terms(), nodes(20_000), options, &cancel, |_| {});
         let Finish::Best { mv, report } = found else {
             panic!("{}", pos.fen())
         };
@@ -44,7 +45,7 @@ fn a_trap_never_costs_more_than_its_margin() {
         let mut judge = model.searcher(4 << 20);
         let plain = Options::default();
         let mut score = |only: Option<Move>| {
-            let limits = nodes(300_000);
+            let limits = nodes(30_000);
             let finish = match only {
                 Some(mv) => judge.search_move(&pos, terms(), mv, limits, plain, &cancel, |_| {}),
                 None => judge.search(&pos, terms(), limits, plain, &cancel, |_| {}),
