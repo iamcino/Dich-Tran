@@ -55,8 +55,6 @@ const VOTERS: usize = 9;
 const SECOND: usize = 3;
 const RULES: usize = 4;
 const SEAT: usize = 7;
-/// Ngồi ghế đối phương thì xem nhiều nhất chừng này nước đáp.
-const REPLIES: usize = 12;
 /// Một phiếu thuận hết mức. Phiếu chống cùng cỡ, mang dấu trừ.
 const VOTE: i32 = 1024;
 /// Mong được thêm ít nhất chừng này điểm thì mới đổi nước.
@@ -560,7 +558,7 @@ impl Run<'_> {
                 })
                 .sum();
             // Ngồi sang ghế đối phương tốn thời gian, nên chỉ khi nước này gần được chọn.
-            let hoped = match tune.weave > 5 && hoped > chosen.0 - SIZE[SEAT] {
+            let hoped = match tune.seat > 0 && hoped > chosen.0 - SIZE[SEAT] {
                 true => {
                     let known = match seat {
                         Some(known) => known,
@@ -642,7 +640,7 @@ impl Run<'_> {
         let mut seen = 0;
         for (weight, reply) in replies {
             // Nhìn hai lượt đã thấy hỏng thì chẳng ai đi.
-            if seen >= REPLIES || self.gain(&[mv, reply], 4, value, least) > 0 {
+            if seen >= self.options().tune.seat || self.gain(&[mv, reply], 4, value, least) > 0 {
                 continue;
             }
             seen += 1;

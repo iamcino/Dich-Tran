@@ -156,6 +156,9 @@ tune! {
     /// người khuyên nhẫn, 5 là lá phiếu nặng nhẹ theo vòng ngũ hành, 6 là thêm hai người ngồi sang
     /// ghế đối phương. Xem `weave.rs`.
     weave = 0, 0, 6;
+    /// Ngồi ghế đối phương thì xem chừng này nước đáp của họ sau mỗi nước. 0 là chỉ xem đường thắng
+    /// của họ.
+    seat = 0, 0, 16;
     /// 1 là tra kho thế đã biết chắc thắng ở mỗi nút, xem `known.rs`.
     known = 0, 0, 1;
     /// Dùng bao nhiêu phần bảng nhóm quân học từ ván của mình, 64 là đủ. Xem `shapes.rs`.
