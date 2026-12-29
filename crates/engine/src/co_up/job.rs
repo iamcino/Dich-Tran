@@ -5,8 +5,12 @@ use std::time::{Duration, Instant};
 use dt_protocol::{EngineEvent, Id, Move, Score, Side, Status, co_up::CoUpSnapshot};
 use dt_rules::Color;
 
-use super::{Best, Searcher, View, WIN};
-use crate::{CancelToken, JobError, Level, Limits, service::wire_move};
+use super::{Best, Player, View, WIN};
+use crate::{
+    CancelToken, JobError, Level, Limits,
+    gentle::Manner,
+    service::{luck, wire_move},
+};
 
 /// Mã `model` trong kết quả của engine cờ úp.
 pub const MODEL: &str = "co-up-1";
@@ -20,6 +24,10 @@ pub struct Job {
     pub rev: u64,
     pub state: Box<CoUpSnapshot>,
     pub limits: Limits,
+    /// Đánh vừa sức người chơi. `None` là dùng hết giới hạn.
+    pub manner: Option<Manner>,
+    /// Đang dùng hết sức với người, nên được gài bẫy.
+    pub cunning: bool,
     /// Host giữ một bản để dừng tìm ngay khi ván đổi.
     pub cancel: CancelToken,
 }
@@ -68,13 +76,15 @@ impl Task {
         Ok(Self { job, view })
     }
 
-    pub fn run(self, searcher: &mut Searcher, emit: &mut dyn FnMut(EngineEvent)) {
+    pub fn run(self, player: &mut Player, emit: &mut dyn FnMut(EngineEvent)) {
         let started = Instant::now();
         let Job {
             search_id,
             match_id,
             rev,
             limits,
+            manner,
+            cunning,
             cancel,
             ..
         } = self.job;
@@ -82,7 +92,7 @@ impl Task {
         let model = Id::try_from(MODEL.to_owned()).expect("mã cố định hợp lệ");
         let elapsed = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let line = |best: &Best| -> Vec<Move> { vec![wire_move(best.mv)] };
-        let best = searcher.search(&self.view, limits, &cancel, |best| {
+        let on_depth = |best: &Best| {
             emit(EngineEvent::Info {
                 search_id: search_id.clone(),
                 match_id: match_id.clone(),
@@ -94,7 +104,16 @@ impl Task {
                 elapsed_ms: elapsed(),
                 model: model.clone(),
             });
-        });
+        };
+        let view = &self.view;
+        let best = match (manner, cunning) {
+            (Some(manner), _) => {
+                let luck = luck(&match_id, view.plies());
+                player.gentle(view, manner, limits, luck, &cancel, on_depth)
+            }
+            (None, true) => player.cunning(view, limits, luck(&match_id, 0), &cancel, on_depth),
+            (None, false) => player.searcher.search(view, limits, &cancel, on_depth),
+        };
         let Some(best) = best else {
             emit(EngineEvent::Cancelled { search_id });
             return;

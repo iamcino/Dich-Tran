@@ -78,18 +78,23 @@ fn careless(rush: u64, turn: u64, fresh: bool, pos: &Position) -> Option<Limits>
     })
 }
 
+/// Tách `kho.bin@bản` thành kho khai cuộc và phần còn lại.
+fn planned(side: &str) -> Result<(Option<Plan>, &str)> {
+    let Some((file, side)) = side.split_once('@') else {
+        return Ok((None, side));
+    };
+    let plan = Plan::from_bytes(&fs::read(file)?).ok_or("kho khai cuộc hỏng")?;
+    Ok((Some(plan), side))
+}
+
 /// `side` là bản gài, `plain` là bản thường, `foe` là đối thủ. `foe` là `first` thì dùng engine gốc,
 /// còn `rush=30,…` là đối thủ có 30% số nước đi vội.
 pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str) -> Result<()> {
     let [side, plain, foe] = sides;
     // `kho.bin@bản` là bản đi theo kho khai cuộc. Khi đó mọi ván bắt đầu từ thế gốc.
-    let (plan, side) = match side.split_once('@') {
-        Some((file, side)) => {
-            let plan = Plan::from_bytes(&fs::read(file)?).ok_or("kho khai cuộc hỏng")?;
-            (Some(plan), side)
-        }
-        None => (None, side),
-    };
+    let ((base, plain), (plan, side)) = (planned(plain)?, planned(side)?);
+    let plans = [base, plan];
+    let fresh = plans.iter().any(Option::is_some);
     let ours = [Player::parse(plain)?, Player::parse(side)?];
     let (rush, foe) = match foe.strip_prefix("rush=") {
         Some(rest) => rest.split_once(',').ok_or("thiếu tên đối thủ")?,
@@ -109,9 +114,9 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
                 return Ok(());
             }
             let turn = round * 1_000_000 + turn;
-            let start = match plan {
-                Some(_) => Position::initial(),
-                None => opening((1 << 44) + turn, 8, terms()),
+            let start = match fresh {
+                true => Position::initial(),
+                false => opening((1 << 44) + turn, 8, terms()),
             };
             let mut points = [0u64; 2];
             let mut counts = [Count::default(); 2];
@@ -134,7 +139,7 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
                             break Winner::Draw;
                         }
                         if pos.turn() != color {
-                            let mv = match careless(rush, turn, plan.is_some(), &pos) {
+                            let mv = match careless(rush, turn, fresh, &pos) {
                                 Some(glance) => think(&mut rushed, &pos, glance, Options::FIRST)?.0,
                                 None => think(&mut other, &pos, theirs, options)?.0,
                             };
@@ -142,7 +147,7 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
                             continue;
                         }
                         let luck = turn.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 20;
-                        let planned = plan.as_ref().filter(|_| which == 1);
+                        let planned = plans[which].as_ref();
                         if let Some(mv) =
                             planned.and_then(|plan| plan.pick(&pos, luck + pos.ply() as u64))
                         {

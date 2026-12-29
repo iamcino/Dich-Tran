@@ -317,6 +317,16 @@ impl View {
         self.board[usize::from(mv.from())].abs() == DARK
     }
 
+    /// Nước này có ăn một quân chưa lật không.
+    pub(super) fn takes_dark(&self, mv: Move) -> bool {
+        self.board[usize::from(mv.to())].abs() == DARK
+    }
+
+    /// Số lượt đã đi.
+    pub fn plies(&self) -> usize {
+        self.past.len()
+    }
+
     /// Khóa của thế, gồm cả số quân chưa rõ. Gần giới hạn hòa thì số nước không ăn cũng tính.
     pub(super) fn key(&self) -> u64 {
         match self.quiet {

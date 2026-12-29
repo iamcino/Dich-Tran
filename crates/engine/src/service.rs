@@ -192,17 +192,7 @@ impl Task {
         if !self.pos.from_opening() {
             return None;
         }
-        Plan::bundled().pick(&self.pos, self.luck(self.pos.ply()))
-    }
-
-    /// Số ngẫu nhiên của ván này ở lượt `ply`. Đi lại thì vẫn ra số cũ.
-    fn luck(&self, ply: usize) -> u64 {
-        let mut seed = 0xcbf2_9ce4_8422_2325u64;
-        for byte in self.match_id.as_str().bytes() {
-            seed = (seed ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-        }
-        seed = (seed ^ ply as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        seed >> 24
+        Plan::bundled().pick(&self.pos, luck(&self.match_id, self.pos.ply()))
     }
 
     fn run(self, searcher: &mut Searcher, emit: &mut dyn FnMut(EngineEvent)) {
@@ -225,7 +215,7 @@ impl Task {
         if self.cunning {
             options.tune = options.tune.cunning();
             // Cả ván dùng một số, vì đổi `options` giữa ván là mất những gì đã tính.
-            options.tune.luck = (self.luck(0) % 1_000_000) as i32;
+            options.tune.luck = (luck(&self.match_id, 0) % 1_000_000) as i32;
         }
         let on_depth = |report: &Report| emit(info(report));
         let (pos, terms, cancel) = (&self.pos, self.terms, &self.cancel);
@@ -244,7 +234,7 @@ impl Task {
                     manner,
                     limits.time,
                     options,
-                    self.luck(pos.ply()),
+                    luck(&self.match_id, pos.ply()),
                     cancel,
                     on_depth,
                 ),
@@ -291,6 +281,16 @@ impl Task {
             model: self.model,
         });
     }
+}
+
+/// Số ngẫu nhiên của ván `game` ở lượt `ply`. Đi lại thì vẫn ra số cũ.
+pub(crate) fn luck(game: &Id, ply: usize) -> u64 {
+    let mut seed = 0xcbf2_9ce4_8422_2325u64;
+    for byte in game.as_str().bytes() {
+        seed = (seed ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    seed = (seed ^ ply as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    seed >> 24
 }
 
 /// Việc cho luồng của engine.
@@ -409,7 +409,7 @@ fn serve(queue: &Receiver<(Work, Sink)>, table_bytes: usize) {
     let mut player = Model::default();
     let mut searcher = player.searcher(table_bytes);
     // Chỉ tốn RAM khi có người chơi cờ úp.
-    let mut covered: Option<co_up::Searcher> = None;
+    let mut covered: Option<co_up::Player> = None;
     for (work, mut sink) in queue {
         let search_id = work.search_id().clone();
         let mut ended = false;
@@ -427,7 +427,7 @@ fn serve(queue: &Receiver<(Work, Sink)>, table_bytes: usize) {
                 task.run(&mut searcher, &mut emit);
             }
             Work::CoUp(task) => {
-                let covered = covered.get_or_insert_with(|| co_up::Searcher::new(table_bytes));
+                let covered = covered.get_or_insert_with(|| co_up::Player::new(table_bytes));
                 task.run(covered, &mut emit);
             }
         }));

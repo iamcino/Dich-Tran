@@ -248,6 +248,8 @@ fn plays_co_up_from_what_the_seat_may_see() {
                 nodes: 500,
                 ..Limits::default()
             },
+            manner: None,
+            cunning: false,
             cancel: CancelToken::default(),
         };
         let (events, inbox) = mpsc::channel();

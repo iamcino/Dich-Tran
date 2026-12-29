@@ -12,7 +12,7 @@ use std::{
 };
 
 use dt_engine::{
-    gentle::{Rating, Strength},
+    gentle::{Rating, Scale},
     puzzle::Library,
     EngineJob, Level, Model,
 };
@@ -21,7 +21,7 @@ use dt_protocol::{
     Action, Command, DrawOffer, EngineEvent, ErrorCode, Id, Receipt, Side, Snapshot, Status,
     Winner, WireCommand, V1,
 };
-use dt_storage::{Answered, Attempt, Commit, NewMatch, Saved, Store};
+use dt_storage::{Answered, Attempt, Commit, NewMatch, Row, Saved, Store};
 use serde::Serialize;
 
 use crate::{
@@ -198,6 +198,12 @@ impl Host {
     pub fn rating(&self, who: &Id) -> Result<Rating> {
         let who = who.clone();
         self.call(move |w, _| w.rating(&who))
+    }
+
+    /// Như [`Host::rating`], tính riêng từ các ván cờ úp với máy.
+    pub fn co_up_rating(&self, who: &Id) -> Result<Rating> {
+        let who = who.clone();
+        self.call(move |w, _| w.co_up_rating(&who))
     }
 
     /// Việc tìm nước cho lượt của máy, để đưa cho `dt_engine::Engine`.
@@ -649,7 +655,7 @@ impl Worker {
         let engine = match engine {
             Some(seat) => {
                 let human = engine::holder(game.setup(), opposite(seat.side));
-                Some(Chair::new(seat, self.rating(human)?))
+                Some(Chair::new(Scale::COMMON, seat, self.rating(human)?))
             }
             None => None,
         };
@@ -677,7 +683,16 @@ impl Worker {
     ) -> Result<CoUpState> {
         engine::take_seat([&mut setup.red, &mut setup.black], engine)
             .map_err(HostError::BadSetup)?;
-        let engine = engine.map(Chair::fixed);
+        let engine = match engine {
+            Some(seat) => {
+                let human = match opposite(seat.side) {
+                    Side::Red => &setup.red,
+                    Side::Black => &setup.black,
+                };
+                Some(Chair::new(Scale::CO_UP, seat, self.co_up_rating(human)?))
+            }
+            None => None,
+        };
         let seat = engine.as_ref().map(to_json).transpose()?;
         let saved = to_json(&setup)?;
         let mut game = co_up::Game::new(id.clone(), setup);
@@ -762,16 +777,12 @@ impl Worker {
             .ok_or(HostError::Refused(ErrorCode::Forbidden))?;
         engine::ready(&entry.game, seat.side)?;
         let model = engine::opponent(seat, &entry.model);
-        let threads = engine::threads(seat.full());
-        // Máy đang nương tay thì nghĩ nhiều nhất hai giây, vì số nút mới quyết định sức của nó.
-        let level = match (seat.strength, seat.full()) {
-            (Some(_), true) => Level::Master,
-            (Some(_), false) => Level::Medium,
-            (None, _) => seat.level,
-        };
-        let mut job = engine::job(&entry.game, level, &model, threads, now)?;
-        job.manner = seat.strength.and_then(Strength::manner);
-        job.cunning = !entry.puzzle && (seat.strength.is_some() || seat.full());
+        let scale = Scale::COMMON;
+        let full = seat.full(scale);
+        let threads = engine::threads(full);
+        let mut job = engine::job(&entry.game, seat.pace(scale), &model, threads, now)?;
+        job.manner = seat.manner(scale);
+        job.cunning = !entry.puzzle && (seat.strength.is_some() || full);
         entry.searches.play(&job);
         Ok(job)
     }
@@ -1067,29 +1078,50 @@ impl Worker {
     /// Không tính cờ chấp, cờ thế và lượt giải thế, vì ở đó hai bên không ngang quân. Ván bỏ ngay từ
     /// đầu cũng không tính.
     fn rating(&self, who: &Id) -> Result<Rating> {
-        let mut rating = Rating::default();
+        self.rate(Scale::COMMON, |row, human| {
+            let setup: Setup = serde_json::from_str(&row.setup).ok()?;
+            let ours = setup.initial_board.is_none() && engine::holder(&setup, human) == who;
+            let end = Snapshot::decode(row.snapshot.as_bytes()).ok()?;
+            ours.then_some((end.status, end.winner, end.ply))
+        })
+    }
+
+    /// Như [`Worker::rating`], cho cờ úp. Hai loại cờ có điểm riêng.
+    fn co_up_rating(&self, who: &Id) -> Result<Rating> {
+        self.rate(Scale::CO_UP, |row, human| {
+            let setup: CoUpSetup = serde_json::from_str(&row.setup).ok()?;
+            let holder = match human {
+                Side::Red => &setup.red,
+                Side::Black => &setup.black,
+            };
+            let end = CoUpSnapshot::decode(row.snapshot.as_bytes()).ok()?;
+            (holder == who).then_some((end.status, end.winner, end.ply))
+        })
+    }
+
+    /// Cộng điểm qua các ván có máy. `end` cho biết ván kết thúc thế nào, hoặc `None` nếu không phải
+    /// ván của người này. Bên thứ hai của `end` là bên người chơi cầm.
+    fn rate(
+        &self,
+        scale: Scale,
+        end: impl Fn(&Row, Side) -> Option<(Status, Option<Winner>, u32)>,
+    ) -> Result<Rating> {
+        let mut rating = scale.newcomer();
         for row in self.store.list()?.into_iter().rev() {
             let Ok(Some(chair)) = parse_seat(row.engine.as_deref()) else {
                 continue;
             };
-            let Ok(setup) = serde_json::from_str::<Setup>(&row.setup) else {
-                continue;
-            };
             let human = opposite(chair.side);
-            if setup.initial_board.is_some() || engine::holder(&setup, human) != who {
-                continue;
-            }
-            let Ok(end) = Snapshot::decode(row.snapshot.as_bytes()) else {
+            let Some((Status::Finished, Some(winner), plies)) = end(&row, human) else {
                 continue;
             };
-            let half = match end.winner {
-                Some(Winner::Draw) => 1,
-                Some(Winner::Red) => 2 * u32::from(human == Side::Red),
-                Some(Winner::Black) => 2 * u32::from(human == Side::Black),
-                None => continue,
+            let half = match winner {
+                Winner::Draw => 1,
+                Winner::Red => 2 * u32::from(human == Side::Red),
+                Winner::Black => 2 * u32::from(human == Side::Black),
             };
-            if end.status == Status::Finished && end.ply >= LEAST_PLIES {
-                rating = rating.after(chair.strength(), half);
+            if plies >= LEAST_PLIES {
+                rating = rating.after(chair.strength(scale), half);
             }
         }
         Ok(rating)
