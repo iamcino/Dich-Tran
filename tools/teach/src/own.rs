@@ -2,7 +2,9 @@
 //! học tiếp từ mạng đang có. Số nào tốt ở đây thì mới đưa vào `Plan` của ứng dụng.
 
 use std::{
+    collections::HashSet,
     fs::{self, File},
+    hash::{DefaultHasher, Hash, Hasher},
     io::{BufWriter, Write},
     path::Path,
     sync::atomic::{AtomicU64, Ordering},
@@ -153,8 +155,9 @@ pub fn play(
                 _ => start(seed, terms()),
             };
             let cancel = CancelToken::default();
-            // Đánh lại một thế nhiều lần thì mỗi lần nghĩ lâu một khác, để không ra cùng một ván.
-            let nodes = if given.is_some() {
+            // Đánh lại một thế nhiều lần thì mỗi lần nghĩ lâu một khác, để không ra cùng một ván. Kho
+            // khai cuộc chỉ có vài chục đường nên cũng cần thế.
+            let nodes = if only || (!middles.is_empty() && seed % 3 < 2) {
                 nodes * (75 + random(seed ^ 0x7e)(51) as u64) / 100
             } else {
                 nodes
@@ -236,8 +239,31 @@ pub fn tune(
     let bytes = files.iter().map(|f| Ok(fs::metadata(f)?.len() as usize));
     let bytes = bytes.sum::<std::io::Result<usize>>()?;
     let mut samples: Vec<Sample> = Vec::with_capacity(bytes / BYTES);
-    for file in files {
-        let bytes = fs::read(file)?;
+    // `MOT=1`: thế đã có trong một tệp cùng loại thì bỏ, vì ván tự đấu lặp lại nguyên ván làm mạng học
+    // vẹt vài thế. Tệp đưa vào nhiều lần để học kỹ thì mỗi lần vẫn được tính riêng.
+    let once = std::env::var_os("MOT").is_some();
+    let mut seen = HashSet::new();
+    for (index, file) in files.iter().enumerate() {
+        let mut bytes = fs::read(file)?;
+        if once {
+            let lap = files[..index].iter().filter(|f| *f == file).count();
+            let own = source::check(&[file], Kind::Own).is_ok();
+            let mut kept = Vec::with_capacity(bytes.len());
+            for sample in bytes.chunks_exact(BYTES) {
+                let mut hasher = DefaultHasher::new();
+                // Bàn và bên đến lượt, không tính điểm và kết quả.
+                (lap, own, &sample[..91]).hash(&mut hasher);
+                if seen.insert(hasher.finish()) {
+                    kept.extend_from_slice(sample);
+                }
+            }
+            println!(
+                "{file}: giữ {} trên {}",
+                kept.len() / BYTES,
+                bytes.len() / BYTES
+            );
+            bytes = kept;
+        }
         let first = samples.len();
         samples.extend(bytes.chunks_exact(BYTES).map(|b| unpack(b, 1.0)));
         // Chỉ tệp tự đấu mới ghi các thế theo thứ tự trong ván.

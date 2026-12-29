@@ -447,7 +447,7 @@ pub fn spsa(
                 }
             }
             let round = FIRST_SEED + (500 + seed) * 1_000_000;
-            let start = match starts.is_empty() || step % 2 == 0 {
+            let start = match starts.is_empty() || step.is_multiple_of(2) {
                 true => opening(round + step, 8, terms()),
                 false => {
                     let fen = starts[(step / 2) as usize % starts.len()];
