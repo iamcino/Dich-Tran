@@ -47,6 +47,8 @@ const SECOND: usize = 3;
 const RULES: usize = 4;
 /// Một phiếu thuận hết mức. Phiếu chống cùng cỡ, mang dấu trừ.
 const VOTE: i32 = 1024;
+/// Mong được thêm ít nhất chừng này điểm thì mới đổi nước.
+const LEAST: i32 = 3;
 /// Từ chừng này trở lên thì mới tính là thuận.
 const FOR: i32 = VOTE / 4;
 
@@ -294,6 +296,7 @@ impl Run<'_> {
         // Mỗi đoạn năm nước, lúc dồn lúc thả, không theo quy luật nào nhìn ra được.
         let wave = scatter(luck, ply / 10).is_multiple_of(2);
         let mut chosen = (0, 0u32, best, self.forcing(best));
+        let mut plain = chosen;
         let (mut first, mut lure) = (true, 0);
         let mut moves = self.position().legal_moves();
         moves.retain(|&mv| mv != best);
@@ -342,7 +345,16 @@ impl Run<'_> {
                 chosen = (worth - price, fooled, mv, pressing);
                 lure = lured;
             }
+            if mv == best {
+                plain = chosen;
+                // Hơn chút xíu thì chỉ là hai lần tính lệch nhau, chưa đáng đổi nước.
+                chosen.0 += LEAST;
+            }
             first = false;
+        }
+        if !self.confirmed(chosen.2, report, floor) {
+            chosen = plain;
+            lure = 0;
         }
         report.trap = chosen.1;
         foe.mood.baited = chosen.1 > 0;
@@ -350,10 +362,21 @@ impl Run<'_> {
         if chosen.1 > 0 {
             foe.mood.expose(lure, 20, BY_TRAP);
         }
-        if chosen.2 != best {
-            report.pv = vec![chosen.2];
+        self.settle(chosen.2, report, floor);
+    }
+
+    /// Đổi `report` sang `mv`.
+    fn settle(&self, mv: Move, report: &mut Report, floor: i32) {
+        if mv != report.pv[0] {
+            report.pv = vec![mv];
             report.value = floor;
         }
+    }
+
+    /// Nước được chọn trong nhiều nước thì dễ là nước được tính lầm cao lên, nên xem lại một lần
+    /// nữa cho sâu bằng nước của cách tìm chính.
+    fn confirmed(&mut self, mv: Move, report: &Report, floor: i32) -> bool {
+        mv == report.pv[0] || self.reaches(&[mv], report.depth as i32 + 1, floor)
     }
 
     /// Mỗi kỹ năng chấm riêng từng nước, so với nước của cách tìm chính, rồi bỏ phiếu. Chiếu hết đã
@@ -370,7 +393,8 @@ impl Run<'_> {
         moves.insert(0, best);
         // Điểm của nước hay nhất dưới mắt từng người, để so các nước khác với nó.
         let mut base = None;
-        let mut chosen = (0, 0u32, best, self.forcing(best), [false; VOTERS]);
+        let mut chosen = (LEAST, 0u32, best, self.forcing(best), [false; VOTERS]);
+        let mut plain_choice = chosen;
         let mut lure = 0;
         for mv in moves {
             if self.out_of_time() {
@@ -406,6 +430,7 @@ impl Run<'_> {
             let Some((mark, plain)) = base else {
                 base = Some((own, None));
                 (chosen.1, lure) = (fooled, lured);
+                plain_choice = chosen;
                 continue;
             };
             let mut looked: Option<i32> = plain;
@@ -413,11 +438,11 @@ impl Run<'_> {
             const SIZE: [i32; VOTERS] = [30, 8, 10, 60, 30, 20];
             let mut votes: [i32; VOTERS] =
                 std::array::from_fn(|i| ((own[i] - mark[i]) * VOTE / SIZE[i]).clamp(-VOTE, VOTE));
-            let tally = |votes: &[i32; VOTERS]| -> i32 {
-                let all = votes.iter().enumerate();
-                all.map(|(i, vote)| vote * mood.trust(i) / 1024).sum()
-            };
-            if tally(&votes) <= chosen.0 {
+            // Được thêm bao nhiêu điểm, theo từng người và theo số lần họ đã đúng.
+            let hoped: i32 = (0..VOTERS)
+                .map(|i| (own[i] - mark[i]).clamp(-60, 200) * mood.trust(i) / 1024)
+                .sum();
+            if hoped <= chosen.0 {
                 continue;
             }
             // Người thứ hai xem lại bằng cách khác hẳn, chỉ khi nước này có cơ được chọn.
@@ -438,13 +463,16 @@ impl Run<'_> {
             let Some(price) = self.price(mv, depth - 1, value, floor) else {
                 continue;
             };
-            // Cách tìm chính bỏ phiếu bằng cái giá: mất hết ngân sách là một phiếu chống trọn.
-            let worth = tally(&votes) - price * VOTE / (value - floor).max(1);
+            let worth = hoped - price;
             if worth > chosen.0 {
                 let backers = votes.map(|vote| vote >= FOR);
                 chosen = (worth, fooled, mv, pressing, backers);
                 lure = lured;
             }
+        }
+        if !self.confirmed(chosen.2, report, floor) {
+            chosen = plain_choice;
+            lure = 0;
         }
         report.trap = chosen.1;
         foe.mood.baited = chosen.1 > 0;
@@ -453,10 +481,7 @@ impl Run<'_> {
         if chosen.1 > 0 {
             foe.mood.expose(lure, 20, BY_TRAP);
         }
-        if chosen.2 != best {
-            report.pv = vec![chosen.2];
-            report.value = floor;
-        }
+        self.settle(chosen.2, report, floor);
     }
 
     /// Lợi trung bình khi đối phương trả lời như người nghĩ nông, số độ sâu cùng mắc, và ô mà nước
