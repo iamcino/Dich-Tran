@@ -116,7 +116,7 @@ let upgrade = AutoUpgrade::start(&host, &dir, |event| { /* UpgradeEvent, có th�
 - Dùng một luồng ở nền. Một đợt không hơn được bản cũ thì nghỉ 10 phút, rồi gấp đôi dần tới 6 giờ.
 - Ứng dụng kèm sẵn một bản đã học (`models/bundled.net`, lý lịch ở `bundled.json`), xem mục "Bản kèm ứng dụng". Kho trống hay hỏng thì dùng bản này. Khi ứng dụng kèm bản mới, máy đã tự học từ bản kèm trước cũng chuyển sang bản mới rồi học tiếp từ đó, vì bản tự học chỉ được chứng minh là hơn bản kèm cũ.
 - Mỗi đợt, bản đang dùng thử giải 16 thế trong `puzzles/book-open.txt`, là các thế sách mà engine của dự án chưa giải được. Chỉ thế có cây thắng đủ mọi nước đáp, kiểm lại bằng luật, mới tính là giải được. Thế đã giải, cả ở đợt này lẫn trong kho, thành dữ liệu học. Bản mạnh hơn thì thử lại từ đầu các thế còn mở.
-- Mạng (`net.rs`, 512 nút ẩn mỗi bên, 4 bộ trọng số vào theo ô Tướng đứng, 8 lớp ra theo số quân còn lại, tệp 5,2 MB) chỉ học phần chênh so với `eval.rs`. Mạng toàn số 0 chơi đúng như engine gốc. Tính bằng số nguyên, nên máy nào cũng ra cùng điểm.
+- Mạng (`net.rs`, 1.024 nút ẩn mỗi bên, 4 bộ trọng số vào theo ô Tướng đứng, 8 lớp ra theo số quân còn lại, tệp 10,4 MB; vẫn đọc được tệp 512 nút của các bản trước) chỉ học phần chênh so với `eval.rs`. Mạng toàn số 0 chơi đúng như engine gốc. Tính bằng số nguyên, nên máy nào cũng ra cùng điểm.
 - Học theo điểm tìm được của từng thế, không trộn kết quả ván. Học tiếp một bản có sẵn thì bước học bằng một phần mười khi học từ đầu, và thế trong các cây thắng chỉ bằng một phần hai mươi số thế của ván đấu: nhiều hơn thì bản mới đánh ván thường kém đi và không lần nào được nhận.
 - Một đợt gồm 4.000 ván tự đấu, luyện, rồi kiểm định. Cứ năm ván có một ván bắt đầu từ thế trong sách (`puzzles/book.txt`) hoặc thế engine từng tự đấu ra (`puzzles/self-play.txt`): engine chỉ nhận thế cờ, không có lời giải, và tự tìm cách thắng.
 - Dữ liệu của 16.000 ván gần nhất được giữ cho các đợt sau. Mỗi ván làm lại được từ hạt giống của nó. Thế trùng bị bỏ. Sai số đo trên các ván để riêng.
@@ -129,7 +129,14 @@ let upgrade = AutoUpgrade::start(&host, &dir, |event| { /* UpgradeEvent, có th�
 
 Bản này học từ thầy ngoài rồi tự học thêm nhiều đợt, đều trên máy phát triển, không phải trên máy người chơi. Ứng dụng không chứa và không gọi engine ngoài nào.
 
-Đợt hai ghế cùng sửa (`net-c229108204890df1`):
+Mạng rộng gấp đôi (`net-45ac34ad7fac2190`):
+
+- 1.024 nút ẩn mỗi bên thay vì 512. Học trước cách nhìn một thoáng của mạng thầy trên 55 triệu thế nằm giữa đường tính, lúc hai bên đang giằng co, rồi học tiếp mọi kho cũ, mỗi thế một lần.
+- Kiểm định với bản kèm ứng dụng trước (`net-c229108204890df1`), cùng cách tìm, 400 cặp ván, 20.000 nút: thắng 239, hòa 464, thua 97, được 58,9%, cận dưới 56,9%. Ở 0,1 giây mỗi nước, đấu với bản trong ứng dụng, 400 ván: thắng 74, hòa 284, thua 42.
+- Mỗi giây xét ít hơn chừng 10 tới 16% số nút, đã tính cả phần tăng tốc cùng đợt: nhớ điểm mạng của thế vừa gặp, Tướng đi thì chỉ tính lại một góc nhìn.
+- Từng bước, dữ liệu và mã SHA-256 ở [`tools/teach/NGUON.md`](../../tools/teach/NGUON.md).
+
+Đợt hai ghế cùng sửa, kèm ứng dụng từ PR 60 (`net-c229108204890df1`):
 
 - Đánh hết ván rồi bên thua lùi về chỗ cuối cùng còn giữ được và đi lại, tới lượt bên kia thua thì bên kia sửa. Mạng học kết quả sau khi đã sửa. Học cùng với ván thường và mọi dữ liệu cũ, mỗi thế một lần.
 - Kiểm định với bản kèm ứng dụng trước (`net-0ca8e04b17d52f8e`), cùng cách tìm, 600 cặp ván, 20.000 nút: thắng 306, hòa 710, thua 184, được 55,1%, cận dưới 53,5%. Ở 0,1 giây mỗi nước, 400 ván: thắng 60, hòa 299, thua 41.

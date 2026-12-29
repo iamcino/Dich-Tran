@@ -471,7 +471,27 @@ tiếp từ mạng đã thấy phần giữ lại thì đặt `CUOI=1`, nếu kh
 | `la2` với mạng ứng dụng | 295-653-252 |
 
 `dt-teach glance` lấy điểm tĩnh của thầy: 55 triệu thế trong bảy phút, trên bản Fairy-Stockfish dựng riêng ở máy luyện có thêm vài dòng để
-`eval` chỉ in một số. Mạng chỉ học điểm ấy (`li1`) đấu `la2` 800 ván: 161-447-192, chưa hơn.
+`eval` chỉ in một số. Mạng chỉ học điểm ấy (`li1`) đấu `la2` 800 ván: 161-447-192, chưa hơn. Học tiếp mọi kho cũ thành `li2` thì 1.200 ván 287-665-248.
+
+### Mạng rộng gấp đôi (chặng 4)
+
+Lần đầu nới từ 512 lên 1.024 nút, chỉ dạy một vòng: ngang mạng ứng dụng, 600 ván 129-339-132. Mạng rộng cần nhiều bài hơn. Nới `li1` bằng
+`rong.py`, học 55 triệu điểm tĩnh năm vòng (`rong2`) rồi mọi kho bốn vòng (`rong3`, `net-45ac34ad7fac2190`). Lệnh đủ ở `NGUON.md`.
+
+| Cặp | Giới hạn | Thắng-hòa-thua |
+|---|---|---|
+| `rong3` với `li2` (512 nút, học cùng bài) | 8.000 nút | 302-646-252 |
+| `rong3` với mạng ứng dụng | 8.000 nút | 746-1307-347 |
+| `rong3` với mạng ứng dụng | 20.000 nút | 239-464-97 |
+| Bản dựng mới với bản trong ứng dụng | 0,1 giây | 74-284-42 |
+
+Điểm tĩnh lệch 8,38% ở thế trong ván và 15,03% ở thế giữa đường tính; mạng thầy nhìn một thoáng lệch 8,13% và 15,08%.
+
+Tăng tốc cùng đợt, không đổi nước nào (so 200 thế ở 20.000 nút, ra y hệt): nhớ điểm mạng của thế vừa gặp trong bảng 1 MB mỗi luồng, Tướng
+đi thì chỉ tính lại góc nhìn của bên đó, dò Mã chiếu bằng bảng. Bản 512 nút nhanh thêm chừng 1%, bản rộng chừng 6%.
+
+Bản web: 264 nghìn nút mỗi giây với mạng cũ, 221 nghìn với mạng rộng. Dựng thêm `-C target-feature=+simd128` thì được 526 nghìn, nhưng
+trình duyệt trước năm 2023 (Safari trước 16.4) sẽ không mở được, nên để riêng chờ Cino chọn. Đo bằng Node, một thế khai cuộc đi tiếp 12 nước.
 
 ### Tìm nước đi ngược lúc đánh
 
