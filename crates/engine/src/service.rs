@@ -187,12 +187,17 @@ impl Task {
         if !self.pos.from_opening() {
             return None;
         }
+        Plan::bundled().pick(&self.pos, self.luck(self.pos.ply()))
+    }
+
+    /// Số ngẫu nhiên của ván này ở lượt `ply`. Đi lại thì vẫn ra số cũ.
+    fn luck(&self, ply: usize) -> u64 {
         let mut seed = 0xcbf2_9ce4_8422_2325u64;
         for byte in self.match_id.as_str().bytes() {
             seed = (seed ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
         }
-        seed = (seed ^ self.pos.ply() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        Plan::bundled().pick(&self.pos, seed >> 24)
+        seed = (seed ^ ply as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        seed >> 24
     }
 
     fn run(self, searcher: &mut Searcher, emit: &mut dyn FnMut(EngineEvent)) {
@@ -214,6 +219,8 @@ impl Task {
         let planned = self.cunning.then(|| self.planned()).flatten();
         if self.cunning {
             options.tune = options.tune.cunning();
+            // Cả ván dùng một số, vì đổi `options` giữa ván là mất những gì đã tính.
+            options.tune.luck = (self.luck(0) % 1_000_000) as i32;
         }
         let on_depth = |report: &Report| emit(info(report));
         let (pos, terms, cancel) = (&self.pos, self.terms, &self.cancel);

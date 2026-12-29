@@ -142,6 +142,8 @@ tune! {
     /// Gài: phần trăm thời gian dành để tìm nước gài, sau khi đã tìm xong nước hay nhất. 0 là không
     /// gài. Xem `trap.rs`.
     trap = 0, 0, 40;
+    /// Phần trăm thời gian dành để tìm đòn kết liễu theo lối của bộ giải cờ thế, khi thế đã chín.
+    strike = 0, 0, 40;
     /// Nước gài được kém nước hay nhất nhiều nhất chừng này, kể cả khi đối phương trả lời đúng.
     trap_margin = 0, 0, 60;
     /// Được kém thêm nhiều nhất chừng này khi đối phương trong ván này hay mất điểm.
@@ -150,6 +152,11 @@ tune! {
     trap_desperate = 0, 0, 200;
     /// Đối phương mắc bẫy thì mình phải hơn thêm ít nhất chừng này.
     trap_gain = 0, 50, 500;
+    /// Bên bị chiếu còn nhiều nhất chừng này nước đáp thì nhìn sâu thêm một lượt. 0 là tắt.
+    few_replies = 0, 0, 4;
+    /// Trước khi cắt theo điểm tĩnh thì xem có đang bị dọa chiếu bí không. Tốn thời gian ở mọi nút,
+    /// nên chỉ bộ giải cờ thế dùng.
+    mate_look = 0, 0, 1;
     /// Được kém nhiều nhất chừng này để đổi nhịp giữa nước dồn dập và nước khoan thai.
     vary = 0, 0, 60;
     /// Số ngẫu nhiên của ván, để hai ván giống nhau không đổi nhịp giống nhau.

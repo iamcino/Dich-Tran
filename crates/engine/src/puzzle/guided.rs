@@ -13,6 +13,8 @@ use crate::{CancelToken, Finish, Limits, Options, Searcher, mate_distance};
 
 /// Đường engine đếm ở thế gốc có thể hơi lạc quan, nên các nhánh được dài thêm chừng này nước.
 const SLACK: u32 = 3;
+/// Số lối tìm, xem [`Guide::ask`].
+const WAYS: usize = 3;
 /// Khi engine chưa thấy đường thắng đủ ngắn thì hỏi lại với từng này lần số nút.
 const RETRIES: [u64; 3] = [1, 5, 25];
 
@@ -35,7 +37,7 @@ pub struct Guide<'a> {
     pub max_size: usize,
     pub cancel: CancelToken,
     /// Đang hỏi theo lối nào, xem [`Self::ask`].
-    daring: bool,
+    way: usize,
     known: HashMap<u64, Rc<Step>>,
 }
 
@@ -47,15 +49,15 @@ impl<'a> Guide<'a> {
             nodes,
             max_size,
             cancel: CancelToken::default(),
-            daring: false,
+            way: 0,
             known: HashMap::new(),
         }
     }
 
     /// Số nước và cây thắng của bên đến lượt. `first` là số nút cho lần nhìn đầu tiên ở `pos`.
     pub fn prove(&mut self, pos: &Position, first: u64) -> Option<(u32, WinNode)> {
-        [false, true].into_iter().find_map(|daring| {
-            self.daring = daring;
+        (0..WAYS).find_map(|way| {
+            self.way = way;
             let (_, moves) = self.ask(pos, first)?;
             let step = self.step(&mut pos.clone(), moves + SLACK)?;
             Some((step.moves, tree(&step)))
@@ -111,21 +113,24 @@ impl<'a> Guide<'a> {
         Some(replies)
     }
 
-    /// Nước engine cho là thắng chắc, và số nước nó đếm được. Lối thường bỏ qua sớm các nước mất
-    /// quân nên nhìn sâu hơn; lối dám thí xét đủ các nước đó. Mỗi lối thấy những thế mà lối kia
-    /// không thấy.
+    /// Nước engine cho là thắng chắc, và số nước nó đếm được. Mỗi lối thấy những thế mà
+    /// lối kia không thấy, nên thử lần lượt:
+    ///
+    /// - Lối thường bỏ qua sớm các nước mất quân, nên nhìn sâu hơn.
+    /// - Lối binh pháp xét đủ nước thí, xét cả nước chiếu ở cuối đường tính, để ý bên thủ đang bị
+    ///   dọa chiếu bí, và nhìn thêm một lượt khi bên thủ chỉ còn một nước đáp.
+    /// - Lối thứ ba như lối binh pháp, và nhìn sâu thêm những nước hơn hẳn mọi nước khác.
     fn ask(&mut self, pos: &Position, nodes: u64) -> Option<(Move, u32)> {
         let limits = Limits {
             nodes,
             ..Limits::default()
         };
-        let mut options = Options::default();
-        if self.daring {
-            options.losing_captures = false;
-            options.carry_over = false;
-            options.tune.swap_take = 0;
-            options.tune.swap_quiet = 0;
-            options.tune.checks = 1;
+        let mut options = match self.way {
+            0 => Options::default(),
+            _ => Options::daring(),
+        };
+        if self.way == 2 {
+            options.tune.single = 6;
         }
         let found = self
             .searcher
