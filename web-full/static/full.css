@@ -102,3 +102,8 @@
 @media(max-width:500px){.connection-notice{margin:10px 14px;flex-direction:column;align-items:stretch}}
 
 #pauseRestriction{grid-column:1/-1;text-align:left;line-height:1.4;margin:0}
+
+/* The main menu owns Quick Play. Keep gameplay actions compact and balanced. */
+.action-rail{grid-template-columns:repeat(2,minmax(0,1fr))}
+.brand-home{color:inherit;text-decoration:none}
+.brand-home:focus-visible{outline:3px solid var(--focus);outline-offset:4px;border-radius:6px}

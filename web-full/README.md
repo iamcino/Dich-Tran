@@ -51,3 +51,14 @@ This is a capacity/functional gate, not production VPS sizing or SLA.
 - Cờ úp không có Auto, hint, chấp quân/nước, đóng góp kỳ phổ hoặc chấm điểm ván thường; không thay lựa chọn Chơi nhanh của cờ thường.
 
 Kiểm qua `gateway-test.mjs`: hai màu × ba mức, giao việc và nước máy thật, rev cũ và lượt sai bị từ chối, receipt không mang dữ kiện bí mật, view công khai/ghế hợp lệ, khôi phục SQLite. `ui-test.mjs`: chọn chế độ, hai màu, mất biên nhận máy sau commit, khôi phục không gửi lại, xem lại và mở ván lưu. Chạy với binary Host và WASM đã build.
+
+### Hướng dẫn luật
+Nút i cạnh mục Luật mở `rules.html` ở thẻ riêng, đúng mục Phổ thông/WXF/CXA/Cờ úp. Footer cũng có đường dẫn. Trang dùng CSS và tài sản nội bộ, không gọi dịch vụ ngoài; không đổi ván, lượt, đồng hồ, ruleset hoặc lựa chọn. Kỳ phổ giữ số nước và dấu mở/đóng cùng hàng trên màn hình hẹp. Nhãn khay quân dùng “Đỏ ăn: N” / “Xanh ăn: N”.
+
+Chạy kiểm tra bố cục bằng Chromium thật sau khi build:
+
+    node web-full/browser-test.mjs <cino-host> <Chrome hoặc Edge>
+
+Test tạo đúng hai nước qua bàn cờ và Host thật, kiểm tiêu đề kỳ phổ ở 320/390/844/1280 CSS px, link luật mở thẻ đúng mục, quay về menu qua logo và không còn Chơi nhanh trong ván. Chỉ lưu ảnh khi đặt `DT_QA_SCREENSHOTS`.
+
+Kết ván: ấn chương thắng/thua/hòa theo snapshot Host, có lý do tiếng Việt, chỉ đóng dấu sau khi nước cuối được xác nhận và animation đi quân xong; có thể đóng để xem bàn cờ. Không lặp lại hiệu ứng khi xem lại, poll hoặc mở ván cũ, hỗ trợ prefers-reduced-motion. Bỏ nhắc chạm quân khi chơi bình thường; vẫn giữ gợi ý theo yêu cầu, lỗi, lượt máy, chiếu và thông báo kết nối.

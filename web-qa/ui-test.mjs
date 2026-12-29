@@ -35,7 +35,7 @@ class BrowserWorker {
 globalThis.Worker = BrowserWorker;
 class Element {
   constructor(value="") {
-    this.value=value; this.disabled=false; this.children=[]; this.handlers={};
+    this.value=value; this.disabled=false; this.children=[]; this.handlers={}; this.dataset={}; this.hidden=false;
     this.classList={toggle(){}};
   }
   addEventListener(type, fn){this.handlers[type]=fn;}
@@ -114,7 +114,7 @@ try {
   assert.equal(el("consentToggle").checked,false);
   // The real repetition ends a local game; both players must affirm.
   start("local","red");for(const m of ["b0c2","b9c7","c2b0","c7b9","b0c2","b9c7","c2b0","c7b9"]){at(square(m.slice(0,2)));at(square(m.slice(2)));}
-  await waitFor(()=>el("consent").hidden===false);assert.equal(el("status").textContent,"Hòa cờ");
+  await waitFor(()=>el("consent").hidden===false);assert.equal(el("status").textContent,"Hòa cờ");assert.equal(el("resultBanner").hidden,false);assert.equal(el("resultTitle").textContent,"Hòa cờ");assert.equal(el("resultBanner").dataset.tone,"draw");el("resultClose").dispatch("click");assert.equal(el("resultBanner").hidden,true);
   assert.equal(el("undo").disabled,true);assert.equal(uploads.length,0);
   el("consentSend").dispatch("click");assert.equal(uploads.length,0);
   el("consentRedActor").value="agent";el("consentRedActor").dispatch("change");el("consentBlackActor").value="human";el("consentBlackActor").dispatch("change");
