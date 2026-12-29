@@ -19,6 +19,9 @@
 //!   Lá phiếu nặng nhẹ theo số lần kỹ năng đó đã đúng trong ván.
 //! - **Nhẫn**: lùi một bước biển rộng trời cao. Chưa có đòn thì khuyên đưa quân đứng xấu nhất ra chỗ
 //!   thoáng hơn, để đòn cho lúc chín. Có đòn rồi thì thôi lên tiếng, nên không thành thụ động.
+//! - **Ngũ hành** (`weave` là 5) định ai đang dẫn: Mộc ra quân, Hỏa tấn công và gài, Thổ giữ chắc,
+//!   Kim dứt điểm, Thủy đọc đối thủ và đổi nhịp. Hành đang dẫn nặng nhất, sinh thì chuyền sức cho
+//!   hành sau, khắc thì ghìm bớt chứ không gạt bỏ, nên không lá phiếu nào mất hẳn.
 //! - **Khó đoán** chỉ chọn giữa những nước gần ngang nhau.
 
 use dt_rules::{Move, Position};
@@ -60,6 +63,44 @@ const BY_STRIKE: u8 = 2;
 const BY_TRAP: u8 = 4;
 const BY_GUARDS: u8 = 8;
 const BY_SEARCH: u8 = 16;
+
+/// Năm hành theo vòng tương sinh: Mộc, Hỏa, Thổ, Kim, Thủy. Mỗi hành sinh hành kế, khắc hành cách
+/// một.
+const WOOD: usize = 0;
+const FIRE: usize = 1;
+const EARTH: usize = 2;
+const METAL: usize = 3;
+const WATER: usize = 4;
+/// Mỗi người bỏ phiếu thuộc hành nào.
+const ELEMENT: [usize; VOTERS] = [FIRE, WATER, FIRE, EARTH, EARTH, METAL, WOOD];
+/// Sức của hành đang dẫn, hành nó sinh, hành nó khắc, hành khắc nó, hành sinh ra nó, phần 1024.
+const CYCLE: [i32; 5] = [1536, 1229, 512, 768, 1024];
+
+/// Hành nào dẫn ở thế này: ra quân thì Mộc, gần ra đòn hay cờ tàn thì Kim, đang hơn thì Thổ giữ
+/// thành quả, đối phương hay sai thì Hỏa đánh, còn lại thì Thủy đọc và lái thế.
+fn leader(pos: &Position, value: i32, mood: &Mood) -> usize {
+    let strong = pos
+        .board()
+        .iter()
+        .filter(|cell| matches!(cell.abs(), 4..=6));
+    let strong = strong.count();
+    if mood.heat > 0 || strong <= 5 {
+        METAL
+    } else if value >= 150 {
+        EARTH
+    } else if pos.ply() < 20 && strong == 12 {
+        WOOD
+    } else if mood.careless() >= 400 {
+        FIRE
+    } else {
+        WATER
+    }
+}
+
+/// Sức của hành `element` khi `lead` đang dẫn.
+fn strength(lead: usize, element: usize) -> i32 {
+    CYCLE[(element + 5 - lead) % 5]
+}
 
 /// Điều các kỹ năng cùng biết về ván này. Hết ván là quên.
 #[derive(Clone, Copy, Debug)]
@@ -419,6 +460,7 @@ impl Run<'_> {
         let mut plain_choice = chosen;
         let patient = tune.weave > 3 && mood.heat == 0 && value.abs() < 300;
         let mut lure = 0;
+        let lead = (tune.weave > 4).then(|| leader(self.position(), value, &mood));
         for mv in moves {
             if self.out_of_time() {
                 break;
@@ -468,7 +510,15 @@ impl Run<'_> {
                 std::array::from_fn(|i| ((own[i] - mark[i]) * VOTE / SIZE[i]).clamp(-VOTE, VOTE));
             // Được thêm bao nhiêu điểm, theo từng người và theo số lần họ đã đúng.
             let hoped: i32 = (0..VOTERS)
-                .map(|i| (own[i] - mark[i]).clamp(-60, 200) * mood.trust(i) / 1024)
+                .map(|i| {
+                    let more = (own[i] - mark[i]).clamp(-60, 200) * mood.trust(i) / 1024;
+                    // Sinh: hành đứng trước cũng thấy hay thì đỡ thêm một phần tư.
+                    let fed = lead.is_some()
+                        && (0..VOTERS)
+                            .any(|j| (ELEMENT[j] + 1) % 5 == ELEMENT[i] && votes[j] >= FOR);
+                    let more = if fed && more > 0 { more * 5 / 4 } else { more };
+                    more * lead.map_or(1024, |lead| strength(lead, ELEMENT[i])) / 1024
+                })
                 .sum();
             if hoped <= chosen.0 {
                 continue;
@@ -600,6 +650,21 @@ mod tests {
         );
         mood.expose(4, 30, BY_STRIKE);
         assert_eq!(mood.weakness(4), 90);
+    }
+
+    #[test]
+    fn every_element_keeps_a_voice() {
+        for lead in 0..5 {
+            assert!((0..5).all(|element| strength(lead, element) >= 512));
+            // Hành được sinh thì mạnh, hành bị khắc thì ghìm.
+            assert!(strength(lead, (lead + 1) % 5) > strength(lead, (lead + 2) % 5));
+        }
+        // Thủy khắc Hỏa, và Kim sinh Thủy.
+        assert_eq!(strength(WATER, FIRE), 512);
+        assert_eq!(strength(METAL, WATER), 1229);
+        let mood = Mood::default();
+        assert_eq!(leader(&Position::initial(), 0, &mood), WOOD);
+        assert_eq!(leader(&Position::initial(), 200, &mood), EARTH);
     }
 
     #[test]

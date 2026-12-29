@@ -249,16 +249,12 @@ fn play(players: &mut [Seat; 2], limits: Limits, mut pos: Position, side: Color)
     Ok(1)
 }
 
-/// Số nửa điểm của người chơi 0 trong hai ván đổi màu, từ 0 đến 4.
-fn pair(players: &mut [Seat; 2], limits: Limits, seed: u64) -> Result<usize> {
-    let start = opening(seed, 8, terms());
+/// Số nửa điểm của người chơi 0 trong từng ván của hai ván đổi màu.
+fn pair(players: &mut [Seat; 2], limits: Limits, start: &Position) -> Result<[usize; 2]> {
     // Hai bên chỉ biết thế này, không biết nước dẫn tới nó.
     let start = Position::from_fen(&start.fen()).map_err(|e| e.to_string())?;
-    let mut points = 0;
-    for side in [Color::Red, Color::Black] {
-        points += play(players, limits, start.clone(), side)?;
-    }
-    Ok(points)
+    let first = play(players, limits, start.clone(), Color::Red)?;
+    Ok([first, play(players, limits, start, Color::Black)?])
 }
 
 /// Kết quả các cặp: số cặp được 0, 0,5, 1, 1,5 và 2 điểm.
@@ -324,6 +320,11 @@ pub fn trial(sides: [&str; 2], limit: &str, most: &str, round: &str, high: &str)
     let edge = (0.95f64 / 0.05).ln();
     let (next, stop) = (AtomicU64::new(0), AtomicBool::new(false));
     let tally = Mutex::new(Tally::default());
+    let games = Mutex::new([0u64; 3]);
+    // Biến môi trường `THE` là tệp thế để bắt đầu, thay cho khai cuộc ngẫu nhiên.
+    let starts = std::env::var("THE").ok().map(std::fs::read_to_string);
+    let starts = starts.transpose()?.unwrap_or_default();
+    let starts: Vec<&str> = starts.lines().collect();
     everywhere(|_| {
         let mut players = [new.seat()?, old.seat()?];
         while !stop.load(Ordering::Relaxed) {
@@ -332,7 +333,16 @@ pub fn trial(sides: [&str; 2], limit: &str, most: &str, round: &str, high: &str)
                 break;
             }
             let seed = FIRST_SEED + round * 1_000_000 + turn;
-            let points = pair(&mut players, limits, seed)?;
+            let start = match starts.len() {
+                0 => opening(seed, 8, terms()),
+                count => Position::from_fen(starts[(round * 1_000 + turn) as usize % count])
+                    .map_err(|e| e.to_string())?,
+            };
+            let each = pair(&mut players, limits, &start)?;
+            let points = each[0] + each[1];
+            let mut games = games.lock().map_err(|_| "một luồng bị lỗi")?;
+            each.iter().for_each(|&got| games[got] += 1);
+            drop(games);
             let mut tally = tally.lock().map_err(|_| "một luồng bị lỗi")?;
             tally.0[points] += 1;
             let pairs = tally.0.iter().sum::<u64>();
@@ -351,8 +361,9 @@ pub fn trial(sides: [&str; 2], limit: &str, most: &str, round: &str, high: &str)
         r if r <= -edge => "BỎ",
         _ => "chưa rõ",
     };
+    let [lost, drawn, won] = games.into_inner().map_err(|_| "một luồng bị lỗi")?;
     println!(
-        "{end}: {} so với {}: {}",
+        "{end}: {} so với {}: thắng {won}, hòa {drawn}, thua {lost}; {}",
         sides[0],
         sides[1],
         tally.show(high)
@@ -432,7 +443,8 @@ pub fn spsa(
                 }
             }
             let round = FIRST_SEED + (500 + seed) * 1_000_000;
-            let points = pair(&mut players, limits, round + step)?;
+            let start = opening(round + step, 8, terms());
+            let points: usize = pair(&mut players, limits, &start)?.iter().sum();
             let gain = points as f64 - 2.0;
             let mut state = state.lock().map_err(|_| "một luồng bị lỗi")?;
             state.1.0[points] += 1;

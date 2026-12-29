@@ -109,8 +109,18 @@ pub fn play(
     dir: &str,
     files: &[&str],
 ) -> Result<()> {
-    let middles = middles(files)?;
-    let only = leg()?.is_some();
+    // `THE` là tệp thế để mọi ván bắt đầu, chẳng hạn các thế quanh chỗ ngoặt.
+    let given = std::env::var("THE").ok().map(fs::read_to_string);
+    let given = given.transpose()?;
+    let middles = match &given {
+        Some(text) => {
+            let each = text.lines().map(Position::from_fen);
+            each.collect::<std::result::Result<_, _>>()
+                .map_err(|e| e.to_string())?
+        }
+        None => middles(files)?,
+    };
+    let only = given.is_some() || leg()?.is_some();
     if only && middles.is_empty() {
         return Err("không có thế nào để bắt đầu".into());
     }
@@ -143,6 +153,12 @@ pub fn play(
                 _ => start(seed, terms()),
             };
             let cancel = CancelToken::default();
+            // Đánh lại một thế nhiều lần thì mỗi lần nghĩ lâu một khác, để không ra cùng một ván.
+            let nodes = if given.is_some() {
+                nodes * (75 + random(seed ^ 0x7e)(51) as u64) / 100
+            } else {
+                nodes
+            };
             let samples = self_play(Some(&player.net), from, nodes, terms(), &cancel);
             for sample in &samples {
                 file.write_all(&pack(sample))?;
@@ -206,8 +222,15 @@ pub fn tune(
     files: &[&str],
 ) -> Result<()> {
     let sources = source::known(files)?;
-    // `suy0.9` là suy ngược từ cuối ván, xem [`look_back`].
-    let back: Option<f32> = trust.strip_prefix("suy").map(str::parse).transpose()?;
+    // `suy0.9` là suy ngược từ cuối ván, xem [`look_back`]. `suy0.9@lui` là chỉ với các tệp có
+    // `lui` trong đường dẫn, các tệp khác học theo điểm của chúng.
+    let (back, whose) = match trust.strip_prefix("suy") {
+        Some(rest) => {
+            let (far, whose) = rest.split_once('@').unwrap_or((rest, ""));
+            (Some(far.parse::<f32>()?), whose)
+        }
+        None => (None, ""),
+    };
     let trust = if back.is_some() { "1" } else { trust };
     let player = (side != "0").then(|| Player::parse(side)).transpose()?;
     let bytes = files.iter().map(|f| Ok(fs::metadata(f)?.len() as usize));
@@ -219,7 +242,7 @@ pub fn tune(
         samples.extend(bytes.chunks_exact(BYTES).map(|b| unpack(b, 1.0)));
         // Chỉ tệp tự đấu mới ghi các thế theo thứ tự trong ván.
         let ordered = source::check(&[file], Kind::Own).is_ok();
-        if let Some(far) = back.filter(|_| ordered) {
+        if let Some(far) = back.filter(|_| ordered && file.contains(whose)) {
             look_back(&mut samples[first..], far);
         }
     }

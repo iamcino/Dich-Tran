@@ -153,8 +153,8 @@ tune! {
     trap_price = 0, 0, 1;
     /// 1 là mọi kỹ năng cùng chấm một danh sách nước và cùng tiêu một ngân sách, 2 là thêm bảng
     /// điểm yếu chung, 3 là các kỹ năng kiểm chéo nhau rồi bỏ phiếu, 4 là thêm
-    /// người khuyên nhẫn. Xem `weave.rs`.
-    weave = 0, 0, 4;
+    /// người khuyên nhẫn, 5 là lá phiếu nặng nhẹ theo vòng ngũ hành. Xem `weave.rs`.
+    weave = 0, 0, 5;
     /// 1 là tra kho thế đã biết chắc thắng ở mỗi nút, xem `known.rs`.
     known = 0, 0, 1;
     /// Dùng bao nhiêu phần bảng nhóm quân học từ ván của mình, 64 là đủ. Xem `shapes.rs`.
