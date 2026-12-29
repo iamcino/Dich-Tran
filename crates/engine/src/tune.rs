@@ -155,6 +155,8 @@ tune! {
     /// điểm yếu chung, 3 là các kỹ năng kiểm chéo nhau rồi bỏ phiếu, 4 là thêm
     /// người khuyên nhẫn. Xem `weave.rs`.
     weave = 0, 0, 4;
+    /// 1 là tra kho thế đã biết chắc thắng ở mỗi nút, xem `known.rs`.
+    known = 0, 0, 1;
     /// Chưa thấy gì về đối phương thì đoán họ hay sai tới đâu, từ 0 là chắc tay tới 1024.
     guess = 0, 0, 1024;
     /// Nước yên tĩnh lùi về phía mình thì giảm độ sâu ít hơn, tính bằng phần 1024 của một lượt.

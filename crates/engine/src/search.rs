@@ -17,6 +17,7 @@ use dt_rules::{Color, Move, Outcome, Position, Ruleset, Terms, Winner};
 use crate::{
     attack::{defended, wins},
     eval::{VALUE, can_attack, cell_score},
+    known::Known,
     net::{Net, Sums},
     table::{Bound, Entry, Table},
     trap::{Foe, ripe},
@@ -1230,6 +1231,14 @@ impl<'a> Run<'a> {
         let narrow = beta - alpha == 1;
         let without = self.without[ply];
         let whole = without.is_none();
+        if tune.known > 0
+            && ply > 0
+            && whole
+            && let Some(moves) = Known::bundled().moves(self.pos.key())
+        {
+            // Cây lời giải đã xét mọi nước đáp, nên không cần tìm nữa.
+            return Value::board(MATE - (ply + 2 * moves as usize - 1) as i32);
+        }
         let key = self.table_key(depth);
         let known = options.table.then(|| self.table.get(key)).flatten();
         if let Some(known) = known
