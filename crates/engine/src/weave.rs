@@ -76,6 +76,7 @@ pub(crate) struct Mood {
     heat: i32,
     /// Điểm của mình ở lượt trước.
     value: i32,
+    guess: i32,
     /// Chắc tới đâu rằng ô này là chỗ yếu của đối phương.
     weak: [i32; 90],
     /// Những ai đã thấy chỗ yếu đó.
@@ -102,6 +103,7 @@ impl Default for Mood {
             pressed: false,
             heat: 0,
             value: 0,
+            guess: 0,
             weak: [0; 90],
             seen_by: [0; 90],
             checked: false,
@@ -138,13 +140,14 @@ impl Mood {
         self.bitten += i32::from(baited && value - before >= bite);
     }
 
-    /// Đối phương hay sai tới đâu, từ 0 là chắc tay tới 1024.
+    /// Đối phương hay sai tới đâu, từ 0 là chắc tay tới 1024. Chưa thấy gì thì theo `guess`.
     fn careless(&self) -> i32 {
         let (asked, lost) = (
             self.asked.iter().sum::<i32>(),
             self.lost.iter().sum::<i32>(),
         );
-        let shown = (lost / CARELESS * 1024 / (asked + 8 * UNIT)).min(1024);
+        let shown = (lost / CARELESS * 1024 + 8 * UNIT * self.guess) / (asked + 8 * UNIT);
+        let shown = shown.min(1024);
         // Sai những chỗ rẻ mà cứ né được bẫy thì có khi là giả heo ăn thịt hổ, đừng liều theo.
         (shown * (8 * self.bitten + 8) / (self.baits + 8)).min(1024)
     }
@@ -282,6 +285,7 @@ impl Run<'_> {
         let (best, value, depth) = (report.pv[0], report.value, report.depth as i32);
         let foe = foe.get_or_insert_with(|| Box::new(Foe::new()));
         foe.watch(self.position(), self.terms(), value, tune.trap_gain);
+        foe.mood.guess = tune.guess;
         if value.abs() >= MATE_BOUND || depth < 8 {
             return;
         }

@@ -62,6 +62,7 @@ const HELP: &str = "cách dùng:
   dt-teach look <bên> <giới hạn> <FEN> [nước...]
   dt-teach exam-new <số thế> <hạt giống> <tệp thế>
   dt-teach exam <giới hạn> <tệp thế> <fairy|pikafish> <engine> <số nút của thầy> <bên làm mốc> <bên khác...>
+  dt-teach lure <giới hạn> <tệp thế> <bên chấm> <số nút chấm> <bên làm mốc> <bên khác...>    # nước gài có đáng không
   dt-teach speed <bên> <giới hạn>
   dt-teach ladder <cặp ván> <đợt> <bên...>    # từng nấc sức hơn nhau bao nhiêu điểm
   dt-teach climb <easy|medium|hard|auto> <số ván> <số lần> <người chơi giả...>    # máy theo họ có kịp không
@@ -125,6 +126,9 @@ fn main() -> ExitCode {
         ["exam-new", count, seed, out] => exam::write(count, seed, out),
         ["exam", limit, fens, teacher, engine, depth, ref sides @ ..] if !sides.is_empty() => {
             exam::run(sides, limit, fens, teacher, engine, depth)
+        }
+        ["lure", limit, fens, judge, nodes, ref sides @ ..] if !sides.is_empty() => {
+            exam::lure(limit, fens, judge, nodes, sides)
         }
         ["speed", side, limit] => arena::speed(side, limit),
         ["spsa", start, names, limit, steps, seed, log] => {
