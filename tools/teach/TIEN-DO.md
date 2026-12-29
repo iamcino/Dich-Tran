@@ -356,6 +356,9 @@ phần đó từ k4, giữ đủ dữ liệu cũ:
 
 Đấu với mạng trong ứng dụng (`net-0db257f4c20e6cae`), 20.000 nút, 2.000 ván: **474-1.174-352, +21,2 ± 8,6 Elo**. Kèm ứng dụng từ PR 54.
 
+Ở 0,1 giây, 400 ván: 73-282-45, +24,4 ± 15,9. Với engine đối chứng, đợt 81, 0,1 giây, 100 ván mỗi luật: luật thường 2-67-31 (35,5%), luật thi
+đấu 1-11-88 (6,5%), tức chưa khác bản trước (39,5% và 8,0%, sai số chừng 6 điểm).
+
 Bài `deep` trên `m3000b`: k4 8,39%, chỉ thêm tàn cuộc 8,31%, thêm cả ghế bên thua 8,26%. Thầy tự chấm tĩnh thì lệch 8,13%, nên ở
 thế yên tĩnh mạng đã gần bằng thầy. Nước đi ở 16.000 nút vẫn kém thầy 0,6 điểm phần trăm (thầy mất 1,75%, mình 2,31%), và mỗi
 nước thầy nhìn sâu 10,2 lượt, mình 7,7. Chỗ kém nhiều khả năng nằm ở cách tìm.
@@ -381,7 +384,8 @@ cách dạy từ ghế người thua có hơn cách dạy thường không.
 
 `weave=6` thêm hai người ngồi sang ghế đối phương lúc đánh: nhường thử một lượt để thấy đường thắng của họ, ghi lên bảng chung, rồi
 đếm trong các nước đáp nhìn ổn có bao nhiêu nước thật ra thua. Bài `lure`, 600 thế, 300.000 nút, phần trăm hơn bản không kỹ năng khi
-đối phương đi vội 0, 20, 50, 100% số nước: `weave=5` −0,07, +0,09, +0,34, +0,74 (± 0,2 tới 0,3); `weave=6` −0,02, +0,09, +0,26, +0,54.
+đối phương đi vội 0, 20, 50, 100% số nước: `weave=5` −0,07, +0,09, +0,34, +0,74 (± 0,2 tới 0,3); `weave=6` với `seat` 12: −0,02, +0,09, +0,26, +0,54; `seat` 5: −0,02, +0,10,
++0,29, +0,60; `seat` 0: −0,09, +0,07, +0,32, +0,73.
 Chưa hơn vì tốn thời gian nghĩ, còn phải làm nhẹ.
 
 ### Giải thế ngược

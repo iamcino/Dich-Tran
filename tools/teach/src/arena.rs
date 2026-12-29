@@ -405,6 +405,10 @@ pub fn spsa(
         });
     }
     let begin = at.clone();
+    // Như `trial`: có `THE` thì một nửa số bước bắt đầu từ các thế trong tệp, nửa kia từ khai cuộc.
+    let starts = std::env::var("THE").ok().map(fs::read_to_string);
+    let starts = starts.transpose()?.unwrap_or_default();
+    let starts: Vec<&str> = starts.lines().collect();
     let state = Mutex::new((at, Tally::default()));
     let next = AtomicU64::new(0);
     let settle = 0.1 * steps as f64;
@@ -443,7 +447,13 @@ pub fn spsa(
                 }
             }
             let round = FIRST_SEED + (500 + seed) * 1_000_000;
-            let start = opening(round + step, 8, terms());
+            let start = match starts.is_empty() || step % 2 == 0 {
+                true => opening(round + step, 8, terms()),
+                false => {
+                    let fen = starts[(step / 2) as usize % starts.len()];
+                    Position::from_fen(fen).map_err(|e| e.to_string())?
+                }
+            };
             let points: usize = pair(&mut players, limits, &start)?.iter().sum();
             let gain = points as f64 - 2.0;
             let mut state = state.lock().map_err(|_| "một luồng bị lỗi")?;
