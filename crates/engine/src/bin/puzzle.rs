@@ -6,7 +6,7 @@
 //! cino-puzzle public <thư mục kho>              in phần công khai theo giao ước puzzle-v1
 //! cino-puzzle report <thư mục kho> <tệp việc>   đánh giá một AnalysisJob
 //! cino-puzzle samples <thư mục kho>             ghi samples.json: việc và báo cáo mẫu
-//! cino-puzzle win    <FEN> <số nước>            tìm đường Đỏ thắng ngắn nhất
+//! cino-puzzle win    <FEN> <số nước>            tìm đường Đỏ thắng ngắn nhất, in cả cây như solve
 //! cino-puzzle draw   <FEN>                      giải đúng một thế ít quân
 //! cino-puzzle solve  <tệp FEN>                  engine tự giải từng thế, in thế có đường thắng đã chứng minh
 //! cino-puzzle book   <tệp thế>                  như solve, cho thế trong sách; thử thêm hai cách cho thế dài
@@ -386,15 +386,9 @@ fn win(fen: &str, moves: &str) -> Result<()> {
     }
     let limit = moves.parse()?;
     let mut work = work();
-    let mut forcer = Forcer::new(Color::Red, &mut work);
-    let found = forcer.solve(&pos, limit);
-    println!("{found:?}");
-    if let Force::Win(n) = found {
-        for (mv, force) in forcer.moves(&pos, n) {
-            if force == found {
-                println!("{mv}");
-            }
-        }
+    match prove_win(Forcer::new(Color::Red, &mut work), &pos, limit) {
+        Some((moves, trees)) => println!("{}", line(&pos, moves, &trees)),
+        None => println!("chưa chứng minh được trong {limit} nước"),
     }
     println!("{} nút", work.used());
     Ok(())
