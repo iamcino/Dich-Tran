@@ -174,6 +174,12 @@ impl Tune {
             trap: 10,
             trap_margin: 0,
             trap_gain: 80,
+            trap_bold: 60,
+            trap_desperate: 120,
+            strike: 8,
+            vary: 10,
+            dislike_draw: 30,
+            mate_look: 2,
             ..self
         }
     }
