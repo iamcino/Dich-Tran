@@ -1071,9 +1071,7 @@ impl App {
                             _ => Level::Medium,
                         };
                     }
-                    if !self.model.co_up_choice {
-                        self.model.choose_adaptive(false);
-                    }
+                    self.model.choose_adaptive(false);
                 }
                 Click::Hint => self.model.request_hint()?,
                 Click::GameReview => {
@@ -5111,9 +5109,7 @@ impl App {
         );
         let mut yy = y + 56. * s;
         if let Some(seat) = seat {
-            // Điểm luyện tập tính từ cờ thường, nên cờ úp chưa có mức tự động.
-            let covered = self.model.co_up_choice;
-            let adaptive = self.model.adaptive_choice && !covered;
+            let adaptive = self.model.adaptive_choice || seat.level == Level::Auto;
             c.text(
                 &self.font,
                 "Bạn cầm bên nào?",
@@ -5150,9 +5146,7 @@ impl App {
                 false,
             );
             yy += 14. * s;
-            // Cờ úp chưa có hai mức sau.
-            let count = if covered { 3 } else { 5 };
-            let part = (rw - 6. * s * (count - 1) as f32) / count as f32;
+            let part = (rw - 24. * s) / 5.;
             for (i, (action, label, chosen)) in [
                 (Click::Easy, "Dễ", !adaptive && seat.level == Level::Easy),
                 (
@@ -5169,7 +5163,6 @@ impl App {
                 ),
             ]
             .into_iter()
-            .take(count)
             .enumerate()
             {
                 self.choice(
@@ -5250,7 +5243,7 @@ impl App {
             self.accent_tone(),
             false,
         );
-        if let Some(seat) = seat.filter(|_| !self.model.co_up_choice) {
+        if let Some(seat) = seat {
             let level = match self.model.adaptive_choice {
                 true => Level::Auto,
                 false => seat.level,

@@ -109,8 +109,9 @@ pub fn level_note(level: Level) -> &'static str {
     }
 }
 
-fn rating_of(host: &Host, who: &Id) -> Option<(i32, u32)> {
-    let rating = host.rating(who).ok()?;
+/// Điểm để hiện lên màn hình, khi đã có ván nào.
+fn shown(rating: Result<dt_engine::gentle::Rating, dt_host::HostError>) -> Option<(i32, u32)> {
+    let rating = rating.ok()?;
     (rating.games() > 0).then(|| (rating.points(), rating.games()))
 }
 
@@ -257,6 +258,8 @@ pub struct GameModel {
     quick_path: PathBuf,
     /// Điểm luyện tập với máy, và số ván đã tính. Không phải Elo thi đấu.
     rating: Option<(i32, u32)>,
+    /// Như trên, tính riêng cho cờ úp.
+    co_up_rating: Option<(i32, u32)>,
     pub hint_move: Option<Move>,
     pub hint_origin: Option<Square>,
     pub hint_depth: Option<u32>,
@@ -394,7 +397,8 @@ impl GameModel {
         };
         let time = control.unwrap_or(TimeControl::RAPID);
         let untimed_choice = !home && control.is_none();
-        let rating = rating_of(&host, &who);
+        let rating = shown(host.rating(&who));
+        let co_up_rating = shown(host.co_up_rating(&who));
         Ok(Self {
             engine: None,
             search: None,
@@ -405,6 +409,7 @@ impl GameModel {
             last_machine,
             quick_path,
             rating,
+            co_up_rating,
             hint_move: None,
             hint_origin: None,
             hint_depth: None,
@@ -1134,7 +1139,8 @@ impl GameModel {
         self.study_ply = 0;
     }
     fn refresh_rating(&mut self) {
-        self.rating = rating_of(&self.host, &self.who);
+        self.rating = shown(self.host.rating(&self.who));
+        self.co_up_rating = shown(self.host.co_up_rating(&self.who));
     }
     fn save_machine_settings(&mut self, settings: QuickSettings) {
         if self.last_machine != settings || !self.quick_path.exists() {
@@ -1171,15 +1177,10 @@ impl GameModel {
     /// Switch the cờ úp setup between two people and the machine. The saved
     /// ordinary machine setup is only the starting point, never overwritten.
     pub fn toggle_co_up_machine(&mut self) {
+        self.refresh_rating();
         self.engine_choice = match self.engine_choice {
             Some(_) => None,
-            None => {
-                let mut seat = self.last_machine.seat;
-                if seat.level == Level::Master {
-                    seat.level = Level::Hard;
-                }
-                Some(seat)
-            }
+            None => Some(self.last_machine.seat),
         };
     }
     pub fn choose_adaptive(&mut self, adaptive: bool) {
@@ -1189,9 +1190,12 @@ impl GameModel {
         }
         self.remember_machine_settings();
     }
-    /// Điểm luyện tập với máy và số ván đã tính, khi đã có ván nào.
+    /// Điểm luyện tập với máy và số ván đã tính, khi đã có ván nào. Cờ úp có điểm riêng.
     pub fn rating(&self) -> Option<(i32, u32)> {
-        self.rating
+        match self.co_up_choice {
+            true => self.co_up_rating,
+            false => self.rating,
+        }
     }
     pub fn quick_play(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         // Refresh last machine preferences only from a machine setup editor.
@@ -1274,7 +1278,12 @@ impl GameModel {
             if start.is_some() {
                 return Err("Cờ úp chưa hỗ trợ cờ chấp hoặc cờ thế.".into());
             }
-            return self.create_co_up(self.chosen_control(), self.engine_choice);
+            let chosen = self.engine_choice;
+            let seat = chosen.map(|seat| select_strength(seat, self.adaptive_choice));
+            self.create_co_up(self.chosen_control(), seat)?;
+            // Giữ mức chọn tay, để tắt Tự động thì quay lại đúng mức đó.
+            self.engine_choice = chosen;
+            return Ok(());
         }
         let setup = self.prepare_start(start)?;
         let preferences = self.engine_choice.map(|seat| QuickSettings {

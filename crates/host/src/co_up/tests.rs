@@ -552,6 +552,26 @@ fn the_machine_plays_its_seat_from_its_own_view() {
     assert_eq!(state.engine, Some(engine_seat(Side::Black)));
     assert_eq!(host.list_co_up().unwrap()[0].engine, state.engine);
     assert!(host.co_up_engine_turn(&me, &game).is_err());
+
+    // Ván xong thì tính vào điểm cờ úp, không đụng tới điểm cờ thường, và ván sau máy nhẹ tay hơn.
+    let machine = |host: &Host, name: &str| {
+        let seat = EngineSeat {
+            level: dt_engine::Level::Auto,
+            ..engine_seat(Side::Red)
+        };
+        host.create_co_up_vs_engine(&id(name), setup("r", "r"), seat)
+            .unwrap();
+        host.co_up_engine_turn(&me, &id(name)).unwrap().manner
+    };
+    let before = machine(&host, "CU02").unwrap();
+    if state.snapshot.status == Status::Paused {
+        let rev = state.snapshot.rev;
+        assert!(send(&host, "r", "resume", rev, None).ok);
+        assert!(send(&host, "r", "resign", rev + 1, None).ok);
+        assert_eq!(host.co_up_rating(&me).unwrap().games(), 1);
+        assert!(machine(&host, "CU03").unwrap().lapse > before.lapse);
+    }
+    assert_eq!(host.rating(&me).unwrap().games(), 0);
 }
 
 #[test]
