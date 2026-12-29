@@ -62,3 +62,8 @@ Chạy kiểm tra bố cục bằng Chromium thật sau khi build:
 Test tạo đúng hai nước qua bàn cờ và Host thật, kiểm tiêu đề kỳ phổ ở 320/390/844/1280 CSS px, link luật mở thẻ đúng mục, quay về menu qua logo và không còn Chơi nhanh trong ván. Chỉ lưu ảnh khi đặt `DT_QA_SCREENSHOTS`.
 
 Kết ván: ấn chương thắng/thua/hòa theo snapshot Host, có lý do tiếng Việt, chỉ đóng dấu sau khi nước cuối được xác nhận và animation đi quân xong; có thể đóng để xem bàn cờ. Không lặp lại hiệu ứng khi xem lại, poll hoặc mở ván cũ, hỗ trợ prefers-reduced-motion. Bỏ nhắc chạm quân khi chơi bình thường; vẫn giữ gợi ý theo yêu cầu, lỗi, lượt máy, chiếu và thông báo kết nối.
+
+### Mạng đánh giá và đóng góp Web
+
+- `cino-host` nạp model kèm bản phát hành trước khi mở/tạo ván. Dễ, Vừa, Khó, Thích nghi và Kỳ Tiên của ván thường mới đều dùng model này; chính Host giữ chính sách mức chơi. Test gateway kiểm `best.model` với ID trong `crates/engine/models/bundled.json`, không suy từ tên mức chơi. Không chạy AutoUpgrade cho từng guest, không thay model bằng dữ liệu khách.
+- Intake v2 hiện nhận kỳ phổ đấu máy ở Dễ, Vừa, Khó. Thích nghi / Kỳ Tiên vẫn chơi bình thường, nhưng không hiện đề nghị đóng góp cho đến khi hợp đồng intake hỗ trợ đúng giá trị `auto` / `master`. Không đổi nhãn mức chơi thành mức khác để gửi. Giữ intake OFF theo gate VPS.
