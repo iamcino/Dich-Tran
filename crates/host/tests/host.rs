@@ -992,7 +992,7 @@ mod engine {
             let [easy, medium, hard] = [Level::Easy, Level::Medium, Level::Hard]
                 .map(|level| start(&host, level.as_str(), level).unwrap());
             assert!(easy < medium && medium < hard, "{easy} {medium} {hard}");
-            // Kiện tướng luôn dùng hết sức, dù người chơi mới tới đâu.
+            // Kỳ Tiên luôn dùng hết sức, dù người chơi mới tới đâu.
             assert_eq!(start(&host, "master", Level::Master), None);
 
             // Bỏ ván ngay từ đầu thì không tính.

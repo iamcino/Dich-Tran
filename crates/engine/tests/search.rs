@@ -254,7 +254,7 @@ fn levels_grow_in_strength() {
         assert_eq!(serde_json::to_value(level).unwrap(), name);
         assert_eq!(level.as_str(), name);
     }
-    // Người chơi được phần nhiều ở Dễ, ngang tay ở Khó, và Kiện tướng không giữ tỉ lệ nào.
+    // Người chơi được phần nhiều ở Dễ, ngang tay ở Khó, và Kỳ Tiên không giữ tỉ lệ nào.
     let wanted = |level: Level, points| level.wanted(points).unwrap();
     for points in [0, 600, 1_500, 3_000] {
         assert!(wanted(Level::Easy, points) > wanted(Level::Medium, points));

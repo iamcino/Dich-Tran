@@ -79,7 +79,7 @@ fn write_quick_settings(path: &Path, value: QuickSettings) -> std::io::Result<()
     }
     res
 }
-/// Tự động là một mức của Host: Host tự chọn sức theo điểm luyện tập, ở đây chỉ gọi tên mức.
+/// Thích nghi là một mức của Host: Host tự chọn sức theo điểm luyện tập, ở đây chỉ gọi tên mức.
 fn select_strength(seat: EngineSeat, adaptive: bool) -> EngineSeat {
     EngineSeat {
         level: if adaptive { Level::Auto } else { seat.level },
@@ -93,8 +93,8 @@ pub fn level_name(level: Level) -> &'static str {
         Level::Easy => "Dễ",
         Level::Medium => "Vừa",
         Level::Hard => "Khó",
-        Level::Auto => "Tự động",
-        Level::Master => "Kiện tướng",
+        Level::Auto => "Thích nghi",
+        Level::Master => "Kỳ Tiên",
     }
 }
 
@@ -105,7 +105,7 @@ pub fn level_note(level: Level) -> &'static str {
         Level::Medium => "Máy theo sức bạn, nhẹ tay hơn một chút",
         Level::Hard => "Máy theo sức bạn, ngang tay",
         Level::Auto => "Máy theo sức bạn, mới chơi thì nương tay nhiều",
-        Level::Master => "Máy dùng hết sức, không nhường",
+        Level::Master => "Độc cô cầu bại",
     }
 }
 
@@ -2765,7 +2765,7 @@ mod tests {
         let auto = select_strength(manual, true);
         assert_eq!((auto.side, auto.level), (Side::Red, Level::Auto));
         for level in Level::ALL {
-            assert!(!level_name(level).is_empty() && level_note(level).starts_with("Máy"));
+            assert!(!level_name(level).is_empty() && !level_note(level).is_empty());
         }
     }
 
