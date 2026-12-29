@@ -1,6 +1,6 @@
 //! Renderer-only boundary for full Web backed by the real native Host.
 //! The browser cannot update this state from a move request; it renders only
-//! a validated receipt's authoritative snapshot, including the public Co-up view.
+//! a validated receipt's authoritative snapshot, including the authenticated Co-up view.
 use dt_protocol::{
     Board, Move, Side, Snapshot, Square, Status, Winner,
     co_up::{CoUpBoard, CoUpSnapshot, Viewer},
@@ -19,13 +19,15 @@ pub enum Remote {
     CoUp(CoUpSnapshot),
 }
 impl Remote {
-    pub fn decode(bytes: &[u8]) -> Option<Self> {
-        if let Ok(s) = Snapshot::decode(bytes) {
+    pub fn decode(bytes: &[u8], viewer: Viewer) -> Option<Self> {
+        if viewer == Viewer::Public
+            && let Ok(s) = Snapshot::decode(bytes)
+        {
             return Some(Self::Ordinary(s));
         }
         CoUpSnapshot::decode(bytes)
             .ok()
-            .filter(|s| s.viewer == Viewer::Public)
+            .filter(|s| s.viewer == viewer)
             .map(Self::CoUp)
     }
     pub fn cells(&self) -> &[i8] {
@@ -281,7 +283,19 @@ pub extern "C" fn dt_remote_input(len: u32) -> *mut u8 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_remote_commit() -> u32 {
-    let Some(remote) = INPUT.with_borrow(|input| Remote::decode(input)) else {
+    dt_remote_commit_viewer(0)
+}
+
+/// Only a matching projection is accepted. Authorization remains in Host.
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_remote_commit_viewer(viewer: u32) -> u32 {
+    let viewer = match viewer {
+        0 => Viewer::Public,
+        1 => Viewer::Red,
+        2 => Viewer::Black,
+        _ => return 0,
+    };
+    let Some(remote) = INPUT.with_borrow(|input| Remote::decode(input, viewer)) else {
         return 0;
     };
     super::GAME.with_borrow_mut(|g| {
