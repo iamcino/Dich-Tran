@@ -774,6 +774,18 @@ fn a_forced_move_does_not_end_the_proof() {
     assert_eq!(verify_win(&start, CASUAL, &tree).unwrap().moves, moves);
 }
 
+/// Giải ngược cũng phải ra bằng chứng đủ, và quên các thế đã học khi xong.
+#[test]
+fn working_backward_gives_a_whole_proof() {
+    let fen = "3ak1b1r/4a2Pn/4b4/4C4/9/9/cR7/n8/4A1p2/3AKC3 w - - 0 1";
+    let start = Position::from_fen(fen).unwrap();
+    let mut searcher = Model::bundled().searcher(8 << 20);
+    let mut guide = Guide::new(&mut searcher, CASUAL, 20_000, 10_000);
+    let time = std::time::Duration::from_secs(120);
+    let (moves, tree) = guide.prove_backward(&start, time).unwrap();
+    assert_eq!(verify_win(&start, CASUAL, &tree).unwrap().moves, moves);
+}
+
 /// Độ khó ghi trong tệp là độ khó `rate` đo được. Đo lại vài thế mỗi tệp, cả ba mức.
 #[test]
 fn difficulty_follows_the_effort_to_see_the_win() {
