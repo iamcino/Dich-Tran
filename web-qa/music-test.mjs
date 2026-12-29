@@ -1,5 +1,5 @@
 // Real approved MP3 bytes + deterministic media-element API shim. This
-// proves playlist controls and independence, not physical speaker quality.
+// proves playlist controls, scene switching, and independence, not physical speaker quality.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -28,4 +28,11 @@ desk.audio.events.ended();await Promise.resolve();assert.match(desk.audio.src,/k
 desk.enable(false);assert.equal(desk.audio.paused,true);assert.equal(status.textContent,'Nhạc nền tắt');
 for(let i=0;i<assets.length-1;i++)desk.next();
 assert.equal(prefs.musicTrack,0);assert.equal(played,2);desk.enable(true);await Promise.resolve();assert.equal(played,3);
-console.log('PASS: exact six approved MP3s, gesture gate, independent volume, auto-next/mute/restart');
+// Scene switching follows mode and preserves manual override within the same scene.
+desk.setScene('lobby');await Promise.resolve();assert.match(desk.audio.src,/khai-cuoc.mp3$/);
+desk.next();await Promise.resolve();assert.match(desk.audio.src,/tan-cuoc-tinh-tam.mp3$/);
+desk.setScene('lobby');await Promise.resolve();assert.match(desk.audio.src,/tan-cuoc-tinh-tam.mp3$/);
+desk.setScene('co_up');await Promise.resolve();assert.match(desk.audio.src,/co-up-cao-trao.mp3$/);
+desk.setScene('puzzle');await Promise.resolve();assert.match(desk.audio.src,/tan-cuoc-tinh-tam.mp3$/);
+desk.setScene('battle');await Promise.resolve();assert.match(desk.audio.src,/so-ha-han-gioi.mp3$/);
+console.log('PASS: exact six approved MP3s, scene switching, gesture gate, independent volume, auto-next/mute/restart');

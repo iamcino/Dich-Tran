@@ -1,4 +1,4 @@
-// Shared Rust material PCM and bundled Vietnamese announcement, never network TTS.
+// Shared Rust material PCM, event SFX, and bundled Vietnamese announcement, never network TTS.
 export class SoundDesk {
   constructor(engine,prefs,save,status,musicStatus){
     this.e=engine;this.prefs=prefs;this.save=save;this.status=status;this.context=null;this.cache=new Map();
@@ -17,9 +17,13 @@ export class SoundDesk {
     if(!p||len<46)return null;
     const data=new DataView(this.e.memory.buffer,p,len);
     const rate=data.getUint32(24,true),channels=data.getUint16(22,true),bytes=data.getUint32(40,true);
-    if(channels!==1||bytes>len-44||data.getUint16(34,true)!==16)return null;
-    buffer=this.context.createBuffer(1,bytes/2,rate);const out=buffer.getChannelData(0);
-    for(let n=0;n<out.length;n++)out[n]=data.getInt16(44+n*2,true)/32768;
+    if((channels!==1&&channels!==2)||bytes>len-44||data.getUint16(34,true)!==16)return null;
+    const frames=Math.floor(bytes/(2*channels));
+    buffer=this.context.createBuffer(channels,frames,rate);
+    for(let ch=0;ch<channels;ch++){
+      const out=buffer.getChannelData(ch);
+      for(let n=0;n<frames;n++)out[n]=data.getInt16(44+(n*channels+ch)*2,true)/32768;
+    }
     this.cache.set(key,buffer);return buffer;
   }
   play(buffer,volume,delay=0){
@@ -35,6 +39,15 @@ export class SoundDesk {
     try {
       let buffer=this.cache.get(key);
       if(!buffer){const p=this.e.dt_cue_render(kind,this.prefs.board,this.prefs.piece);buffer=this.decode(key,p,this.e.dt_cue_bytes());}
+      this.play(buffer,this.prefs.cueVolume);
+    }catch{}
+  }
+  sfx(kind){
+    if(!this.context||this.context.state!=="running"||!this.e.dt_sfx_ptr||!this.prefs.cueVolume)return;
+    const key="sfx/"+kind;
+    try {
+      let buffer=this.cache.get(key);
+      if(!buffer){buffer=this.decode(key,this.e.dt_sfx_ptr(kind),this.e.dt_sfx_bytes(kind));}
       this.play(buffer,this.prefs.cueVolume);
     }catch{}
   }
@@ -54,8 +67,9 @@ export class SoundDesk {
 }
 
 // Music is a separate media element, never a voice/cue node. It continues
-// across moves, switches between the two approved bundled original tracks,
-// and starts only after a browser gesture.
+// across moves, follows the active scene (battle/lobby/puzzle/co_up) while
+// preserving manual next() overrides within a scene, and starts only after a
+// browser gesture.
 export class MusicDesk {
   static tracks=[
     ["Sở Hà Hán Giới","so-ha-han-gioi.mp3"],
@@ -65,8 +79,9 @@ export class MusicDesk {
     ["Trúc Vân","truc-van.mp3"],
     ["Tĩnh Án","tinh-an.mp3"],
   ];
+  static scenes={battle:0,lobby:1,puzzle:2,co_up:3};
   constructor(prefs,save,status){
-    this.prefs=prefs;this.save=save;this.status=status;this.audio=null;this.gesture=false;this.generation=0;this.pending=false;
+    this.prefs=prefs;this.save=save;this.status=status;this.audio=null;this.gesture=false;this.generation=0;this.pending=false;this.scene=null;
     this.prefs.musicTrack=Number.isInteger(prefs.musicTrack)?Math.abs(prefs.musicTrack)%MusicDesk.tracks.length:0;
     this.update();
   }
@@ -91,6 +106,14 @@ export class MusicDesk {
   volume(){if(this.audio)this.audio.volume=Math.max(0,Math.min(1,Number(this.prefs.musicVolume)/100||0));}
   enable(value){this.prefs.musicEnabled=!!value;this.save();this.gesture=true;
     if(value)this.play();else{this.generation++;this.pending=false;this.audio?.pause();this.update();}
+  }
+  setScene(scene){
+    const target=MusicDesk.scenes[scene];
+    if(target===undefined||this.scene===scene)return;
+    this.scene=scene;
+    if(this.prefs.musicTrack===target)return;
+    this.generation++;this.pending=false;this.audio?.pause();this.audio=null;
+    this.prefs.musicTrack=target;this.save();this.update();if(this.prefs.musicEnabled)this.play();
   }
   next(){
     this.generation++;this.pending=false;this.audio?.pause();this.audio=null;

@@ -64,8 +64,13 @@ function paintBoard(){
  e.dt_compact_touch(+(r.width<420));const p=e.dt_render(w,h);if(!p)return;
  ctx.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer,p,w*h*4),w,h),0,0)
 }
+function syncMusicScene(){
+ const scene=screen==="puzzles"||attempt?"puzzle":screen==="menu"||screen==="saved"||screen==="profile"?"lobby":covered?"co_up":"battle";
+ sound?.music.setScene(scene);
+}
 function render(paint=true){
  if(!e)return;
+ syncMusicScene();
  $("mainMenu").hidden=screen!=="menu";$("gameShell").hidden=screen==="menu";$("gameShell").dataset.screen=screen;$("gameShell").dataset.editing=String(!!editing);
  $("homeOpen").hidden=screen==="menu";$("materialsOpen").hidden=screen!=="game";$("audioOpen").hidden=screen!=="game";
  for(const id of ["menuQuick","menuMachine","menuLocal","menuCovered","menuPuzzles","menuSaved","menuProfile"])enable(id,ready&&!busy);
@@ -291,6 +296,13 @@ async function motion(before){
 }
 function commitCue(before){
  const s=snap();if(!s||s.ply<=before.ply||s.match_id!==before.match_id)return;
+ if(s.status==="finished"){
+  const draw=!s.winner||s.winner==="draw",eng=machine()?.side;
+  const won=!eng||s.winner!==eng;
+  sound?.sfx(draw?10:attempt&&won?11:won?8:9);
+  return;
+ }
+ if(covered&&s.plies?.at(-1)?.revealed&&!s.check){sound?.sfx(3);return;}
  sound?.committed({check:s.check,captured:e.dt_capture_count(0)+e.dt_capture_count(1)>before.captures,identity:s.match_id+":"+s.rev});
 }
 const previous=()=>({match_id:snap()?.match_id,ply:snap()?.ply,captures:e.dt_capture_count(0)+e.dt_capture_count(1)});
@@ -374,7 +386,7 @@ for(const id of ["mode","coveredOpponent","startType","side","level","rule","con
 $("flip").addEventListener("click",()=>{if(!e)return;flipped=!flipped;e.dt_flip(+flipped);render()});
 function command(op,extra={}){
  if(review!==null||editing||studyLine!==null||attempt&&(attempt.mode!=="self_solve"||attempt.phase!=="active"))return;
- sound?.unlock();void run(async()=>{const r=await host.command(snap(),op,extra);requireReceipt(r);await loadState();if(op==="resume")await playMachine()},{refresh:true});
+ sound?.unlock();void run(async()=>{const r=await host.command(snap(),op,extra);requireReceipt(r);await loadState();if(op==="undo")sound?.sfx(6);else if(op==="answer_draw"&&extra.accept&&snap()?.status==="finished")sound?.sfx(10);if(op==="resume")await playMachine()},{refresh:true});
 }
 $("pause").addEventListener("click",()=>command(snap()?.status==="paused"?"resume":"pause"));
 $("undo").addEventListener("click",()=>command("undo"));
@@ -478,7 +490,7 @@ function showReport(report){
  if(!attempt||source?.attempt_id!==attempt.attempt_id||source.attempt_rev!==attempt.attempt_rev||source.state.rev!==attempt.state.rev||source.state.match_id!==attempt.state.match_id||!sameKey(source.puzzle,attempt.puzzle))throw new Error("Báo cáo khác lượt giải");
  const a=report.attempt_assessment,items=[];
  const heading=document.createElement("p");heading.textContent=report.status==="complete"?"Kết quả đánh giá":"Đánh giá chưa đầy đủ";items.push(heading);
- if(a){const text=document.createElement("p");text.textContent=({solved_verified:"Đã giải đúng",not_solved:"Chưa đạt mục tiêu",provisional:"Chưa xác minh",cancelled:"Đã hủy"}[a.status]||a.status)+(a.points!=null?" · "+a.points+" / "+a.max_points+" điểm":"");items.push(text);
+ if(a){if(a.status==="solved_verified")sound?.sfx(11);const text=document.createElement("p");text.textContent=({solved_verified:"Đã giải đúng",not_solved:"Chưa đạt mục tiêu",provisional:"Chưa xác minh",cancelled:"Đã hủy"}[a.status]||a.status)+(a.points!=null?" · "+a.points+" / "+a.max_points+" điểm":"");items.push(text);
   const evidence={proven:"Đã chứng minh",observed_terminal:"Kết quả ván thực",estimated:"Ước lượng",unknown:"Chưa đủ chứng cứ"},comparison={matched:"Khớp đáp án",equivalent:"Tương đương",better:"Tốt hơn đáp án",different:"Khác đáp án",unproven:"Chưa chứng minh"};
   items.push(para((evidence[a.evidence]||"Chưa đủ chứng cứ")+" · "+(comparison[a.comparison]||"Chưa đối chiếu")),para("Bạn đi "+a.actual_solver_moves+" nước"+(a.optimal_solver_moves?" · Tối ưu đã chứng minh: "+a.optimal_solver_moves:"")),para(a.independent_eligible?"Đủ điều kiện tính điểm độc lập":"Không tính vào thành tích độc lập"));
  }

@@ -511,6 +511,18 @@ pub extern "C" fn dt_voice_check() -> *const u8 {
 pub extern "C" fn dt_voice_bytes() -> u32 {
     dt_audio::voice::CHECK.len() as u32
 }
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_sfx_ptr(kind: u32) -> *const u8 {
+    dt_audio::sfx::EventSfx::ALL
+        .get(kind as usize)
+        .map_or(std::ptr::null(), |s| s.bytes().as_ptr())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_sfx_bytes(kind: u32) -> u32 {
+    dt_audio::sfx::EventSfx::ALL
+        .get(kind as usize)
+        .map_or(0, |s| s.bytes().len() as u32)
+}
 
 #[cfg(test)]
 mod qa_strength_tests {

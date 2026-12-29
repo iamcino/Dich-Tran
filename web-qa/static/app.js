@@ -25,7 +25,11 @@ function applySoundControls(){
 function theme(){document.documentElement?.setAttribute("data-theme",prefs.day?"light":"dark");
   $("light").textContent=prefs.day?"Đèn · Ngày":"Đèn · Đêm";$("light").setAttribute?.("aria-pressed",String(!!prefs.day));e?.dt_light?.(+prefs.day);}
 function closeSetup(){if(typeof matchMedia!=="undefined"&&matchMedia("(max-width:900px)").matches){$("setupPanel").open=false;wrap.scrollIntoView?.({block:"center",behavior:"instant"});}}
-function committed(priorCapture){const captures=e.dt_capture_count(0)+e.dt_capture_count(1);soundDesk?.committed({check:!!(e.dt_is_check?.()??e.dt_status()===1),captured:captures>priorCapture,identity:matchSerial+":"+e.dt_ply()});}
+function committed(priorCapture){
+  const captures=e.dt_capture_count(0)+e.dt_capture_count(1),st=e.dt_status();
+  if(st>=2){const draw=st===4;const won=game.mode!=="machine"||(st===2&&game.side==="red")||(st===3&&game.side==="black");soundDesk?.sfx(draw?10:won?8:9);return;}
+  soundDesk?.committed({check:!!(e.dt_is_check?.()??st===1),captured:captures>priorCapture,identity:matchSerial+":"+e.dt_ply()});
+}
 function clearMotion(){motionGeneration++;motion?.cancel?.();motion=null;e?.dt_motion_ms?.(-1);}
 function presentMove(priorCapture,done){
   // The board has already committed a legal move. Animation is presentation

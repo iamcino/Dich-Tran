@@ -10,10 +10,28 @@ pub const TRACKS: [(&str, &str); 6] = [
     ("Trúc Vân", "truc-van.mp3"),
     ("Tĩnh Án", "tinh-an.mp3"),
 ];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MusicScene {
+    Battle,
+    Lobby,
+    Puzzle,
+    CoUp,
+}
+impl MusicScene {
+    pub const fn track_index(self) -> usize {
+        match self {
+            Self::Battle => 0,
+            Self::Lobby => 1,
+            Self::Puzzle => 2,
+            Self::CoUp => 3,
+        }
+    }
+}
 pub struct MusicDesk {
     pub enabled: bool,
     pub volume: u8,
     pub index: usize,
+    scene: Option<MusicScene>,
     active: bool,
     failed: bool,
     next_poll: Instant,
@@ -24,6 +42,7 @@ impl Default for MusicDesk {
             enabled: true,
             volume: 35,
             index: 0,
+            scene: None,
             active: false,
             failed: false,
             next_poll: Instant::now(),
@@ -63,6 +82,22 @@ impl MusicDesk {
     pub fn next(&mut self, device: bool) {
         self.close();
         self.index = (self.index + 1) % TRACKS.len();
+        self.failed = false;
+        if self.enabled && device {
+            self.start();
+        }
+    }
+    pub fn set_scene(&mut self, scene: MusicScene, device: bool) {
+        if self.scene == Some(scene) {
+            return;
+        }
+        self.scene = Some(scene);
+        let target = scene.track_index();
+        if self.index == target {
+            return;
+        }
+        self.close();
+        self.index = target;
         self.failed = false;
         if self.enabled && device {
             self.start();
@@ -210,5 +245,21 @@ mod tests {
                 .join(file)
                 .is_file());
         }
+    }
+    #[test]
+    fn scene_switching_follows_mode_and_respects_manual_next() {
+        let mut d = MusicDesk::default();
+        d.set_scene(MusicScene::Lobby, false);
+        assert_eq!(d.title(), "Khai Cuộc");
+        d.next(false);
+        assert_eq!(d.title(), "Tàn Cuộc Tĩnh Tâm");
+        d.set_scene(MusicScene::Lobby, false);
+        assert_eq!(d.title(), "Tàn Cuộc Tĩnh Tâm");
+        d.set_scene(MusicScene::CoUp, false);
+        assert_eq!(d.title(), "Cờ Úp Cao Trào");
+        d.set_scene(MusicScene::Puzzle, false);
+        assert_eq!(d.title(), "Tàn Cuộc Tĩnh Tâm");
+        d.set_scene(MusicScene::Battle, false);
+        assert_eq!(d.title(), "Sở Hà Hán Giới");
     }
 }
