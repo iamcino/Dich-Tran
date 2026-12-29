@@ -564,10 +564,10 @@ impl Run<'_> {
                 true => {
                     let known = match seat {
                         Some(known) => known,
-                        None => self.from_their_seat(best, &plan, value, depth),
+                        None => self.their_seat(best, &plan, value, depth),
                     };
                     seat = Some(known);
-                    let more = self.from_their_seat(mv, &plan, value, depth) - known;
+                    let more = self.their_seat(mv, &plan, value, depth) - known;
                     let more = more * (256 + mood.careless() * 3 / 4) / 1024;
                     votes[SEAT] = (more * VOTE / SIZE[SEAT]).clamp(-VOTE, VOTE);
                     let turn = lead.map_or(1024, |lead| strength(lead, ELEMENT[SEAT]));
@@ -620,7 +620,7 @@ impl Run<'_> {
     /// Ngồi vào ghế đối phương sau `mv`: trong các nước đáp nhìn ổn, có bao nhiêu nước thật ra thua,
     /// và mỗi nước như vậy cho mình thêm bao nhiêu. Nước nằm trên đường họ muốn đi, nước bắt quân
     /// và nước tiến là những nước tay người hay đi, nên nặng hơn.
-    fn from_their_seat(&mut self, mv: Move, plan: &[Move], value: i32, depth: i32) -> i32 {
+    fn their_seat(&mut self, mv: Move, plan: &[Move], value: i32, depth: i32) -> i32 {
         let least = self.options().tune.trap_gain;
         let mut next = self.position().clone();
         next.make(mv);
