@@ -2,7 +2,14 @@
 //! PlaySoundW's material/voice cues. The playlist contains approved assets.
 use std::time::{Duration, Instant};
 
-pub const TRACKS: [(&str, &str); 2] = [("Trúc Vân", "truc-van.mp3"), ("Tĩnh Án", "tinh-an.mp3")];
+pub const TRACKS: [(&str, &str); 6] = [
+    ("Sở Hà Hán Giới", "so-ha-han-gioi.mp3"),
+    ("Khai Cuộc", "khai-cuoc.mp3"),
+    ("Tàn Cuộc Tĩnh Tâm", "tan-cuoc-tinh-tam.mp3"),
+    ("Cờ Úp Cao Trào", "co-up-cao-trao.mp3"),
+    ("Trúc Vân", "truc-van.mp3"),
+    ("Tĩnh Án", "tinh-an.mp3"),
+];
 pub struct MusicDesk {
     pub enabled: bool,
     pub volume: u8,
@@ -184,13 +191,15 @@ mod tests {
     #[test]
     fn playlist_state_and_volume_are_independent() {
         let mut d = MusicDesk::default();
-        assert_eq!(d.title(), "Trúc Vân");
+        assert_eq!(d.title(), "Sở Hà Hán Giới");
         d.change_volume(15);
         assert_eq!(d.volume, 50);
+        for (expected, _) in TRACKS.iter().skip(1) {
+            d.next(false);
+            assert_eq!(d.title(), *expected);
+        }
         d.next(false);
-        assert_eq!(d.title(), "Tĩnh Án");
-        d.next(false);
-        assert_eq!(d.title(), "Trúc Vân");
+        assert_eq!(d.title(), "Sở Hà Hán Giới");
         d.toggle(false);
         assert!(!d.enabled);
         assert_eq!(d.volume, 50);

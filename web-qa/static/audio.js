@@ -57,7 +57,14 @@ export class SoundDesk {
 // across moves, switches between the two approved bundled original tracks,
 // and starts only after a browser gesture.
 export class MusicDesk {
-  static tracks=[["Trúc Vân","truc-van.mp3"],["Tĩnh Án","tinh-an.mp3"]];
+  static tracks=[
+    ["Sở Hà Hán Giới","so-ha-han-gioi.mp3"],
+    ["Khai Cuộc","khai-cuoc.mp3"],
+    ["Tàn Cuộc Tĩnh Tâm","tan-cuoc-tinh-tam.mp3"],
+    ["Cờ Úp Cao Trào","co-up-cao-trao.mp3"],
+    ["Trúc Vân","truc-van.mp3"],
+    ["Tĩnh Án","tinh-an.mp3"],
+  ];
   constructor(prefs,save,status){
     this.prefs=prefs;this.save=save;this.status=status;this.audio=null;this.gesture=false;this.generation=0;this.pending=false;
     this.prefs.musicTrack=Number.isInteger(prefs.musicTrack)?Math.abs(prefs.musicTrack)%MusicDesk.tracks.length:0;
