@@ -1,0 +1,27 @@
+.status-stack{width:100%;min-width:0;grid-area:status}
+/* A result is a real seal on the finished board, not a transient toast. */
+.result-note{margin:0;text-align:center;color:var(--gold);font-weight:600;font-size:1rem;line-height:1.35}
+.result-note[hidden],.result-banner[hidden],#hint[hidden]{display:none!important}
+.result-banner{
+ --seal-color:var(--gold);
+ position:absolute;z-index:5;left:50%;top:50%;transform:translate(-50%,-50%);
+ width:min(calc(100% - 28px),300px);max-height:calc(100% - 16px);overflow:auto;
+ padding:14px 16px 16px;display:flex;flex-direction:column;align-items:center;gap:8px;
+ background:var(--surface);color:var(--paper);border:2px solid var(--seal-color);border-radius:12px;
+ box-shadow:0 8px 24px #0009,inset 0 0 0 3px var(--room);text-align:center;
+}
+.result-banner[data-tone="loss"],.result-banner[data-tone="red"]{--seal-color:var(--red)}
+.result-banner[data-tone="black"]{--seal-color:var(--blue)}
+.result-banner[data-tone="draw"]{--seal-color:var(--muted)}
+.result-seal{
+ display:grid;place-items:center;min-width:66px;height:38px;padding:0 8px;
+ border:2px solid var(--seal-color);color:var(--seal-color);border-radius:5px;
+ letter-spacing:.1em;font-family:ThuTich,serif;font-weight:700;font-size:.9rem;
+}
+.result-title{font-family:ThuTich,serif;font-weight:700;font-size:clamp(1.5rem,5vw,2.15rem);line-height:1.25;color:var(--paper)}
+.result-reason{color:var(--seal-color);font-size:1.05rem;font-weight:600}
+.result-close{margin-top:5px;min-height:44px;width:100%;color:var(--paper)}
+.result-banner[data-animate="true"]{animation:result-stamp .36s cubic-bezier(.22,.75,.25,1) both}
+@keyframes result-stamp{from{opacity:.2;transform:translate(-50%,-50%) scale(1.15)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+@media(prefers-reduced-motion:reduce){.result-banner[data-animate="true"]{animation:none}}
+@media(forced-colors:active){.result-banner,.result-seal{border:2px solid CanvasText;color:CanvasText;background:Canvas}}

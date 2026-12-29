@@ -1,0 +1,19 @@
+/* Same room, paper and ink tokens as the game, with a readable article layout. */
+.rules-guide{max-width:780px;margin:0 auto;padding:clamp(16px,4vw,36px);line-height:1.65}
+.rules-guide h2{font-size:clamp(1.6rem,5vw,2.2rem);color:var(--paper);margin:0 0 14px}
+.rules-guide h3{font-size:1.28rem;color:var(--gold);margin:0 0 8px;line-height:1.4}
+.rules-guide p{margin:0 0 12px;overflow-wrap:anywhere}
+.rules-guide section{margin:24px 0;padding:18px;border:1px solid var(--line);border-radius:8px;background:var(--surface);scroll-margin-top:16px}
+.rule-links{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0 30px}
+.rule-links a,.help-home{display:inline-flex;align-items:center;justify-content:center;min-height:44px;max-width:100%;padding:7px 12px;border:1px solid var(--line);border-radius:6px;color:var(--gold);background:var(--surface);text-decoration:none}
+.rule-links a:focus-visible,.help-home:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+.rules-guide ul{padding-left:20px;margin:0 0 14px}
+.rules-guide li{margin:0 0 9px;overflow-wrap:anywhere}
+.rule-tag{color:var(--muted)}
+.rule-example,.rule-note{border-inline-start:3px solid var(--gold);padding:10px 12px;background:var(--room)}
+.piece-guide{margin:0 0 14px}
+.piece-guide div{display:grid;grid-template-columns:65px minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:8px 0}
+.piece-guide dt{font-weight:600;color:var(--gold)}
+.piece-guide dd{margin:0}
+@media(max-width:400px){.rules-guide{padding:12px}.rules-guide section{padding:14px}.piece-guide div{grid-template-columns:52px minmax(0,1fr)}}
+@media(forced-colors:active){.rule-links a,.help-home{border:1px solid LinkText;color:LinkText}}

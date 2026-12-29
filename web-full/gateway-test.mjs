@@ -117,7 +117,9 @@ try{
  assert.ok(puzzles.length>=1318);console.log('Catalog from real Host:',puzzles.length);
  // The actual printed one-move excerpt has no terminal outcome. The study
  // board is separate, validated against the explicit attempt and cannot move.
- const book=puzzles.find(p=>p.title==='Thu binh bãi chiến');assert.ok(book);
+ const book=puzzles.find(p=>p.key.puzzle_id==='thu-binh-bai-chien');assert.ok(book);
+ assert.equal(book.title,'Thu binh bãi chiến (Thu quân, ngừng trận)');
+ assert.equal(puzzles.find(p=>p.key.puzzle_id==='thich-tinh-31').title,'Binh quý chuyết tốc (Quý tốc chiến hơn cầu toàn)');
  const attempt=await host({op:'start_attempt',start:{v:1,puzzle:book.key,profile_id:'ignored',request_id:'study-start'}},a.cookie);
  assert.ok((await host({op:'study',attempt_id:attempt.attempt_id},a.cookie)).failed);
  const reveal=await host({op:'command_attempt',command:{v:1,attempt_id:attempt.attempt_id,expected_attempt_rev:attempt.attempt_rev,expected_match_rev:attempt.state.rev,request_id:'reveal',action:{op:'reveal_solution'}}},a.cookie);

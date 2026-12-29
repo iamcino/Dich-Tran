@@ -123,6 +123,14 @@ impl Library {
                 Some((packed.entry(i + 1, &own, like), packed))
             },
         )?;
+        // Chỉ đổi nhãn hiển thị, không đổi Entry, khóa ván hay bằng chứng.
+        let titles = super::titles::Titles::load()?;
+        for (public, shelf) in library.puzzles.iter_mut().zip(&library.shelves) {
+            public.title = titles.display(&shelf.entry);
+            public
+                .validate()
+                .map_err(|why| CatalogError::Format(why.into()))?;
+        }
         Ok(library)
     }
 
@@ -368,4 +376,54 @@ fn winner_after(start: &Position, terms: Terms, moves: &[Move]) -> Option<Winner
         dt_rules::Winner::Black => Winner::Black,
         dt_rules::Winner::Draw => Winner::Draw,
     })
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn bundled_vietnamese_titles_preserve_every_puzzle() {
+        let catalog: Catalog =
+            serde_json::from_str(include_str!("../../puzzles/catalog.json")).unwrap();
+        let library = Library::bundled().unwrap();
+        let titles = super::super::titles::Titles::load().unwrap();
+        let mut known = 0;
+        for (actual, shelf) in library.puzzles.iter().zip(&library.shelves) {
+            let mut unchanged = catalog.public(&shelf.entry).unwrap();
+            if shelf.entry.source_id.as_str() == BOOK && titles.matches_book(&shelf.entry) {
+                known += 1;
+            }
+            if shelf.entry.source_id.as_str() == SELF_PLAY {
+                assert!(actual.title.starts_with("Thế luyện tập "));
+            }
+            assert!(!actual.title.contains('\u{2014}'));
+            actual.validate().unwrap();
+            unchanged.title = actual.title.clone();
+            assert_eq!(&unchanged, actual, "{}", shelf.entry.puzzle_id.as_str());
+        }
+        assert!(known >= 268, "phải giữ các tên sách đã rà: {known}");
+        let title = |id: &str| {
+            library
+                .puzzles
+                .iter()
+                .find(|p| p.key.puzzle_id.as_str() == id)
+                .unwrap()
+                .title
+                .as_str()
+        };
+        assert_eq!(
+            title("thich-tinh-31"),
+            "Binh quý chuyết tốc (Quý tốc chiến hơn cầu toàn)"
+        );
+        assert_eq!(
+            title("hong-mon-toai-dau"),
+            "Hồng Môn toái đẩu (Đập đấu ở Hồng Môn)"
+        );
+        assert_eq!(title("thich-tinh-28"), "Kế La tịnh chiếu");
+        assert_eq!(
+            title("thich-tinh-253"),
+            "Tệ mã phó đồ (Ngựa gục giữa đường)"
+        );
+    }
 }
