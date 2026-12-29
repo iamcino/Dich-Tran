@@ -33,6 +33,7 @@ mod serve;
 mod shapes;
 mod source;
 mod trap;
+mod turns;
 mod uci;
 use source::{Kind, Label};
 use uci::{Teacher, Uci};
@@ -64,6 +65,7 @@ const HELP: &str = "cách dùng:
   dt-teach exam-new <số thế> <hạt giống> <tệp thế>
   dt-teach exam <giới hạn> <tệp thế> <fairy|pikafish> <engine> <số nút của thầy> <bên làm mốc> <bên khác...>
   dt-teach lure <giới hạn> <tệp thế> <bên chấm> <số nút chấm> <bên làm mốc> <bên khác...>    # nước gài có đáng không
+  dt-teach turns <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # đứng bên thua, tìm chỗ ngoặt
   dt-teach shapes <tệp ra> <dữ liệu tự đấu...>    # nhóm quân nào hứa thắng mà thật ra hòa
   dt-teach speed <bên> <giới hạn>
   dt-teach ladder <cặp ván> <đợt> <bên...>    # từng nấc sức hơn nhau bao nhiêu điểm
@@ -114,6 +116,9 @@ fn main() -> ExitCode {
         }
         ["own", side, seconds, nodes, seed, dir, ref files @ ..] => {
             own::play(side, seconds, nodes, seed, dir, files)
+        }
+        ["turns", side, seconds, nodes, seed, dir, ref files @ ..] if !files.is_empty() => {
+            turns::mine(side, seconds, nodes, seed, dir, files)
         }
         ["tune", side, out, epochs, rate, trust, ref files @ ..] if !files.is_empty() => {
             own::tune(side, out, epochs, rate, trust, files)
