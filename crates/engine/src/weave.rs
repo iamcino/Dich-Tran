@@ -13,6 +13,10 @@
 //! - **Điểm yếu** là một bảng chung theo ô cờ: kỹ năng nào thấy chỗ yếu của đối phương thì ghi vào,
 //!   mọi kỹ năng cùng đọc để dồn quân tới đó. Bảng còn qua nhiều nước, phai dần nếu không ai thấy
 //!   lại. Cách tìm chính vẫn quyết định sau cùng: nước nào kém quá ngân sách thì không được chọn.
+//! - **Bỏ phiếu**: mỗi kỹ năng chấm riêng, không thấy điểm của nhau, rồi mới so. Chỗ yếu do một kỹ
+//!   năng thấy chỉ là lời báo, có kỹ năng khác thấy theo cách riêng của nó thì mới được dùng. Đổi
+//!   nước chỉ khi đủ phiếu thuận và không ai phủ quyết; không đủ thì đi nước của cách tìm chính.
+//!   Lá phiếu nặng nhẹ theo số lần kỹ năng đó đã đúng trong ván.
 //! - **Khó đoán** chỉ chọn giữa những nước gần ngang nhau.
 
 use dt_rules::{Move, Position};
@@ -34,6 +38,23 @@ const SURE: i32 = 100;
 /// Dồn thêm quân vào các ô yếu thì được tính nhiều nhất chừng này điểm.
 const PRESS: i32 = 12;
 
+/// Những người bỏ phiếu. Cách tìm chính, với mạng làm nền, có tiếng nói qua cái giá của mỗi nước.
+/// Theo thứ tự: gài, nhịp độ, điểm yếu, người xem lại bằng engine gốc, luật, đòn kết liễu.
+const VOTERS: usize = 6;
+const SECOND: usize = 3;
+const RULES: usize = 4;
+/// Một phiếu thuận hết mức. Phiếu chống cùng cỡ, mang dấu trừ.
+const VOTE: i32 = 1024;
+/// Từ chừng này trở lên thì mới tính là thuận.
+const FOR: i32 = VOTE / 4;
+
+/// Ai thấy chỗ yếu. Hai người thấy theo hai cách thì mới tin.
+const BY_TAKING: u8 = 1;
+const BY_STRIKE: u8 = 2;
+const BY_TRAP: u8 = 4;
+const BY_GUARDS: u8 = 8;
+const BY_SEARCH: u8 = 16;
+
 /// Điều các kỹ năng cùng biết về ván này. Hết ván là quên.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Mood {
@@ -51,6 +72,17 @@ pub(crate) struct Mood {
     value: i32,
     /// Chắc tới đâu rằng ô này là chỗ yếu của đối phương.
     weak: [i32; 90],
+    /// Những ai đã thấy chỗ yếu đó.
+    seen_by: [u8; 90],
+    /// Chỉ tin chỗ yếu có hai người thấy.
+    checked: bool,
+    /// Mỗi người đã thuận cho nước được đi mấy lần, và mấy lần trong đó mình không kém đi.
+    voted: [i32; VOTERS],
+    right: [i32; VOTERS],
+    /// Những người vừa thuận cho nước vừa đi.
+    backers: [bool; VOTERS],
+    /// Nước mà lối dám thí muốn đi.
+    daring: Option<Move>,
 }
 
 impl Default for Mood {
@@ -65,6 +97,12 @@ impl Default for Mood {
             heat: 0,
             value: 0,
             weak: [0; 90],
+            seen_by: [0; 90],
+            checked: false,
+            voted: [0; VOTERS],
+            right: [0; VOTERS],
+            backers: [false; VOTERS],
+            daring: None,
         }
     }
 }
@@ -75,8 +113,13 @@ impl Mood {
         self.value = value;
         self.heat = (self.heat - 1).max(0);
         let baited = std::mem::take(&mut self.baited);
+        let backers = std::mem::take(&mut self.backers);
         if before.abs() >= MATE_BOUND || value.abs() >= MATE_BOUND {
             return;
+        }
+        for (index, _) in backers.iter().enumerate().filter(|(_, backed)| **backed) {
+            self.voted[index] += 1;
+            self.right[index] += i32::from(value >= before - NOISE / 2);
         }
         let pace = usize::from(self.pressed);
         self.asked[pace] += 1;
@@ -127,16 +170,32 @@ impl Mood {
 
     /// Đòn kết liễu chưa ra, nhưng `found` là điểm mà lối dám thí thấy được.
     pub(crate) fn near_miss(&mut self, found: &Report, value: i32) {
+        self.daring = found.pv.first().copied();
         if found.value - value < NEAR {
             return;
         }
         self.heat = 3;
         for mv in found.pv.iter().step_by(2).take(4) {
-            self.expose(mv.to(), 30);
+            self.expose(mv.to(), 30, BY_STRIKE);
         }
     }
 
-    fn expose(&mut self, sq: u8, sure: i32) {
+    /// Sức nặng lá phiếu của người thứ `index`, theo số lần đã đúng.
+    fn trust(&self, index: usize) -> i32 {
+        (self.right[index] + 4) * 1024 / (self.voted[index] + 5)
+    }
+
+    /// Chỗ yếu đã được kiểm chéo, nếu đang đòi kiểm.
+    fn weakness(&self, sq: usize) -> i32 {
+        if self.checked && self.seen_by[sq].count_ones() < 2 {
+            0
+        } else {
+            self.weak[sq]
+        }
+    }
+
+    fn expose(&mut self, sq: u8, sure: i32, by: u8) {
+        self.seen_by[usize::from(sq)] |= by;
         let weak = &mut self.weak[usize::from(sq)];
         *weak = (*weak + sure).min(SURE);
     }
@@ -158,12 +217,18 @@ impl Mood {
             if board[sq] * sign == -1 {
                 // Tướng thiếu Sĩ Tượng thì càng thiếu càng yếu.
                 *weak = (*weak + 8 * (4 - guards.min(4)) as i32).min(SURE);
+                if guards < 4 {
+                    self.seen_by[sq] |= BY_GUARDS;
+                }
+            }
+            if *weak == 0 {
+                self.seen_by[sq] = 0;
             }
         }
         for mv in pos.legal_moves() {
             let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
             if board[to] != 0 && wins(board, from, to, 200) {
-                self.expose(mv.to(), 15);
+                self.expose(mv.to(), 15, BY_TAKING);
             }
         }
     }
@@ -175,8 +240,10 @@ impl Mood {
         targets
             .iter()
             .for_each(|mv| seen[usize::from(mv.to())] += 1);
-        let pairs = self.weak.iter().zip(seen);
-        pairs.map(|(weak, seen)| weak * seen.min(2)).sum()
+        let pairs = seen.iter().enumerate();
+        pairs
+            .map(|(sq, seen)| self.weakness(sq) * seen.min(&2))
+            .sum()
     }
 }
 
@@ -192,8 +259,13 @@ impl Run<'_> {
             return;
         }
         let shared = tune.weave > 1;
+        let voting = tune.weave > 2;
         if shared {
+            foe.mood.checked = voting;
             foe.mood.look_over(self.position());
+            for mv in report.pv.iter().step_by(2).skip(1).take(3) {
+                foe.mood.expose(mv.to(), 15, BY_SEARCH);
+            }
         }
         let mood = foe.mood;
         let aim = mood.aim(self.position());
@@ -207,6 +279,9 @@ impl Run<'_> {
             budget = budget.min(value - LOSING);
         }
         let floor = value - budget;
+        if voting {
+            return self.vote(foe, report, floor, small);
+        }
         let (ply, luck) = (self.position().ply() as u64, u64::from(tune.luck as u32));
         // Mỗi đoạn năm nước, lúc dồn lúc thả, không theo quy luật nào nhìn ra được.
         let wave = scatter(luck, ply / 10).is_multiple_of(2);
@@ -232,7 +307,7 @@ impl Run<'_> {
             let mut worth = hope * mood.bite() / 1024;
             if shared {
                 // Nhử được quân về đúng chỗ đang yếu thì bẫy đáng hơn.
-                worth += worth * mood.weak[usize::from(lured)] / (2 * SURE);
+                worth += worth * mood.weakness(usize::from(lured)) / (2 * SURE);
                 let mut again = next.clone();
                 again.pass();
                 worth += ((mood.aim(&again) - aim) / 8).clamp(-PRESS, PRESS);
@@ -265,7 +340,110 @@ impl Run<'_> {
         foe.mood.baited = chosen.1 > 0;
         foe.mood.pressed = chosen.3;
         if chosen.1 > 0 {
-            foe.mood.expose(lure, 20);
+            foe.mood.expose(lure, 20, BY_TRAP);
+        }
+        if chosen.2 != best {
+            report.pv = vec![chosen.2];
+            report.value = floor;
+        }
+    }
+
+    /// Mỗi kỹ năng chấm riêng từng nước, so với nước của cách tìm chính, rồi bỏ phiếu. Chiếu hết đã
+    /// chứng minh thì đi luôn từ trước, không tới đây.
+    fn vote(&mut self, foe: &mut Foe, report: &mut Report, floor: i32, small: i32) {
+        let tune = self.options().tune;
+        let (best, value, depth) = (report.pv[0], report.value, report.depth as i32);
+        let mood = foe.mood;
+        let aim = mood.aim(self.position());
+        let (ply, luck) = (self.position().ply() as u64, u64::from(tune.luck as u32));
+        let wave = scatter(luck, ply / 10).is_multiple_of(2);
+        let mut moves = self.position().legal_moves();
+        moves.retain(|&mv| mv != best);
+        moves.insert(0, best);
+        // Điểm của nước hay nhất dưới mắt từng người, để so các nước khác với nó.
+        let mut base = None;
+        let mut chosen = (0, 0u32, best, self.forcing(best), [false; VOTERS]);
+        let mut lure = 0;
+        for mv in moves {
+            if self.out_of_time() {
+                break;
+            }
+            if mv != best && !self.reaches(&[mv], depth - 5, floor) {
+                continue;
+            }
+            let mut next = self.position().clone();
+            next.make(mv);
+            if next.outcome_under(self.terms()).is_some() {
+                continue;
+            }
+            let pressing = self.forcing(mv);
+            let (hope, fooled, lured) = self.bait(foe, mv, &next, value, depth);
+            let mut again = next.clone();
+            again.pass();
+            let tempo = mood.tempo(pressing) + if pressing == wave { small / 2 } else { 0 };
+            let tempo = tempo + if mood.heat > 0 && pressing { 5 } else { 0 };
+            let own = [
+                hope * mood.bite() / 1024,
+                tempo,
+                (mood.aim(&again) - aim) / 8,
+                0,
+                // Lặp lại thế cũ khi đang hơn là để đối phương thoát.
+                if value > 0 && next.repetitions() > 1 {
+                    -value
+                } else {
+                    0
+                },
+                if mood.daring == Some(mv) { 20 } else { 0 },
+            ];
+            let Some((mark, plain)) = base else {
+                base = Some((own, None));
+                (chosen.1, lure) = (fooled, lured);
+                continue;
+            };
+            let mut looked: Option<i32> = plain;
+            // Mỗi người một cỡ điểm, nên đưa hết về phiếu.
+            const SIZE: [i32; VOTERS] = [30, 8, 10, 60, 30, 20];
+            let mut votes: [i32; VOTERS] =
+                std::array::from_fn(|i| ((own[i] - mark[i]) * VOTE / SIZE[i]).clamp(-VOTE, VOTE));
+            let tally = |votes: &[i32; VOTERS]| -> i32 {
+                let all = votes.iter().enumerate();
+                all.map(|(i, vote)| vote * mood.trust(i) / 1024).sum()
+            };
+            if tally(&votes) <= chosen.0 {
+                continue;
+            }
+            // Người thứ hai xem lại bằng cách khác hẳn, chỉ khi nước này có cơ được chọn.
+            if looked.is_none() {
+                let mut plain = self.position().clone();
+                plain.make(best);
+                looked = foe.second_look(&plain, self.terms()).map(|v| -v);
+            }
+            base = Some((mark, looked));
+            let second = foe.second_look(&next, self.terms()).map(|v| -v);
+            if let (Some(second), Some(plain)) = (second, looked) {
+                votes[SECOND] = ((second - plain) * VOTE / SIZE[SECOND]).clamp(-VOTE, VOTE);
+            }
+            let agreed = votes.iter().filter(|vote| **vote >= FOR).count();
+            if agreed < 2 || votes[SECOND] <= -VOTE || votes[RULES] <= -VOTE {
+                continue;
+            }
+            let Some(price) = self.price(mv, depth - 1, value, floor) else {
+                continue;
+            };
+            // Cách tìm chính bỏ phiếu bằng cái giá: mất hết ngân sách là một phiếu chống trọn.
+            let worth = tally(&votes) - price * VOTE / (value - floor).max(1);
+            if worth > chosen.0 {
+                let backers = votes.map(|vote| vote >= FOR);
+                chosen = (worth, fooled, mv, pressing, backers);
+                lure = lured;
+            }
+        }
+        report.trap = chosen.1;
+        foe.mood.baited = chosen.1 > 0;
+        foe.mood.pressed = chosen.3;
+        foe.mood.backers = chosen.4;
+        if chosen.1 > 0 {
+            foe.mood.expose(lure, 20, BY_TRAP);
         }
         if chosen.2 != best {
             report.pv = vec![chosen.2];

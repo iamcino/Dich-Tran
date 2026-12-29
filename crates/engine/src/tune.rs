@@ -152,8 +152,8 @@ tune! {
     /// phần được phép kém.
     trap_price = 0, 0, 1;
     /// 1 là mọi kỹ năng cùng chấm một danh sách nước và cùng tiêu một ngân sách, 2 là thêm bảng
-    /// điểm yếu chung. Xem `weave.rs`.
-    weave = 0, 0, 2;
+    /// điểm yếu chung, 3 là các kỹ năng kiểm chéo nhau rồi bỏ phiếu. Xem `weave.rs`.
+    weave = 0, 0, 3;
     /// Được kém thêm nhiều nhất chừng này khi mình đang thua.
     trap_desperate = 0, 0, 200;
     /// Đối phương mắc bẫy thì mình phải hơn thêm ít nhất chừng này.

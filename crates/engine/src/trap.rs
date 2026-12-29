@@ -116,6 +116,24 @@ impl Foe {
         })
     }
 
+    /// Điểm của `pos` cho bên đến lượt, theo engine gốc: nhìn nông và chấm bằng tay, không dùng
+    /// mạng. Vì khác hẳn cách tìm chính nên dùng để kiểm chéo nó.
+    pub(crate) fn second_look(&mut self, pos: &Position, terms: dt_rules::Terms) -> Option<i32> {
+        let limits = Limits {
+            depth: 5,
+            nodes: 10_000,
+            ..Limits::default()
+        };
+        let cancel = CancelToken::default();
+        match self
+            .naive
+            .search(pos, terms, limits, Options::FIRST, &cancel, |_| {})
+        {
+            Finish::Best { report, .. } => Some(report.value),
+            _ => None,
+        }
+    }
+
     /// Phần 1024 số nước mà đối phương sẽ đi như người nhìn `index + 1` lượt.
     pub(crate) fn share(&self, index: usize) -> i32 {
         (self.alike[index] + 3) * 1024 / (self.moves + 18)
