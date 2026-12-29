@@ -95,6 +95,14 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
     let plans = [base, plan];
     let fresh = plans.iter().any(Option::is_some);
     let ours = [Player::parse(plain)?, Player::parse(side)?];
+    // `heo=40,…` là đối thủ giả yếu: bốn mươi lượt đầu đi vội một nửa số nước, rồi đánh hết sức.
+    let (hidden, foe) = match foe.strip_prefix("heo=") {
+        Some(rest) => {
+            let (plies, foe) = rest.split_once(',').ok_or("thiếu tên đối thủ")?;
+            (plies.parse()?, foe)
+        }
+        None => (0, foe),
+    };
     let (rush, foe) = match foe.strip_prefix("rush=") {
         Some(rest) => rest.split_once(',').ok_or("thiếu tên đối thủ")?,
         None => ("0", foe),
@@ -138,6 +146,7 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
                             break Winner::Draw;
                         }
                         if pos.turn() != color {
+                            let rush = if pos.ply() < hidden { 50 } else { rush };
                             let mv = match careless(rush, turn, fresh, &pos) {
                                 Some(glance) => think(&mut rushed, &pos, glance, Options::FIRST)?.0,
                                 None => think(&mut other, &pos, theirs, options)?.0,

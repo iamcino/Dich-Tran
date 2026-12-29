@@ -31,6 +31,8 @@ const NOISE: i32 = 30;
 const SLIP: i32 = 250;
 /// Mất trung bình chừng này mỗi nước là người hay sai.
 const CARELESS: i32 = 10;
+/// Một nước của đối phương đếm bằng chừng này, để phai dần mà không mất phần lẻ.
+const UNIT: i32 = 64;
 /// Đòn thí thấy hơn cách tìm thường chừng này thì coi như gần ra đòn.
 const NEAR: i32 = 100;
 /// Một ô yếu nhiều nhất chừng này.
@@ -121,9 +123,13 @@ impl Mood {
             self.voted[index] += 1;
             self.right[index] += i32::from(value >= before - NOISE / 2);
         }
+        // Nước gần đây nặng hơn, để đối phương đổi sức giữa ván là thấy ngay.
+        for number in self.asked.iter_mut().chain(&mut self.lost) {
+            *number -= *number / 16;
+        }
         let pace = usize::from(self.pressed);
-        self.asked[pace] += 1;
-        self.lost[pace] += (value - before - NOISE).clamp(0, SLIP);
+        self.asked[pace] += UNIT;
+        self.lost[pace] += UNIT * (value - before - NOISE).clamp(0, SLIP);
         self.baits += i32::from(baited);
         self.bitten += i32::from(baited && value - before >= bite);
     }
@@ -134,7 +140,9 @@ impl Mood {
             self.asked.iter().sum::<i32>(),
             self.lost.iter().sum::<i32>(),
         );
-        (lost * 1024 / ((asked + 8) * CARELESS)).min(1024)
+        let shown = (lost / CARELESS * 1024 / (asked + 8 * UNIT)).min(1024);
+        // Sai những chỗ rẻ mà cứ né được bẫy thì có khi là giả heo ăn thịt hổ, đừng liều theo.
+        (shown * (8 * self.bitten + 8) / (self.baits + 8)).min(1024)
     }
 
     /// Một số, giảm còn một phần tư khi gặp người chắc tay.
@@ -149,9 +157,9 @@ impl Mood {
 
     /// Đối phương mất thêm bao nhiêu điểm mỗi nước khi mình đi theo nhịp này.
     fn tempo(&self, pressing: bool) -> i32 {
-        let all = self.lost.iter().sum::<i32>() / (self.asked.iter().sum::<i32>() + 8);
+        let all = self.lost.iter().sum::<i32>() / (self.asked.iter().sum::<i32>() + 8 * UNIT);
         let pace = usize::from(pressing);
-        (self.lost[pace] + 6 * all) / (self.asked[pace] + 6) - all
+        (self.lost[pace] + 6 * UNIT * all) / (self.asked[pace] + 6 * UNIT) - all
     }
 
     /// Các con số cho lần tìm này. Gặp người chắc tay thì dành gần hết sức cho cách tìm chính; đang
