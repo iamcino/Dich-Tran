@@ -2,7 +2,9 @@
 //! học tiếp từ mạng đang có. Số nào tốt ở đây thì mới đưa vào `Plan` của ứng dụng.
 
 use std::{
+    collections::HashSet,
     fs::{self, File},
+    hash::{DefaultHasher, Hash, Hasher},
     io::{BufWriter, Write},
     path::Path,
     sync::atomic::{AtomicU64, Ordering},
@@ -153,8 +155,9 @@ pub fn play(
                 _ => start(seed, terms()),
             };
             let cancel = CancelToken::default();
-            // Đánh lại một thế nhiều lần thì mỗi lần nghĩ lâu một khác, để không ra cùng một ván.
-            let nodes = if given.is_some() {
+            // Đánh lại một thế nhiều lần thì mỗi lần nghĩ lâu một khác, để không ra cùng một ván. Kho
+            // khai cuộc chỉ có vài chục đường nên cũng cần thế.
+            let nodes = if only || (!middles.is_empty() && seed % 3 < 2) {
                 nodes * (75 + random(seed ^ 0x7e)(51) as u64) / 100
             } else {
                 nodes
@@ -211,6 +214,18 @@ fn look_back(samples: &mut [Sample], far: f32) {
     }
 }
 
+/// Trộn điểm của mỗi thế với kết quả ván, `share` là phần của kết quả. Ván dừng giữa chừng thì giữ điểm.
+fn mix_result(samples: &mut [Sample], share: f32) {
+    const WIDTH: f32 = 300.0;
+    for sample in samples.iter_mut().filter(|s| s.result != Sample::STOPPED) {
+        let hope = 1.0 / (1.0 + (-f32::from(sample.score) / WIDTH).exp());
+        let mine = hope + (f32::from(sample.result) / 2.0 - hope) * share;
+        let mine = mine.clamp(0.002, 0.998);
+        sample.score = (WIDTH * (mine / (1.0 - mine)).ln()).round() as i16;
+        sample.result = Sample::STOPPED;
+    }
+}
+
 /// Học tiếp từ mạng `side`, hoặc từ đầu khi `side` là `0`. `rate` là bước học thật, `trust` là phần
 /// học theo điểm, còn lại theo kết quả ván. Phần cuối của tệp cuối cùng để đo sai số.
 pub fn tune(
@@ -231,20 +246,76 @@ pub fn tune(
         }
         None => (None, ""),
     };
-    let trust = if back.is_some() { "1" } else { trust };
+    // `kq0.3@sua` là ba phần mười theo kết quả ván, chỉ với các tệp có `sua` trong đường dẫn.
+    // `@sua+doi` là có một trong hai.
+    let mixed = match trust.strip_prefix("kq") {
+        Some(rest) => {
+            let (share, whose) = rest.split_once('@').unwrap_or((rest, ""));
+            Some((share.parse::<f32>()?, whose))
+        }
+        None => None,
+    };
+    let trust = if back.is_some() || mixed.is_some() {
+        "1"
+    } else {
+        trust
+    };
     let player = (side != "0").then(|| Player::parse(side)).transpose()?;
     let bytes = files.iter().map(|f| Ok(fs::metadata(f)?.len() as usize));
     let bytes = bytes.sum::<std::io::Result<usize>>()?;
     let mut samples: Vec<Sample> = Vec::with_capacity(bytes / BYTES);
-    for file in files {
-        let bytes = fs::read(file)?;
+    // `MOT=1`: thế đã có trong một tệp cùng loại thì bỏ, vì ván tự đấu lặp lại nguyên ván làm mạng học
+    // vẹt vài thế. Tệp đưa vào nhiều lần để học kỹ thì mỗi lần vẫn được tính riêng.
+    let once = std::env::var_os("MOT").is_some();
+    let mut seen = HashSet::new();
+    for (index, file) in files.iter().enumerate() {
+        let mut bytes = fs::read(file)?;
+        if once {
+            let lap = files[..index].iter().filter(|f| *f == file).count();
+            let own = source::check(&[file], Kind::Own).is_ok();
+            let mut kept = Vec::with_capacity(bytes.len());
+            for sample in bytes.chunks_exact(BYTES) {
+                let mut hasher = DefaultHasher::new();
+                // Bàn và bên đến lượt, không tính điểm và kết quả.
+                (lap, own, &sample[..91]).hash(&mut hasher);
+                if seen.insert(hasher.finish()) {
+                    kept.extend_from_slice(sample);
+                }
+            }
+            println!(
+                "{file}: giữ {} trên {}",
+                kept.len() / BYTES,
+                bytes.len() / BYTES
+            );
+            bytes = kept;
+        }
         let first = samples.len();
         samples.extend(bytes.chunks_exact(BYTES).map(|b| unpack(b, 1.0)));
+        if let Some((share, _)) =
+            mixed.filter(|(_, whose)| whose.split('+').any(|part| file.contains(part)))
+        {
+            mix_result(&mut samples[first..], share);
+        }
         // Chỉ tệp tự đấu mới ghi các thế theo thứ tự trong ván.
         let ordered = source::check(&[file], Kind::Own).is_ok();
         if let Some(far) = back.filter(|_| ordered && file.contains(whose)) {
             look_back(&mut samples[first..], far);
         }
+    }
+    // Phần để đo lấy ở cuối. `XAO=1` thì phần đó gồm các đoạn rải đều mọi kho, không chỉ kho cuối cùng: đo
+    // trên một kho cũ thì vòng học nào nghiêng về ván mới cũng bị coi là kém và bị bỏ.
+    if std::env::var_os("XAO").is_some() {
+        const BLOCK: usize = 1_024;
+        let (mut train, mut held) = (Vec::with_capacity(samples.len()), Vec::new());
+        for (index, block) in samples.chunks(BLOCK).enumerate() {
+            if index % 20 == 10 {
+                held.extend_from_slice(block);
+            } else {
+                train.extend_from_slice(block);
+            }
+        }
+        train.append(&mut held);
+        samples = train;
     }
     println!("{} thế", samples.len());
     let recipe = Recipe {
@@ -263,7 +334,14 @@ pub fn tune(
         true
     });
     println!("chưa luyện: {:.6}", done.held_out[0]);
-    fs::write(out, done.net.to_bytes())?;
+    // Mạng cha đã học phần để riêng ở đợt trước nên sai số ở đó thấp giả. Khi ấy lấy vòng cuối rồi để
+    // trận đấu phân xử.
+    let net = if std::env::var_os("CUOI").is_some() {
+        &done.last
+    } else {
+        &done.net
+    };
+    fs::write(out, net.to_bytes())?;
     let parent = from.map(|net| net.to_bytes());
     source::record_net(Path::new(out), parent.as_deref(), &sources)
 }
@@ -289,6 +367,9 @@ mod tests {
         look_back(&mut game, 0.5);
         assert!(game[2].score > 300 && game[1].score < 0 && game[0].score > 0);
         assert!(game[0].score < game[2].score);
+        let mut mixed = [sample(true, 0, 2), sample(true, 0, Sample::STOPPED)];
+        mix_result(&mut mixed, 0.5);
+        assert!(mixed[0].score > 250 && mixed[1].score == 0);
         let mut still = [sample(true, 40, 1)];
         look_back(&mut still, 0.0);
         assert_eq!(still[0].score, 40);

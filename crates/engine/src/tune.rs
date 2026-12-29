@@ -156,6 +156,34 @@ tune! {
     /// người khuyên nhẫn, 5 là lá phiếu nặng nhẹ theo vòng ngũ hành, 6 là thêm hai người ngồi sang
     /// ghế đối phương. Xem `weave.rs`.
     weave = 0, 0, 6;
+    /// Ngồi ghế đối phương thì xem chừng này nước đáp của họ sau mỗi nước. 0 là chỉ xem đường thắng
+    /// của họ.
+    seat = 0, 0, 16;
+    /// Phần trăm thời gian dành để đi thử thật xa rồi ngồi ghế bên thua mà sửa đường. Xem `path.rs`.
+    path = 0, 0, 60;
+    /// Nước đáng đi thử được kém nước hay nhất nhiều nhất chừng này.
+    path_margin = 25, 5, 100;
+    /// Đường đi xa phải hơn chừng này mới đổi nước.
+    path_least = 40, 5, 200;
+    /// Mỗi lượt trên đường nhìn sâu chừng này.
+    path_depth = 4, 1, 10;
+    /// Đi thử xa nhất chừng này lượt.
+    path_far = 40, 10, 60;
+    /// Phần trăm số nút dành để đi ngược từ cuối đường đang tính về thế trên bàn, mỗi chặng ngồi ở ghế
+    /// của bên tới lượt.
+    back = 0, 0, 60;
+    /// Đi ngược thì nhìn sâu hơn cách tìm xuôi chừng này lượt.
+    back_more = 2, 1, 8;
+    /// Đi xuôi xa nhất chừng này lượt rồi mới quay lại.
+    back_far = 24, 2, 60;
+    /// Điểm lệch từng này trở lên thì coi như đường đang tính đã sai ở chỗ đó.
+    back_doubt = 40, 10, 200;
+    /// Khác 0 thì đi ngược dừng ở chỗ hai ghế liền nhau đều thấy đúng như đã tưởng.
+    back_calm = 1, 0, 1;
+    /// Nút trên đường chính dùng luôn điểm trong bảng khi điểm đó nhìn sâu hơn chừng này lượt. 0 là không.
+    back_cut = 0, 0, 8;
+    /// Khác 0 thì những gì học được về thứ tự nước lúc đi ngược không mang về cách tìm xuôi.
+    back_apart = 0, 0, 1;
     /// 1 là tra kho thế đã biết chắc thắng ở mỗi nút, xem `known.rs`.
     known = 0, 0, 1;
     /// Dùng bao nhiêu phần bảng nhóm quân học từ ván của mình, 64 là đủ. Xem `shapes.rs`.

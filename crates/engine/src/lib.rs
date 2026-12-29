@@ -13,6 +13,7 @@ pub mod known;
 pub mod learn;
 mod level;
 mod net;
+mod path;
 pub mod plan;
 pub mod puzzle;
 mod review;

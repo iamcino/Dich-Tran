@@ -7,6 +7,10 @@ rust-version = "1.95"
 license-file = "../../LICENSE"
 publish = false
 
+[features]
+# Ghi lại những thế mà cách tìm đem đi chấm. Chỉ công cụ luyện bật.
+peek = []
+
 [dependencies]
 dt-protocol = { path = "../protocol" }
 dt-rules = { path = "../rules" }

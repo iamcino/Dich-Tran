@@ -399,6 +399,74 @@ Mỗi dòng 1.200 ván, 8.000 nút, một nửa từ trung cuộc:
 
 Lọc trùng nghiêng về phía có lợi, chưa chắc. Mạng này chưa đủ hơn để thay mạng trong ứng dụng.
 
+### Ván hai ghế cùng sửa (`dt-teach mend`)
+
+Đánh hết một ván ở 1.000 nút. Bên thua, hay bên từng hơn 200 điểm mà chỉ hòa, lùi về chỗ cuối cùng còn giữ được, nghĩ lại lâu gấp tám,
+đi nước khác rồi đánh tiếp tới hết; sau đó tới lượt bên kia, nhiều nhất tám lần. Mỗi thế được ghi kết quả của ván sau khi đã sửa
+hết, phần ván bị bỏ thì ghi là thua. Khi học, `kq0.3@sua` trộn 30% kết quả đó vào điểm, chỉ cho các tệp ấy.
+
+2026-12-29, từ `mot1`, 25 phút tự đấu mỗi lối, học tiếp trên mọi kho cũ (`MOT=1`): lối sửa được 30.639 ván, 30.647 lần sửa, 4,8 triệu
+thế; ván thường được chừng ấy thế. Mỗi dòng 1.200 ván, 8.000 nút, một nửa từ trung cuộc:
+
+| Trận | Thắng-hòa-thua | Elo, chừng |
+|---|---|---|
+| Hai ghế cùng sửa, học điểm và kết quả, với mạng trong ứng dụng | 295-700-205 | +26 ± 12 |
+| Hai ghế cùng sửa, chỉ học điểm, với mạng trong ứng dụng | 310-642-248 | +18 ± 12 |
+| Ván thường, học điểm và kết quả, với mạng trong ứng dụng | 312-669-219 | +27 ± 12 |
+| Hai ghế cùng sửa với ván thường | 284-651-265 | +5 ± 12 |
+
+Vậy lối từ ghế người thua đã hết kém (đợt đầu 257-646-297), đang nghiêng về phía hơn, chưa chắc. Phần lớn mức tăng của cả hai là nhờ
+ván mới từ mạng mới hơn và kho đã lọc trùng. `deep` lại cho các mạng này kém hơn (8,57% so với 8,26%): thước đó so với thầy,
+nên không dùng để chọn mạng nữa.
+
+### Mạng gộp hai nguồn (chặng 3)
+
+`hop1` (`net-c229108204890df1`) học tiếp từ `mot1` trên mọi kho, cả ván hai ghế cùng sửa lẫn ván thường mới, 31,5 triệu thế khác nhau,
+riêng hai nguồn mới trộn 30% kết quả ván. Với mạng trong ứng dụng, 2026-12-29:
+
+| Giới hạn mỗi nước | Ván | Thắng-hòa-thua | Elo |
+|---|---:|---|---|
+| 8.000 nút, một nửa từ trung cuộc | 1.200 | 311-652-237 | +21 ± 12 |
+| 20.000 nút | 1.200 | 306-710-184 | **+35,4 ± 11,1** |
+| 0,1 giây | 400 | 60-299-41 | +16,5 ± 14,2 |
+
+Chỉnh 27 con số của cách tìm cho mạng này bằng 8.000 ván `spsa`, 14.000 nút: 1.600 ván mới thắng 348, hòa 928, thua 324
+(+5 ± 10 Elo), chưa đủ để đổi.
+
+**Bẫy khi dạy nối tiếp.** Phần để riêng của đợt sau có thế mà mạng cha đã học, nên sai số lúc chưa luyện thấp giả và `tune` trả lại đúng
+mạng cha. `CUOI=1` lấy vòng cuối, rồi để trận đấu phân xử. `XAO=1` rải phần để riêng khắp mọi kho.
+
+### Vì sao nghĩ thêm mà ít khá lên
+
+2026-12-29, 1.000 thế từ ván thật, Fairy-Stockfish nhìn 200.000 nút chấm, phần thắng mất mỗi nước:
+
+| Nút | Mình | Cách tìm của Fairy-Stockfish, điểm viết tay | Cách tìm của Fairy-Stockfish, điểm của thầy |
+|---:|---:|---:|---:|
+| 1.000 | 4,56% | 8,10% | 4,72% |
+| 4.000 | 3,59% | 6,74% | 3,09% |
+| 16.000 | 2,78% | 5,37% | 2,00% |
+
+Cùng một cách tìm mà điểm viết tay thì cũng khá lên chậm như mình. Vậy chỗ kém nằm ở điểm, không ở cách tìm; chín cách đổi cách tìm
+(kéo dài khi bị chiếu, giảm sâu mạnh tay hơn, nước hơn hẳn) trên 3.000 thế ở 16.000 nút cũng không khá hơn. Ở thế trong ván điểm tĩnh
+của mình lệch 8,56%, của thầy 8,13%. Ở thế nằm giữa đường tính thì 15,81% và 15,08%, xa hơn. `dt-teach leaves` lấy đúng những thế ấy
+để `relabel` chấm rồi học.
+
+### Tìm nước đi ngược lúc đánh
+
+Cino, 2026-12-29 17:15: kết hợp bện và ghế người thua, nghịch đảo từ tàn cuộc, trung cuộc để tìm đường; tìm giống thầy thì sao hơn
+thầy được. Hai kiểu đã viết, đều tắt sẵn, trên mạng trong ứng dụng:
+
+| Kiểu | Số | Cách làm | So với không có, cùng số nút |
+|---|---|---|---|
+| Đi ngược trên đường đang tính | `back`, `search.rs` | Sau mỗi vòng, đi hết đường chính rồi lùi về, mỗi chặng nhìn sâu thêm từ ghế bên tới lượt | 16.000 nút, 3.000 thế: từ −0,02 ± 0,12 (`back=8,back_more=3`) tới −0,28 ± 0,14 (`back=50`); 64.000 nút, 1.200 thế: +0,02 ± 0,16 |
+| Đi thử thật xa rồi hai ghế sửa đường | `path`, `path.rs` | Bốn nước gần ngang nhau, mỗi nước đi thử tới 40 lượt; bên thua lùi về chỗ cuối còn giữ được, đi lại từ đó, rồi tới bên kia | 64.000 nút, 1.200 thế: từ −0,12 ± 0,11 tới −0,19 ± 0,13 với 25% thời gian |
+
+Số âm là mất thêm điểm phần trăm mỗi nước. Cái giá là phần thời gian lấy của cách tìm chính. Chưa đo ở 5 giây mỗi nước. Hướng kế
+tiếp: dùng đường đã sửa để chấm dữ liệu dạy, nơi không bị giới hạn giờ, rồi mạng mang sẵn cái biết đó vào ván.
+
+Ghế đối phương trong bản bện (`weave=6, seat=5`) với đối thủ cùng mạng nghĩ 6.000 nút, mình 40.000, 200 ván: 176-24-0, bản `weave=5`
+183-17-0.
+
 ### Bản bện trên mạng mới
 
 `weave=5`, `guess=1024`, `trap=25`, 100 ms mỗi nước, 200 ván mỗi ô, đối thủ là chính engine này không kỹ năng:
