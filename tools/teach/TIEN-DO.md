@@ -399,6 +399,22 @@ Mỗi dòng 1.200 ván, 8.000 nút, một nửa từ trung cuộc:
 
 Lọc trùng nghiêng về phía có lợi, chưa chắc. Mạng này chưa đủ hơn để thay mạng trong ứng dụng.
 
+### Tìm nước đi ngược lúc đánh
+
+Cino, 2026-12-29 17:15: kết hợp bện và ghế người thua, nghịch đảo từ tàn cuộc, trung cuộc để tìm đường; tìm giống thầy thì sao hơn
+thầy được. Hai kiểu đã viết, đều tắt sẵn, trên mạng trong ứng dụng:
+
+| Kiểu | Số | Cách làm | So với không có, cùng số nút |
+|---|---|---|---|
+| Đi ngược trên đường đang tính | `back`, `search.rs` | Sau mỗi vòng, đi hết đường chính rồi lùi về, mỗi chặng nhìn sâu thêm từ ghế bên tới lượt | 16.000 nút, 3.000 thế: từ −0,02 ± 0,12 (`back=8,back_more=3`) tới −0,28 ± 0,14 (`back=50`); 64.000 nút, 1.200 thế: +0,02 ± 0,16 |
+| Đi thử thật xa rồi hai ghế sửa đường | `path`, `path.rs` | Bốn nước gần ngang nhau, mỗi nước đi thử tới 40 lượt; bên thua lùi về chỗ cuối còn giữ được, đi lại từ đó, rồi tới bên kia | 64.000 nút, 1.200 thế: từ −0,12 ± 0,11 tới −0,19 ± 0,13 với 25% thời gian |
+
+Số âm là mất thêm điểm phần trăm mỗi nước. Cái giá là phần thời gian lấy của cách tìm chính. Chưa đo ở 5 giây mỗi nước. Hướng kế
+tiếp: dùng đường đã sửa để chấm dữ liệu dạy, nơi không bị giới hạn giờ, rồi mạng mang sẵn cái biết đó vào ván.
+
+Ghế đối phương trong bản bện (`weave=6, seat=5`) với đối thủ cùng mạng nghĩ 6.000 nút, mình 40.000, 200 ván: 176-24-0, bản `weave=5`
+183-17-0.
+
 ### Bản bện trên mạng mới
 
 `weave=5`, `guess=1024`, `trap=25`, 100 ms mỗi nước, 200 ván mỗi ô, đối thủ là chính engine này không kỹ năng:
@@ -433,6 +449,17 @@ trong 40 giây mỗi thế, chưa ra lời giải nào; có thế gom được h
 
 Cùng cách nương tay và cùng năm mức, nhưng thang sức và điểm người chơi riêng. Đo bằng `cino-co-up climb`, sáu người
 chơi giả, 8 lần 40 ván, từ ván 21: Dễ 70–78%, Vừa 58–64%, Khó 44–53%, Thích nghi 54–66%.
+
+Phần gài (`co_up/play.rs`), 30.000 nút, thắng-hòa-thua:
+
+| Bản | Gặp chính engine không gài | Gặp người 20% nước đi vội |
+|---|---|---|
+| Gài mọi lúc, 400 ván mỗi ô | 183-12-205 và 181-12-207 | 236-4-160; không gài 247-8-145 |
+| Chỉ gài khi đối thủ mất trung bình 20 điểm mỗi nước, không tính lượt có quân vừa lật | 193-11-196 | 258-11-131; không gài 259-8-133 |
+| Như trên, 24% ngân sách, kiểm lại kỹ hơn, 600 ván | | 356-12-232; không gài 352-16-232 |
+
+Gặp người 40% nước vội: 417-14-169, không gài 411-16-173. Lần đo 200 ván trước đó (116 so với 101 thắng) là may.
+Một bản thử cho 266-8-126 nhưng tính ra đã dùng quá ngân sách 24%, nên không tính.
 
 ## Báo cáo ngoài đã đọc
 
