@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "loudness_target_lufs": -16,
+  "bgm": [
+    {
+      "file": "so-ha-han-gioi.mp3",
+      "title": "Sở Hà Hán Giới",
+      "scene": "battle",
+      "duration_s": 177.4,
+      "bytes": 2838925,
+      "sha256": "28112b12aab79507bb4e707262bc7bc81b78f64c1b08c315314fb76582f87a09",
+      "loop": true,
+      "crossfade_ms": 1200
+    },
+    {
+      "file": "khai-cuoc.mp3",
+      "title": "Khai Cuộc",
+      "scene": "lobby",
+      "duration_s": 178.57,
+      "bytes": 2857847,
+      "sha256": "56eff33d14800e730cb7205b4576ab34918650cc01f12cfe4518d0d45d5b38be",
+      "loop": true,
+      "crossfade_ms": 1200
+    },
+    {
+      "file": "tan-cuoc-tinh-tam.mp3",
+      "title": "Tàn Cuộc Tĩnh Tâm",
+      "scene": "puzzle",
+      "duration_s": 156.47,
+      "bytes": 2504245,
+      "sha256": "79a5c739b2a8cb3956c5ecc8847fccc345846fc9e7195df549f0e13869554677",
+      "loop": true,
+      "crossfade_ms": 1200
+    },
+    {
+      "file": "co-up-cao-trao.mp3",
+      "title": "Cờ Úp Cao Trào",
+      "scene": "co_up",
+      "duration_s": 160.73,
+      "bytes": 2572359,
+      "sha256": "d6455569fdc167fa6d51cfb22a6ec4061d0362f8de80a18f012edb593385e28a",
+      "loop": true,
+      "crossfade_ms": 900
+    }
+  ],
+  "sfx": [
+    {
+      "id": "capture",
+      "file": "sfx_capture.wav",
+      "bytes": 49436,
+      "sha256": "4eb476d7cf2848d5f1853c3783e8ef7682340935cf1ea20fbeaed800dfd5381e"
+    },
+    {
+      "id": "check",
+      "file": "sfx_check.wav",
+      "bytes": 202900,
+      "sha256": "e26cd0566fa8dfccf57fe6e378134fb7ef0e090da22be7ef6c38be68d0877a08"
+    },
+    {
+      "id": "defeat",
+      "file": "sfx_defeat.wav",
+      "bytes": 423404,
+      "sha256": "81c5ff25096554077e56430091273ac9d89ec0aab76ee130293a979a2170cf5d"
+    },
+    {
+      "id": "draw",
+      "file": "sfx_draw.wav",
+      "bytes": 282284,
+      "sha256": "cb86e6a07d56b1409f22ac07e7da32b2f016c0d75707ff31cf385f513b731a82"
+    },
+    {
+      "id": "flip",
+      "file": "sfx_flip.wav",
+      "bytes": 67076,
+      "sha256": "e13d5dd8014e9e41bae51b760b04075f7a6e01c286f8adc93e77d6a224220da2"
+    },
+    {
+      "id": "illegal",
+      "file": "sfx_illegal.wav",
+      "bytes": 42380,
+      "sha256": "3798a868520ceebf409b03563779624678456261ca40d3e03416e9eec9e1a0fe"
+    },
+    {
+      "id": "move",
+      "file": "sfx_move.wav",
+      "bytes": 31796,
+      "sha256": "19bd11c5bab559d76273981d6aa26998aab527575a157ea19dd8e817cf59ed6c"
+    },
+    {
+      "id": "puzzle_solve",
+      "file": "sfx_puzzle_solve.wav",
+      "bytes": 308744,
+      "sha256": "97e7f0e3b4f7345186914230d5216d1cd8eb60e4432e89a0c3d99292796e3565"
+    },
+    {
+      "id": "select",
+      "file": "sfx_select.wav",
+      "bytes": 19448,
+      "sha256": "a4555582b5ef129d65aa68f180faea0c3f5cd2a008da6051bbb4c5c7ff600911"
+    },
+    {
+      "id": "tick",
+      "file": "sfx_tick.wav",
+      "bytes": 15920,
+      "sha256": "dca068027c1448bd5514a7bb8d414394293c8fa843d6139f0a6c60df21326f10"
+    },
+    {
+      "id": "undo",
+      "file": "sfx_undo.wav",
+      "bytes": 28268,
+      "sha256": "d5edc51823e6e79ce342fb793f559b9dd8d4fdffb88b0f83626e83f94c85b0ed"
+    },
+    {
+      "id": "victory",
+      "file": "sfx_victory.wav",
+      "bytes": 458684,
+      "sha256": "31f981459389e1bfb12fe62f26ee5f91dddcfed4f8bc16334a60d018a06f2a7f"
+    }
+  ]
+}
