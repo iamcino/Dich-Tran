@@ -79,8 +79,8 @@ function at(sq){
  while(Math.floor(focus/9)!==Math.floor(sq/9)){const d=Math.floor(focus/9)<Math.floor(sq/9);key(d!==flipped?'ArrowDown':'ArrowUp');focus+=d?9:-9}
  key("Enter")
 }
-async function start(mode,side='red',rule='0',control='none',opponent='local'){
- el('mode').value=mode;el('coveredOpponent').value=opponent;el('side').value=side;el('rule').value=rule;el('level').value='0';el('control').value=control;
+async function start(mode,side='red',rule='0',control='none',opponent='local',level='0'){
+ el('mode').value=mode;el('coveredOpponent').value=opponent;el('side').value=side;el('rule').value=rule;el('level').value=level;el('control').value=control;
  click('new');flipped=(mode==='machine'||mode==='covered'&&opponent==='machine')&&side==='black';focus=flipped?4:85;
  await wait(()=>!el('new').disabled&&history().length===(flipped?1:0));
 }
@@ -402,7 +402,8 @@ try{
  click('resultClose');assert.equal(el('resultBanner').hidden,true);assert.equal(el('resultNote').textContent,'Chiếu hết');assert.equal(el('status').textContent,'Bạn thắng');
  click('reviewBack');assert.equal(el('resultBanner').hidden,true);click('reviewLive');assert.equal(el('resultBanner').hidden,true);
  el('startType').value='fen';el('fen').value=mateFen;
- await start('machine','black','0','none');
+ // Máy nương tay có thể bỏ lỡ chiếu bí, nên dùng Kỳ Tiên để chắc chắn thua.
+ await start('machine','black','0','none','local','3');
  await wait(()=>!el('resultBanner').hidden&&!el('new').disabled);
  mate=await raw({op:'get_state',match_id:creates.at(-1).match_id});
  assert.equal(mate.snapshot.status,'finished');assert.equal(mate.snapshot.reason,'checkmate');assert.equal(mate.snapshot.winner,'red');
