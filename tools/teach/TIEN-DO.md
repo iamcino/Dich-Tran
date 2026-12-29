@@ -399,6 +399,26 @@ Mỗi dòng 1.200 ván, 8.000 nút, một nửa từ trung cuộc:
 
 Lọc trùng nghiêng về phía có lợi, chưa chắc. Mạng này chưa đủ hơn để thay mạng trong ứng dụng.
 
+### Ván hai ghế cùng sửa (`dt-teach mend`)
+
+Đánh hết một ván ở 1.000 nút. Bên thua, hay bên từng hơn 200 điểm mà chỉ hòa, lùi về chỗ cuối cùng còn giữ được, nghĩ lại lâu gấp tám,
+đi nước khác rồi đánh tiếp tới hết; sau đó tới lượt bên kia, nhiều nhất tám lần. Mỗi thế được ghi kết quả của ván sau khi đã sửa
+hết, phần ván bị bỏ thì ghi là thua. Khi học, `kq0.3@sua` trộn 30% kết quả đó vào điểm, chỉ cho các tệp ấy.
+
+2026-12-29, từ `mot1`, 25 phút tự đấu mỗi lối, học tiếp trên mọi kho cũ (`MOT=1`): lối sửa được 30.639 ván, 30.647 lần sửa, 4,8 triệu
+thế; ván thường được chừng ấy thế. Mỗi dòng 1.200 ván, 8.000 nút, một nửa từ trung cuộc:
+
+| Trận | Thắng-hòa-thua | Elo, chừng |
+|---|---|---|
+| Hai ghế cùng sửa, học điểm và kết quả, với mạng trong ứng dụng | 295-700-205 | +26 ± 12 |
+| Hai ghế cùng sửa, chỉ học điểm, với mạng trong ứng dụng | 310-642-248 | +18 ± 12 |
+| Ván thường, học điểm và kết quả, với mạng trong ứng dụng | 312-669-219 | +27 ± 12 |
+| Hai ghế cùng sửa với ván thường | 284-651-265 | +5 ± 12 |
+
+Vậy lối từ ghế người thua đã hết kém (đợt đầu 257-646-297), đang nghiêng về phía hơn, chưa chắc. Phần lớn mức tăng của cả hai là nhờ
+ván mới từ mạng mới hơn và kho đã lọc trùng. `deep` lại cho các mạng này kém hơn (8,57% so với 8,26%): thước đó so với thầy,
+nên không dùng để chọn mạng nữa.
+
 ### Tìm nước đi ngược lúc đánh
 
 Cino, 2026-12-29 17:15: kết hợp bện và ghế người thua, nghịch đảo từ tàn cuộc, trung cuộc để tìm đường; tìm giống thầy thì sao hơn

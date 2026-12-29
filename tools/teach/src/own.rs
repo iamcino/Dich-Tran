@@ -247,6 +247,7 @@ pub fn tune(
         None => (None, ""),
     };
     // `kq0.3@sua` là ba phần mười theo kết quả ván, chỉ với các tệp có `sua` trong đường dẫn.
+    // `@sua+doi` là có một trong hai.
     let mixed = match trust.strip_prefix("kq") {
         Some(rest) => {
             let (share, whose) = rest.split_once('@').unwrap_or((rest, ""));
@@ -290,7 +291,9 @@ pub fn tune(
         }
         let first = samples.len();
         samples.extend(bytes.chunks_exact(BYTES).map(|b| unpack(b, 1.0)));
-        if let Some((share, _)) = mixed.filter(|(_, whose)| file.contains(whose)) {
+        if let Some((share, _)) =
+            mixed.filter(|(_, whose)| whose.split('+').any(|part| file.contains(part)))
+        {
             mix_result(&mut samples[first..], share);
         }
         // Chỉ tệp tự đấu mới ghi các thế theo thứ tự trong ván.
