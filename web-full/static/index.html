@@ -18,7 +18,7 @@
 <button id="menuQuick" class="mode-key cino-piece-key menu-primary" disabled type="button"><strong>Chơi nhanh</strong><span>Đấu máy theo lựa chọn gần nhất</span></button>
 <button id="menuMachine" class="mode-key cino-piece-off" disabled type="button"><strong>Đấu máy</strong><span>Chọn độ khó, quân và thời gian</span></button>
 <button id="menuLocal" class="mode-key cino-piece-off" disabled type="button"><strong>Đấu tại chỗ</strong><span>Hai người chơi chung một thiết bị</span></button>
-<button id="menuCovered" class="mode-key cino-piece-off" disabled type="button"><strong>Cờ úp</strong><span>Hai người chung một thiết bị, quân úp</span></button>
+<button id="menuCovered" class="mode-key cino-piece-off" disabled type="button"><strong>Cờ úp</strong><span>Đấu máy hoặc hai người chung thiết bị</span></button>
 <button id="menuPuzzles" class="mode-key cino-piece-off" disabled type="button"><strong>Cờ thế</strong><span>Thử tìm cách thắng hoặc hòa</span></button>
 </div>
 <div class="menu-secondary"><button id="menuSaved" type="button" disabled>Ván đã lưu</button><button id="menuProfile" type="button" disabled>Hồ sơ</button></div>
@@ -32,7 +32,7 @@
 <div class="board" id="boardWrap"><canvas id="board" tabindex="0" aria-label="Bàn cờ tướng. Chạm quân rồi chạm đích; dùng phím mũi tên và Enter."></canvas><div id="loading" class="loading">Đang mở kỳ án…</div></div>
 <div id="studyControls" class="study-controls" hidden><button id="studyBack" type="button">‹ Nước trước</button><output id="studyPosition" aria-live="polite"></output><button id="studyNext" type="button">Nước sau ›</button><button id="studyClose" type="button">Về lượt giải</button></div>
 <div class="trays"><span id="redCaptured">Đỏ bắt · 0</span><span id="blackCaptured">Xanh bắt · 0</span></div>
-<p class="instructions" id="hint">Chạm quân rồi chạm ô muốn tới.</p><div class="sr" id="focusLabel" aria-live="polite"></div>
+<p id="privateCaptures" class="quiet" hidden aria-live="polite"></p><p class="instructions" id="hint">Chạm quân rồi chạm ô muốn tới.</p><div class="sr" id="focusLabel" aria-live="polite"></div>
 <div class="action-rail" aria-label="Thao tác ván">
 <button class="cino-piece-off" id="undo" disabled type="button">Đi lại</button><button class="cino-piece-off" id="flip" disabled type="button">Đổi góc</button><button class="cino-piece-off" id="quick" disabled type="button">Chơi nhanh</button>
 </div>
@@ -57,8 +57,10 @@
 </section>
 <details class="setup ledger" id="setupPanel" open><summary id="setupHeading"><span>01 · Khai cuộc</span><small id="setupSummary">Đấu máy · Phổ thông</small></summary><div class="ledger-body">
 <label id="modeField">Chế độ<select class="cino-piece-well" id="mode"><option value="machine">Đấu với máy</option><option value="local">Đấu tại chỗ</option><option value="covered">Cờ úp</option></select></label>
+<label id="coveredOpponentField" hidden>Đối thủ Cờ úp<select class="cino-piece-well" id="coveredOpponent"><option value="local">Hai người tại chỗ</option><option value="machine">Đấu với máy</option></select></label>
 <div class="pair"><label>Bên người chơi<select class="cino-piece-well" id="side"><option value="red">Đỏ</option><option value="black">Xanh (Đen)</option></select></label>
-<label>Độ khó<select class="cino-piece-well" id="level"><option value="0" selected>Dễ</option><option value="1">Vừa</option><option value="2">Khó</option><option value="auto">Tự động</option><option value="3">Kiện tướng</option></select></label></div>
+<label>Độ khó<select class="cino-piece-well" id="level"><option value="0" selected>Dễ</option><option value="1">Vừa</option><option value="2">Khó</option><option id="autoLevel" value="auto">Thích nghi</option><option id="masterLevel" value="3">Kỳ Tiên</option></select></label></div>
+<small id="levelNote" hidden>Kỳ Tiên: Độc cô cầu bại</small>
 <label>Luật<select class="cino-piece-well" id="rule"><option value="0">Phổ thông</option><option value="1">WXF 2018</option><option value="2">CXA 2020</option></select></label>
 <label>Đồng hồ<select id="control" class="cino-piece-well"><option value="none">Không giờ</option><option value="600+5" selected>10 phút + 5 giây</option><option value="300+3">5 phút + 3 giây</option><option value="1800+10">30 phút + 10 giây</option></select></label>
 <label>Thế bắt đầu<select id="startType" class="cino-piece-well"><option value="normal">Khai cuộc chuẩn</option><option value="piece_odds">Chấp quân</option><option value="move_odds">Chấp nước</option><option value="fen">Thế cờ tự chọn (FEN)</option></select></label>

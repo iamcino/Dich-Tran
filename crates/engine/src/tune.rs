@@ -151,6 +151,22 @@ tune! {
     /// 1 là cân bẫy bằng cái giá thật và tỉ lệ đối phương mắc bẫy trong ván, thay vì trừ cả
     /// phần được phép kém.
     trap_price = 0, 0, 1;
+    /// 1 là mọi kỹ năng cùng chấm một danh sách nước và cùng tiêu một ngân sách, 2 là thêm bảng
+    /// điểm yếu chung, 3 là các kỹ năng kiểm chéo nhau rồi bỏ phiếu, 4 là thêm
+    /// người khuyên nhẫn, 5 là lá phiếu nặng nhẹ theo vòng ngũ hành. Xem `weave.rs`.
+    weave = 0, 0, 5;
+    /// 1 là tra kho thế đã biết chắc thắng ở mỗi nút, xem `known.rs`.
+    known = 0, 0, 1;
+    /// Dùng bao nhiêu phần bảng nhóm quân học từ ván của mình, 64 là đủ. Xem `shapes.rs`.
+    shape = 0, 0, 128;
+    /// Hệ số nhóm quân không vượt quá chừng này; 64 là chỉ bớt điểm chứ không thêm.
+    shape_most = 64, 64, 96;
+    /// Chỉ dùng bảng khi hai bên còn nhiều nhất chừng này Xe, Mã, Pháo.
+    shape_heavy = 4, 0, 12;
+    /// Chưa thấy gì về đối phương thì đoán họ hay sai tới đâu, từ 0 là chắc tay tới 1024.
+    guess = 0, 0, 1024;
+    /// Nước yên tĩnh lùi về phía mình thì giảm độ sâu ít hơn, tính bằng phần 1024 của một lượt.
+    retreat = 0, 0, 2048;
     /// Được kém thêm nhiều nhất chừng này khi mình đang thua.
     trap_desperate = 0, 0, 200;
     /// Đối phương mắc bẫy thì mình phải hơn thêm ít nhất chừng này.

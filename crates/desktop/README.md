@@ -56,8 +56,8 @@ Không hiển thị trạng thái đã giải giả; kết thúc ván vẫn theo
 ## Đấu máy và Cờ thế
 
 Chơi nhanh dùng thiết lập đấu máy gần nhất; chọn bên, độ khó và đồng hồ
-trong Đấu máy. Dễ, Vừa, Khó và Tự động đều chỉnh sức theo điểm luyện tập
-với máy, do Host tính; Kiện tướng luôn dùng hết sức. Màn hình ghi một câu
+trong Đấu máy. Dễ, Vừa, Khó và Thích nghi đều chỉnh sức theo điểm luyện tập
+với máy, do Host tính; Kỳ Tiên luôn dùng hết sức. Màn hình ghi một câu
 cho mức đang chọn và điểm của người chơi, không gọi đó là Elo. Ván WXF/CXA tính giờ giữa hai danh
 tính khác nhau không tự tạm dừng. Đề nghị hòa/gợi ý/nước máy chịu kiểm
 tra của Host.
@@ -90,7 +90,7 @@ Chọn Cờ úp trong bộ luật trên trang chủ để chơi hai người cù
 chuẩn. Host chịu trách nhiệm nước hợp lệ, bốc quân và lưu SQLite; với
 hai người, desktop chỉ nhận projection công khai dù cùng một danh tính giữ hai ghế.
 Nút “Đổi: đấu máy” chuyển sang đấu với máy, chọn bên và một trong năm mức như cờ thường.
-Mức Tự động đi theo điểm cờ úp, tính riêng với điểm cờ thường.
+Mức Thích nghi đi theo điểm cờ úp, tính riêng với điểm cờ thường.
 Khi đó desktop chỉ nhận góc nhìn của ghế người chơi, và máy chỉ nhận góc nhìn
 của ghế máy, nên không bên nào biết hơn luật cho phép.
 Quân úp không có chữ chỉ danh tính; sau nước được commit mới xuất hiện mặt

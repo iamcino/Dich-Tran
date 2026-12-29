@@ -273,6 +273,37 @@ Mỗi chặng nâng hàng yếu nhất. Số trong ngoặc là số ván hoặc 
 | Tàn cuộc | Chưa có thước riêng | | Bộ thế tàn cuộc từ ván của mình |
 | Luật thi đấu | Điểm trước đối chứng theo luật thi đấu | 8,0%, luật thường 39,5% | Dùng luật cấm chiếu dai, hết nước là thua làm vũ khí |
 
+### Adaptive Thinking Engine (`weave.rs`)
+
+Tên do Cino đặt, 2026-12-29. Mỗi kỹ năng là một luồng suy nghĩ trên nền mạng và cách tìm chính. Trước đó chúng nối
+tiếp nhau, cái nào cũng tự đổi nước với phần liều của riêng nó. Chỗ hỏng lộ ra khi gặp đối thủ chắc tay ngang sức
+(chính engine này, 20.000 nút, 200 ván mỗi bản, cùng các khai cuộc):
+
+| Bản | Thắng-hòa-thua | So với tắt hết |
+|---|---|---|
+| Tắt hết | 66-119-15 | |
+| Chỉ kho khai cuộc | 68-119-13 | +1,0 ± 5,0 điểm phần trăm |
+| Chỉ gài | 38-135-27 | −11,0 ± 4,8 so với bản chỉ có kho |
+| Đủ, nối tiếp nhau | 51-119-30 | **−7,5 ± 5,6** |
+
+Vậy gài là chỗ gây thua: liều cả với người không sai. Cino: không bỏ kỹ năng nào, dạy nó lúc nào và bao nhiêu. Số
+trong `weave`:
+
+| `weave` | Cách quyết định |
+|---|---|
+| 0 | Nối tiếp như cũ |
+| 1 | Mọi kỹ năng chấm cùng danh sách nước, cùng ngân sách, trừ cái giá thật của nước đó |
+| 2 | Thêm bảng điểm yếu chung theo ô cờ, giữ qua nhiều nước, phai dần |
+| 3 | Kiểm chéo rồi bỏ phiếu: chỗ yếu cần hai người thấy, đổi nước cần ít nhất hai phiếu thuận và không bị phủ quyết |
+
+Đọc đối thủ: đầu ván coi là người chắc tay; nước gần đây nặng hơn; sai chỗ rẻ mà né được bẫy thì nghi là giả yếu.
+Đo với ba đối thủ: chắc tay (`rush=0`), hay vội (`rush=20`), giả yếu (`heo=40`: bốn mươi lượt đầu vội, rồi đánh
+hết sức).
+
+**Cẩn thận khi đo:** ván bắt đầu từ thế gốc mà đối thủ không đi vội thì nhiều ván trùng hệt nhau. Lần đo đầu ra
+32 so với 68 ván thắng chỉ từ bốn, năm ván lặp lại; đã sửa trong `careless`. Đặt biến môi trường `VAN` để in từng ván.
+Các lần nhìn nông của đối thủ giả định không tính vào số nút, nên kết quả ở số nút cố định phải đo lại ở cùng thời gian.
+
 ### Mạng của đợt này
 
 8.000 nút mỗi nước, khai cuộc ngẫu nhiên, đấu với mạng trong ứng dụng:

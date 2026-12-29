@@ -24,3 +24,5 @@
 2. Agent chơi tới ván kết thúc, thử nguồn agent; người thường chơi, thử nguồn human, hai bên consent; xác nhận v2 chỉ xuất khi explicit consent. Verify duplicate, revoke, không có cookie trong intake. Với DB staging riêng: đóng góp ván A, tắt cờ Full và chặn submissions tại proxy, xác nhận ván B không được lưu; rút A bằng biên nhận, xác nhận tombstone trong export, kiểm vẫn chơi bình thường.
 3. Test load nhỏ 8 guest/4 Host, quan sát 503/cap/idle recycle; benchmark VPS của đội với giới hạn phù hợp, không giả năng lực production từ máy phát triển.
 4. Giữ rollback release và kiểm CI theo SHA chính xác; không tự merge owner.
+
+- Cờ úp đấu máy dùng Host thật: `create_co_up` với `engine:{side:"black",level:"easy"}`, `view` không truyền viewer, `co_up_engine_move` với match_id/expected_rev khi đúng lượt máy; không dùng `engine_move` của cờ thường. Mọi viewer tường minh qua gateway bị hạ public. Khác phiên cookie không truy cập cùng ván. Không chuyển cờ úp vào intake.

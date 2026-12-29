@@ -32,7 +32,7 @@ engine.cancel(&search_id);                  // gọi nhiều lần cũng đượ
 
 ## Mức chơi
 
-Ván mới có năm mức. Bốn mức đầu dùng cùng một engine đầy đủ và tự chọn sức theo người chơi, để họ được chừng một phần nhất định số điểm. Kiện tướng luôn dùng hết sức.
+Ván mới có năm mức. Bốn mức đầu dùng cùng một engine đầy đủ và cùng một cách thích nghi với sức người chơi, chỉ khác phần điểm mà người chơi được. Thích nghi còn đổi cả phần đó theo trình độ. Kỳ Tiên không chỉnh sức theo ai, luôn dùng hết sức.
 
 | Mức | Người chơi được chừng | Ghi chú |
 |---|---:|---|
@@ -59,7 +59,7 @@ Một ván thắng là 100%, hòa là 50%.
 
 Thử bằng người chơi giả, mỗi người 8 lần, mỗi lần 40 ván liền và máy chưa biết gì về họ. Số là phần trăm điểm người chơi được từ ván 21 trở đi:
 
-| Người chơi giả | Điểm cuối | Dễ | Vừa | Khó | Tự động |
+| Người chơi giả | Điểm cuối | Dễ | Vừa | Khó | Thích nghi |
 |---|---:|---:|---:|---:|---:|
 | Mới biết đi quân, nấc 2 | 540 | 72 | 58 | 47 | 68 |
 | 60% số nước nhìn 1–3 lượt, còn lại 100 nút | 900 | 74 | 58 | 47 | 66 |
@@ -91,7 +91,7 @@ Giới hạn đã biết:
 
 ### Gài bẫy và khai cuộc
 
-Chỉ khi `EngineJob::cunning` bật. Host bật cho ghế máy của ván thường. Gợi ý, chấm điểm, phân tích và Giải thế không bao giờ bật, vì ở đó cần nước đúng nhất. Máy đang nương tay thường nhìn không đủ sâu để gài, nên bẫy chủ yếu có ở Kiện tướng và khi gặp người mạnh.
+Chỉ khi `EngineJob::cunning` bật. Host bật cho ghế máy của ván thường. Gợi ý, chấm điểm, phân tích và Giải thế không bao giờ bật, vì ở đó cần nước đúng nhất. Máy đang nương tay thường nhìn không đủ sâu để gài, nên bẫy chủ yếu có ở Kỳ Tiên và khi gặp người mạnh.
 
 - **Gài khi tính nước** (`src/trap.rs`): sau khi đã có nước hay nhất, engine dành một phần thời gian tìm nước mà câu trả lời của người chỉ nhìn một tới sáu lượt làm mình hơn hẳn. Nước gài phải không thua kém nước hay nhất, kể cả khi đối phương trả lời đúng.
 - **Dắt từ khai cuộc** (`src/plan.rs`, `models/plan.bin`): kho nước đầu ván do chính engine dựng, lý lịch ở `models/plan.json`. Không chép sách hay kho ván nào. Mỗi thế có thể có nhiều nước, máy bốc theo mã ván nên các ván không mở giống nhau.

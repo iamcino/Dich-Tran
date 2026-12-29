@@ -14,7 +14,7 @@ use std::{
     },
 };
 
-use dt_engine::{CancelToken, Finish, Limits, learn::opening};
+use dt_engine::{CancelToken, Finish, Limits, Options, Searcher, learn::opening};
 use dt_rules::{Move, Position};
 
 use crate::{Result, arena::Player, everywhere, limits, teacher, terms, uci::Uci};
@@ -195,6 +195,89 @@ pub fn run(
             gap * 100.0,
             196.0 * (var / count).sqrt()
         );
+    }
+    Ok(())
+}
+
+/// Phần số nước mà đối thủ chỉ liếc rồi đi, cho các cột của [`lure`].
+const HASTE: [f64; 4] = [0.0, 0.2, 0.5, 1.0];
+
+/// Như [`run`] nhưng chấm nước đi theo điều xảy ra sau câu trả lời của người: họ đáp đúng nhất, hoặc
+/// chỉ liếc một tới bốn lượt rồi đi. Nhờ vậy thấy được một nước gài đáng hay không trước từng loại
+/// đối thủ, nhạy hơn đếm ván thắng nhiều lần. `judge` là một bên như trong `sides`, nhìn `nodes` nút.
+pub fn lure(limit: &str, fens: &str, judge: &str, nodes: &str, sides: &[&str]) -> Result<()> {
+    let text = fs::read_to_string(fens)?;
+    let list: Vec<&str> = text.lines().collect();
+    let (_, limits) = limits(limit)?;
+    let (judge, nodes) = (Player::parse(judge)?, nodes.parse()?);
+    let players: Vec<Player> = sides
+        .iter()
+        .map(|side| Player::parse(side))
+        .collect::<Result<_>>()?;
+    let next = AtomicUsize::new(0);
+    // Của từng thế: mỗi bên được bao nhiêu phần thắng ở mỗi cột, và có đổi nước so với mốc không.
+    let rows = Mutex::new(Vec::new());
+    everywhere(|_| {
+        let mut naive = Searcher::new(1 << 20);
+        loop {
+            let Some(fen) = list.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                return Ok(());
+            };
+            let pos = Position::from_fen(fen).map_err(|e| e.to_string())?;
+            let mut worth: Vec<(Move, [f64; 4])> = Vec::new();
+            let mut row = Vec::new();
+            for player in &players {
+                let (mv, _) = player.seat()?.think(fen, &pos, limits)?;
+                if let Some(known) = worth.iter().find(|known| known.0 == mv) {
+                    row.push(*known);
+                    continue;
+                }
+                let mut after = pos.clone();
+                after.make(mv);
+                if after.outcome_under(terms()).is_some() {
+                    worth.push((mv, [1.0; 4]));
+                    row.push((mv, [1.0; 4]));
+                    continue;
+                }
+                let mine = |reply: Option<Move>| -> Result<f64> {
+                    Ok(chance(-judge.judge(&after, reply, nodes)?))
+                };
+                let sound = mine(None)?;
+                let mut hasty = 0.0;
+                for depth in 1..=4 {
+                    let glance = Limits {
+                        depth,
+                        ..Limits::default()
+                    };
+                    let cancel = CancelToken::default();
+                    let end =
+                        naive.search(&after, terms(), glance, Options::FIRST, &cancel, |_| {});
+                    hasty += match end {
+                        Finish::Best { mv, .. } => mine(Some(mv))? / 4.0,
+                        _ => sound / 4.0,
+                    };
+                }
+                let all = HASTE.map(|part| (1.0 - part) * sound + part * hasty);
+                worth.push((mv, all));
+                row.push((mv, all));
+            }
+            rows.lock().map_err(|_| "lỗi")?.push(row);
+        }
+    })?;
+    let rows = rows.into_inner().map_err(|_| "lỗi")?;
+    let count = rows.len() as f64;
+    println!("phần thắng hơn mốc khi đối thủ đi vội 0%, 20%, 50%, 100% số nước, trên {count} thế");
+    for (i, side) in sides.iter().enumerate() {
+        let cells = (0..HASTE.len()).map(|column| {
+            let gaps = rows.iter().map(|row| row[i].1[column] - row[0].1[column]);
+            let gap = gaps.clone().sum::<f64>() / count;
+            let var = gaps.map(|g| (g - gap).powi(2)).sum::<f64>() / count;
+            let error = 1.96 * (var / count).sqrt();
+            format!("{:+.2} ± {:.2}", gap * 100.0, error * 100.0)
+        });
+        let cells = cells.collect::<Vec<_>>().join(" | ");
+        let other = rows.iter().filter(|row| row[i].0 != row[0].0).count();
+        println!("{cells} | đổi {other} nước: {side}");
     }
     Ok(())
 }

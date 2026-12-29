@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::search::Limits;
 
 /// Mức chơi. Với ván mới, bốn mức đầu chỉ nói người chơi được giữ ở chừng bao nhiêu phần số điểm,
-/// còn máy tự chọn sức theo họ, xem [`Level::wanted`]. Kiện tướng luôn dùng hết sức.
+/// còn máy tự chọn sức theo họ, xem [`Level::wanted`]. Kỳ Tiên luôn dùng hết sức.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
