@@ -60,12 +60,11 @@ fn think(
 /// Nước mà người hay lơ là đi: phần lớn thì tính kỹ, còn `rush` phần trăm số nước chỉ nhìn một tới
 /// bốn lượt rồi đi luôn.
 ///
-/// Khi ván bắt đầu từ thế gốc (`fresh`) thì đầu ván đi vội nhiều hơn, để các ván khác nhau: mười
-/// lượt đầu một nửa số nước, hoặc bốn lượt đầu cả hai nước nếu đối thủ vốn không bao giờ vội.
+/// Khi ván bắt đầu từ thế gốc (`fresh`) thì mười lượt đầu đi vội một nửa số nước, để các ván khác
+/// nhau. Ít hơn thì nhiều ván trùng hệt nhau, và số đo thành số của vài ván lặp lại.
 fn careless(rush: u64, turn: u64, fresh: bool, pos: &Position) -> Option<Limits> {
-    let rush = match (fresh, rush, pos.ply()) {
-        (true, 0, 0..4) => 100,
-        (true, 1.., 0..10) => rush.max(50),
+    let rush = match (fresh, pos.ply()) {
+        (true, 0..10) => rush.max(50),
         _ => rush,
     };
     // Trộn số ván với số lượt để hai bản gặp cùng những lúc lơ là.
@@ -174,6 +173,15 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
                         }
                         pos.make(mv);
                     };
+                    if std::env::var_os("VAN").is_some() {
+                        let end = pos.outcome_under(terms()).map(|end| end.reason);
+                        let own = ["thường", "gài"][which];
+                        println!(
+                            "{turn} {own} {color:?} {winner:?} {end:?} {} {}",
+                            pos.ply(),
+                            pos.fen()
+                        );
+                    }
                     match (winner, color) {
                         (Winner::Draw, _) => {
                             count.drawn += 1;
