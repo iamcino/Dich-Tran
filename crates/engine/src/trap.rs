@@ -19,15 +19,16 @@ use crate::attack::wins;
 use crate::search::{
     CancelToken, Finish, Limits, MATE_BOUND, Options, Report, Run, Searcher, continues,
 };
+use crate::weave::Mood;
 
 /// Những độ sâu mà người nghĩ nông có thể nhìn tới.
-const GLANCES: usize = 6;
+pub(crate) const GLANCES: usize = 6;
 /// Bẫy ăn được nhiều hơn chừng này cũng chỉ tính bằng chừng này.
 const PRIZE: i32 = 500;
 /// Vòng chính phải sâu hơn mức này thì mới biết chắc nước nào thua.
 const LEAST: i32 = 8;
 /// Dưới điểm này thì coi như đang thua.
-const LOSING: i32 = -120;
+pub(crate) const LOSING: i32 = -120;
 /// Một nước của đối phương chỉ tính mất nhiều nhất chừng này.
 const SLIP: i32 = 200;
 /// Đối phương mất trung bình chừng này mỗi nước thì liều hết mức `trap_bold`.
@@ -42,26 +43,43 @@ pub(crate) struct Foe {
     /// Số nước trùng với người nhìn từng độ sâu.
     alike: [i32; GLANCES],
     lost: i32,
+    /// Nước vừa rồi của mình có phải là bẫy không, và trong ván đã gài mấy lần, dính mấy lần.
+    baited: bool,
+    baits: i32,
+    bitten: i32,
+    /// Phần mà các kỹ năng cùng đọc và ghi.
+    pub(crate) mood: Mood,
 }
 
 impl Foe {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             naive: Searcher::new(1 << 18),
             last: None,
             moves: 0,
             alike: [0; GLANCES],
             lost: 0,
+            baited: false,
+            baits: 0,
+            bitten: 0,
+            mood: Mood::default(),
         }
     }
 
     /// Xem nước đối phương vừa đi. `value` là điểm của mình ở `pos`.
-    fn watch(&mut self, pos: &Position, terms: dt_rules::Terms, value: i32) {
+    /// Mắc bẫy là làm mình hơn thêm ít nhất `least`.
+    pub(crate) fn watch(&mut self, pos: &Position, terms: dt_rules::Terms, value: i32, least: i32) {
+        let baited = std::mem::take(&mut self.baited);
         let last = self.last.replace((pos.clone(), value));
         let Some((_, before)) = last.filter(|(last, _)| continues(pos, last)) else {
             (self.moves, self.alike, self.lost) = (0, [0; GLANCES], 0);
+            (self.baits, self.bitten) = (0, 0);
+            self.mood = Mood::default();
             return;
         };
+        self.mood.watch(before, value, least);
+        self.baits += i32::from(baited);
+        self.bitten += i32::from(baited && value - before >= least);
         let mut back = pos.clone();
         let Some(played) = back.unmake() else { return };
         if value.abs() >= MATE_BOUND || before.abs() >= MATE_BOUND {
@@ -76,7 +94,11 @@ impl Foe {
     }
 
     /// Nước mà người nhìn từng độ sâu sẽ đi ở `pos`.
-    fn glances(&mut self, pos: &Position, terms: dt_rules::Terms) -> [Option<Move>; GLANCES] {
+    pub(crate) fn glances(
+        &mut self,
+        pos: &Position,
+        terms: dt_rules::Terms,
+    ) -> [Option<Move>; GLANCES] {
         std::array::from_fn(|index| {
             let limits = Limits {
                 depth: index as u32 + 1,
@@ -94,9 +116,32 @@ impl Foe {
         })
     }
 
+    /// Điểm của `pos` cho bên đến lượt, theo engine gốc: nhìn nông và chấm bằng tay, không dùng
+    /// mạng. Vì khác hẳn cách tìm chính nên dùng để kiểm chéo nó.
+    pub(crate) fn second_look(&mut self, pos: &Position, terms: dt_rules::Terms) -> Option<i32> {
+        let limits = Limits {
+            depth: 5,
+            nodes: 10_000,
+            ..Limits::default()
+        };
+        let cancel = CancelToken::default();
+        match self
+            .naive
+            .search(pos, terms, limits, Options::FIRST, &cancel, |_| {})
+        {
+            Finish::Best { report, .. } => Some(report.value),
+            _ => None,
+        }
+    }
+
     /// Phần 1024 số nước mà đối phương sẽ đi như người nhìn `index + 1` lượt.
-    fn share(&self, index: usize) -> i32 {
+    pub(crate) fn share(&self, index: usize) -> i32 {
         (self.alike[index] + 3) * 1024 / (self.moves + 18)
+    }
+
+    /// Phần 1024 số lần đối phương mắc khi mình gài. Chưa biết gì thì đoán là một phần ba.
+    fn bite(&self) -> i32 {
+        (self.bitten + 1) * 1024 / (self.baits + 3)
     }
 
     /// Đối phương càng hay mất điểm thì càng liều, từ 0 tới `most`.
@@ -106,23 +151,40 @@ impl Foe {
 }
 
 /// Trộn hai số thành một số trông như ngẫu nhiên.
-fn scatter(a: u64, b: u64) -> u64 {
+pub(crate) fn scatter(a: u64, b: u64) -> u64 {
     let mut mixed = (a ^ b.rotate_left(32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     mixed = (mixed ^ mixed >> 29).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     mixed ^ mixed >> 32
 }
 
+/// Bên đến lượt có ít nhất hai quân mạnh đã qua sông, hoặc Tướng bên kia đã mất Sĩ hay Tượng.
+pub(crate) fn ripe(pos: &Position) -> bool {
+    let (board, sign) = (pos.board(), pos.turn().sign());
+    let (mut over, mut guards, mut strong) = (0, 0, 0);
+    for (sq, &cell) in board.iter().enumerate() {
+        match cell * sign {
+            4..=6 => {
+                strong += 1;
+                over += usize::from((sq < 45) == (sign > 0));
+            }
+            -3..=-2 => guards += 1,
+            _ => {}
+        }
+    }
+    over >= 2 || strong >= 2 && guards < 4
+}
+
 impl Run<'_> {
     /// Thế đã chín thì tìm đòn kết liễu theo lối của bộ giải cờ thế, xét cả những nước thí mà cách tìm
-    /// thường bỏ qua. Thấy chiếu hết thì đổi `report` sang nước đó.
+    /// thường bỏ qua. Thấy chiếu hết thì đổi `report` sang nước đó. Trả về điều thấy được.
     pub(crate) fn strike(
         &mut self,
         striker: &mut Searcher,
         share: u32,
         report: &mut Report,
-    ) -> bool {
-        if share == 0 || report.value.abs() >= MATE_BOUND || !self.ripe() {
-            return false;
+    ) -> Option<Report> {
+        if share == 0 || report.value.abs() >= MATE_BOUND || !ripe(self.position()) {
+            return None;
         }
         let (limits, cancel) = self.budget();
         let limits = Limits {
@@ -134,28 +196,12 @@ impl Run<'_> {
         let (pos, terms) = (self.position(), self.terms());
         match striker.search(pos, terms, limits, Options::daring(), cancel, |_| {}) {
             Finish::Best { report: found, .. } if found.value >= MATE_BOUND => {
-                *report = found;
-                true
+                *report = found.clone();
+                Some(found)
             }
-            _ => false,
+            Finish::Best { report, .. } => Some(report),
+            _ => None,
         }
-    }
-
-    /// Bên đến lượt có ít nhất hai quân mạnh đã qua sông, hoặc Tướng bên kia đã mất Sĩ hay Tượng.
-    fn ripe(&self) -> bool {
-        let (board, sign) = (self.position().board(), self.position().turn().sign());
-        let (mut over, mut guards, mut strong) = (0, 0, 0);
-        for (sq, &cell) in board.iter().enumerate() {
-            match cell * sign {
-                4..=6 => {
-                    strong += 1;
-                    over += usize::from((sq < 45) == (sign > 0));
-                }
-                -3..=-2 => guards += 1,
-                _ => {}
-            }
-        }
-        over >= 2 || strong >= 2 && guards < 4
     }
 
     /// Đổi nước trong `report` sang một nước gài, nếu có.
@@ -163,7 +209,7 @@ impl Run<'_> {
         let tune = self.options().tune;
         let (best, value, depth) = (report.pv[0], report.value, report.depth as i32);
         let foe = foe.get_or_insert_with(|| Box::new(Foe::new()));
-        foe.watch(self.position(), self.terms(), value);
+        foe.watch(self.position(), self.terms(), value, tune.trap_gain);
         if value.abs() >= MATE_BOUND || depth < LEAST {
             return;
         }
@@ -181,6 +227,9 @@ impl Run<'_> {
         moves.retain(|&mv| mv != best);
         moves.insert(0, best);
         for mv in moves {
+            if self.out_of_time() {
+                break;
+            }
             // Loại nhanh các nước kém hẳn, rồi mới tốn công tìm bẫy.
             if mv != best && !self.reaches(&[mv], depth - 5, floor) {
                 continue;
@@ -207,15 +256,28 @@ impl Run<'_> {
             }
             // Lợi trung bình khi gặp người nghĩ nông phải hơn cái giá khi gặp người trả lời đúng.
             let total: i32 = (0..GLANCES).map(|index| foe.share(index)).sum();
-            let worth = hope / total.max(1024) - if mv == best { 0 } else { margin };
-            if worth > chosen.0 && (mv == best || self.reaches(&[mv], depth - 1, floor)) {
-                chosen = (worth, fooled, mv);
-            }
-            if self.out_of_time() {
-                break;
+            let mut worth = hope / total.max(1024);
+            if tune.trap_price > 0 {
+                worth = worth * foe.bite() / 1024;
+                if worth <= chosen.0 {
+                    continue;
+                }
+                let price = match mv == best {
+                    true => Some(0),
+                    false => self.price(mv, depth - 1, value, floor),
+                };
+                if let Some(price) = price.filter(|price| worth - price > chosen.0) {
+                    chosen = (worth - price, fooled, mv);
+                }
+            } else {
+                worth -= if mv == best { 0 } else { margin };
+                if worth > chosen.0 && (mv == best || self.reaches(&[mv], depth - 1, floor)) {
+                    chosen = (worth, fooled, mv);
+                }
             }
         }
         report.trap = chosen.1;
+        foe.baited = chosen.1 > 0;
         if chosen.2 != best {
             report.pv = vec![chosen.2];
             report.value = floor;
@@ -262,7 +324,7 @@ impl Run<'_> {
     }
 
     /// Nước chiếu, nước bắt, hoặc nước dọa bắt lời ít nhất chừng một quân.
-    fn forcing(&self, mv: Move) -> bool {
+    pub(crate) fn forcing(&self, mv: Move) -> bool {
         let pos = self.position();
         if pos.board()[usize::from(mv.to())] != 0 {
             return true;
@@ -282,7 +344,7 @@ impl Run<'_> {
 
     /// Đối phương đáp như trong `line` thì mình hơn thêm bao nhiêu so với `value`. Dưới `least` thì
     /// tính là 0, và nhiều nhất [`PRIZE`].
-    fn gain(&mut self, line: &[Move], depth: i32, value: i32, least: i32) -> i32 {
+    pub(crate) fn gain(&mut self, line: &[Move], depth: i32, value: i32, least: i32) -> i32 {
         for &mv in line {
             self.play(mv);
         }
@@ -299,9 +361,18 @@ impl Run<'_> {
         }
     }
 
+    /// Đi `mv` mà đối phương đáp đúng thì kém `value` bao nhiêu. Trống nếu rơi xuống dưới `floor`
+    /// hoặc hết giờ giữa chừng.
+    pub(crate) fn price(&mut self, mv: Move, depth: i32, value: i32, floor: i32) -> Option<i32> {
+        self.play(mv);
+        let score = -self.worth((depth - 1).max(1), -value, 1 - floor, 1);
+        self.undo();
+        (score >= floor && !self.out_of_time()).then_some((value - score).max(0))
+    }
+
     /// Sau khi đi `line`, bên đang đến lượt ở gốc có được ít nhất `least` điểm khi tìm sâu `depth`
     /// lượt không. Hết giờ giữa chừng thì coi như không.
-    fn reaches(&mut self, line: &[Move], depth: i32, least: i32) -> bool {
+    pub(crate) fn reaches(&mut self, line: &[Move], depth: i32, least: i32) -> bool {
         for &mv in line {
             self.play(mv);
         }

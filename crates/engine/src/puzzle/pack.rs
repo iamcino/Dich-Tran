@@ -106,17 +106,22 @@ impl<'a> Packed<'a> {
         }
     }
 
+    /// Các cây thắng, mỗi nước đầu một cây.
+    pub(crate) fn trees(&self) -> Option<Vec<WinNode>> {
+        let mut seen = Vec::new();
+        let trees = self.trees.split('|');
+        trees.map(|tree| read_tree(tree, &mut seen)).collect()
+    }
+
     /// `None` khi cây viết sai dạng. Đúng hay không thì phải qua [`super::verify`].
     pub fn solution(&self, puzzle_id: &Id, version: &Id) -> Option<PuzzleSolution> {
-        let mut seen = Vec::new();
-        let lines = self.trees.split('|').map(|tree| read_tree(tree, &mut seen));
         Some(PuzzleSolution {
             puzzle_id: puzzle_id.clone(),
             solution_version: version.clone(),
             proof: Proof::Win {
                 shortest: self.shortest,
                 claim: self.claim,
-                lines: lines.collect::<Option<_>>()?,
+                lines: self.trees()?,
                 rulesets: Ruleset::ALL.to_vec(),
             },
             book_line: Vec::new(),

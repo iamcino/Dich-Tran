@@ -10,7 +10,8 @@ use std::{
 };
 
 use dt_engine::{
-    CancelToken, Finish, Limits, Options, Report, Searcher, learn::opening, plan::Plan,
+    CancelToken, Finish, Limits, Options, Report, Searcher, known::Known, learn::opening,
+    plan::Plan,
 };
 use dt_rules::{Color, Move, Position, Winner};
 
@@ -36,6 +37,10 @@ struct Count {
     trap_blunders: u64,
     /// Nước lấy từ kho khai cuộc.
     planned: u64,
+    /// Số ván tới được một thế trong kho đã biết chắc thắng, lúc tới lượt mình.
+    reached: u64,
+    /// Thắng, hòa, thua khi cầm Đen.
+    black: [u64; 3],
 }
 
 fn think(
@@ -60,12 +65,11 @@ fn think(
 /// Nước mà người hay lơ là đi: phần lớn thì tính kỹ, còn `rush` phần trăm số nước chỉ nhìn một tới
 /// bốn lượt rồi đi luôn.
 ///
-/// Khi ván bắt đầu từ thế gốc (`fresh`) thì đầu ván đi vội nhiều hơn, để các ván khác nhau: mười
-/// lượt đầu một nửa số nước, hoặc bốn lượt đầu cả hai nước nếu đối thủ vốn không bao giờ vội.
+/// Khi ván bắt đầu từ thế gốc (`fresh`) thì mười lượt đầu đi vội một nửa số nước, để các ván khác
+/// nhau. Ít hơn thì nhiều ván trùng hệt nhau, và số đo thành số của vài ván lặp lại.
 fn careless(rush: u64, turn: u64, fresh: bool, pos: &Position) -> Option<Limits> {
-    let rush = match (fresh, rush, pos.ply()) {
-        (true, 0, 0..4) => 100,
-        (true, 1.., 0..10) => rush.max(50),
+    let rush = match (fresh, pos.ply()) {
+        (true, 0..10) => rush.max(50),
         _ => rush,
     };
     // Trộn số ván với số lượt để hai bản gặp cùng những lúc lơ là.
@@ -78,19 +82,32 @@ fn careless(rush: u64, turn: u64, fresh: bool, pos: &Position) -> Option<Limits>
     })
 }
 
+/// Tách `kho.bin@bản` thành kho khai cuộc và phần còn lại.
+fn planned(side: &str) -> Result<(Option<Plan>, &str)> {
+    let Some((file, side)) = side.split_once('@') else {
+        return Ok((None, side));
+    };
+    let plan = Plan::from_bytes(&fs::read(file)?).ok_or("kho khai cuộc hỏng")?;
+    Ok((Some(plan), side))
+}
+
 /// `side` là bản gài, `plain` là bản thường, `foe` là đối thủ. `foe` là `first` thì dùng engine gốc,
 /// còn `rush=30,…` là đối thủ có 30% số nước đi vội.
 pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str) -> Result<()> {
     let [side, plain, foe] = sides;
     // `kho.bin@bản` là bản đi theo kho khai cuộc. Khi đó mọi ván bắt đầu từ thế gốc.
-    let (plan, side) = match side.split_once('@') {
-        Some((file, side)) => {
-            let plan = Plan::from_bytes(&fs::read(file)?).ok_or("kho khai cuộc hỏng")?;
-            (Some(plan), side)
-        }
-        None => (None, side),
-    };
+    let ((base, plain), (plan, side)) = (planned(plain)?, planned(side)?);
+    let plans = [base, plan];
+    let fresh = plans.iter().any(Option::is_some);
     let ours = [Player::parse(plain)?, Player::parse(side)?];
+    // `heo=40,…` là đối thủ giả yếu: bốn mươi lượt đầu đi vội một nửa số nước, rồi đánh hết sức.
+    let (hidden, foe) = match foe.strip_prefix("heo=") {
+        Some(rest) => {
+            let (plies, foe) = rest.split_once(',').ok_or("thiếu tên đối thủ")?;
+            (plies.parse()?, foe)
+        }
+        None => (0, foe),
+    };
     let (rush, foe) = match foe.strip_prefix("rush=") {
         Some(rest) => rest.split_once(',').ok_or("thiếu tên đối thủ")?,
         None => ("0", foe),
@@ -98,7 +115,15 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
     let rush: u64 = rush.parse()?;
     let foe = (foe != "first").then(|| Player::parse(foe)).transpose()?;
     let ((_, limit), (_, theirs)) = (limits(limit)?, limits(theirs)?);
-    let (pairs, round): (u64, u64) = (pairs.parse()?, round.parse()?);
+    let pairs: u64 = pairs.parse()?;
+    // Đợt là một số, hoặc là tệp thế cờ: khi đó ván bắt đầu từ các thế ấy, mình cầm cả hai bên.
+    let (round, starts) = match round.parse::<u64>() {
+        Ok(round) => (round, Vec::new()),
+        Err(_) => {
+            let text = fs::read_to_string(round)?;
+            (0, text.lines().map(str::to_owned).collect::<Vec<_>>())
+        }
+    };
     let next = AtomicU64::new(0);
     let table = Mutex::new([Count::default(); 2]);
     let gaps = Mutex::new(Vec::new());
@@ -109,9 +134,13 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
                 return Ok(());
             }
             let turn = round * 1_000_000 + turn;
-            let start = match plan {
-                Some(_) => Position::initial(),
-                None => opening((1 << 44) + turn, 8, terms()),
+            let start = match (fresh, starts.is_empty()) {
+                (_, false) => {
+                    let fen = &starts[turn as usize % starts.len()];
+                    Position::from_fen(fen).map_err(|e| e.to_string())?
+                }
+                (true, _) => Position::initial(),
+                (false, _) => opening((1 << 44) + turn, 8, terms()),
             };
             let mut points = [0u64; 2];
             let mut counts = [Count::default(); 2];
@@ -126,6 +155,7 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
                     let mut rushed = Searcher::new(1 << 20);
                     let mut pos = start.clone();
                     let mut last: Option<(i32, bool)> = None;
+                    let mut reached = 0;
                     let winner = loop {
                         if let Some(end) = pos.outcome_under(terms()) {
                             break end.winner;
@@ -134,15 +164,19 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
                             break Winner::Draw;
                         }
                         if pos.turn() != color {
-                            let mv = match careless(rush, turn, plan.is_some(), &pos) {
+                            let rush = if pos.ply() < hidden { 50 } else { rush };
+                            let mv = match careless(rush, turn, fresh, &pos) {
                                 Some(glance) => think(&mut rushed, &pos, glance, Options::FIRST)?.0,
                                 None => think(&mut other, &pos, theirs, options)?.0,
                             };
                             pos.make(mv);
                             continue;
                         }
+                        if Known::bundled().moves(pos.key()).is_some() {
+                            reached = 1;
+                        }
                         let luck = turn.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 20;
-                        let planned = plan.as_ref().filter(|_| which == 1);
+                        let planned = plans[which].as_ref();
                         if let Some(mv) =
                             planned.and_then(|plan| plan.pick(&pos, luck + pos.ply() as u64))
                         {
@@ -169,6 +203,23 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
                         }
                         pos.make(mv);
                     };
+                    if std::env::var_os("VAN").is_some() {
+                        let end = pos.outcome_under(terms()).map(|end| end.reason);
+                        let own = ["thường", "gài"][which];
+                        println!(
+                            "{turn} {own} {color:?} {winner:?} {end:?} {} {}",
+                            pos.ply(),
+                            pos.fen()
+                        );
+                    }
+                    count.reached += reached;
+                    if color == Color::Black {
+                        count.black[match winner {
+                            Winner::Black => 0,
+                            Winner::Draw => 1,
+                            Winner::Red => 2,
+                        }] += 1;
+                    }
                     match (winner, color) {
                         (Winner::Draw, _) => {
                             count.drawn += 1;
@@ -190,6 +241,10 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
                 all.lost += one.lost;
                 all.plies += one.plies;
                 all.planned += one.planned;
+                all.reached += one.reached;
+                for (all, one) in all.black.iter_mut().zip(one.black) {
+                    *all += one;
+                }
                 all.ours += one.ours;
                 all.traps += one.traps;
                 all.plain_blunders += one.plain_blunders;
@@ -204,7 +259,8 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
     for (name, c) in ["thường", "gài"].iter().zip(table) {
         println!(
             "{name}: {}-{}-{}, {:.1}%, ván thắng dài {} lượt; bẫy {:.1}% số nước; đối thủ lỗi {:.1}% số lượt, \
-             sau nước thường {:.1}%, sau bẫy {:.1}%; {:.1} nước mỗi ván theo kho",
+             sau nước thường {:.1}%, sau bẫy {:.1}%; {:.1} nước mỗi ván theo kho; \
+             {} ván tới thế đã biết; riêng cầm Đen {}-{}-{}",
             c.won,
             c.drawn,
             c.lost,
@@ -215,6 +271,10 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
             part(c.plain_blunders, c.ours - c.traps),
             part(c.trap_blunders, c.traps),
             c.planned as f64 / (c.won + c.drawn + c.lost).max(1) as f64,
+            c.reached,
+            c.black[0],
+            c.black[1],
+            c.black[2],
         );
     }
     let gaps = gaps.into_inner().map_err(|e| e.to_string())?;

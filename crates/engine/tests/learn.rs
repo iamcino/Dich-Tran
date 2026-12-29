@@ -225,6 +225,21 @@ fn the_store_swaps_whole_models_and_goes_back() {
 }
 
 #[test]
+fn a_new_bundled_model_replaces_what_the_device_learned() {
+    let dir = Dir::new("bundled");
+    let store = ModelStore::open(&*dir).unwrap();
+    let learned = net(1);
+    store.promote(&learned, &manifest(&learned, 0.6)).unwrap();
+    assert_eq!(store.load().id(), learned.id());
+
+    // Như khi bản tự học được ghi bằng ứng dụng kèm mạng khác.
+    let path = dir.join("active.json");
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, text.replace(Model::bundled().id(), "net-cũ")).unwrap();
+    assert_eq!(store.load(), Model::bundled());
+}
+
+#[test]
 fn a_damaged_model_falls_back_to_the_previous_one() {
     let dir = Dir::new("damage");
     let store = ModelStore::open(&*dir).unwrap();

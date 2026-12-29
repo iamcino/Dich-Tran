@@ -1,6 +1,6 @@
 # Nguồn của mạng kèm ứng dụng
 
-Mạng kèm ứng dụng hiện là `net-0db257f4c20e6cae`. Trang này ghi từng bước tạo ra nó, bước nào đã chứng minh và bằng cách nào. Mã đều là SHA-256.
+Mạng kèm ứng dụng hiện là `net-0ca8e04b17d52f8e`. Trang này ghi từng bước tạo ra nó, bước nào đã chứng minh và bằng cách nào. Mã đều là SHA-256.
 
 | Bước | Tệp | Mã |
 |---|---|---|
@@ -9,6 +9,14 @@ Mạng kèm ứng dụng hiện là `net-0db257f4c20e6cae`. Trang này ghi từn
 | Mạng học thầy | `net-87026d7258111258`, kèm ứng dụng từ PR 42 | `87026d72581112581ae546d2dcdafbbc7106e87aeb5e3bc6b68aed02a27c9972` |
 | Thế tự đấu, 5.544.453 thế | 4 tệp `own-7000000000-0` tới `-3` | xem dưới |
 | Mạng tự học | `net-0db257f4c20e6cae`, kèm ứng dụng từ PR 47 | `0db257f4c20e6caed3c4a4b8c4b301357c8c7c114caa0a9b0ce2c6e5fe380f92` |
+| Thế cuối đường tính của engine mình, thầy chấm lại, 3.875.839 thế | 4 tệp `fairy-400-100-*` | bản kê ở `nguon/` |
+| Học thêm các thế đó | `net-cea98fef7b7d929b` | `cea98fef7b7d929b57f31c54bff51f480690388590d55beef3beffae54caca4e` |
+| Thế tự đấu, 7.314.671 thế | 4 tệp `own-9000000000-*` | bản kê |
+| Thêm trọng số theo ô Tướng đứng | `net-7866a4b88c0738e0` | `7866a4b88c0738e019ce754263dae4a03995b5adfdae59589a112ec27e9d6c10` |
+| Ván tự đấu từ tàn cuộc, 1.534.755 thế | 4 tệp `own-9510000000-*` | bản kê |
+| Bài học ở chỗ ngoặt của ván thua, 305.197 thế | 4 tệp `own-9700-*` | bản kê |
+| Đánh lại từ ghế bên thua, 5.847.696 thế | 4 tệp `own-9800000000-*` | bản kê |
+| Mạng suy ngược | `net-0ca8e04b17d52f8e`, kèm ứng dụng từ PR 54 | `0ca8e04b17d52f8eaa61e1e3fe713cdb0d5a56889b2f35b4dc2247e1824a3583` |
 
 ## Đã chứng minh
 
@@ -16,6 +24,8 @@ Mạng kèm ứng dụng hiện là `net-0db257f4c20e6cae`. Trang này ghi từn
 - **Từ 12 tệp thế của thầy ra mạng học thầy.** Ngày 2026-12-29 luyện lại từ đầu bằng mã ở commit `d89872055b`, ra đúng từng byte. Thứ tự tệp có ảnh hưởng: xếp theo tên, riêng `b-5000000-3` để cuối. Lệnh: `dt-teach fit ra.net 6 0.002 1 <12 tệp>`, 4 luồng.
 - **Từ mạng học thầy và 4 tệp tự đấu ra mạng tự học.** Cũng luyện lại và ra đúng từng byte: `dt-teach tune <net-87026d…> ra.net 4 0.0001 0.8 <4 tệp>`, 4 luồng.
 - Vì vậy không có tệp thế nào khác góp vào hai mạng này.
+- **Ba mạng sau** có bản kê do công cụ tự ghi lúc luyện, gồm mã mạng cha và mã từng tệp dữ liệu theo đúng thứ tự: `nguon/net-7866a4b88c0738e0.nguon` và `nguon/net-0ca8e04b17d52f8e.nguon`. Riêng `net-cea98fef7b7d929b` luyện trước khi có bản kê mạng, nên chỉ có lời ghi: `dt-teach tune <net-0db2…> ra.net 4 0.0001 1.0 <4 tệp own-7000000000> <4 tệp fairy-400-100>`. Chưa luyện lại ba mạng này để so từng byte.
+- Mọi điểm ngoài điểm do engine mình chấm đều từ mạng thầy ở dòng đầu bảng. Không có mạng thầy nào khác.
 
 - **Thế tự đấu do chính engine này chơi.** Chạy lại lệnh `dt-teach own - 1200 800 7000000000` ở commit `0d1578b` trong 4 giây đầu ra 12.865 thế, cả 12.865 có trong 4 tệp trên, đúng cả điểm và kết quả. Phần còn lại chưa chạy lại.
 

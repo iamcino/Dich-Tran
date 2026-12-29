@@ -18,6 +18,8 @@ pub const HIDDEN: usize = 512;
 pub const STAGES: usize = 8;
 /// 14 loại quân (7 của mình, 7 của địch) trên 90 ô.
 pub const INPUTS: usize = 14 * 90;
+/// Mỗi góc nhìn có bộ trọng số riêng theo chỗ đứng của Tướng nhà, xem [`group`].
+pub const GROUPS: usize = 4;
 /// Đầu ra của nút ẩn nằm trong 0 đến `QA`, ứng với 0 đến 1.
 pub(crate) const QA: i32 = 255;
 /// Hệ số nguyên của trọng số lớp ra.
@@ -29,14 +31,20 @@ const MOST: i32 = 2_000;
 /// Trọng số lớp ra lớn nhất, để tích trung gian vừa số 16 bit và tổng vừa số 32 bit.
 pub(crate) const OUTPUT_MOST: i16 = 127;
 
-const MAGIC: &[u8; 8] = b"DTNET\0\0\x02";
-const WEIGHTS: usize = INPUTS * HIDDEN + HIDDEN + STAGES * 2 * HIDDEN;
-const FILE_BYTES: usize = MAGIC.len() + WEIGHTS * 2 + STAGES * 4;
+/// Tệp chỉ có một bộ trọng số, dùng chung cho mọi chỗ đứng của Tướng.
+const ONE: &[u8; 8] = b"DTNET\0\0\x02";
+/// Tệp có đủ [`GROUPS`] bộ.
+const MANY: &[u8; 8] = b"DTNET\0\0\x03";
+
+const fn file_bytes(groups: usize) -> usize {
+    let weights = groups * INPUTS * HIDDEN + HIDDEN + STAGES * 2 * HIDDEN;
+    ONE.len() + weights * 2 + STAGES * 4
+}
 
 /// Trọng số của một mạng. Không đổi sau khi tạo.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Net {
-    /// `INPUTS` hàng, mỗi hàng `HIDDEN` số.
+    /// `GROUPS * INPUTS` hàng, mỗi hàng `HIDDEN` số.
     pub(crate) input: Vec<i16>,
     pub(crate) bias: [i16; HIDDEN],
     /// `STAGES` hàng. Nửa đầu mỗi hàng cho góc nhìn của bên đến lượt, nửa sau cho bên kia.
@@ -65,7 +73,7 @@ impl Net {
     /// Mạng cho điểm đúng bằng engine gốc.
     pub fn zero() -> Self {
         Self {
-            input: vec![0; INPUTS * HIDDEN],
+            input: vec![0; GROUPS * INPUTS * HIDDEN],
             bias: [0; HIDDEN],
             output: vec![0; STAGES * 2 * HIDDEN],
             output_bias: [0; STAGES],
@@ -73,26 +81,36 @@ impl Net {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(FILE_BYTES);
-        bytes.extend(MAGIC);
-        let weights = self.input.iter().chain(&self.bias).chain(&self.output);
+        // Các bộ giống nhau thì chỉ ghi một, nên mạng cũ giữ nguyên tệp và tên.
+        let (first, rest) = self.input.split_at(INPUTS * HIDDEN);
+        let same = rest.chunks_exact(INPUTS * HIDDEN).all(|part| part == first);
+        let (magic, input) = if same {
+            (ONE, first)
+        } else {
+            (MANY, &self.input[..])
+        };
+        let mut bytes = Vec::with_capacity(file_bytes(GROUPS));
+        bytes.extend(magic);
+        let weights = input.iter().chain(&self.bias).chain(&self.output);
         bytes.extend(weights.flat_map(|w| w.to_le_bytes()));
         bytes.extend(self.output_bias.iter().flat_map(|b| b.to_le_bytes()));
         bytes
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, BadNet> {
-        let body = bytes
-            .strip_prefix(MAGIC)
-            .ok_or(BadNet("không phải tệp mạng của Dịch Trận"))?;
-        if bytes.len() != FILE_BYTES {
+        let (groups, body) = match (bytes.strip_prefix(ONE), bytes.strip_prefix(MANY)) {
+            (Some(body), _) => (1, body),
+            (_, Some(body)) => (GROUPS, body),
+            _ => return Err(BadNet("không phải tệp mạng của Dịch Trận")),
+        };
+        if bytes.len() != file_bytes(groups) {
             return Err(BadNet("tệp mạng thiếu hoặc thừa dữ liệu"));
         }
-        let (weights, last) = body.split_at(WEIGHTS * 2);
+        let (weights, last) = body.split_at(body.len() - STAGES * 4);
         let mut weights = weights
             .chunks_exact(2)
             .map(|pair| i16::from_le_bytes([pair[0], pair[1]]));
-        let input: Vec<i16> = weights.by_ref().take(INPUTS * HIDDEN).collect();
+        let input: Vec<i16> = weights.by_ref().take(groups * INPUTS * HIDDEN).collect();
         // Tổng nhiều nhất 32 quân cộng độ lệch phải vừa số 16 bit, nếu không điểm sẽ sai lặng lẽ.
         let bias: Vec<i16> = weights.by_ref().take(HIDDEN).collect();
         let most = i32::from(i16::MAX) / 33;
@@ -115,7 +133,7 @@ impl Net {
             *bias = i32::from_le_bytes(bytes.try_into().expect("đúng bốn byte"));
         }
         Ok(Self {
-            input,
+            input: input.repeat(GROUPS / groups),
             bias: bias.try_into().expect("đã lấy đủ số"),
             output,
             output_bias,
@@ -267,10 +285,42 @@ pub(crate) fn features(cell: i8, sq: usize) -> [usize; 2] {
     [red * 90 + sq, black * 90 + flipped]
 }
 
+/// Bộ trọng số khi Tướng nhà đứng ở `sq`, nhìn từ chính bên đó: giữa hàng cuối, lệch một bên ở hàng
+/// cuối, giữa hàng hai, hoặc chỗ khác.
+fn group(sq: usize) -> usize {
+    match (sq / 9, sq % 9) {
+        (9, 4) => 0,
+        (9, _) => 1,
+        (8, 4) => 2,
+        _ => 3,
+    }
+}
+
+/// Bộ trọng số của góc nhìn Đỏ rồi góc nhìn Đen.
+pub(crate) fn groups(board: &[i8; 90]) -> [usize; 2] {
+    let at = |king: i8| board.iter().position(|&cell| cell == king).unwrap_or(85);
+    let black = at(-1);
+    [group(at(1)), group((9 - black / 9) * 9 + black % 9)]
+}
+
+/// Tướng `moved` đi như thế này thì đổi bộ trọng số, nên phải tính lại từ đầu.
+pub(crate) fn regroups(moved: i8, from: usize, to: usize) -> bool {
+    let seen = |sq: usize| {
+        if moved > 0 {
+            sq
+        } else {
+            (9 - sq / 9) * 9 + sq % 9
+        }
+    };
+    moved.abs() == 1 && group(seen(from)) != group(seen(to))
+}
+
 /// Tổng của lớp ẩn trước khi cắt, theo góc nhìn Đỏ rồi góc nhìn Đen.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Sums {
     sides: [[i16; HIDDEN]; 2],
+    /// Bộ trọng số của từng góc nhìn.
+    groups: [usize; 2],
     /// Số quân trên bàn.
     count: u8,
 }
@@ -279,6 +329,7 @@ impl Sums {
     pub fn new(net: &Net, board: &[i8; 90]) -> Self {
         let mut sums = Self {
             sides: [net.bias; 2],
+            groups: groups(board),
             count: 0,
         };
         for (sq, &cell) in board.iter().enumerate() {
@@ -308,11 +359,13 @@ impl Sums {
         let (old, new) = (features(moved, from), features(moved, to));
         let taken = (captured != 0).then(|| features(captured, to));
         self.count = last.count - u8::from(captured != 0);
+        self.groups = last.groups;
         #[cfg(target_arch = "x86_64")]
         let wide = is_x86_feature_detected!("avx2");
         for side in 0..2 {
-            let rows = [net.row(new[side]), net.row(old[side])];
-            let taken = taken.map(|taken| net.row(taken[side]));
+            let first = self.groups[side] * INPUTS;
+            let rows = [net.row(first + new[side]), net.row(first + old[side])];
+            let taken = taken.map(|taken| net.row(first + taken[side]));
             let (sums, last) = (&mut self.sides[side], &last.sides[side]);
             #[cfg(target_arch = "x86_64")]
             if wide {
@@ -326,8 +379,9 @@ impl Sums {
 
     fn change(&mut self, net: &Net, cell: i8, sq: usize, add: bool) {
         self.count = if add { self.count + 1 } else { self.count - 1 };
-        for (sums, feature) in self.sides.iter_mut().zip(features(cell, sq)) {
-            let row = net.row(feature);
+        let rows = self.groups.into_iter().zip(features(cell, sq));
+        for (sums, (group, feature)) in self.sides.iter_mut().zip(rows) {
+            let row = net.row(group * INPUTS + feature);
             if add {
                 sums.iter_mut().zip(row).for_each(|(s, w)| *s += w);
             } else {
@@ -381,8 +435,12 @@ mod tests {
                 let mv = moves[below(moves.len())];
                 let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
                 let last = sums.clone();
-                sums.follow(&last, &net, pos.board()[from], from, to, pos.board()[to]);
+                let moved = pos.board()[from];
+                sums.follow(&last, &net, moved, from, to, pos.board()[to]);
                 pos.make(mv);
+                if regroups(moved, from, to) {
+                    sums = Sums::new(&net, pos.board());
+                }
                 assert_eq!(sums, Sums::new(&net, pos.board()));
             }
         }
