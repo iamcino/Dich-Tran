@@ -9,7 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
-dt-engine = { path = "../../crates/engine" }
+dt-engine = { path = "../../crates/engine", features = ["peek"] }
 dt-rules = { path = "../../crates/rules" }
 
 [profile.release]

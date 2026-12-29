@@ -51,6 +51,8 @@ impl Default for Recipe {
 #[derive(Clone, Debug)]
 pub struct Fit {
     pub net: Net,
+    /// Mạng ở cuối vòng cuối, dù sai số của nó không phải thấp nhất.
+    pub last: Net,
     /// Sai số của engine khi chưa luyện, rồi sau mỗi vòng.
     pub held_out: Vec<f64>,
 }
@@ -296,6 +298,7 @@ pub fn fit(
     }
     Fit {
         net: round(&best.1),
+        last: round(&weights),
         held_out,
     }
 }

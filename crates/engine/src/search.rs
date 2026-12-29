@@ -539,13 +539,23 @@ impl Searcher {
                 options.tune.trap.clamp(0, 45),
                 options.tune.strike.clamp(0, 45),
             );
-            let share = (trap + strike) as u32;
+            let path = options.tune.path.clamp(0, 60);
+            let share = (trap + strike).min(90 - path) as u32 + path as u32;
             if share == 0 || only.is_some() {
                 return (run.deepen(&mut on_depth), run);
             }
             run.limits.time = limits.time.map(|time| time * (100 - share) / 100);
             run.limits.nodes = limits.nodes / 100 * u64::from(100 - share);
             let mut report = run.deepen(&mut on_depth);
+            if path > 0
+                && let Some(report) = &mut report
+            {
+                run.stopped = false;
+                let upto = 100 - share + path as u32;
+                run.limits.time = limits.time.map(|time| time * upto / 100);
+                run.limits.nodes = limits.nodes / 100 * u64::from(upto);
+                run.find_path(report);
+            }
             run.limits = limits;
             if let Some(report) = &mut report {
                 run.stopped = false;
@@ -623,6 +633,8 @@ pub(crate) struct Run<'a> {
     net: Option<&'a Net>,
     /// Xem [`Searcher::learn_win`].
     wins: Option<&'a Wins>,
+    /// Số nút đã dùng để đi ngược, xem [`Run::walk_back`].
+    walked: u64,
     /// Lớp ẩn của các thế đầu trong `frames`, tính tới đâu dùng tới đó. Chỗ sau `known` là cũ.
     sums: Vec<Sums>,
     known: usize,
@@ -732,6 +744,7 @@ impl<'a> Run<'a> {
             helper: None,
             net,
             wins: None,
+            walked: 0,
             known: sums.len(),
             sums,
             pos: start,
@@ -814,7 +827,13 @@ impl<'a> Run<'a> {
                 trap: 0,
             };
             on_depth(&report);
+            if self.options.tune.back > 0 && self.helper.is_none() && depth > 4 && !only_move {
+                self.walk_back(&report);
+            }
             done = Some(report);
+            if self.stopped {
+                break;
+            }
             if only_move || mate_distance(value.score).is_some_and(|plies| plies <= depth) {
                 break;
             }
@@ -833,6 +852,92 @@ impl<'a> Run<'a> {
             report.elapsed = self.started.elapsed();
         }
         done
+    }
+
+    /// Đi hết đường đang tính, tới tàn cuộc hay trung cuộc ở cuối đường, rồi đi ngược về: ở mỗi chặng
+    /// nhìn sâu hơn cách tìm xuôi, từ ghế của bên tới lượt. Kết quả nằm trong bảng, nên chặng trước
+    /// đó thấy ngay. Bên nào hóa ra thua thì càng lùi càng nhìn kỹ, cho tới chỗ cuối cùng họ còn nước
+    /// giữ được; vòng xuôi sau sẽ gặp lại nước ấy.
+    fn walk_back(&mut self, report: &Report) {
+        let tune = self.options.tune;
+        let share = tune.back as u64;
+        let total = self.total();
+        if report.value.abs() >= MATE_BOUND || self.walked * 100 >= total * share {
+            return;
+        }
+        let room = (total * share).saturating_sub(self.walked * 100) / 100 + total * share / 100;
+        let limits = self.limits;
+        self.limits.nodes = limits.nodes.min(total + room);
+        let begin = self.nodes;
+        let kept = (tune.back_apart > 0).then(|| {
+            (
+                self.history.clone(),
+                self.follow.clone(),
+                self.taken.clone(),
+                self.fixes.clone(),
+            )
+        });
+        let mut line = Vec::new();
+        while line.len() < tune.back_far as usize {
+            let next = match report.pv.get(line.len()) {
+                Some(&mv) => Some(mv),
+                None => self
+                    .table
+                    .get(self.table_key(1))
+                    .and_then(|known| known.mv()),
+            };
+            let Some(mv) = next.filter(|mv| self.pos.legal_moves().contains(mv)) else {
+                break;
+            };
+            self.make(mv);
+            line.push(mv);
+            if self.pos.repetitions() > 1 || self.pos.outcome_under(self.terms).is_some() {
+                self.unmake();
+                line.pop();
+                break;
+            }
+        }
+        let mut more = tune.back_more;
+        let depth = report.depth as i32;
+        // Hai ghế liền nhau cùng thấy đúng như đã tưởng thì đường này tin được, khỏi lùi tiếp.
+        let mut calm = 0;
+        for ply in (1..=line.len()).rev() {
+            if !self.stopped && calm < 2 {
+                let ours = if ply % 2 == 0 {
+                    report.value
+                } else {
+                    -report.value
+                };
+                let deep = (depth - ply as i32).max(0) + more;
+                let value = self.worth(
+                    deep,
+                    ours - tune.back_doubt - 20,
+                    ours + tune.back_doubt + 20,
+                    ply,
+                );
+                // Bên này không giữ được như đã tưởng: lùi thêm và nhìn kỹ hơn để tìm chỗ ngoặt.
+                if self.stopped {
+                    calm = 2;
+                } else if value < ours - tune.back_doubt {
+                    more = (more + 1).min(tune.back_more + 2);
+                    calm = 0;
+                } else if tune.back_calm > 0 && value < ours + tune.back_doubt {
+                    calm += 1;
+                }
+            }
+            self.unmake();
+        }
+        self.walked += self.nodes - begin;
+        if let Some(kept) = kept {
+            (self.history, self.follow, self.taken, self.fixes) = kept;
+        }
+        self.limits = limits;
+        let late = limits
+            .time
+            .is_some_and(|time| self.started.elapsed() >= time);
+        if self.total() < limits.nodes && !late && !self.cancel.is_cancelled() {
+            self.stopped = false;
+        }
     }
 
     /// Một vòng ở gốc. Cửa sổ hẹp trượt ra ngoài thì nới dần cho tới khi điểm nằm trong.
@@ -969,6 +1074,11 @@ impl<'a> Run<'a> {
         (!self.stopped && !line.is_empty()).then_some((line, score))
     }
 
+    /// Nước đầu của đường vừa tìm được ở nút cách gốc `ply` lượt.
+    pub(crate) fn line_at(&self, ply: usize) -> Option<Move> {
+        self.pv[ply].first().copied()
+    }
+
     /// Giới hạn và lệnh hủy của lần tìm này, để việc phụ dùng chung.
     pub(crate) fn budget(&self) -> (Limits, &CancelToken) {
         (self.limits, self.cancel)
@@ -1018,6 +1128,8 @@ impl<'a> Run<'a> {
             Some(net) => {
                 let score = plain + net.correction(self.current_sums(net), turn);
                 debug_assert_eq!(score, net.evaluate(&self.pos));
+                #[cfg(feature = "peek")]
+                crate::learn::note(self.pos.board(), turn == Color::Red, score);
                 score + tension
             }
             None => plain + tension,
@@ -1341,7 +1453,9 @@ impl<'a> Run<'a> {
         if let Some(known) = known
             && ply > 0
             && whole
-            && (narrow || !options.pvs)
+            && (narrow
+                || !options.pvs
+                || tune.back_cut > 0 && i32::from(known.depth) >= depth + tune.back_cut)
             && (i32::from(known.depth) == depth
                 || i32::from(known.depth) > depth && !options.same_depth_only)
             && let Some(score) = usable(&known, alpha, beta, ply)

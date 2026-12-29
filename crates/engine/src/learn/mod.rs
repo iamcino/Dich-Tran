@@ -20,3 +20,10 @@ pub use store::{Manifest, ModelStore};
 pub fn cell_value(cell: i8, sq: usize) -> i32 {
     crate::eval::cell_score(cell, sq)
 }
+
+#[cfg(feature = "peek")]
+mod peek;
+#[cfg(feature = "peek")]
+pub(crate) use peek::note;
+#[cfg(feature = "peek")]
+pub use peek::{peek, peeked};

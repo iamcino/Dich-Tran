@@ -2,6 +2,7 @@
 //! tự nhiên mà thua. Mỗi chỗ ngoặt cho bài học của cả hai bên.
 
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::{BufWriter, Write},
     path::Path,
@@ -112,6 +113,13 @@ pub fn mine(
     for file in files {
         found.extend(suspects(&fs::read(file)?));
     }
+    // Ván tự đấu lặp lại nhau, nên mỗi thế chỉ xem một lần, theo thứ tự ngẫu nhiên.
+    let mut known = HashSet::new();
+    found.retain(|s: &Sample| known.insert((s.board, s.red_to_move)));
+    let mut below = random(first);
+    for at in (1..found.len()).rev() {
+        found.swap(at, below(at + 1));
+    }
     println!("{} thế nghi là chỗ ngoặt", found.len());
     let label = Label {
         kind: Kind::Own,
@@ -132,7 +140,6 @@ pub fn mine(
     everywhere(|worker| {
         let path = Path::new(dir).join(format!("own-{first}-{worker}"));
         let mut file = BufWriter::new(File::create_new(&path)?);
-        let mut below = random(first * 64 + worker as u64);
         let mut searcher = Searcher::with_net(16 << 20, player.net.clone());
         let mut look = |pos: &Position, nodes: u64| {
             let limits = Limits {
@@ -146,7 +153,10 @@ pub fn mine(
             }
         };
         while Instant::now() < end {
-            let sample = &found[below(found.len())];
+            let index = tried.fetch_add(1, Ordering::Relaxed);
+            let Some(sample) = found.get(index as usize) else {
+                break;
+            };
             let color = if sample.red_to_move {
                 Color::Red
             } else {
@@ -155,7 +165,6 @@ pub fn mine(
             let Ok(pos) = Position::from_board(sample.board, color) else {
                 continue;
             };
-            tried.fetch_add(1, Ordering::Relaxed);
             let Some((natural, _)) = look(&pos, GLANCE) else {
                 continue;
             };
@@ -198,7 +207,7 @@ pub fn mine(
     list.into_inner().map_err(|_| "lỗi")?.flush()?;
     println!(
         "xem {} thế, {} chỗ ngoặt, {} bài học",
-        tried.into_inner(),
+        tried.into_inner().min(found.len() as u64),
         turned.into_inner(),
         total.into_inner()
     );

@@ -129,6 +129,12 @@ let upgrade = AutoUpgrade::start(&host, &dir, |event| { /* UpgradeEvent, có th�
 
 Bản này học từ thầy ngoài rồi tự học thêm nhiều đợt, đều trên máy phát triển, không phải trên máy người chơi. Ứng dụng không chứa và không gọi engine ngoài nào.
 
+Đợt hai ghế cùng sửa (`net-c229108204890df1`):
+
+- Đánh hết ván rồi bên thua lùi về chỗ cuối cùng còn giữ được và đi lại, tới lượt bên kia thua thì bên kia sửa. Mạng học kết quả sau khi đã sửa. Học cùng với ván thường và mọi dữ liệu cũ, mỗi thế một lần.
+- Kiểm định với bản kèm ứng dụng trước (`net-0ca8e04b17d52f8e`), cùng cách tìm, 600 cặp ván, 20.000 nút: thắng 306, hòa 710, thua 184, được 55,1%, cận dưới 53,5%. Ở 0,1 giây mỗi nước, 400 ván: thắng 60, hòa 299, thua 41.
+- Từng bước, dữ liệu và mã SHA-256 ở [`tools/teach/NGUON.md`](../../tools/teach/NGUON.md).
+
 Đợt suy ngược, kèm ứng dụng từ PR 54 (`net-0ca8e04b17d52f8e`):
 
 - Thêm bốn bộ trọng số vào theo ô Tướng của mỗi bên đứng.
