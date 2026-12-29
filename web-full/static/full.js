@@ -5,8 +5,8 @@ import {eligibleContribution,contributionPayload} from "./contribution.mjs";
 import {contributionResult,declaredActors,withConsentV2} from "./consent.mjs";
 const $=id=>document.getElementById(id),board=$("board"),wrap=$("boardWrap"),ctx=board.getContext("2d",{alpha:true});
 const host=new NativeHostClient();
-const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard"];
-const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",beginner:"Đang làm quen"};
+const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard","master"];
+const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",auto:"Tự động",master:"Kiện tướng",beginner:"Đang làm quen"};
 let e,sound,match=null,covered=false,flipped=false,busy=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null,studyLine=null,studyPly=0;
 let lastFocusedScreen=null,publicIntake=false,initialised=false,connecting=false,notice=null,clockPollStarted=false,pollTask=null,pollFailures=0;
 function showNotice(text,retry=false,expired=false){
@@ -311,7 +311,7 @@ async function parkCurrentMatch(){
 async function newMatch(c){
  let control;if(c.control!=="none"){const [base_s,increment_s]=c.control.split("+").map(Number);control={base_s,increment_s}}
  const id="web-"+crypto.randomUUID(),cov=c.mode==="covered",setup={ruleset:cov?"co-up-v1":RULES[+c.rule],...(control?{control}:{}),allow_undo:!cov&&c.rule==="0"};
- let level=LEVELS[+c.level];if(c.mode==="machine"&&c.level==="auto"){profile=await host.request({op:"profile"});const band=profile.estimate?.band;level=LEVELS.includes(band)?band:"easy"}
+ const level=c.level==="auto"?"auto":LEVELS[+c.level];
  let start=c.start;if(c.startType==="fen"&&!cov){if(!c.fen)throw new Error("Nhập FEN");start={kind:"fen",fen:c.fen}}
  let engine=c.mode==="machine"?{side:c.side==="red"?"black":"red",level}:undefined;
  await parkCurrentMatch();

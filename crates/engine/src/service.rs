@@ -16,6 +16,7 @@ use dt_rules::{Color, Position, Terms};
 
 use crate::{
     Net, co_up,
+    gentle::{Manner, choose},
     plan::Plan,
     search::{CancelToken, Finish, Limits, Options, Report, STACK, Searcher},
 };
@@ -93,6 +94,8 @@ pub struct EngineJob {
     /// Đang ngồi đánh với người, nên được gài bẫy và đi theo kho khai cuộc riêng. Gợi ý, chấm
     /// điểm và phân tích thì luôn để `false`, vì ở đó cần nước đúng nhất.
     pub cunning: bool,
+    /// Đánh vừa sức người chơi. `None` là dùng hết giới hạn của yêu cầu.
+    pub manner: Option<Manner>,
     /// Host giữ một bản để dừng tìm ngay khi ván đổi.
     pub cancel: CancelToken,
 }
@@ -134,6 +137,7 @@ struct Task {
     terms: Terms,
     limits: Limits,
     cunning: bool,
+    manner: Option<Manner>,
     cancel: CancelToken,
 }
 
@@ -178,6 +182,7 @@ impl Task {
                 ..Limits::default()
             },
             cunning: job.cunning,
+            manner: job.manner,
             cancel: job.cancel,
         })
     }
@@ -230,7 +235,21 @@ impl Task {
                 limits.time = limits.time.map(|time| time.min(PLANNED));
                 searcher.search_move(pos, terms, mv, limits, options, cancel, on_depth)
             }
-            None => searcher.search(pos, terms, limits, options, cancel, on_depth),
+            None => match self.manner {
+                Some(manner) => choose(
+                    searcher,
+                    &mut self.player.searcher(1 << 20),
+                    pos,
+                    terms,
+                    manner,
+                    limits.time,
+                    options,
+                    self.luck(pos.ply()),
+                    cancel,
+                    on_depth,
+                ),
+                None => searcher.search(pos, terms, limits, options, cancel, on_depth),
+            },
         };
         let (mv, reason, report) = match finish {
             Finish::Cancelled => {

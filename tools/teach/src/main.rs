@@ -26,6 +26,7 @@ mod arena;
 mod breaks;
 mod exam;
 mod lab;
+mod levels;
 mod own;
 mod plan;
 mod serve;
@@ -96,6 +97,12 @@ fn main() -> ExitCode {
         ["plan", side, nodes, seconds, sound, out] => plan::run(side, nodes, seconds, sound, out),
         ["traps", side, plain, foe, limit, theirs, pairs, round] => {
             trap::run([side, plain, foe], limit, theirs, pairs, round)
+        }
+        ["ladder", pairs, round, ref sides @ ..] if sides.len() > 1 => {
+            levels::ladder(pairs, round, sides)
+        }
+        ["climb", wanted, games, copies, ref players @ ..] if !players.is_empty() => {
+            levels::climb(wanted, games, copies, players)
         }
         ["serve", side] => {
             arena::Player::parse(side).and_then(|p| serve::serve(p.net.as_ref().clone(), p.options))

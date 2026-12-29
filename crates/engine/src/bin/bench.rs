@@ -204,6 +204,7 @@ fn cancel(count: u64) -> Result<Value> {
             request: request(pos, search_id.clone())?,
             terms: terms(),
             cunning: false,
+            manner: None,
             cancel: CancelToken::default(),
         };
         let (events, inbox) = mpsc::channel();
@@ -421,8 +422,8 @@ impl Player {
 /// Bản mà Host dùng cho mức này, trước khi máy người chơi tự học thêm.
 fn level_model(level: Level) -> Model {
     match level {
-        Level::Easy | Level::Medium => Model::default(),
-        Level::Hard => Model::bundled(),
+        Level::Easy | Level::Medium | Level::Auto => Model::default(),
+        Level::Hard | Level::Master => Model::bundled(),
     }
 }
 
@@ -444,7 +445,7 @@ fn player(word: &str) -> Result<Player> {
             time: None,
             ..level.limits()
         };
-        return Ok(Player::Engine(limits, level == Level::Hard));
+        return Ok(Player::Engine(limits, matches!(level, Level::Hard | Level::Master)));
     }
     let limits = Limits {
         nodes: numbers(&[word])?[0],
