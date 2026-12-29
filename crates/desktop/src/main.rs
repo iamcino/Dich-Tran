@@ -813,6 +813,46 @@ impl App {
     fn play_material(&self, cue: sound::GameCue) {
         sound::play_for(cue, self.board.materials(), self.cue_volume);
     }
+    fn play_sfx(&self, sfx: sound::EventSfx) {
+        if self.sound {
+            sound::play_sfx(sfx, self.cue_volume);
+        }
+    }
+    fn play_outcome_sfx(&self, winner: Option<Winner>) {
+        let sfx = match winner {
+            Some(Winner::Draw) | None => sound::EventSfx::Draw,
+            Some(w) => {
+                let player_won = match self.model.human_side() {
+                    Some(Side::Red) => w == Winner::Red,
+                    Some(Side::Black) => w == Winner::Black,
+                    None => true,
+                };
+                if self.model.puzzle.is_some() && player_won {
+                    sound::EventSfx::PuzzleSolve
+                } else if player_won {
+                    sound::EventSfx::Victory
+                } else {
+                    sound::EventSfx::Defeat
+                }
+            }
+        };
+        self.play_sfx(sfx);
+    }
+    fn current_music_scene(&self) -> music::MusicScene {
+        if self.puzzle_catalog_open || self.model.puzzle.is_some() {
+            music::MusicScene::Puzzle
+        } else if self.model.home {
+            music::MusicScene::Lobby
+        } else if self.model.co_up.is_some() {
+            music::MusicScene::CoUp
+        } else {
+            music::MusicScene::Battle
+        }
+    }
+    fn sync_music_scene(&mut self) {
+        self.music
+            .set_scene(self.current_music_scene(), self.window.is_some());
+    }
     fn finish_cue(&mut self, cue: sound::GameCue) {
         if cue == sound::GameCue::Check && self.voice_enabled {
             sound::play_check_for(
@@ -1305,7 +1345,10 @@ impl App {
                         }
                     }
                 }
-                Click::Undo if self.model.can_undo() => self.model.intent(Action::Undo {})?,
+                Click::Undo if self.model.can_undo() => {
+                    self.model.intent(Action::Undo {})?;
+                    self.play_sfx(sound::EventSfx::Undo);
+                }
                 Click::Undo => {}
                 Click::Resign => self.confirm_resign = true,
                 Click::DrawPanel => {
@@ -1340,6 +1383,7 @@ impl App {
                         .is_some_and(|s| s.status == Status::Finished)
                     {
                         self.draw_dialog = false;
+                        self.play_sfx(sound::EventSfx::Draw);
                     }
                 }
                 Click::DrawDecline => {
@@ -1603,6 +1647,7 @@ impl App {
             sound::stop_cue();
         }
         self.prune_co_up_feedback();
+        self.sync_music_scene();
         self.request();
     }
     fn blocks_board(&self, p: [f32; 2]) -> bool {
@@ -2112,7 +2157,9 @@ impl App {
         } else {
             sound::GameCue::Move
         };
-        if self.should_finish_cue(cue) {
+        if before.status != Status::Finished && after.status == Status::Finished {
+            self.play_outcome_sfx(after.winner);
+        } else if self.should_finish_cue(cue) {
             if self.reduced_motion {
                 self.finish_cue(cue);
             } else {
@@ -2244,8 +2291,15 @@ impl App {
         self.co_up_fx = None;
         self.animation = None;
         self.pending_cue = None;
+        let finished_now = before.is_some_and(|b| b.status != Status::Finished)
+            && after.status == Status::Finished;
+        let live_reveal = ply.revealed.is_some() && cue.is_some() && !after.check;
         if self.reduced_motion {
-            if self.should_finish_cue(sound_cue) {
+            if finished_now {
+                self.play_outcome_sfx(after.winner);
+            } else if live_reveal {
+                self.play_sfx(sound::EventSfx::Flip);
+            } else if self.should_finish_cue(sound_cue) {
                 self.finish_cue(sound_cue);
             }
         } else {
@@ -2288,7 +2342,11 @@ impl App {
             }
             self.animation = Some(movement);
             self.co_up_motion_key = Some(motion_key);
-            if self.should_finish_cue(sound_cue) {
+            if finished_now {
+                self.play_outcome_sfx(after.winner);
+            } else if live_reveal {
+                self.play_sfx(sound::EventSfx::Flip);
+            } else if self.should_finish_cue(sound_cue) {
                 self.pending_cue = Some(sound_cue);
                 if self.sound && drop_point.is_none() {
                     self.play_material(sound::GameCue::Lift);
@@ -7091,6 +7149,7 @@ impl ApplicationHandler<accesskit_winit::Event> for App {
                         self.gpu = Some(gpu);
                         window.set_visible(true);
                         self.window = Some(window);
+                        self.sync_music_scene();
                         self.music.start();
                         self.request();
                     }
@@ -7654,7 +7713,7 @@ mod view_tests {
         assert_eq!(app.music.volume, music + 10);
         assert_eq!(app.voice_volume, voice - 10);
         app.action(Click::MusicNext);
-        assert_eq!(app.music.title(), "Tĩnh Án");
+        assert_eq!(app.music.title(), "Khai Cuộc");
         app.action(Click::Home);
         assert_eq!(app.model.snapshot().unwrap(), &original);
         app.keyboard(KeyCode::Escape);

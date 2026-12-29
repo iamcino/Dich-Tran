@@ -86,6 +86,7 @@ async function start(mode,side='red',rule='0',control='none',opponent='local',le
 }
 try{
  await import('./dist/full.js');
+ assert.equal(storage.has('dt-full-prefs'),false,'initial render must not save preferences');
  assert.equal(el('mainMenu').hidden,false);assert.equal(el('connectionNotice').hidden,false);assert.ok(el('menuQuick').disabled);
  assert.match(el('connectionStatus').textContent,/quá nhiều yêu cầu/);assert.equal(el('connectionRetry').hidden,false);
  click('connectionRetry');await wait(()=>/đang bận/.test(el('connectionStatus').textContent)&&!el('connectionRetry').disabled);assert.ok(el('menuQuick').disabled);

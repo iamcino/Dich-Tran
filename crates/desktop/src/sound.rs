@@ -1,6 +1,7 @@
 //! Native device playback of the shared Cino material cues.
 use dt_audio::material::wave_for;
 pub use dt_audio::material::GameCue;
+pub use dt_audio::sfx::EventSfx;
 use dt_render::MaterialPair;
 #[cfg(windows)]
 use dt_render::{BoardMaterial, PieceMaterial};
@@ -85,6 +86,41 @@ pub fn play_check_for(pair: MaterialPair, cue_volume: u8, voice_volume: u8) {
 #[cfg(not(windows))]
 pub fn play_check_for(pair: MaterialPair, cue_volume: u8, voice_volume: u8) {
     let _ = dt_audio::voice::check_wave(pair, cue_volume, voice_volume);
+}
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn play_sfx(sfx: EventSfx, volume: u8) {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Media::Audio::{
+        PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT, SND_SYSTEM,
+    };
+    const COUNT: usize = EventSfx::ALL.len() * 11;
+    static CLIPS: [OnceLock<Vec<u8>>; COUNT] = [const { OnceLock::new() }; COUNT];
+    let level = usize::from((volume.min(100) + 5) / 10);
+    if level == 0 {
+        return;
+    }
+    let index = (sfx as usize) * 11 + level;
+    let bytes = CLIPS[index].get_or_init(|| {
+        let mut clip = sfx.bytes().to_vec();
+        for b in clip[44..].chunks_exact_mut(2) {
+            let s = i16::from_le_bytes([b[0], b[1]]);
+            b.copy_from_slice(&((i32::from(s) * level as i32 / 10) as i16).to_le_bytes());
+        }
+        clip
+    });
+    // Static immutable data for async WinMM memory playback.
+    unsafe {
+        PlaySoundW(
+            bytes.as_ptr().cast(),
+            std::ptr::null_mut(),
+            SND_ASYNC | SND_MEMORY | SND_NODEFAULT | SND_SYSTEM,
+        );
+    }
+}
+#[cfg(not(windows))]
+pub fn play_sfx(sfx: EventSfx, volume: u8) {
+    let _ = (sfx.bytes(), volume);
 }
 #[cfg(windows)]
 #[allow(unsafe_code)]

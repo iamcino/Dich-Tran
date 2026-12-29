@@ -8,7 +8,7 @@ function setHint(text){$("hint").textContent=text;$("hint").hidden=!text}
 let e, soundDesk, motion=null, motionGeneration=0, matchSerial=0, worker, generation=0, pending=false, flipped=false, focusSq=85, ptr=null;
 let game={mode:"machine",side:"red",level:1,rule:0}, config={...game};
 let undoCount=0, consentDecided=false, consentPayload=null, consentPending=false, consentSending=false, consentKey=null,consentFinal=null;
-let prefs={side:"red",level:1,rule:0,board:0,piece:0,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35,musicTrack:0,day:false};
+let prefs={side:"red",level:1,rule:0,board:0,piece:0,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35,day:false};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-web-qa-preferences")||"{}")};}catch{}
 function savePrefs(){try{localStorage.setItem("dt-web-qa-preferences",JSON.stringify(prefs));}catch{}}
 const coord=n=>String.fromCharCode(97+n%9)+(9-Math.floor(n/9));
@@ -25,7 +25,11 @@ function applySoundControls(){
 function theme(){document.documentElement?.setAttribute("data-theme",prefs.day?"light":"dark");
   $("light").textContent=prefs.day?"Đèn · Ngày":"Đèn · Đêm";$("light").setAttribute?.("aria-pressed",String(!!prefs.day));e?.dt_light?.(+prefs.day);}
 function closeSetup(){if(typeof matchMedia!=="undefined"&&matchMedia("(max-width:900px)").matches){$("setupPanel").open=false;wrap.scrollIntoView?.({block:"center",behavior:"instant"});}}
-function committed(priorCapture){const captures=e.dt_capture_count(0)+e.dt_capture_count(1);soundDesk?.committed({check:!!(e.dt_is_check?.()??e.dt_status()===1),captured:captures>priorCapture,identity:matchSerial+":"+e.dt_ply()});}
+function committed(priorCapture){
+  const captures=e.dt_capture_count(0)+e.dt_capture_count(1),st=e.dt_status();
+  if(st>=2){const draw=st===4;const won=game.mode!=="machine"||(st===2&&game.side==="red")||(st===3&&game.side==="black");soundDesk?.sfx(draw?10:won?8:9);return;}
+  soundDesk?.committed({check:!!(e.dt_is_check?.()??st===1),captured:captures>priorCapture,identity:matchSerial+":"+e.dt_ply()});
+}
 function clearMotion(){motionGeneration++;motion?.cancel?.();motion=null;e?.dt_motion_ms?.(-1);}
 function presentMove(priorCapture,done){
   // The board has already committed a legal move. Animation is presentation
