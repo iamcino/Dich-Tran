@@ -64,6 +64,7 @@ const HELP: &str = "cách dùng:
   dt-teach look <bên> <giới hạn> <FEN> [nước...]
   dt-teach exam-new <số thế> <hạt giống> <tệp thế>
   dt-teach exam <giới hạn> <tệp thế> <fairy|pikafish> <engine> <số nút của thầy> <bên làm mốc> <bên khác...>
+  dt-teach depths <giới hạn> <tệp thế> <bên...>    # nhìn sâu trung bình mấy lượt
   dt-teach lure <giới hạn> <tệp thế> <bên chấm> <số nút chấm> <bên làm mốc> <bên khác...>    # nước gài có đáng không
   dt-teach turns <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # đứng bên thua, tìm chỗ ngoặt
   dt-teach shapes <tệp ra> <dữ liệu tự đấu...>    # nhóm quân nào hứa thắng mà thật ra hòa
@@ -135,6 +136,7 @@ fn main() -> ExitCode {
         ["exam", limit, fens, teacher, engine, depth, ref sides @ ..] if !sides.is_empty() => {
             exam::run(sides, limit, fens, teacher, engine, depth)
         }
+        ["depths", limit, fens, ref sides @ ..] => exam::depths(limit, fens, sides),
         ["lure", limit, fens, judge, nodes, ref sides @ ..] if !sides.is_empty() => {
             exam::lure(limit, fens, judge, nodes, sides)
         }

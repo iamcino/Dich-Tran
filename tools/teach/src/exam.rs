@@ -283,6 +283,35 @@ pub fn lure(limit: &str, fens: &str, judge: &str, nodes: &str, sides: &[&str]) -
 }
 
 /// Điểm một lần nhìn nông của `side` lệch điểm trong tệp dữ liệu bao nhiêu, cùng thang với `fit`.
+/// Mỗi bên nhìn sâu trung bình mấy lượt với cùng giới hạn, trên các thế trong tệp.
+pub fn depths(limit: &str, fens: &str, sides: &[&str]) -> Result<()> {
+    let (_, limits) = limits(limit)?;
+    let text = fs::read_to_string(fens)?;
+    let list: Vec<&str> = text.lines().take(600).collect();
+    for side in sides {
+        let player = Player::parse(side)?;
+        let next = AtomicUsize::new(0);
+        let total = Mutex::new((0u64, 0u64));
+        everywhere(|_| {
+            let mut searcher = player.searcher();
+            while let Some(fen) = list.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let pos = Position::from_fen(fen).map_err(|e| e.to_string())?;
+                let cancel = CancelToken::default();
+                let found = searcher.search(&pos, terms(), limits, player.options, &cancel, |_| {});
+                if let Finish::Best { report, .. } = found {
+                    let mut total = total.lock().map_err(|_| "lỗi")?;
+                    total.0 += u64::from(report.depth);
+                    total.1 += 1;
+                }
+            }
+            Ok(())
+        })?;
+        let (sum, count) = total.into_inner().map_err(|_| "lỗi")?;
+        println!("sâu {:.2}: {side}", sum as f64 / count.max(1) as f64);
+    }
+    Ok(())
+}
+
 pub fn spread(side: &str, limit: &str, file: &str) -> Result<()> {
     let player = Player::parse(side)?;
     let (_, limits) = limits(limit)?;

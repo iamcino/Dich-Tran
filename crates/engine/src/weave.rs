@@ -22,6 +22,9 @@
 //! - **Ngũ hành** (`weave` là 5) định ai đang dẫn: Mộc ra quân, Hỏa tấn công và gài, Thổ giữ chắc,
 //!   Kim dứt điểm, Thủy đọc đối thủ và đổi nhịp. Hành đang dẫn nặng nhất, sinh thì chuyền sức cho
 //!   hành sau, khắc thì ghìm bớt chứ không gạt bỏ, nên không lá phiếu nào mất hẳn.
+//! - **Ghế đối phương** (`weave` là 6): nhường thử một lượt để thấy đường thắng của họ, ghi các ô
+//!   trên đường đó cho mọi kỹ năng cùng thấy. Gài thì chờ ngay trên đường, thủ thì chặn đường. Rồi
+//!   ngồi hẳn vào ghế họ, đếm xem bao nhiêu nước nhìn ổn mà thua sau mỗi nước của mình.
 //! - **Khó đoán** chỉ chọn giữa những nước gần ngang nhau.
 
 use dt_rules::{Move, Position};
@@ -46,10 +49,14 @@ const SURE: i32 = 100;
 const PRESS: i32 = 12;
 
 /// Những người bỏ phiếu. Cách tìm chính, với mạng làm nền, có tiếng nói qua cái giá của mỗi nước.
-/// Theo thứ tự: gài, nhịp độ, điểm yếu, người xem lại bằng engine gốc, luật, đòn kết liễu, nhẫn.
-const VOTERS: usize = 7;
+/// Theo thứ tự: gài, nhịp độ, điểm yếu, người xem lại bằng engine gốc, luật, đòn kết liễu, nhẫn, ghế đối
+/// phương, chặn đường thắng của họ.
+const VOTERS: usize = 9;
 const SECOND: usize = 3;
 const RULES: usize = 4;
+const SEAT: usize = 7;
+/// Ngồi ghế đối phương thì xem nhiều nhất chừng này nước đáp.
+const REPLIES: usize = 12;
 /// Một phiếu thuận hết mức. Phiếu chống cùng cỡ, mang dấu trừ.
 const VOTE: i32 = 1024;
 /// Mong được thêm ít nhất chừng này điểm thì mới đổi nước.
@@ -72,7 +79,7 @@ const EARTH: usize = 2;
 const METAL: usize = 3;
 const WATER: usize = 4;
 /// Mỗi người bỏ phiếu thuộc hành nào.
-const ELEMENT: [usize; VOTERS] = [FIRE, WATER, FIRE, EARTH, EARTH, METAL, WOOD];
+const ELEMENT: [usize; VOTERS] = [FIRE, WATER, FIRE, EARTH, EARTH, METAL, WOOD, WATER, EARTH];
 /// Sức của hành đang dẫn, hành nó sinh, hành nó khắc, hành khắc nó, hành sinh ra nó, phần 1024.
 const CYCLE: [i32; 5] = [1536, 1229, 512, 768, 1024];
 
@@ -319,6 +326,22 @@ fn room(pos: &Position) -> i32 {
     (3 * worst + each.iter().sum::<i32>()) / 6
 }
 
+/// Mình đang giữ được bao nhiêu ô trên đường thắng của đối phương, mỗi ô ba điểm. `next` là thế sau
+/// nước của mình, `again` là thế đó nhưng tới lượt mình. Nước họ muốn mà không đi được nữa thì tính
+/// như ba ô.
+fn bars(next: &Position, again: &Position, plan: &[Move]) -> i32 {
+    let Some(first) = plan.first() else { return 0 };
+    let mut held = 0;
+    if !next.legal_moves().contains(first) {
+        held += 3;
+    }
+    let reach = again.legal_moves();
+    for step in plan {
+        held += i32::from(reach.iter().any(|mv| mv.to() == step.to()));
+    }
+    3 * held
+}
+
 impl Run<'_> {
     /// Mọi kỹ năng cùng chấm các nước không kém quá ngân sách chung, rồi đổi `report` sang nước
     /// được nhiều nhất.
@@ -460,7 +483,18 @@ impl Run<'_> {
         let mut plain_choice = chosen;
         let patient = tune.weave > 3 && mood.heat == 0 && value.abs() < 300;
         let mut lure = 0;
+        // Ở ghế đối phương, sau nước của cách tìm chính.
+        let mut seat = None;
         let lead = (tune.weave > 4).then(|| leader(self.position(), value, &mood));
+        let plan = match tune.weave > 5 {
+            true => self.their_plan(depth - 4),
+            false => None,
+        };
+        // Đường của họ chỉ đáng lo khi nó làm mình kém đi thật.
+        let plan = plan.map_or(Vec::new(), |(line, score)| match score < value - NOISE {
+            true => line.into_iter().step_by(2).take(3).collect(),
+            false => Vec::new(),
+        });
         for mv in moves {
             if self.out_of_time() {
                 break;
@@ -475,6 +509,9 @@ impl Run<'_> {
             }
             let pressing = self.forcing(mv);
             let (hope, fooled, lured) = self.bait(foe, mv, &next, value, depth);
+            // Bẫy nằm ngay trên đường họ muốn đi thì dễ mắc hơn.
+            let waiting = plan.iter().any(|step| step.to() == lured);
+            let hope = if waiting { hope * 3 / 2 } else { hope };
             let mut again = next.clone();
             again.pass();
             let tempo = mood.tempo(pressing) + if pressing == wave { small / 2 } else { 0 };
@@ -496,6 +533,8 @@ impl Run<'_> {
                 } else {
                     0
                 },
+                0,
+                bars(&next, &again, &plan),
             ];
             let Some((mark, plain)) = base else {
                 base = Some((own, None));
@@ -505,7 +544,7 @@ impl Run<'_> {
             };
             let mut looked: Option<i32> = plain;
             // Mỗi người một cỡ điểm, nên đưa hết về phiếu.
-            const SIZE: [i32; VOTERS] = [30, 8, 10, 60, 30, 20, 6];
+            const SIZE: [i32; VOTERS] = [30, 8, 10, 60, 30, 20, 6, 20, 8];
             let mut votes: [i32; VOTERS] =
                 std::array::from_fn(|i| ((own[i] - mark[i]) * VOTE / SIZE[i]).clamp(-VOTE, VOTE));
             // Được thêm bao nhiêu điểm, theo từng người và theo số lần họ đã đúng.
@@ -520,6 +559,22 @@ impl Run<'_> {
                     more * lead.map_or(1024, |lead| strength(lead, ELEMENT[i])) / 1024
                 })
                 .sum();
+            // Ngồi sang ghế đối phương tốn thời gian, nên chỉ khi nước này gần được chọn.
+            let hoped = match tune.weave > 5 && hoped > chosen.0 - SIZE[SEAT] {
+                true => {
+                    let known = match seat {
+                        Some(known) => known,
+                        None => self.from_their_seat(best, &plan, value, depth),
+                    };
+                    seat = Some(known);
+                    let more = self.from_their_seat(mv, &plan, value, depth) - known;
+                    let more = more * (256 + mood.careless() * 3 / 4) / 1024;
+                    votes[SEAT] = (more * VOTE / SIZE[SEAT]).clamp(-VOTE, VOTE);
+                    let turn = lead.map_or(1024, |lead| strength(lead, ELEMENT[SEAT]));
+                    hoped + more.clamp(-60, 60) * mood.trust(SEAT) / 1024 * turn / 1024
+                }
+                false => hoped,
+            };
             if hoped <= chosen.0 {
                 continue;
             }
@@ -560,6 +615,47 @@ impl Run<'_> {
             foe.mood.expose(lure, 20, BY_TRAP);
         }
         self.settle(chosen.2, report, floor);
+    }
+
+    /// Ngồi vào ghế đối phương sau `mv`: trong các nước đáp nhìn ổn, có bao nhiêu nước thật ra thua,
+    /// và mỗi nước như vậy cho mình thêm bao nhiêu. Nước nằm trên đường họ muốn đi, nước bắt quân
+    /// và nước tiến là những nước tay người hay đi, nên nặng hơn.
+    fn from_their_seat(&mut self, mv: Move, plan: &[Move], value: i32, depth: i32) -> i32 {
+        let least = self.options().tune.trap_gain;
+        let mut next = self.position().clone();
+        next.make(mv);
+        let ahead = next.turn().sign();
+        let mut replies: Vec<(i32, Move)> = next
+            .legal_moves()
+            .iter()
+            .map(|&reply| {
+                let (from, to) = (i32::from(reply.from()) / 9, i32::from(reply.to()) / 9);
+                let wanted = plan.contains(&reply);
+                let forward = (from - to) * i32::from(ahead) > 0;
+                let takes = next.board()[usize::from(reply.to())] != 0;
+                let weight = 1 + 3 * i32::from(wanted) + 2 * i32::from(takes) + i32::from(forward);
+                (weight, reply)
+            })
+            .collect();
+        replies.sort_by_key(|(weight, _)| -weight);
+        let (mut fine, mut won) = (0, 0);
+        let mut seen = 0;
+        for (weight, reply) in replies {
+            // Nhìn hai lượt đã thấy hỏng thì chẳng ai đi.
+            if seen >= REPLIES || self.gain(&[mv, reply], 4, value, least) > 0 {
+                continue;
+            }
+            seen += 1;
+            fine += weight;
+            won += weight
+                * self
+                    .gain(&[mv, reply], (depth - 4).max(6), value, least)
+                    .min(200);
+            if self.out_of_time() {
+                return 0;
+            }
+        }
+        won / fine.max(1)
     }
 
     /// Lợi trung bình khi đối phương trả lời như người nghĩ nông, số độ sâu cùng mắc, và ô mà nước

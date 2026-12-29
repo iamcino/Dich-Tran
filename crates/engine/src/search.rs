@@ -915,6 +915,19 @@ impl<'a> Run<'a> {
         self.unmake();
     }
 
+    /// Nếu mình nhường lượt thì đối phương muốn đi đường nào, và khi đó mình được bao nhiêu điểm.
+    /// Trống khi đang bị chiếu hoặc hết giờ.
+    pub(crate) fn their_plan(&mut self, depth: i32) -> Option<(Vec<Move>, i32)> {
+        if self.pos.in_check() {
+            return None;
+        }
+        self.pass();
+        let score = -self.worth(depth.max(1), -MATE_BOUND, MATE_BOUND, 1);
+        let line = self.pv[1].clone();
+        self.unmake();
+        (!self.stopped && !line.is_empty()).then_some((line, score))
+    }
+
     /// Giới hạn và lệnh hủy của lần tìm này, để việc phụ dùng chung.
     pub(crate) fn budget(&self) -> (Limits, &CancelToken) {
         (self.limits, self.cancel)
