@@ -98,7 +98,15 @@ try{
  assert.ok(el('loading').hidden);
  assert.equal(el('mainMenu').hidden,false);assert.equal(el('gameShell').hidden,true);assert.equal(document.activeElement,el('menuTitle'));
  click('menuLocal');assert.equal(el('gameShell').dataset.screen,'setup');assert.equal(el('mode').value,'local');assert.equal(document.activeElement,el('setupHeading'));
- await start('local','red','0','600+5');assert.equal(el('redClock').textContent,'10:00');assert.equal(document.activeElement,el('board'));
+ // The rule help opens a static local page without changing game state.
+ for(const [value,anchor] of [['0','casual-v1'],['1','wxf-2018'],['2','cxa-2020']]){
+  el('rule').value=value;el('rule').dispatch('change');assert.equal(el('ruleHelp').href,'./rules.html#'+anchor);
+ }
+ el('rule').value='0';el('rule').dispatch('change');
+ const markup=await (await nativeFetch(g.url+'/')).text();assert.ok(!markup.includes('id="quick"')&&markup.includes('id="menuQuick"')&&markup.includes('id="brandHome"'));
+ const guide=await nativeFetch(g.url+'/rules.html');assert.equal(guide.status,200);
+ const guideText=await guide.text();for(const id of ['basic','casual-v1','wxf-2018','cxa-2020','co-up-v1'])assert.ok(guideText.includes('id="'+id+'"'));
+ await start('local','red','0','600+5');assert.equal(el('redCaptured').textContent,'Đỏ ăn: 0');assert.equal(el('blackCaptured').textContent,'Xanh ăn: 0');assert.equal(el('redClock').textContent,'10:00');assert.equal(document.activeElement,el('board'));
  // A hidden tab should not poll a running clock.
  document.hidden=true;const beforeHidden=stateRequests;await sleep(1200);assert.equal(stateRequests,beforeHidden);document.hidden=false;
  // Selection and target are accepted during a poll; the queued mutation
@@ -131,9 +139,10 @@ try{
  assert.deepEqual(history(),['a3 → a4']);assert.equal(moveRequests,beforeMove);
  // PR 40 regression: delayed old poll must not overwrite a new match.
  holdNextState=true;await wait(()=>heldState);
- const createsBefore=createRequests;click('quick');await sleep(100);
+ const createsBefore=createRequests;click('brandHome');await sleep(100);
  assert.equal(createRequests,createsBefore);assert.equal(el('blackName').textContent,'Người chơi');
- releaseState();await wait(()=>el('blackName').textContent==='Máy'&&!el('new').disabled);
+ releaseState();await wait(()=>!el('mainMenu').hidden&&!el('menuQuick').disabled);
+ click('menuQuick');await wait(()=>el('blackName').textContent==='Máy'&&!el('new').disabled);
  assert.equal(createRequests,createsBefore+1);
  const firstQuick=await raw({op:'get_state',match_id:creates.at(-1).match_id});
  assert.equal(firstQuick.engine.side,'black');assert.equal(firstQuick.engine.level,'easy');
@@ -145,9 +154,10 @@ try{
  assert.equal(stillParked.snapshot.status,'paused');
  assert.equal(stillParked.clock.black_ms,parked.clock.black_ms);assert.equal(stillParked.clock.red_ms,parked.clock.red_ms);
  // Refusing a replacement must preserve the current match, already paused.
- refuseCreate=true;click('quick');await wait(()=>/đang bận/.test(el('connectionStatus').textContent));
- click('connectionRetry');await wait(()=>!el('new').disabled);
- assert.equal(el('status').textContent,'Đã tạm dừng');assert.equal(el('blackName').textContent,'Máy');
+ click('brandHome');await wait(()=>!el('mainMenu').hidden&&!el('menuQuick').disabled);
+ refuseCreate=true;click('menuQuick');await wait(()=>/đang bận/.test(el('connectionStatus').textContent));
+ click('connectionRetry');await wait(()=>!el('menuQuick').disabled);
+ assert.equal(el('menuContinue').hidden,false);assert.equal(el('status').textContent,'Đã tạm dừng');assert.equal(el('blackName').textContent,'Máy');
  // Tournament forbids undo.
  await start('local','red','1','300+3');
  assert.equal(el('pause').disabled,false);assert.equal(el('pauseRestriction').hidden,true);click('pause');await wait(()=>el('status').textContent==='Đã tạm dừng'&&!el('new').disabled);
@@ -159,7 +169,7 @@ try{
  // Cờ úp setup shows real opponent selector and disables unsupported Auto.
  const regularPrefs=savedMachine();
  click('homeOpen');await wait(()=>!el('mainMenu').hidden);click('menuCovered');
- assert.equal(el('coveredOpponentField').hidden,false);assert.equal(el('coveredOpponent').value,'local');assert.equal(el('side').disabled,true);
+ assert.equal(el('coveredOpponentField').hidden,false);assert.equal(el('ruleHelp').href,'./rules.html#co-up-v1');assert.equal(el('coveredRuleText').hidden,false);assert.equal(el('rule').hidden,true);assert.equal(el('coveredOpponent').value,'local');assert.equal(el('side').disabled,true);
  el('coveredOpponent').value='machine';el('coveredOpponent').dispatch('change');
  assert.equal(el('side').disabled,false);assert.equal(el('level').disabled,false);assert.equal(el('autoLevel').disabled,true);
  assert.equal(el('rule').disabled,true);assert.equal(el('startType').disabled,true);
@@ -223,7 +233,8 @@ try{
   const pauses=pauseRequests,created=createRequests,resigns=resignRequests;
   click('pause');click('homeOpen');await wait(()=>/Luật thi đấu không cho tự tạm dừng/.test(el('connectionStatus').textContent)&&!el('new').disabled);
   assert.equal(el('gameShell').dataset.screen,'game');assert.ok(el('mainMenu').hidden);
-  click('quick');await wait(()=>/Luật thi đấu không cho tự tạm dừng/.test(el('connectionStatus').textContent)&&!el('new').disabled);
+  click('brandHome');await wait(()=>/Luật thi đấu không cho tự tạm dừng/.test(el('connectionStatus').textContent)&&!el('new').disabled);
+  assert.ok(el('mainMenu').hidden);
   assert.equal(pauseRequests,pauses);assert.equal(createRequests,created);assert.equal(resignRequests,resigns);
   globalThis.confirm=()=>false;click('resign');globalThis.confirm=()=>true;
   assert.equal(resignRequests,resigns);
@@ -241,7 +252,8 @@ try{
  el('mode').value='machine';el('side').value='red';el('rule').value='0';el('level').value='2';el('control').value='none';refuseCreate=true;
  click('new');await wait(()=>/đang bận/.test(el('connectionStatus').textContent));
  click('connectionRetry');await wait(()=>!el('new').disabled);assert.deepEqual(savedMachine(),lastConfig);
- click('quick');flipped=true;focus=4;
+ click('brandHome');await wait(()=>!el('mainMenu').hidden&&!el('menuQuick').disabled);
+ click('menuQuick');flipped=true;focus=4;
  await wait(()=>!el('new').disabled&&history().length===1&&el('status').textContent.startsWith('Xanh'));
  const remembered=await raw({op:'get_state',match_id:creates.at(-1).match_id});
  assert.equal(remembered.engine.level,'medium');assert.equal(remembered.engine.side,'red');assert.equal(remembered.snapshot.ruleset,'wxf-2018');assert.deepEqual(creates.at(-1).setup.control,{base_s:300,increment_s:3});

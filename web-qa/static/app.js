@@ -11,7 +11,7 @@ function savePrefs(){try{localStorage.setItem("dt-web-qa-preferences",JSON.strin
 const coord=n=>String.fromCharCode(97+n%9)+(9-Math.floor(n/9));
 function configFromUI(){return {mode:$("mode").value,side:$("side").value,level:+$("level").value,rule:+$("rule").value};}
 function updateSetup(){
-  config=configFromUI();const machine=config.mode==="machine";$("side").disabled=!machine;$("level").disabled=!machine;
+  config=configFromUI();$("ruleHelp").href="./rules.html#"+(["casual-v1","wxf-2018","cxa-2020"][config.rule]||"casual-v1");const machine=config.mode==="machine";$("side").disabled=!machine;$("level").disabled=!machine;
   $("setupSummary").textContent=(machine?"Đấu máy":"Đấu tại chỗ")+" · "+["Phổ thông","WXF 2018","CXA 2020"][config.rule];
 }
 function materialSummary(){ $("materialSummary").textContent=["Gỗ mật","Sơn mài","Giấy mực","Khảm trai"][prefs.board]+" · "+["Sứ","Gỗ khắc","Ngọc","Đồng"][prefs.piece];}
@@ -64,7 +64,7 @@ function paintBoard(){
 function render(){
   if(!e)return;paintBoard();
   const turn=e.dt_turn(),status=e.dt_status(),ply=e.dt_ply(),captR=e.dt_capture_count(0),captB=e.dt_capture_count(1);
-  $("redCaptured").textContent="Đỏ bắt · "+captR;$("blackCaptured").textContent="Xanh bắt · "+captB;
+  $("redCaptured").textContent="Đỏ ăn: "+captR;$("blackCaptured").textContent="Xanh ăn: "+captB;
   $("redPlayer").classList.toggle("active",turn===0&&status<2);$("blackPlayer").classList.toggle("active",turn===1&&status<2);
   $("redName").textContent=game.mode==="local"?"Người chơi":game.side==="red"?"Bạn":"Máy";
   $("blackName").textContent=game.mode==="local"?"Người chơi":game.side==="black"?"Bạn":"Máy";

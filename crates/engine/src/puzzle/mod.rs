@@ -17,6 +17,7 @@ mod library;
 mod pack;
 mod proof;
 mod rate;
+mod titles;
 
 pub(crate) use assess::replay;
 pub use assess::*;

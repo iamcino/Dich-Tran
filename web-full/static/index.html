@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="./cino-material/material.css"><link rel="stylesheet" href="./cino-material/tet.css">
 <link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./full.css"></head>
 <body>
-<header class="masthead"><div class="brand"><img src="./logo-full.png" alt="" width="56" height="56"><div><h1>Dịch Trận</h1><span>Sở Hà · Hán Giới</span></div></div>
+<header class="masthead"><a id="brandHome" class="brand brand-home" href="./" aria-label="Dịch Trận, về menu chính"><img src="./logo-full.png" alt="" width="56" height="56"><div><h1>Dịch Trận</h1><span>Sở Hà · Hán Giới</span></div></a>
 <div class="header-actions"><button id="homeOpen" hidden class="quiet-key" type="button">‹ Menu chính</button><button id="materialsOpen" hidden class="quiet-key" type="button" aria-controls="toolsPanel">Chất liệu</button><button id="light" class="quiet-key" type="button" aria-pressed="false">Đèn · Đêm</button><button id="audioOpen" class="quiet-key" type="button" aria-controls="audioPanel" aria-expanded="false">Âm thanh</button></div></header>
 <section id="connectionNotice" class="connection-notice" hidden aria-labelledby="connectionStatus">
 <p id="connectionStatus" role="status" aria-live="polite"></p>
@@ -31,10 +31,10 @@
 <div class="status" id="status" role="status" aria-live="polite">Đang tải luật và engine…</div>
 <div class="board" id="boardWrap"><canvas id="board" tabindex="0" aria-label="Bàn cờ tướng. Chạm quân rồi chạm đích; dùng phím mũi tên và Enter."></canvas><div id="loading" class="loading">Đang mở kỳ án…</div></div>
 <div id="studyControls" class="study-controls" hidden><button id="studyBack" type="button">‹ Nước trước</button><output id="studyPosition" aria-live="polite"></output><button id="studyNext" type="button">Nước sau ›</button><button id="studyClose" type="button">Về lượt giải</button></div>
-<div class="trays"><span id="redCaptured">Đỏ bắt · 0</span><span id="blackCaptured">Xanh bắt · 0</span></div>
+<div class="trays"><span id="redCaptured">Đỏ ăn: 0</span><span id="blackCaptured">Xanh ăn: 0</span></div>
 <p id="privateCaptures" class="quiet" hidden aria-live="polite"></p><p class="instructions" id="hint">Chạm quân rồi chạm ô muốn tới.</p><div class="sr" id="focusLabel" aria-live="polite"></div>
 <div class="action-rail" aria-label="Thao tác ván">
-<button class="cino-piece-off" id="undo" disabled type="button">Đi lại</button><button class="cino-piece-off" id="flip" disabled type="button">Đổi góc</button><button class="cino-piece-off" id="quick" disabled type="button">Chơi nhanh</button>
+<button class="cino-piece-off" id="undo" disabled type="button">Đi lại</button><button class="cino-piece-off" id="flip" disabled type="button">Đổi góc</button>
 </div>
 <details class="ledger game-actions" id="gameActions"><summary>Thao tác ván</summary><div class="ledger-body controls"><div id="puzzleActions" hidden><p id="attemptStatus" role="status"></p><button id="puzzleSubmit" type="button">Nộp thế</button><button id="puzzleReveal" type="button">Xem lời giải</button><button id="puzzleRetry" type="button">Giải lại</button><button id="puzzleCancel" type="button">Bỏ lượt giải</button><button id="puzzleReport" type="button">Kết quả đánh giá</button><div id="puzzleResult" aria-live="polite"></div><div id="studyResult"></div></div>
 <div id="gameAnalysis" hidden><label>Đánh giá bên<select id="analysisSide"><option value="red">Đỏ</option><option value="black">Xanh</option></select></label><button id="gameReport" type="button">Đánh giá ván</button><div id="gameResult" aria-live="polite"></div></div><p id="pauseRestriction" class="instructions" hidden>Luật thi đấu không cho tự tạm dừng. Hãy kết thúc ván trước khi về Menu chính hoặc mở ván khác.</p><button id="pause" aria-describedby="pauseRestriction" disabled type="button">Tạm dừng</button><button id="offer" disabled type="button">Đề nghị hòa</button><button id="accept" disabled type="button" hidden>Đồng ý hòa</button><button id="decline" disabled type="button" hidden>Từ chối hòa</button><button id="resign" disabled type="button">Xin thua</button><button id="requestHint" disabled type="button">Gợi ý</button>
@@ -60,7 +60,7 @@
 <label id="coveredOpponentField" hidden>Đối thủ Cờ úp<select class="cino-piece-well" id="coveredOpponent"><option value="local">Hai người tại chỗ</option><option value="machine">Đấu với máy</option></select></label>
 <div class="pair"><label>Bên người chơi<select class="cino-piece-well" id="side"><option value="red">Đỏ</option><option value="black">Xanh (Đen)</option></select></label>
 <label>Độ khó<select class="cino-piece-well" id="level"><option value="0" selected>Dễ</option><option value="1">Vừa</option><option value="2">Khó</option><option id="autoLevel" value="auto">Tự động</option></select></label></div>
-<label>Luật<select class="cino-piece-well" id="rule"><option value="0">Phổ thông</option><option value="1">WXF 2018</option><option value="2">CXA 2020</option></select></label>
+<div class="rule-field"><label for="rule">Luật</label><a id="ruleHelp" class="rule-info" href="./rules.html#casual-v1" target="_blank" rel="noopener" aria-label="Xem luật chơi tóm tắt (mở thẻ mới)" title="Xem luật chơi tóm tắt">i</a><select class="cino-piece-well" id="rule"><option value="0">Phổ thông</option><option value="1">WXF 2018</option><option value="2">CXA 2020</option></select><p id="coveredRuleText" class="covered-rule-note" hidden>Cờ úp (luật riêng)</p></div>
 <label>Đồng hồ<select id="control" class="cino-piece-well"><option value="none">Không giờ</option><option value="600+5" selected>10 phút + 5 giây</option><option value="300+3">5 phút + 3 giây</option><option value="1800+10">30 phút + 10 giây</option></select></label>
 <label>Thế bắt đầu<select id="startType" class="cino-piece-well"><option value="normal">Khai cuộc chuẩn</option><option value="piece_odds">Chấp quân</option><option value="move_odds">Chấp nước</option><option value="fen">Thế cờ tự chọn (FEN)</option></select></label>
 <div id="oddsPanel" class="pair" hidden>
@@ -92,6 +92,6 @@
 <h3>Lượt đã lưu</h3><div id="attemptList" class="scroll-list"></div></div></details>
 <details class="ledger full-profile" id="profilePanel"><summary id="profileHeading">06 · Hồ sơ</summary><div class="ledger-body"><button id="refreshProfile" disabled type="button">Xem hồ sơ</button><div id="profileData" aria-live="polite"></div></div></details>
 </main>
-<footer><details><summary>Phiên và dữ liệu</summary><p>Phiên khách lưu ván và hồ sơ của riêng trình duyệt trên Host. Phiên có thời hạn không hoạt động, mặc định 30 ngày; hãy kiểm tra chính sách lưu của bản triển khai. Không gửi dữ liệu huấn luyện engine tự động. Bản thử nghiệm có Host thật; lưu ván và dữ liệu đánh giá riêng, không tự chia sẻ ngoài phiên.</p></details><small>Web Full · Bản thử nghiệm</small> <a href="./privacy.html">Quyền riêng tư</a></footer>
+<footer><details><summary>Phiên và dữ liệu</summary><p>Phiên khách lưu ván và hồ sơ của riêng trình duyệt trên Host. Phiên có thời hạn không hoạt động, mặc định 30 ngày; hãy kiểm tra chính sách lưu của bản triển khai. Không gửi dữ liệu huấn luyện engine tự động. Bản thử nghiệm có Host thật; lưu ván và dữ liệu đánh giá riêng, không tự chia sẻ ngoài phiên.</p></details><small>Web Full · Bản thử nghiệm</small> <a href="./rules.html" target="_blank" rel="noopener">Luật chơi</a> <a href="./privacy.html">Quyền riêng tư</a></footer>
 <script src="./cino-material/material.js" defer></script><script type="module" src="./full.js"></script>
 </body></html>

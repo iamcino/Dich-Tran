@@ -253,8 +253,8 @@ impl App {
         {
             let trays = self.model.capture_trays();
             for (id, name, cells) in [
-                (CAPTURE_RED, "Đỏ bắt", trays.red),
-                (CAPTURE_BLACK, "Đen bắt", trays.black),
+                (CAPTURE_RED, "Đỏ đã ăn", trays.red),
+                (CAPTURE_BLACK, "Xanh đã ăn", trays.black),
             ] {
                 let mut node = Node::new(Role::Label);
                 let labels = cells
@@ -275,7 +275,7 @@ impl App {
                     .collect::<Vec<_>>()
                     .join(", ");
                 node.set_label(if cells.is_empty() {
-                    format!("{name}: khay trống")
+                    format!("{name} 0 quân")
                 } else {
                     format!("{name} {} quân: {labels}", cells.len())
                 });

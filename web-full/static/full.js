@@ -46,6 +46,8 @@ function rulesUI(){
  const mode=$("mode").value,cov=mode==="covered",vsMachine=mode==="machine"||cov&&$("coveredOpponent").value==="machine";
  $("coveredOpponentField").hidden=!cov;
  enable("side",vsMachine);enable("level",vsMachine);enable("rule",!cov);enable("startType",!cov);
+ $("rule").hidden=cov;$("coveredRuleText").hidden=!cov;
+ $("ruleHelp").href="./rules.html#"+(cov?"co-up-v1":RULES[Number($("rule").value)]||"casual-v1");
  $("autoLevel").disabled=cov;$("autoLevel").hidden=cov;
  if(cov&&$("level").value==="auto")$("level").value="0";
  $("fenLabel").hidden=cov||$("startType").value!=="fen";
@@ -72,7 +74,7 @@ function render(paint=true){
  $("redPlayer").classList.toggle("active",active&&s.turn==="red");$("blackPlayer").classList.toggle("active",active&&s.turn==="black");
  $("redName").textContent=machine()?.side==="red"?"Máy":machine()?"Bạn":"Người chơi";
  $("blackName").textContent=machine()?.side==="black"?"Máy":machine()?"Bạn":"Người chơi";
- $("redCaptured").textContent="Đỏ bắt · "+(editing?0:e.dt_capture_count(0));$("blackCaptured").textContent="Xanh bắt · "+(editing?0:e.dt_capture_count(1));
+ $("redCaptured").textContent="Đỏ ăn: "+(editing?0:e.dt_capture_count(0));$("blackCaptured").textContent="Xanh ăn: "+(editing?0:e.dt_capture_count(1));
  $("plyLabel").textContent=(s?.ply||0)+" nước";
  let hint=!ready&&notice?.retry?"Tạm dừng thao tác, thử kết nối lại để đồng bộ ván.":studyLine!==null?"Biến học riêng. Không đổi nước đi, điểm hay đồng hồ của lượt giải.":editing==="piece_odds"?"Chạm trực tiếp quân của bên chấp để bỏ hoặc đặt lại.":editing==="move_odds"?"Chọn 2–3 nước Đỏ, khác quân, không bắt quân, không qua sông.":review!==null?"Chỉ xem lịch sử. Đồng hồ là thời gian ván thật.":!s?"Bắt đầu ván hoặc mở lại ván đã lưu.":paused?"Tiếp tục để chơi.":busy?"Đang xử lý trên Host…":machineTurn()?"Máy đang tìm nước hợp lệ.":e.dt_selected()>=0?"Chạm ô đích hoặc chọn quân khác.":"Chạm quân rồi chạm ô muốn tới.";
  $("hint").textContent=hint;
@@ -84,7 +86,7 @@ function render(paint=true){
 
  const gameplay=available&&!editing&&review===null&&studyLine===null&&(!attempt||attempt.mode==="self_solve"&&attempt.phase==="active");
  $("studyControls").hidden=studyLine===null;enable("studyBack",available&&studyLine!==null&&studyPly>0);enable("studyNext",available&&studyLine!==null&&studyPly<study.view.lines[studyLine].moves.length);enable("studyClose",available&&studyLine!==null);
- for(const id of ["new","quick","refreshSaved","refreshProfile"])enable(id,available&&studyLine===null);
+ for(const id of ["new","refreshSaved","refreshProfile"])enable(id,available&&studyLine===null);
  if(editing){
   const count=e.dt_setup_count();$("oddsSummary").textContent=(editing==="piece_odds"?"Đã bỏ "+count+" quân":"Đã chọn "+count+" nước (2–3)");
   enable("new",available&&(editing==="piece_odds"?count>0:count>=2));
@@ -355,7 +357,6 @@ function syncOdds(reset=false){
  render();
 }
 $("new").addEventListener("click",()=>start(config()));
-$("quick").addEventListener("click",()=>{ $("mode").value="machine";applySetup(prefs);start({mode:"machine",side:prefs.side,level:prefs.level,rule:prefs.rule,control:prefs.control,startType:"normal"})});
 for(const id of ["mode","coveredOpponent","startType","side","level","rule","control"])$(id).addEventListener("change",()=>{rulesUI();syncOdds()});
  $("oddsGiver").addEventListener("change",()=>syncOdds(true));
  $("oddsReset").addEventListener("click",()=>syncOdds(true));
@@ -415,10 +416,15 @@ $("menuContinue").addEventListener("click",()=>{if(busy||!snap())return;if(snap(
   void run(async()=>{const r=await host.command(snap(),"resume");requireReceipt(r);screen="game";await loadState();await playMachine();},{refresh:true});
  }else{screen="game";render();}
 });
-$("homeOpen").addEventListener("click",()=>void run(async()=>{
- if(screen==="game")await parkCurrentMatch();
- editing=null;e.dt_setup_clear();clearStudy();review=null;e.dt_remote_review(-1);screen="menu";
-},{refresh:true}));
+function goHome(){
+ if(!ready||busy||screen==="menu")return;
+ void run(async()=>{
+  if(screen==="game")await parkCurrentMatch();
+  editing=null;e.dt_setup_clear();clearStudy();review=null;e.dt_remote_review(-1);screen="menu";
+ },{refresh:true});
+}
+$("homeOpen").addEventListener("click",goHome);
+$("brandHome").addEventListener("click",event=>{event.preventDefault?.();goHome()});
 $("materialsOpen").addEventListener("click",()=>{$("toolsPanel").open=!$("toolsPanel").open;if($("toolsPanel").open)$("toolsPanel").scrollIntoView({block:"nearest"});});
 $("menuSaved").addEventListener("click",()=>{screen="saved";$("savedPanel").open=true;render();refreshSaved();});
 $("menuProfile").addEventListener("click",()=>{screen="profile";$("profilePanel").open=true;render();refreshProfile();});
