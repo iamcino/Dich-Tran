@@ -381,7 +381,23 @@ chiếu (sâu thêm 0,3 lượt, nước đi không khác), `late_slope` 200 (s�
 
 Vậy ở cùng số thế, dạy từ ghế người thua **chưa hơn** cách dạy thường; hai cách ngang nhau trong sai số, nghiêng về cách thường.
 Điểm tĩnh thì ngược lại (`deep`: 8,26% so với 8,34%), nên **đừng chọn mạng chỉ bằng `deep`** khi hai bản cách nhau dưới 0,1 điểm.
-Chưa đo: hai cách gộp lại, và ghế người thua khi đánh lại từ chỗ ngoặt của mạng mới hơn.
+
+**Thế trùng trong kho.** Đếm thế khác nhau trên mỗi kho: `own800` 95%, nhãn cuối đường tính 87%, `chang2/van` **48%**, chặng tàn cuộc
+66%, ván thường mới 94%, đánh lại chỗ ngoặt 91% trong một tệp nhưng 82% trên cả bốn. `chang2/van` trùng nguyên cả ván, vì một phần ba số ván
+bắt đầu từ kho khai cuộc chỉ có vài chục đường mà lại nghĩ đúng ngần ấy nút. Bài học chỗ ngoặt còn tệ hơn: 305.197 bài chỉ có
+53.525 thế, vì bốc chỗ ngoặt có lặp lại từ một kho đã trùng sẵn. Đã sửa: `MOT=1 dt-teach tune …` chỉ học mỗi thế một lần
+cho mỗi loại nhãn, `turns` lọc trùng rồi mới xem, và ván từ kho khai cuộc nghĩ lâu mỗi lần một khác.
+
+Mạng `mot1` học tất cả các kho trên, cả ghế người thua lẫn ván thường, mỗi thế một lần (22,1 triệu thế); `gop1` như vậy mà không lọc.
+Mỗi dòng 1.200 ván, 8.000 nút, một nửa từ trung cuộc:
+
+| Trận | Thắng-hòa-thua |
+|---|---|
+| mot1 với mạng trong ứng dụng (`ghe-ghe`) | 278-678-244, chừng +10 ± 12 Elo |
+| mot1 với gop1 | 276-674-250, chừng +8 ± 12 |
+| mot1 với ván thường (`doi-thuong`) | 274-657-269, ngang nhau |
+
+Lọc trùng nghiêng về phía có lợi, chưa chắc. Mạng này chưa đủ hơn để thay mạng trong ứng dụng.
 
 ### Bản bện trên mạng mới
 
