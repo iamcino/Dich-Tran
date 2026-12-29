@@ -51,8 +51,6 @@ function rulesUI(){
  enable("side",vsMachine);enable("level",vsMachine);enable("rule",!cov);enable("startType",!cov);
  $("rule").hidden=cov;$("coveredRuleText").hidden=!cov;
  $("ruleHelp").href="./rules.html#"+(cov?"co-up-v1":RULES[Number($("rule").value)]||"casual-v1");
- for(const id of["autoLevel","masterLevel"]){$(id).disabled=cov;$(id).hidden=cov}
- if(cov&&["auto","3"].includes($("level").value))$("level").value="0";
  $("levelNote").hidden=!vsMachine||$("level").value!=="3";
  $("fenLabel").hidden=cov||$("startType").value!=="fen";
  $("setupSummary").textContent=cov?"Cờ úp · "+(vsMachine?"Đấu máy":"Đấu tại chỗ"):vsMachine?"Đấu máy":"Đấu tại chỗ";
@@ -358,7 +356,6 @@ async function newMatch(c){
  let control;if(c.control!=="none"){const [base_s,increment_s]=c.control.split("+").map(Number);control={base_s,increment_s}}
  const id="web-"+crypto.randomUUID(),cov=c.mode==="covered",vsMachine=c.mode==="machine"||cov&&c.coveredOpponent==="machine",setup={ruleset:cov?"co-up-v1":RULES[+c.rule],...(control?{control}:{}),allow_undo:!cov&&c.rule==="0"};
  const level=c.level==="auto"?"auto":LEVELS[+c.level];
- if(cov&&vsMachine&&!["easy","medium","hard"].includes(level))throw new Error("Cờ úp chỉ có Dễ, Vừa và Khó");
  let start=cov?undefined:c.start;if(c.startType==="fen"&&!cov){if(!c.fen)throw new Error("Nhập FEN");start={kind:"fen",fen:c.fen}}
  const engine=vsMachine?{side:c.side==="red"?"black":"red",level}:undefined;
  await parkCurrentMatch();

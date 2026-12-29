@@ -6,7 +6,7 @@ use std::{
 };
 
 use dt_engine::{
-    gentle::{rival, Rating, Strength},
+    gentle::{Manner, Rating, Scale, Strength},
     CancelToken, EngineJob, Level, Model,
 };
 use dt_protocol::{EngineRequest, ErrorCode, Id, Limits, Side, Status};
@@ -45,13 +45,9 @@ pub(crate) struct Chair {
 
 impl Chair {
     /// Ghế cho ván mới, với sức hợp người chơi có `rating`.
-    pub fn new(seat: EngineSeat, rating: Rating) -> Self {
-        let strength = match seat.level.wanted(rating.points()) {
-            Some(wanted) => rival(rating, wanted),
-            None => Strength::FULL,
-        };
+    pub fn new(scale: Scale, seat: EngineSeat, rating: Rating) -> Self {
         Self {
-            strength: Some(strength),
+            strength: Some(scale.machine(seat.level, rating)),
             ..Self::fixed(seat)
         }
     }
@@ -73,19 +69,34 @@ impl Chair {
     }
 
     /// Sức để tính điểm người chơi. Ván cũ thì lấy sức đo được của mức cũ.
-    pub fn strength(self) -> Strength {
+    pub fn strength(self, scale: Scale) -> Strength {
         self.strength.unwrap_or(match self.level {
-            Level::Easy => Strength::OLD_EASY,
-            Level::Medium | Level::Auto => Strength::OLD_MEDIUM,
-            Level::Hard | Level::Master => Strength::FULL,
+            Level::Easy => scale.old_easy,
+            Level::Medium | Level::Auto => scale.old_medium,
+            Level::Hard | Level::Master => scale.full(),
         })
     }
 
+    /// Cách nương tay, hoặc `None` khi máy dùng hết sức hoặc là ván cũ.
+    pub fn manner(self, scale: Scale) -> Option<Manner> {
+        self.strength.and_then(|strength| scale.manner(strength))
+    }
+
     /// Máy đang dùng hết sức.
-    pub fn full(self) -> bool {
+    pub fn full(self, scale: Scale) -> bool {
         match self.strength {
-            Some(strength) => strength.manner().is_none(),
+            Some(_) => self.manner(scale).is_none(),
             None => matches!(self.level, Level::Hard | Level::Master),
+        }
+    }
+
+    /// Mức có giới hạn thời gian hợp với sức đang dùng. Máy đang nương tay thì nghĩ nhiều nhất hai
+    /// giây, vì số nút mới quyết định sức của nó.
+    pub fn pace(self, scale: Scale) -> Level {
+        match (self.strength, self.full(scale)) {
+            (Some(_), true) => Level::Master,
+            (Some(_), false) => Level::Medium,
+            (None, _) => self.level,
         }
     }
 }
@@ -227,7 +238,7 @@ fn share_of_cores(cores: usize) -> NonZeroU16 {
 /// Bản engine ngồi ghế máy. Ván cũ ở mức Dễ và Vừa giữ engine gốc như lúc tạo. Gợi ý không qua
 /// đây, nên luôn dùng bản của ván.
 pub(crate) fn opponent(chair: Chair, model: &Model) -> Model {
-    match chair.strength.is_some() || chair.full() {
+    match chair.strength.is_some() || chair.full(Scale::COMMON) {
         true => model.clone(),
         false => Model::default(),
     }

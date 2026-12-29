@@ -7,7 +7,7 @@ Nội dung của chế độ Giải thế, do đội B giữ. Kiểu dữ liệu
 | `catalog.json` | Nguồn, quyền, thế cờ, mục tiêu | Mọi nơi. Ra giao diện qua `Catalog::public` |
 | `solutions.json` | Lời giải và bằng chứng | Chỉ phần kiểm, phần đối chiếu và chế độ Học lời giải |
 | `book-solved.txt`, `self-play.txt` | Thế và bằng chứng dạng gọn | Như `solutions.json`; phần công khai do `Library` tách ra |
-| `book-open.txt` | 146 thế sách ghi Đỏ thắng mà chưa chứng minh được. Chỉ có thế cờ, engine tự nâng cấp dùng để thử sức | Mọi nơi |
+| `book-open.txt` | 143 thế sách ghi Đỏ thắng mà chưa chứng minh được. Chỉ có thế cờ, engine tự nâng cấp dùng để thử sức | Mọi nơi |
 | `samples.json` | 10 `AnalysisReport` mẫu do mã thật tính ra | Đội A, để ghép thử |
 
 ## Ba thế đầu
@@ -32,7 +32,7 @@ Vị trí quân lấy ở chỗ hai bản chép trên mạng giống hệt nhau.
 |---|---|---|
 | Dễ | Engine tự thấy đường thắng trong 600 nút, sức của máy mức Dễ, và thế dài không quá 3 nước | 304 |
 | Vừa | Thấy trong 20.000 nút, sức của máy mức Vừa | 799 |
-| Khó | Chưa thấy trong 20.000 nút | 215 |
+| Khó | Chưa thấy trong 20.000 nút | 218 |
 
 - Đo bằng số nút vì số này tăng theo cả độ dài lẫn độ rối của thế: nhiều nước đáp, có nước lặng hay nước bỏ quân thì phải tìm lâu hơn. Hàm đo ở `src/puzzle/rate.rs`, dùng hàm đánh giá gốc.
 - Độ khó ghi sẵn trong tệp. Engine tự nâng cấp không làm độ khó hay điểm của người chơi đổi theo.
@@ -45,7 +45,7 @@ cargo run --release -p dt-engine --bin cino-puzzle -- rate crates/engine/puzzles
 
 ## Thế trong sách, do engine tự giải
 
-`book-solved.txt` có 279 thế của Thích Tình Nhã Thú mà dự án tự chứng minh được là Đỏ thắng, dài từ 3 tới 25 nước. Mỗi dòng có số ván, tên tiếng Việt, tên gốc rồi bằng chứng, dạng tệp ở `src/puzzle/pack.rs`. Lời giải là của bộ giải, không chép biến trong sách.
+`book-solved.txt` có 282 thế của Thích Tình Nhã Thú mà dự án tự chứng minh được là Đỏ thắng, dài từ 3 tới 25 nước. Mỗi dòng có số ván, tên tiếng Việt, tên gốc rồi bằng chứng, dạng tệp ở `src/puzzle/pack.rs`. Lời giải là của bộ giải, không chép biến trong sách.
 
 Thế nào cũng có cây thắng đủ mọi nước đáp của Đen, đã kiểm lại theo cả ba bộ luật. Khác nhau ở chỗ số nước có chắc là ít nhất không:
 
@@ -53,10 +53,10 @@ Thế nào cũng có cây thắng đủ mọi nước đáp của Đen, đã ki�
 |---|---|---|---|
 | không có | Vét cạn | Chắc chắn ít nhất | 50 |
 | `+` | Đỏ chiếu liên tục | Ít nhất nếu chỉ chiếu. Có thể còn cách nhanh hơn bằng nước lặng | 169 |
-| `*` | Engine chọn nước cho Đỏ, có nước lặng | Chỉ biết là thắng | 60 |
+| `*` | Engine chọn nước cho Đỏ, có nước lặng | Chỉ biết là thắng | 61 |
 
 - Với hai loại sau, số nước chỉ là mốc tính điểm, và `optimal_solver_moves` để trống trừ khi lần chấm tự vét cạn được.
-- Còn 146 thế sách ghi Đỏ thắng mà chưa chứng minh được, ở `book-open.txt`. Đem cả 191 thế còn lại của đợt trước hỏi engine đối chứng với 1,5 triệu nút mỗi thế: 76 thế nó thấy Đỏ chiếu hết, 102 thế nó cho Đỏ hơn mà chưa thấy chiếu hết, 13 thế nó không thấy Đỏ hơn. Mười ba thế này có thể đã chép sai từ sách, chưa đối chiếu được. Kết quả đó chỉ để tìm lý do, không đưa vào kho hay dữ liệu học.
+- Còn 143 thế sách ghi Đỏ thắng mà chưa chứng minh được, ở `book-open.txt`. Đem cả 191 thế còn lại của đợt trước hỏi engine đối chứng với 1,5 triệu nút mỗi thế: 76 thế nó thấy Đỏ chiếu hết, 102 thế nó cho Đỏ hơn mà chưa thấy chiếu hết, 13 thế nó không thấy Đỏ hơn. Mười ba thế này có thể đã chép sai từ sách, chưa đối chiếu được. Kết quả đó chỉ để tìm lý do, không đưa vào kho hay dữ liệu học.
 - Tên tiếng Việt là âm Hán Việt do Claude phiên từ tên chữ Hán, chưa có người đọc lại. Chữ phồn thể chuyển bằng máy từ bản chép giản thể.
 - Mã thế theo số ván của sách, dạng `thich-tinh-137`.
 

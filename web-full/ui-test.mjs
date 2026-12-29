@@ -172,7 +172,7 @@ try{
  click('homeOpen');await wait(()=>!el('mainMenu').hidden);click('menuCovered');
  assert.equal(el('coveredOpponentField').hidden,false);assert.equal(el('ruleHelp').href,'./rules.html#co-up-v1');assert.equal(el('coveredRuleText').hidden,false);assert.equal(el('rule').hidden,true);assert.equal(el('coveredOpponent').value,'local');assert.equal(el('side').disabled,true);
  el('coveredOpponent').value='machine';el('coveredOpponent').dispatch('change');
- assert.equal(el('side').disabled,false);assert.equal(el('level').disabled,false);assert.equal(el('autoLevel').disabled,true);
+ assert.equal(el('side').disabled,false);assert.equal(el('level').disabled,false);for(const id of ['autoLevel','masterLevel'])assert.notEqual(el(id).disabled,true);
  assert.equal(el('rule').disabled,true);assert.equal(el('startType').disabled,true);
  await start('covered','red','0','none','machine');assert.equal(el('redName').textContent,'Bạn');assert.equal(el('blackName').textContent,'Máy');
  assert.equal(el('requestHint').disabled,true);assert.equal(el('undo').disabled,true);assert.equal(el('offer').disabled,true);
@@ -267,7 +267,7 @@ try{
  click('homeOpen');await wait(()=>!el('mainMenu').hidden);
  click('menuPuzzles');await wait(()=>el('puzzleList').children.length>0&&!el('menuPuzzles').disabled);
  const nativeCatalog=await raw({op:'puzzles'});
- assert.ok(nativeCatalog.length>=1318,'Engine catalog shall include the new verified puzzles');
+ assert.ok(nativeCatalog.length>=1321,'Engine catalog shall include the new verified puzzles');
  assert.equal(el('puzzleCount').textContent,nativeCatalog.length+' thế cờ');assert.equal(document.activeElement,el('puzzlesHeading'));
  el('puzzleDifficulty').value='easy';el('puzzleDifficulty').dispatch('change');assert.ok(el('puzzleList').children.length>0);
  const first=el('puzzleList').children[0];first.dispatch('click');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);

@@ -356,6 +356,9 @@ phần đó từ k4, giữ đủ dữ liệu cũ:
 
 Đấu với mạng trong ứng dụng (`net-0db257f4c20e6cae`), 20.000 nút, 2.000 ván: **474-1.174-352, +21,2 ± 8,6 Elo**. Kèm ứng dụng từ PR 54.
 
+Ở 0,1 giây, 400 ván: 73-282-45, +24,4 ± 15,9. Với engine đối chứng, đợt 81, 0,1 giây, 100 ván mỗi luật: luật thường 2-67-31 (35,5%), luật thi
+đấu 1-11-88 (6,5%), tức chưa khác bản trước (39,5% và 8,0%, sai số chừng 6 điểm).
+
 Bài `deep` trên `m3000b`: k4 8,39%, chỉ thêm tàn cuộc 8,31%, thêm cả ghế bên thua 8,26%. Thầy tự chấm tĩnh thì lệch 8,13%, nên ở
 thế yên tĩnh mạng đã gần bằng thầy. Nước đi ở 16.000 nút vẫn kém thầy 0,6 điểm phần trăm (thầy mất 1,75%, mình 2,31%), và mỗi
 nước thầy nhìn sâu 10,2 lượt, mình 7,7. Chỗ kém nhiều khả năng nằm ở cách tìm.
@@ -367,8 +370,34 @@ việc khác 9,2%, bỏ lỡ nước bắt 9,1%, quên củng cố quanh Tướn
 chiếu (sâu thêm 0,3 lượt, nước đi không khác), `late_slope` 200 (sâu thêm 0,8 lượt, nước đi không khác), `hint_low=1` (+0,13 ±
 0,12% với n4, −0,00 ± 0,12% và +0,09 ± 0,12% khi thử lại với mạng mới).
 
-**Nhóm đối chứng đang làm:** cùng mạng gốc k4, cùng 5,8 triệu thế mới nhưng từ ván tự đấu thường, rồi cho hai bản đấu nhau, để biết
-cách dạy từ ghế người thua có hơn cách dạy thường không.
+**Nhóm đối chứng** (2026-12-29, sau PR 54): cùng mạng gốc k4, cùng 5,8 triệu thế mới, nhưng từ ván tự đấu thường (1.000 nút, bắt
+đầu từ khai cuộc) thành mạng `doi-thuong`. Mỗi dòng là 600 ván từ trung cuộc (6.000 nút) cộng 600 ván từ khai cuộc (8.000 nút):
+
+| Trận | Trung cuộc | Khai cuộc | Cộng |
+|---|---|---|---|
+| Ghế người thua với ván thường | 134-326-140 | 123-320-157 | **257-646-297**, chừng −12 ± 13 Elo |
+| Ván thường với k4 | 142-345-113 | 141-332-127 | 283-677-240, chừng +12 ± 12 |
+| Ghế người thua với k4 | 139-335-126 | 140-325-135 | 279-660-261, chừng +5 ± 12 |
+
+Vậy ở cùng số thế, dạy từ ghế người thua **chưa hơn** cách dạy thường; hai cách ngang nhau trong sai số, nghiêng về cách thường.
+Điểm tĩnh thì ngược lại (`deep`: 8,26% so với 8,34%), nên **đừng chọn mạng chỉ bằng `deep`** khi hai bản cách nhau dưới 0,1 điểm.
+
+**Thế trùng trong kho.** Đếm thế khác nhau trên mỗi kho: `own800` 95%, nhãn cuối đường tính 87%, `chang2/van` **48%**, chặng tàn cuộc
+66%, ván thường mới 94%, đánh lại chỗ ngoặt 91% trong một tệp nhưng 82% trên cả bốn. `chang2/van` trùng nguyên cả ván, vì một phần ba số ván
+bắt đầu từ kho khai cuộc chỉ có vài chục đường mà lại nghĩ đúng ngần ấy nút. Bài học chỗ ngoặt còn tệ hơn: 305.197 bài chỉ có
+53.525 thế, vì bốc chỗ ngoặt có lặp lại từ một kho đã trùng sẵn. Đã sửa: `MOT=1 dt-teach tune …` chỉ học mỗi thế một lần
+cho mỗi loại nhãn, `turns` lọc trùng rồi mới xem, và ván từ kho khai cuộc nghĩ lâu mỗi lần một khác.
+
+Mạng `mot1` học tất cả các kho trên, cả ghế người thua lẫn ván thường, mỗi thế một lần (22,1 triệu thế); `gop1` như vậy mà không lọc.
+Mỗi dòng 1.200 ván, 8.000 nút, một nửa từ trung cuộc:
+
+| Trận | Thắng-hòa-thua |
+|---|---|
+| mot1 với mạng trong ứng dụng (`ghe-ghe`) | 278-678-244, chừng +10 ± 12 Elo |
+| mot1 với gop1 | 276-674-250, chừng +8 ± 12 |
+| mot1 với ván thường (`doi-thuong`) | 274-657-269, ngang nhau |
+
+Lọc trùng nghiêng về phía có lợi, chưa chắc. Mạng này chưa đủ hơn để thay mạng trong ứng dụng.
 
 ### Bản bện trên mạng mới
 
@@ -381,7 +410,8 @@ cách dạy từ ghế người thua có hơn cách dạy thường không.
 
 `weave=6` thêm hai người ngồi sang ghế đối phương lúc đánh: nhường thử một lượt để thấy đường thắng của họ, ghi lên bảng chung, rồi
 đếm trong các nước đáp nhìn ổn có bao nhiêu nước thật ra thua. Bài `lure`, 600 thế, 300.000 nút, phần trăm hơn bản không kỹ năng khi
-đối phương đi vội 0, 20, 50, 100% số nước: `weave=5` −0,07, +0,09, +0,34, +0,74 (± 0,2 tới 0,3); `weave=6` −0,02, +0,09, +0,26, +0,54.
+đối phương đi vội 0, 20, 50, 100% số nước: `weave=5` −0,07, +0,09, +0,34, +0,74 (± 0,2 tới 0,3); `weave=6` với `seat` 12: −0,02, +0,09, +0,26, +0,54; `seat` 5: −0,02, +0,10,
++0,29, +0,60; `seat` 0: −0,09, +0,07, +0,32, +0,73.
 Chưa hơn vì tốn thời gian nghĩ, còn phải làm nhẹ.
 
 ### Giải thế ngược
@@ -403,6 +433,17 @@ trong 40 giây mỗi thế, chưa ra lời giải nào; có thế gom được h
 
 Cùng cách nương tay và cùng năm mức, nhưng thang sức và điểm người chơi riêng. Đo bằng `cino-co-up climb`, sáu người
 chơi giả, 8 lần 40 ván, từ ván 21: Dễ 70–78%, Vừa 58–64%, Khó 44–53%, Thích nghi 54–66%.
+
+Phần gài (`co_up/play.rs`), 30.000 nút, thắng-hòa-thua:
+
+| Bản | Gặp chính engine không gài | Gặp người 20% nước đi vội |
+|---|---|---|
+| Gài mọi lúc, 400 ván mỗi ô | 183-12-205 và 181-12-207 | 236-4-160; không gài 247-8-145 |
+| Chỉ gài khi đối thủ mất trung bình 20 điểm mỗi nước, không tính lượt có quân vừa lật | 193-11-196 | 258-11-131; không gài 259-8-133 |
+| Như trên, 24% ngân sách, kiểm lại kỹ hơn, 600 ván | | 356-12-232; không gài 352-16-232 |
+
+Gặp người 40% nước vội: 417-14-169, không gài 411-16-173. Lần đo 200 ván trước đó (116 so với 101 thắng) là may.
+Một bản thử cho 266-8-126 nhưng tính ra đã dùng quá ngân sách 24%, nên không tính.
 
 ## Báo cáo ngoài đã đọc
 

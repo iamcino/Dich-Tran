@@ -3,8 +3,15 @@
 //! Dùng cho thế dài có nhiều nước lặng, nơi vét cạn không xuể. Cây trả về là cây thắng thật, vì
 //! engine chọn sai thì nhánh đó không tới được chiếu hết và cả lần chứng minh bị bỏ. Số nước thì
 //! không chắc là ít nhất.
+//!
+//! Giải xuôi không được thì giải ngược, xem [`Guide::prove_backward`]: đi thử tới chỗ đã thấy thắng,
+//! rồi lùi dần về thế gốc, mỗi thế chứng minh xong thành một chỗ đích cho các thế đứng trước.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use dt_rules::{Move, Position, Terms};
 
@@ -36,10 +43,26 @@ pub struct Guide<'a> {
     /// Bỏ cuộc khi cây có nhiều nước hơn chừng này.
     pub max_size: usize,
     pub cancel: CancelToken,
+    /// In ra từng lượt giải ngược, cho người phát triển xem.
+    pub watch: bool,
     /// Đang hỏi theo lối nào, xem [`Self::ask`].
     way: usize,
     known: HashMap<u64, Rc<Step>>,
+    /// Khi giải ngược: các thế vừa thử mà chưa xong trong lượt này, để không thử lại, và lúc phải
+    /// dừng.
+    stuck: Option<HashMap<u64, u32>>,
+    until: Option<Instant>,
+    /// Thế bên công đến lượt mà engine chưa thấy thắng, chỗ vướng gần nhất của lần chứng minh.
+    gap: Option<Position>,
+    /// Đứng ở ghế bên bị phá mà nhìn: các ô mà nước đỡ của họ hay đi qua và đi tới. Đó là những
+    /// quân và đường họ đang dựa vào.
+    leans: [i32; 90],
 }
+
+/// Đi thử dài nhất chừng này nước của bên công, và lùi về thì cho mỗi thế nhiều nhất chừng ấy.
+const WALK: usize = 60;
+/// Bên công kém tới mức này mà chưa ra gì thì thôi đường đi thử đó.
+const LOST: i32 = -900;
 
 impl<'a> Guide<'a> {
     pub fn new(searcher: &'a mut Searcher, terms: Terms, nodes: u64, max_size: usize) -> Self {
@@ -49,9 +72,180 @@ impl<'a> Guide<'a> {
             nodes,
             max_size,
             cancel: CancelToken::default(),
+            watch: false,
             way: 0,
             known: HashMap::new(),
+            stuck: None,
+            until: None,
+            gap: None,
+            leans: [0; 90],
         }
+    }
+
+    /// Giải ngược, trong nhiều nhất `time`. Mỗi lượt đi thử một đường từ thế gốc, bên nào cũng đi
+    /// nước hay nhất của mình, tới chỗ bên công thấy thắng. Từ đó lùi về: thế nào chứng minh được
+    /// thì ghi lại, và từ đó về sau cách tìm coi nó như chiếu hết. Bên thủ vì thế tự tránh các đường
+    /// đã thua, nên lượt sau thử đúng nước đỡ còn lại.
+    pub fn prove_backward(&mut self, pos: &Position, time: Duration) -> Option<(u32, WinNode)> {
+        let until = Instant::now() + time;
+        self.until = Some(until);
+        self.searcher.forget_wins();
+        self.leans = [0; 90];
+        let first = self.nodes;
+        // Đường nào của bên công thử rồi mà không tới đâu thì lần sau ưu tiên nước khác.
+        let mut walked: HashMap<(u64, Move), i32> = HashMap::new();
+        // Thế đang gỡ nằm trên cùng, mỗi thế kèm số lượt đi thử không tới đâu.
+        let mut knots = vec![(pos.clone(), 0)];
+        let mut found = None;
+        for round in 0u32.. {
+            let Some((knot, failed)) = knots.last().cloned() else {
+                break;
+            };
+            if !self.on_time() {
+                break;
+            }
+            self.way = 1 + round as usize % 2;
+            // Càng kẹt lâu càng nghĩ lâu. Bên thủ lúc đầu chỉ liếc, để đường đi thử tới được chỗ
+            // thắng đã, rồi đỡ chắc dần.
+            let effort = failed.min(5) + (round / 24).min(4);
+            self.nodes = first << effort;
+            self.stuck = Some(HashMap::new());
+            self.gap = None;
+            let path = self.walk(&knot, &mut walked, self.nodes >> (6 - failed.min(6)));
+            let mut done = false;
+            for (place, at) in path.iter().rev().enumerate() {
+                let Some(step) = self.step(&mut at.clone(), WALK as u32) else {
+                    break;
+                };
+                done = place + 1 == path.len();
+                if done && knots.len() == 1 {
+                    found = Some((step.moves, tree(&step)));
+                }
+            }
+            if self.watch {
+                eprintln!(
+                    "lượt {round}: tầng {}, hỏng {failed}, đường {} nước, đã biết {} thế, {done}",
+                    knots.len(),
+                    path.len(),
+                    self.known.len()
+                );
+            }
+            if done || failed > 6 && knots.len() > 1 {
+                knots.pop();
+                continue;
+            }
+            if let Some(last) = knots.last_mut() {
+                last.1 += 1;
+            }
+            // Lùi tới đây thì vướng một nước đỡ chưa gỡ được: gỡ riêng nó trước.
+            if let Some(gap) = self.gap.take()
+                && knots.len() < 24
+                && knots.iter().all(|(knot, _)| knot.key() != gap.key())
+            {
+                knots.push((gap, 0));
+            }
+        }
+        (self.nodes, self.stuck, self.until) = (first, None, None);
+        self.searcher.forget_wins();
+        found
+    }
+
+    /// Các thế bên công đến lượt trên một đường đi thử tới chỗ thấy thắng. Trống khi không tới.
+    fn walk(
+        &mut self,
+        pos: &Position,
+        walked: &mut HashMap<(u64, Move), i32>,
+        defence: u64,
+    ) -> Vec<Position> {
+        let (mut at, mut path, mut taken) = (pos.clone(), Vec::new(), Vec::new());
+        while path.len() < WALK && self.on_time() {
+            path.push(at.clone());
+            if self.ask(&at, self.nodes).is_some() {
+                return path;
+            }
+            let Some(mv) = self.pick(&at, walked) else {
+                break;
+            };
+            taken.push((at.key(), mv));
+            at.make(mv);
+            if at.outcome_under(self.terms).is_some() {
+                break;
+            }
+            let Some((reply, _)) = self.best(&at, None, defence.max(200)) else {
+                break;
+            };
+            for sq in [reply.from(), reply.to()] {
+                self.leans[usize::from(sq)] += 1;
+            }
+            at.make(reply);
+            if at.outcome_under(self.terms).is_some() {
+                break;
+            }
+        }
+        for key in taken {
+            *walked.entry(key).or_default() += 1;
+        }
+        Vec::new()
+    }
+
+    /// Nước hay nhất của bên công, bớt điểm các nước đã đi thử mà không tới đâu.
+    fn pick(&mut self, pos: &Position, walked: &HashMap<(u64, Move), i32>) -> Option<Move> {
+        /// Mỗi lần đi thử hỏng thì nước đó bị coi là kém đi chừng này.
+        const TIRED: i32 = 60;
+        /// Đánh vào chỗ bên thủ dựa nhiều nhất thì được cộng chừng này.
+        const LEAN: i32 = 80;
+        let (best, value) = self.best(pos, None, self.nodes)?;
+        if value < LOST {
+            return None;
+        }
+        // Nước đánh vào chỗ bên kia đang dựa thì đáng thử trước: bắt, chặn hay nhử đi.
+        let most = self.leans.iter().max().copied().unwrap_or(0).max(1);
+        let leans = self.leans;
+        let tired = |mv: Move| {
+            let times = walked.get(&(pos.key(), mv)).map_or(0, |&n| n * TIRED);
+            times - LEAN * leans[usize::from(mv.to())] / most
+        };
+        if tired(best) <= 0 {
+            return Some(best);
+        }
+        let mut chosen = (value - tired(best), best);
+        for mv in pos.legal_moves() {
+            if mv == best || !self.on_time() {
+                continue;
+            }
+            if let Some((_, value)) = self.best(pos, Some(mv), self.nodes / 20) {
+                chosen = chosen.max((value - tired(mv), mv));
+            }
+        }
+        (chosen.0 >= LOST).then_some(chosen.1)
+    }
+
+    fn best(&mut self, pos: &Position, only: Option<Move>, nodes: u64) -> Option<(Move, i32)> {
+        let limits = Limits {
+            nodes,
+            ..Limits::default()
+        };
+        let options = Options::daring();
+        let found = match only {
+            None => (self.searcher).search(pos, self.terms, limits, options, &self.cancel, |_| {}),
+            Some(mv) => self.searcher.search_move(
+                pos,
+                self.terms,
+                mv,
+                limits,
+                options,
+                &self.cancel,
+                |_| {},
+            ),
+        };
+        match found {
+            Finish::Best { mv, report } => Some((mv, report.value)),
+            _ => None,
+        }
+    }
+
+    fn on_time(&self) -> bool {
+        !self.cancel.is_cancelled() && self.until.is_none_or(|until| Instant::now() < until)
     }
 
     /// Số nước và cây thắng của bên đến lượt. `first` là số nút cho lần nhìn đầu tiên ở `pos`.
@@ -72,16 +266,44 @@ impl<'a> Guide<'a> {
         {
             return Some(step.clone());
         }
-        if limit == 0 {
+        let tried = self.stuck.as_ref().and_then(|stuck| stuck.get(&key));
+        if limit == 0 || !self.on_time() || tried.is_some_and(|&most| most >= limit) {
             return None;
         }
+        let step = self.try_step(pos, limit);
+        match &step {
+            Some(step) if self.stuck.is_some() => self.searcher.learn_win(key, step.moves),
+            None => {
+                if let Some(stuck) = &mut self.stuck {
+                    stuck.insert(key, limit);
+                }
+            }
+            _ => {}
+        }
+        step
+    }
+
+    fn try_step(&mut self, pos: &mut Position, limit: u32) -> Option<Rc<Step>> {
+        let key = pos.key();
+        // Giải ngược thì còn nhiều lượt nữa, nên đừng dốc hết giờ vào một thế.
+        let retries = if self.stuck.is_some() {
+            2
+        } else {
+            RETRIES.len()
+        };
         let mv = match pos.legal_moves()[..] {
             // Nước duy nhất thì engine trả lời ngay mà chưa nhìn ra chiếu hết.
             [only] => only,
-            _ => RETRIES.into_iter().find_map(|times| {
-                let (mv, moves) = self.ask(pos, times * self.nodes)?;
-                (moves <= limit).then_some(mv)
-            })?,
+            _ => {
+                let seen = RETRIES[..retries].iter().find_map(|times| {
+                    let (mv, moves) = self.ask(pos, times * self.nodes)?;
+                    (moves <= limit).then_some(mv)
+                });
+                if seen.is_none() {
+                    self.gap = Some(pos.clone());
+                }
+                seen?
+            }
         };
         pos.make(mv);
         let replies = self.replies(pos, limit - 1);

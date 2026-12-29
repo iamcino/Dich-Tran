@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use dt_engine::{co_up::Job, CancelToken};
+use dt_engine::{co_up::Job, gentle::Scale, CancelToken};
 use dt_protocol::{
     co_up::{CoUpCapture, CoUpPly, CoUpRuleset, CoUpSnapshot, CoUpViewMeta, Viewer},
     Action, EndReason, ErrorCode, Id, Side, Status, Winner,
@@ -455,7 +455,8 @@ impl Table {
             Side::Red => Viewer::Red,
             Side::Black => Viewer::Black,
         };
-        let mut limits = Job::limits(seat.level);
+        let scale = Scale::CO_UP;
+        let mut limits = Job::limits(seat.pace(scale));
         let clock = game.clock.map(|clock| clock.save(now));
         limits.time = limits.time.map(|most| engine::time_for(most, clock));
         let job = Job {
@@ -464,6 +465,8 @@ impl Table {
             rev: game.rev,
             state: Box::new(game.snapshot(viewer).map_err(HostError::Corrupt)?),
             limits,
+            manner: seat.manner(scale),
+            cunning: seat.strength.is_some(),
             cancel: CancelToken::default(),
         };
         self.search = Some(Search {

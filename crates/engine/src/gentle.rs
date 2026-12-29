@@ -12,9 +12,10 @@ use std::time::Duration;
 
 use dt_rules::{Position, Terms};
 
+use crate::Level;
 use crate::search::{CancelToken, Finish, Limits, MATE_BOUND, Options, Report, Searcher};
 
-/// Một mức sức, từ [`Strength::LEAST`] tới [`Strength::FULL`].
+/// Một mức sức, tính bằng điểm luyện tập. Xem [`Scale`].
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
@@ -56,34 +57,81 @@ impl Manner {
 
 const LOW: u32 = 400;
 
-/// Điểm sức ở nấc 0, 200, 400, …
-const KNOTS: [u16; 11] = [0, 590, 930, 1310, 1770, 2130, 2400, 2680, 2890, 3080, 3250];
+/// Thang sức của một loại cờ: điểm sức ở nấc 0, 200, 400, … tới nấc 2.000. Từ điểm cuối trở lên là
+/// engine dùng hết sức. Mỗi loại cờ đo riêng, nên điểm của hai loại không so với nhau.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scale {
+    knots: [u16; 11],
+    /// Điểm của người chưa có ván nào.
+    start: i32,
+    /// Sức của mức Dễ và Vừa ở các bản trước, để tính điểm cho ván cũ.
+    pub old_easy: Strength,
+    pub old_medium: Strength,
+}
+
 const STEP: u32 = 200;
 
+impl Scale {
+    /// Cờ thường.
+    pub const COMMON: Self = Self {
+        knots: [0, 590, 930, 1310, 1770, 2130, 2400, 2680, 2890, 3080, 3250],
+        start: 800,
+        old_easy: Strength(1_000),
+        old_medium: Strength(1_650),
+    };
+    /// Cờ úp có may rủi, nên cùng hơn nhau chừng ấy sức mà tỉ lệ thắng ít chênh hơn.
+    pub const CO_UP: Self = Self {
+        knots: [0, 230, 390, 520, 680, 800, 980, 1150, 1310, 1460, 1600],
+        start: 400,
+        old_easy: Strength(615),
+        old_medium: Strength(900),
+    };
+
+    /// Máy dùng hết sức.
+    pub const fn full(self) -> Strength {
+        Strength(self.knots[self.knots.len() - 1])
+    }
+
+    /// Cách đánh ở mức này, hoặc `None` khi dùng hết sức.
+    pub fn manner(self, strength: Strength) -> Option<Manner> {
+        let knots = self.knots;
+        let above = knots.iter().position(|&knot| knot > strength.0)?;
+        let low = above.saturating_sub(1);
+        let (from, to) = (u32::from(knots[low]), u32::from(knots[above]));
+        let part = u32::from(strength.0).saturating_sub(from) * STEP / (to - from).max(1);
+        Some(Manner::at(low as u32 * STEP + part))
+    }
+
+    /// Điểm của người chưa có ván nào.
+    pub fn newcomer(self) -> Rating {
+        Rating::from_points(self.start)
+    }
+
+    /// Sức máy ở mức `level` khi gặp người có `rating`.
+    pub fn machine(self, level: Level, rating: Rating) -> Strength {
+        // `wanted` tính theo thang cờ thường.
+        let points = rating.points() * Self::COMMON.full().points() / self.full().points();
+        match level.wanted(points) {
+            Some(wanted) => self.rival(rating, wanted),
+            None => self.full(),
+        }
+    }
+
+    /// Sức máy để người có `rating` được chừng `wanted` phần trăm số điểm.
+    fn rival(self, rating: Rating, wanted: u32) -> Strength {
+        let part = f64::from(wanted.clamp(1, 99)) / 100.0;
+        let points = rating.points - 400.0 * (part / (1.0 - part)).log10();
+        Strength::new(points.round() as i32).min(self.full())
+    }
+}
+
 impl Strength {
-    pub const LEAST: Self = Self(KNOTS[0]);
-    /// Từ đây trở lên là engine dùng hết sức.
-    pub const FULL: Self = Self(KNOTS[KNOTS.len() - 1]);
-
-    /// Mức Dễ và Vừa của các bản trước.
-    pub const OLD_EASY: Self = Self(1_000);
-    pub const OLD_MEDIUM: Self = Self(1_650);
-
     pub fn new(points: i32) -> Self {
-        Self(points.clamp(i32::from(Self::LEAST.0), i32::from(Self::FULL.0)) as u16)
+        Self(points.clamp(0, 10_000) as u16)
     }
 
     pub fn points(self) -> i32 {
         i32::from(self.0)
-    }
-
-    /// Cách đánh ở mức này, hoặc `None` khi dùng hết sức.
-    pub fn manner(self) -> Option<Manner> {
-        let above = KNOTS.iter().position(|&knot| knot > self.0)?;
-        let low = above.saturating_sub(1);
-        let (from, to) = (u32::from(KNOTS[low]), u32::from(KNOTS[above]));
-        let part = u32::from(self.0).saturating_sub(from) * STEP / (to - from).max(1);
-        Some(Manner::at(low as u32 * STEP + part))
     }
 }
 
@@ -94,12 +142,6 @@ pub struct Rating {
     games: u32,
     /// Số ván liền nhau cùng thắng (dương) hoặc cùng thua (âm).
     streak: i32,
-}
-
-impl Default for Rating {
-    fn default() -> Self {
-        Self::from_points(START)
-    }
 }
 
 impl Rating {
@@ -141,17 +183,17 @@ impl Rating {
         };
         let step = STEADY * hurry + QUICK / f64::from(self.games + 1);
         let change = step * (f64::from(half) / 2.0 - expected);
-        let most = f64::from(Strength::FULL.points()) + 300.0;
         Self {
-            points: (self.points + change.clamp(-LEAP, LEAP))
-                .clamp(f64::from(Strength::LEAST.points()) - 300.0, most),
+            points: (self.points + change.clamp(-LEAP, LEAP)).clamp(LOWEST, HIGHEST),
             games: self.games + 1,
             streak,
         }
     }
 }
 
-const START: i32 = 800;
+/// Điểm không ra ngoài khoảng này, để người đánh mãi với máy yếu nhất hay mạnh nhất không trôi xa.
+const LOWEST: f64 = -300.0;
+const HIGHEST: f64 = 3_550.0;
 /// Độ nhạy khi đã quen: thắng một ván ngang sức thì được nửa chừng này điểm.
 const STEADY: f64 = 48.0;
 /// Phần thêm của ván đầu, chia dần theo số ván.
@@ -162,12 +204,6 @@ const LEAP: f64 = 250.0;
 /// Phần điểm mong đợi khi hơn đối thủ `gap` điểm.
 fn share(gap: f64) -> f64 {
     1.0 / (1.0 + 10f64.powf(-gap / 400.0))
-}
-
-/// Sức máy để người có `rating` được chừng `wanted` phần trăm số điểm.
-pub fn rival(rating: Rating, wanted: u32) -> Strength {
-    let part = f64::from(wanted.clamp(1, 99)) / 100.0;
-    Strength::new((rating.points - 400.0 * (part / (1.0 - part)).log10()).round() as i32)
 }
 
 /// Một nước ở thế `pos`. `luck` quyết định có lơ là hay không, nên đi lại thì vẫn ra nước cũ.
@@ -245,11 +281,11 @@ mod tests {
     #[test]
     fn follows_the_player() {
         // Người chơi thắng đúng theo sức 1.300: máy phải tự về mức để họ được 60%.
-        let mut rating = Rating::default();
+        let mut rating = Scale::COMMON.newcomer();
         let mut seed = 7u64;
         let (mut got, mut games) = (0, 0);
         for game in 0..400 {
-            let machine = rival(rating, 60);
+            let machine = Scale::COMMON.rival(rating, 60);
             seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(11);
             let won = ((seed >> 40) % 1000) as f64 / 1000.0;
             let half = 2 * u32::from(won < share(1300.0 - f64::from(machine.points())));
@@ -266,9 +302,10 @@ mod tests {
 
     #[test]
     fn grows_with_strength() {
-        let manners: Vec<_> = (0..=Strength::FULL.points())
+        let scale = Scale::COMMON;
+        let manners: Vec<_> = (0..=scale.full().points())
             .step_by(20)
-            .map_while(|points| Strength::new(points).manner())
+            .map_while(|points| scale.manner(Strength::new(points)))
             .collect();
         assert!(manners.len() > 20);
         for pair in manners.windows(2) {
@@ -280,8 +317,7 @@ mod tests {
                     && pair[0].trades <= pair[1].trades
             );
         }
-        assert_eq!(Strength::FULL.manner(), None);
-        assert_eq!(Strength::new(i32::MAX), Strength::FULL);
-        assert_eq!(Strength::new(-5), Strength::LEAST);
+        assert_eq!(scale.manner(scale.full()), None);
+        assert_eq!(scale.rival(Rating::from_points(9_000), 50), scale.full());
     }
 }

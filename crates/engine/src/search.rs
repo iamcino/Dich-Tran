@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    hash::{BuildHasherDefault, Hasher},
     mem,
     sync::{
         Arc, LazyLock,
@@ -320,6 +321,30 @@ pub struct Searcher {
     foe: Option<Box<Foe>>,
     /// Tìm đòn kết liễu theo lối của bộ giải cờ thế.
     striker: Option<Box<Searcher>>,
+    /// Những thế bộ giải đã chứng minh là bên đến lượt thắng, và trong nhiều nhất mấy nước.
+    wins: Wins,
+}
+
+/// Khóa của thế đã là số trộn đều nên không cần băm lại.
+pub(crate) type Wins = HashMap<u64, u32, BuildHasherDefault<Plain>>;
+
+#[derive(Default)]
+pub(crate) struct Plain(u64);
+
+impl Hasher for Plain {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0 << 8 | u64::from(byte);
+        }
+    }
+
+    fn write_u64(&mut self, key: u64) {
+        self.0 = key;
+    }
 }
 
 /// Những gì học được về thứ tự nước đi, dùng tiếp cho nước sau của cùng ván.
@@ -371,7 +396,19 @@ impl Searcher {
             others: Vec::new(),
             foe: None,
             striker: None,
+            wins: Wins::default(),
         }
+    }
+
+    /// Từ giờ gặp thế này ở đâu trong nhánh thì biết ngay bên đến lượt thắng trong `moves` nước.
+    pub(crate) fn learn_win(&mut self, key: u64, moves: u32) {
+        let known = self.wins.entry(key).or_insert(moves);
+        *known = moves.min(*known);
+    }
+
+    /// Quên các thế thắng đã học, khi sang thế khác.
+    pub(crate) fn forget_wins(&mut self) {
+        self.wins.clear();
     }
 
     pub(crate) fn maybe_with_net(table_bytes: usize, net: Option<&Arc<Net>>) -> Self {
@@ -472,6 +509,7 @@ impl Searcher {
                 table, net, pos, terms, limits, options, cancel, started, memory, &team,
             );
             run.only = only;
+            run.wins = (!self.wins.is_empty()).then_some(&self.wins);
             run
         };
         let helpers = limits.threads.saturating_sub(1);
@@ -583,6 +621,8 @@ pub(crate) struct Run<'a> {
     /// Số thứ tự của luồng phụ. Trống là luồng chính.
     helper: Option<usize>,
     net: Option<&'a Net>,
+    /// Xem [`Searcher::learn_win`].
+    wins: Option<&'a Wins>,
     /// Lớp ẩn của các thế đầu trong `frames`, tính tới đâu dùng tới đó. Chỗ sau `known` là cũ.
     sums: Vec<Sums>,
     known: usize,
@@ -691,6 +731,7 @@ impl<'a> Run<'a> {
             team,
             helper: None,
             net,
+            wins: None,
             known: sums.len(),
             sums,
             pos: start,
@@ -1249,6 +1290,12 @@ impl<'a> Run<'a> {
             Entered::Leaf(value) => return value,
             Entered::Inside { check } => check,
         };
+        if let Some(wins) = self.wins
+            && ply > 0
+            && let Some(&moves) = wins.get(&self.pos.key())
+        {
+            return Value::board(MATE - (ply + 2 * moves as usize - 1) as i32);
+        }
         let until = self.options.tune.check_depth;
         let extend = check && self.options.check_extension && (until == 0 || depth < until);
         let depth = depth + i32::from(extend) + i32::from(extend && self.cornered(ply));
