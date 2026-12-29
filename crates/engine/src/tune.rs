@@ -213,6 +213,14 @@ tune! {
     dislike_draw = 0, 0, 300;
     /// Mỗi quân mạnh đổi đi thì bên ở gốc kém chừng này điểm, để tránh đổi quân cho hết cờ.
     tension = 0, 0, 100;
+    /// Nhớ nước hay theo cả chỗ đứng của Tốt, phần 1024.
+    soil = 0, 0, 2048;
+    /// Quân đang bị dọa ăn thì nước chạy được thử sớm hơn, theo mỗi điểm sẽ mất.
+    flee = 0, 0, 60;
+    /// Nước yên tĩnh đi vào chỗ mất quân thì thử muộn hơn chừng này.
+    enter = 0, 0, 30000;
+    /// Nước yên tĩnh có thể chiếu thì thử sớm hơn chừng này.
+    give = 0, 0, 30000;
 }
 
 impl Tune {

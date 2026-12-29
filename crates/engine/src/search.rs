@@ -16,7 +16,7 @@ use dt_protocol::Score;
 use dt_rules::{Color, Move, Outcome, Position, Ruleset, Terms, Winner};
 
 use crate::{
-    attack::{defended, wins},
+    attack::{cheapest, defended, wins},
     eval::{VALUE, can_attack, cell_score},
     known::Known,
     net::{Net, Sums, regroups},
@@ -354,6 +354,7 @@ struct Memory {
     follow: Vec<i16>,
     taken: Vec<i16>,
     fixes: Vec<i16>,
+    soil: Vec<i16>,
 }
 
 impl Memory {
@@ -372,6 +373,7 @@ impl Memory {
         );
         clear(&mut self.taken, when(options.tune.taken > 0, SLOTS * 8));
         clear(&mut self.fixes, when(options.tune.fixing(), 8 * FIXES));
+        clear(&mut self.soil, when(options.tune.soil > 0, SOILS * SLOTS));
     }
 
     /// Chuẩn bị cho lần tìm mới, `keep` là vẫn trong ván trước.
@@ -670,6 +672,10 @@ pub(crate) struct Run<'a> {
     /// Điểm tĩnh thường sai bao nhiêu ở các thế giống thế này: Tốt, quân Đỏ, quân Đen, nước vừa
     /// đi. Mỗi phần `FIXES` chỗ cho từng bên đến lượt.
     fixes: Vec<i16>,
+    /// Như `history`, nhưng theo cả chỗ đứng của Tốt hai bên.
+    soil: Vec<i16>,
+    /// Quân của bên đến lượt đang bị dọa ăn có lời và cái giá, ở nút đang xếp nước.
+    hanging: Vec<(u8, i32)>,
     /// Nước không được xét ở mỗi lượt, khi đang hỏi các nước khác có kém hẳn không.
     without: Vec<Option<Move>>,
     /// Số lần đã kéo dài thêm trong nhánh.
@@ -768,6 +774,8 @@ impl<'a> Run<'a> {
             follow: memory.follow,
             taken: memory.taken,
             fixes: memory.fixes,
+            soil: memory.soil,
+            hanging: Vec::new(),
             without: vec![None; MAX_PLY + 2],
             doubled: vec![0; MAX_PLY + 3],
             cuts: vec![0; MAX_PLY + 4],
@@ -789,6 +797,7 @@ impl<'a> Run<'a> {
             follow: mem::take(&mut self.follow),
             taken: mem::take(&mut self.taken),
             fixes: mem::take(&mut self.fixes),
+            soil: mem::take(&mut self.soil),
         }
     }
 
@@ -2018,6 +2027,10 @@ impl<'a> Run<'a> {
         let to = usize::from(to);
         let score = &mut self.history[(moved + 7) as usize][to];
         *score += bonus - *score * bonus.abs() / 16_384;
+        if !self.soil.is_empty() {
+            let at = soil(&self.frames[frame - 1]) + slot(moved, to);
+            pull(&mut self.soil[at], bonus, 16_384);
+        }
         for back in [1, 2, 4] {
             let far = back == 4 && self.options.tune.follow_far == 0;
             let Some(before) = frame.checked_sub(back).filter(|_| !far) else {
@@ -2269,6 +2282,10 @@ impl<'a> Run<'a> {
         let score = &mut self.history[(cell + 7) as usize][usize::from(mv.to())];
         *score += bonus - *score * bonus.abs() / 16_384;
         let now = slot(cell, usize::from(mv.to()));
+        if !self.soil.is_empty() {
+            let at = soil(self.top()) + now;
+            pull(&mut self.soil[at], bonus, 16_384);
+        }
         for before in self.befores().into_iter().flatten() {
             let score = &mut self.follow[before * SLOTS + now];
             let old = i32::from(*score);
@@ -2286,6 +2303,9 @@ impl<'a> Run<'a> {
     /// [`Run::rank_quiets`].
     fn rank_more(&mut self, ply: usize, first: Option<Move>, plain: bool, later: bool) {
         let mut ranked = mem::take(&mut self.moves[ply]);
+        if !plain && !later {
+            self.find_hanging();
+        }
         let board = self.pos.board();
         let killers = self.killers[ply];
         let (moved, _, to) = self.frames[self.frames.len() - 1].moved;
@@ -2336,7 +2356,8 @@ impl<'a> Run<'a> {
     }
 
     /// Xếp hạng các nước yên tĩnh đã để lại ở [`Run::rank_more`].
-    fn rank_quiets(&self, ply: usize, moves: &mut [(i32, Move)]) {
+    fn rank_quiets(&mut self, ply: usize, moves: &mut [(i32, Move)]) {
+        self.find_hanging();
         let killers = self.killers[ply];
         let (moved, _, to) = self.top().moved;
         let answer = self.answers[(moved + 7) as usize][usize::from(to)];
@@ -2344,6 +2365,30 @@ impl<'a> Run<'a> {
         for (rank, mv) in moves.iter_mut().filter(|(rank, _)| *rank == LATER) {
             let piece = self.pos.board()[usize::from(mv.from())];
             *rank = self.quiet_rank(*mv, piece, killers, answer, follow);
+        }
+    }
+
+    /// Tìm quân mạnh của bên đến lượt đang bị dọa ăn có lời.
+    fn find_hanging(&mut self) {
+        self.hanging.clear();
+        if self.options.tune.flee == 0 {
+            return;
+        }
+        let (board, us) = (self.pos.board(), self.pos.turn().sign());
+        for (sq, &cell) in board.iter().enumerate() {
+            if cell * us > 0
+                && is_heavy(cell.abs())
+                && let Some(from) = cheapest(board, sq, -us)
+                && wins(board, from, sq, 50)
+            {
+                let value = |cell: i8| VALUE[usize::from(cell.unsigned_abs())];
+                let back = if defended(board, from, sq) {
+                    value(board[from])
+                } else {
+                    0
+                };
+                self.hanging.push((sq as u8, (value(cell) - back).max(0)));
+            }
         }
     }
 
@@ -2364,6 +2409,22 @@ impl<'a> Run<'a> {
         }
         let to = usize::from(mv.to());
         let mut score = self.history[(piece + 7) as usize][to];
+        let tune = self.options.tune;
+        if tune.soil > 0 {
+            let part = i32::from(self.soil[soil(self.top()) + slot(piece, to)]);
+            score += part * tune.soil / 1024;
+        }
+        if let Some((_, loss)) = self.hanging.iter().find(|(sq, _)| *sq == mv.from()) {
+            score += loss * tune.flee;
+        }
+        if tune.enter > 0
+            && piece.abs() != 1
+            && !wins(self.pos.board(), usize::from(mv.from()), to, -50)
+        {
+            score -= tune.enter;
+        } else if tune.give > 0 && self.pos.might_check(mv) {
+            score += tune.give;
+        }
         for (i, before) in follow.into_iter().flatten().enumerate() {
             if let Some(before) = before {
                 let part = i32::from(self.follow[before * SLOTS + slot(piece, to)]);
@@ -2383,6 +2444,12 @@ impl<'a> Run<'a> {
 const LATER: i32 = 1_500_000;
 /// Số chỗ của mỗi phần trong `fixes`.
 const FIXES: usize = 1 << 14;
+/// Số nhóm chỗ đứng Tốt trong `soil`.
+const SOILS: usize = 1 << 10;
+/// Đầu phần của `soil` ứng với chỗ đứng Tốt ở thế này.
+fn soil(frame: &Frame) -> usize {
+    frame.parts[0] as usize % SOILS * SLOTS
+}
 /// Giá trị lớn nhất trong `fixes`.
 const FIX_MOST: i32 = 16_384;
 /// Số cặp mã quân và ô.

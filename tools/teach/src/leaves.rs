@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// Lấy các thế mà cách tìm của `side` đem đi chấm khi nghĩ từ những thế trong `files`, từ một phần tư
-/// tới bốn lần `nodes` nút, trung bình tám thế mỗi lần nghĩ. Điểm ghi lại là điểm tĩnh, nên phải qua
+/// tới bốn lần `nodes` nút, trung bình tám thế hay `MOI_LAN` thế mỗi lần nghĩ. Điểm ghi lại là điểm tĩnh, nên phải qua
 /// `relabel` rồi mới học.
 pub fn run(
     side: &str,
@@ -35,6 +35,8 @@ pub fn run(
 ) -> Result<()> {
     let player = Player::parse(side)?;
     let (nodes, first): (u64, u64) = (nodes.parse()?, seed.parse()?);
+    // Số thế lấy mỗi lần nghĩ. Nhiều thì rẻ, nhưng các thế cùng một cây giống nhau hơn.
+    let each: u64 = std::env::var("MOI_LAN").map_or(Ok(8), |text| text.parse())?;
     let end = Instant::now() + Duration::from_secs(seconds.parse()?);
     let label = Label {
         kind: Kind::Own,
@@ -80,7 +82,7 @@ pub fn run(
                 ..Limits::default()
             };
             peek(
-                (nodes / 8).max(1) as usize,
+                (nodes / each).max(1) as usize,
                 below(1 << 30) as u64 * 64 + worker as u64,
             );
             let cancel = CancelToken::default();

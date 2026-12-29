@@ -26,6 +26,7 @@ mod arena;
 mod breaks;
 mod deepen;
 mod exam;
+mod glance;
 mod lab;
 mod leaves;
 mod levels;
@@ -70,6 +71,7 @@ const HELP: &str = "cách dùng:
   dt-teach depths <giới hạn> <tệp thế> <bên...>    # nhìn sâu trung bình mấy lượt
   dt-teach lure <giới hạn> <tệp thế> <bên chấm> <số nút chấm> <bên làm mốc> <bên khác...>    # nước gài có đáng không
   dt-teach deepen <bên> <nút> <giây> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # tự chấm lại, nghĩ lâu hơn
+  dt-teach glance <Fairy-Stockfish> <hạt giống> <thư mục> <dữ liệu...>    # điểm tĩnh của thầy, xem glance.rs
   dt-teach leaves <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # thế nằm giữa đường tính, chờ relabel
   dt-teach mend <bên> <giây> <nút> <hạt giống> <thư mục>    # ván mà bên thua được lùi về sửa, hai ghế thay nhau
   dt-teach turns <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # đứng bên thua, tìm chỗ ngoặt
@@ -126,6 +128,9 @@ fn main() -> ExitCode {
         }
         ["deepen", side, nodes, seconds, seed, dir, ref files @ ..] if !files.is_empty() => {
             deepen::run(side, nodes, seconds, seed, dir, files)
+        }
+        ["glance", engine, seed, dir, ref files @ ..] if !files.is_empty() => {
+            glance::run(engine, seed, dir, files)
         }
         ["leaves", side, seconds, nodes, seed, dir, ref files @ ..] if !files.is_empty() => {
             leaves::run(side, seconds, nodes, seed, dir, files)
