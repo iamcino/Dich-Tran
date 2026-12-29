@@ -1534,8 +1534,13 @@ impl<'a> Run<'a> {
                 value = self.child(next, alpha, beta, ply, narrow && !cut);
             } else {
                 let less = if tune.late_slope > 0 {
+                    // Lùi một bước thường bị xếp cuối, nhưng ở trung cuộc hay là nước đúng.
+                    let (from, to) = (mv.from() / 9, mv.to() / 9);
+                    let red = self.pos.turn() == Color::Black;
+                    let back = tune.retreat > 0 && quiet && (to > from) == red && to != from;
+                    let calm = if back { tune.retreat } else { 0 };
                     self.lateness(
-                        ply, depth, index, rank, quiet, improving, narrow, cut, hint_takes,
+                        ply, depth, index, rank, quiet, improving, narrow, cut, hint_takes, calm,
                     )
                     .clamp(0, (next - 1).max(0))
                 } else {
@@ -1664,6 +1669,7 @@ impl<'a> Run<'a> {
         narrow: bool,
         cut: bool,
         hint_takes: bool,
+        calm: i32,
     ) -> i32 {
         let tune = self.options.tune;
         let early = if tune.late_first > 0 { (2, 1) } else { (3, 2) };
@@ -1671,7 +1677,7 @@ impl<'a> Run<'a> {
             return 0;
         }
         let logs = log2(depth as usize) * log2(index) / 1024;
-        let mut less = tune.late_base + logs * tune.late_slope / 1024;
+        let mut less = tune.late_base + logs * tune.late_slope / 1024 - calm;
         if !improving {
             less += tune.late_worse;
         }

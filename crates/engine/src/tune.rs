@@ -152,8 +152,11 @@ tune! {
     /// phần được phép kém.
     trap_price = 0, 0, 1;
     /// 1 là mọi kỹ năng cùng chấm một danh sách nước và cùng tiêu một ngân sách, 2 là thêm bảng
-    /// điểm yếu chung, 3 là các kỹ năng kiểm chéo nhau rồi bỏ phiếu. Xem `weave.rs`.
-    weave = 0, 0, 3;
+    /// điểm yếu chung, 3 là các kỹ năng kiểm chéo nhau rồi bỏ phiếu, 4 là thêm
+    /// người khuyên nhẫn. Xem `weave.rs`.
+    weave = 0, 0, 4;
+    /// Nước yên tĩnh lùi về phía mình thì giảm độ sâu ít hơn, tính bằng phần 1024 của một lượt.
+    retreat = 0, 0, 2048;
     /// Được kém thêm nhiều nhất chừng này khi mình đang thua.
     trap_desperate = 0, 0, 200;
     /// Đối phương mắc bẫy thì mình phải hơn thêm ít nhất chừng này.

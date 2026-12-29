@@ -17,6 +17,8 @@
 //!   năng thấy chỉ là lời báo, có kỹ năng khác thấy theo cách riêng của nó thì mới được dùng. Đổi
 //!   nước chỉ khi đủ phiếu thuận và không ai phủ quyết; không đủ thì đi nước của cách tìm chính.
 //!   Lá phiếu nặng nhẹ theo số lần kỹ năng đó đã đúng trong ván.
+//! - **Nhẫn**: lùi một bước biển rộng trời cao. Chưa có đòn thì khuyên đưa quân đứng xấu nhất ra chỗ
+//!   thoáng hơn, để đòn cho lúc chín. Có đòn rồi thì thôi lên tiếng, nên không thành thụ động.
 //! - **Khó đoán** chỉ chọn giữa những nước gần ngang nhau.
 
 use dt_rules::{Move, Position};
@@ -41,8 +43,8 @@ const SURE: i32 = 100;
 const PRESS: i32 = 12;
 
 /// Những người bỏ phiếu. Cách tìm chính, với mạng làm nền, có tiếng nói qua cái giá của mỗi nước.
-/// Theo thứ tự: gài, nhịp độ, điểm yếu, người xem lại bằng engine gốc, luật, đòn kết liễu.
-const VOTERS: usize = 6;
+/// Theo thứ tự: gài, nhịp độ, điểm yếu, người xem lại bằng engine gốc, luật, đòn kết liễu, nhẫn.
+const VOTERS: usize = 7;
 const SECOND: usize = 3;
 const RULES: usize = 4;
 /// Một phiếu thuận hết mức. Phiếu chống cùng cỡ, mang dấu trừ.
@@ -257,6 +259,21 @@ impl Mood {
     }
 }
 
+/// Bên đến lượt có thoáng quân không: quân mạnh đứng bí nhất tính nặng gấp ba. Nhiều nhất chừng
+/// mười hai điểm.
+fn room(pos: &Position) -> i32 {
+    let mut free = [0i32; 90];
+    let moves = pos.legal_moves();
+    moves
+        .iter()
+        .for_each(|mv| free[usize::from(mv.from())] += 1);
+    let (board, sign) = (pos.board(), pos.turn().sign());
+    let strong = (0..90).filter(|&sq| matches!(board[sq] * sign, 4..=6));
+    let each: Vec<i32> = strong.map(|sq| free[sq].min(8)).collect();
+    let worst = each.iter().min().copied().unwrap_or(0);
+    (3 * worst + each.iter().sum::<i32>()) / 6
+}
+
 impl Run<'_> {
     /// Mọi kỹ năng cùng chấm các nước không kém quá ngân sách chung, rồi đổi `report` sang nước
     /// được nhiều nhất.
@@ -395,6 +412,7 @@ impl Run<'_> {
         let mut base = None;
         let mut chosen = (LEAST, 0u32, best, self.forcing(best), [false; VOTERS]);
         let mut plain_choice = chosen;
+        let patient = tune.weave > 3 && mood.heat == 0 && value.abs() < 300;
         let mut lure = 0;
         for mv in moves {
             if self.out_of_time() {
@@ -426,6 +444,11 @@ impl Run<'_> {
                     0
                 },
                 if mood.daring == Some(mv) { 20 } else { 0 },
+                if patient && !pressing {
+                    room(&again)
+                } else {
+                    0
+                },
             ];
             let Some((mark, plain)) = base else {
                 base = Some((own, None));
@@ -435,7 +458,7 @@ impl Run<'_> {
             };
             let mut looked: Option<i32> = plain;
             // Mỗi người một cỡ điểm, nên đưa hết về phiếu.
-            const SIZE: [i32; VOTERS] = [30, 8, 10, 60, 30, 20];
+            const SIZE: [i32; VOTERS] = [30, 8, 10, 60, 30, 20, 6];
             let mut votes: [i32; VOTERS] =
                 std::array::from_fn(|i| ((own[i] - mark[i]) * VOTE / SIZE[i]).clamp(-VOTE, VOTE));
             // Được thêm bao nhiêu điểm, theo từng người và theo số lần họ đã đúng.
