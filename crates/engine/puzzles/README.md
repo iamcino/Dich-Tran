@@ -8,6 +8,7 @@ Nội dung của chế độ Giải thế, do đội B giữ. Kiểu dữ liệu
 | `solutions.json` | Lời giải và bằng chứng | Chỉ phần kiểm, phần đối chiếu và chế độ Học lời giải |
 | `book-solved.txt`, `self-play.txt` | Thế và bằng chứng dạng gọn | Như `solutions.json`; phần công khai do `Library` tách ra |
 | `book-open.txt` | 141 thế sách ghi Đỏ thắng mà chưa chứng minh được. Chỉ có thế cờ, engine tự nâng cấp dùng để thử sức | Mọi nơi |
+| `book-rules.txt` | Thế sách chỉ thắng theo luật thi đấu, vì bên thủ chỉ còn cách chiếu mãi. Ứng dụng chưa dùng | Phần kiểm |
 | `samples.json` | 10 `AnalysisReport` mẫu do mã thật tính ra | Đội A, để ghép thử |
 
 ## Ba thế đầu
@@ -57,6 +58,7 @@ Thế nào cũng có cây thắng đủ mọi nước đáp của Đen, đã ki�
 
 - Với hai loại sau, số nước chỉ là mốc tính điểm, và `optimal_solver_moves` để trống trừ khi lần chấm tự vét cạn được.
 - Còn 141 thế sách ghi Đỏ thắng mà chưa chứng minh được, ở `book-open.txt`. Đem cả 191 thế còn lại của đợt trước hỏi engine đối chứng với 1,5 triệu nút mỗi thế: 76 thế nó thấy Đỏ chiếu hết, 102 thế nó cho Đỏ hơn mà chưa thấy chiếu hết, 13 thế nó không thấy Đỏ hơn. Mười ba thế này có thể đã chép sai từ sách, chưa đối chiếu được. Kết quả đó chỉ để tìm lý do, không đưa vào kho hay dữ liệu học.
+- `book-rules.txt` giữ riêng các thế chỉ thắng theo `wxf-2018` và `cxa-2020`: bên thủ sống được là nhờ chiếu mãi, mà luật thi đấu xử bên đó thua. Theo `casual-v1` thì hòa, nên các thế này vẫn nằm trong `book-open.txt` và không bao giờ được đưa ra như một thế thắng của luật thường. `cino-puzzle rules` cho trọng tài đánh lại mọi đường đỡ theo cả ba bộ luật.
 - Tên tiếng Việt là âm Hán Việt do Claude phiên từ tên chữ Hán, chưa có người đọc lại. Chữ phồn thể chuyển bằng máy từ bản chép giản thể.
 - Mã thế theo số ván của sách, dạng `thich-tinh-137`.
 

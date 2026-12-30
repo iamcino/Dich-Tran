@@ -12,9 +12,7 @@ use crate::eval::VALUE;
 const AHEAD: i32 = 100;
 
 /// Tên quẻ theo số: hào dưới là 1, hào giữa là 2, hào trên là 4.
-pub const NAMES: [&str; 8] = [
-    "Khôn", "Chấn", "Khảm", "Đoài", "Cấn", "Ly", "Tốn", "Càn",
-];
+pub const NAMES: [&str; 8] = ["Khôn", "Chấn", "Khảm", "Đoài", "Cấn", "Ly", "Tốn", "Càn"];
 
 /// Số ô có quân của bên kia mà bên đến lượt bắt được có lời, và có nước chiếu nào không mất quân không.
 fn reach(pos: &Position) -> (usize, bool) {

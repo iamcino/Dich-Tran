@@ -35,7 +35,8 @@ impl Known {
             };
             for packed in book.chain(mined) {
                 let fen = format!("{} w - - 0 1", packed.board);
-                let (Ok(mut pos), Some(trees)) = (Position::from_fen(&fen), packed.trees()) else {
+                let (Ok(mut pos), Some(trees)) = (Position::from_fen(&fen), packed.win_trees())
+                else {
                     continue;
                 };
                 for tree in &trees {

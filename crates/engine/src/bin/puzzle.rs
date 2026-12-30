@@ -12,6 +12,7 @@
 //! cino-puzzle book   <tệp thế>                  như solve, cho thế trong sách; thử thêm hai cách cho thế dài
 //! cino-puzzle back   <tệp thế> <giây>           như book, nhưng chỉ giải ngược, mỗi thế chừng ấy giây
 //! cino-puzzle rules  <thư mục kho>              thế thắng trong kho có còn thắng theo hai bộ luật thi đấu không
+//! cino-puzzle gather <tệp thế> <tệp ra của back> các thế chỉ thắng theo luật thi đấu, dạng của book-rules.txt
 //! cino-puzzle rate   <tệp gọn>                 in lại tệp với độ khó đo lại
 //! cino-puzzle mine   <ván đầu> <số ván>         như solve, với thế nảy ra khi engine tự đấu
 //! ```
@@ -43,7 +44,7 @@ use dt_engine::{
 use dt_protocol::{
     Id, Ruleset, Snapshot, V1,
     analysis::{AnalysisJob, AnalysisReport, AnalysisSource},
-    puzzle::{AttemptView, PuzzleGoal, PuzzleKey, PuzzlePublic},
+    puzzle::{AttemptView, Difficulty, PuzzleGoal, PuzzleKey, PuzzlePublic},
 };
 use dt_rules::{Color, Pace, Position, Terms};
 use serde::{Serialize, de::DeserializeOwned};
@@ -76,6 +77,7 @@ fn main() -> ExitCode {
             Err(_) => Err("số giây sai".into()),
         },
         ["rules", dir] => rules(Path::new(dir)),
+        ["gather", list, found] => gather(Path::new(list), Path::new(found)),
         ["rate", list] => rate_file(Path::new(list)),
         ["mine", first, games] => mine(first, games),
         _ => Err("cách dùng ở đầu src/bin/puzzle.rs".into()),
@@ -193,6 +195,63 @@ fn rules(dir: &Path) -> Result<()> {
             }
         }
         println!("{}: {good}/{wins} thế vẫn thắng", ruleset.as_str());
+    }
+    only_by_rule(dir)
+}
+
+/// Các thế ở `book-rules.txt`: thắng theo mỗi luật thi đấu, và không bao giờ được là thắng theo luật thường.
+fn only_by_rule(dir: &Path) -> Result<()> {
+    let text = fs::read_to_string(dir.join("book-rules.txt"))?;
+    let lines: Vec<&str> = text.lines().collect();
+    each(lines.len(), |i, _| {
+        let Some(puzzle) = BookPuzzle::parse(lines[i]) else {
+            return println!("dòng {}: sai dạng", i + 1);
+        };
+        let number = lines[i].split('\t').next().unwrap_or_default();
+        let fen = format!("{} w - - 0 1", puzzle.packed.board);
+        let (Ok(pos), Some(trees)) = (Position::from_fen(&fen), puzzle.packed.win_trees()) else {
+            return println!("thế {number}: đọc không được");
+        };
+        let wins = |ruleset| {
+            let terms = Terms::new(ruleset, Pace::Standard);
+            let mut trees = trees.iter();
+            trees.all(|tree| {
+                needs_ruling(tree)
+                    && matches!(verify_by_playing(&pos, terms, tree, PLAYED), Ok(Some(_)))
+            })
+        };
+        let [casual, wxf, cxa] = [
+            dt_rules::Ruleset::CasualV1,
+            dt_rules::Ruleset::Wxf2018,
+            dt_rules::Ruleset::Cxa2020,
+        ]
+        .map(wins);
+        println!("thế {number}: thắng theo wxf {wxf}, cxa {cxa}, luật thường {casual}");
+    });
+    Ok(())
+}
+
+/// Đổi các dòng thắng nhờ luật mà `back` in ra thành dòng của `book-rules.txt`.
+fn gather(list: &Path, found: &Path) -> Result<()> {
+    let list = fs::read_to_string(list)?;
+    for line in fs::read_to_string(found)?.lines() {
+        let [number, title, "LUẬT", moves, checked, tree] =
+            line.split('\t').collect::<Vec<_>>()[..]
+        else {
+            continue;
+        };
+        if !checked.starts_with("Ok(Some(") {
+            continue;
+        }
+        let tree: WinNode = serde_json::from_str(tree)?;
+        let moves = moves.parse()?;
+        let place = list
+            .lines()
+            .find(|line| line.rsplit('\t').next() == Some(number));
+        let board = place.and_then(|line| line.split(' ').next());
+        let board = board.ok_or("thế không có trong danh sách")?;
+        let packed = Packed::line(moves, Claim::Wins, Difficulty::Hard, board, &[tree]);
+        println!("{number}\t{title}\t{title}\t{packed}");
     }
     Ok(())
 }

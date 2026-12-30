@@ -22,7 +22,7 @@ use dt_protocol::{
     puzzle::{CatalogVerification, Difficulty, PuzzleCategory, PuzzleGoal},
 };
 
-use super::{Claim, Entry, Proof, PuzzleSolution, WinNode};
+use super::{AGAIN, Claim, Entry, Proof, PuzzleSolution, WinNode};
 
 /// Một thế trong tệp gọn. Bằng chứng chưa đọc, để mở kho cho nhanh.
 #[derive(Clone, Copy)]
@@ -107,7 +107,7 @@ impl<'a> Packed<'a> {
     }
 
     /// Các cây thắng, mỗi nước đầu một cây.
-    pub(crate) fn trees(&self) -> Option<Vec<WinNode>> {
+    pub fn win_trees(&self) -> Option<Vec<WinNode>> {
         let mut seen = Vec::new();
         let trees = self.trees.split('|');
         trees.map(|tree| read_tree(tree, &mut seen)).collect()
@@ -121,7 +121,7 @@ impl<'a> Packed<'a> {
             proof: Proof::Win {
                 shortest: self.shortest,
                 claim: self.claim,
-                lines: self.trees()?,
+                lines: self.win_trees()?,
                 rulesets: Ruleset::ALL.to_vec(),
             },
             book_line: Vec::new(),
@@ -219,12 +219,19 @@ fn read_tree(text: &str, seen: &mut Vec<WinNode>) -> Option<WinNode> {
 }
 
 fn read_node(rest: &mut &str, seen: &mut Vec<WinNode>) -> Option<WinNode> {
-    if let Some(after) = rest.strip_prefix('=') {
+    if let Some(after) = rest.strip_prefix(AGAIN) {
         let end = after
             .find(|c: char| !c.is_ascii_digit())
             .unwrap_or(after.len());
         let (index, after) = after.split_at(end);
         *rest = after;
+        if index.is_empty() {
+            // Trở lại thế đã qua, chỉ có trong `book-rules.txt`.
+            return Some(WinNode {
+                mv: AGAIN.to_owned(),
+                replies: Default::default(),
+            });
+        }
         return seen.get(index.parse::<usize>().ok()?).cloned();
     }
     let mut node = WinNode {
@@ -272,5 +279,16 @@ mod tests {
         );
         assert_eq!(read_tree(&short, &mut Vec::new()), Some(tree));
         assert_eq!(read_tree("a0a1(b0b1=0)", &mut Vec::new()), None);
+    }
+
+    #[test]
+    fn a_return_to_an_earlier_position_is_not_taken_for_a_repeated_branch() {
+        let whole = "a0a1(b0b1a1a0(b1b0=,b1b2c0c1),b0b2a1a0(b1b0=,b1b2c0c1))";
+        let tree = read_tree(whole, &mut Vec::new()).unwrap();
+        assert!(super::super::needs_ruling(&tree));
+        let mut short = String::new();
+        write_tree(&tree, &mut short, &mut HashMap::new());
+        assert_eq!(short, "a0a1(b0b1a1a0(b1b0=,b1b2c0c1),b0b2=0)");
+        assert_eq!(read_tree(&short, &mut Vec::new()), Some(tree));
     }
 }
