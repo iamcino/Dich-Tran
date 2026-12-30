@@ -663,6 +663,27 @@ nút: +0,124 ± 0,119 trên 3.000 thế, +0,044 ± 0,118 trên 3.000 thế khác
 điểm đúng 0 trong ván không hòa. `mend` giờ sửa cả ván hòa từ hai ghế, và khi sắp lặp lại thế cũ mà chưa bí thì nghĩ lại một lần với ý chê hòa;
 điểm và kết quả ghi lại vẫn là thật. 17.633 ván: thua thành hòa 5.147 lần, thua thành thắng 3.656, hòa thành thắng 552.
 
+**Mạng `r6`** (r5 học 37,5 triệu thế giằng co mới, rồi 56,4 triệu thế, bỏ `own800`, `leaf/a-diem`, `chang2/van` cho vừa 15 GB RAM), đấu với
+`r5` đang kèm ứng dụng: 20.000 nút, 800 ván 142-512-146; 8.000 nút từ trung cuộc, 400 ván mỗi luật: luật thường 82-236-82 và 73-252-75,
+luật thi đấu 136-158-106. Chưa hơn, nên không thay.
+
+### Vì sao học thêm mà không mạnh lên (2026-12-30, chiều)
+
+Đo trên 100 ván `r5` gặp Fairy-Stockfish theo luật thi đấu (7-27-66), giám khảo là engine đối chứng, chỉ để đo, không đem đi dạy:
+
+- Mỗi nước mình mất 0,96% phần thắng, Fairy-Stockfish 0,19%.
+- Tìm lại từ đầu ở đúng các thế đó với 75.000 nút mất 0,85%, với 300.000 nút vẫn mất 0,84%, giảm sâu mạnh tay hơn (`late_slope=200`)
+  cũng 0,86%. Nghĩ lâu gấp bốn không bớt sai, nên lỗi nằm ở cách chấm thế, không ở cách tìm.
+- Điểm tĩnh lệch so với thầy nhìn 60.000 nút, theo phần thắng:
+
+| Thế lấy từ | r5 | r6 | rong3 | la2 | Thầy nhìn một thoáng |
+|---|---|---|---|---|---|
+| Ván tự đấu (`m3000b.txt`, 2.996 thế) | 8,36% | 8,39% | 8,38% | | 8,26% |
+| Ván gặp Fairy-Stockfish (916 thế) | 12,35% | 12,11% | 12,13% | 12,20% | 9,90% |
+
+Vậy bài kiểm tra cũ đã chạm trần: trên thế của chính mình thì mình chấm ngang thầy, còn trên thế mà đối thủ mạnh dắt tới thì kém hẳn, và ba đợt
+gần đây không khá lên ở đó. Từ giờ đo cả hai loại thế. Lệnh mới `school` cho engine mình đánh với thầy, thầy chấm mọi thế của cả hai ghế.
+
 ### Mạng của đợt này
 
 8.000 nút mỗi nước, khai cuộc ngẫu nhiên, đấu với mạng trong ứng dụng:

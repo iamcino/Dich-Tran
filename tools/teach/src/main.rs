@@ -35,6 +35,7 @@ mod measure;
 mod mend;
 mod own;
 mod plan;
+mod school;
 mod seats;
 mod serve;
 mod shapes;
@@ -77,6 +78,7 @@ const HELP: &str = "cách dùng:
   dt-teach glance <Fairy-Stockfish> <hạt giống> <thư mục> <dữ liệu...>    # điểm tĩnh của thầy, xem glance.rs
   dt-teach leaves <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # thế nằm giữa đường tính, chờ relabel
   dt-teach mend <bên> <giây> <nút> <hạt giống> <thư mục>    # ván mà bên thua được lùi về sửa, hai ghế thay nhau
+  dt-teach school <bên> <Fairy-Stockfish> <giây> <nút của mình> <nút của thầy> <hạt giống> <thư mục>    # đánh với thầy, thầy chấm mọi thế
   dt-teach turns <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # đứng bên thua, tìm chỗ ngoặt
   dt-teach shapes <tệp ra> <dữ liệu tự đấu...>    # nhóm quân nào hứa thắng mà thật ra hòa
   dt-teach starts <số khai cuộc> <hạt giống>    # bộ khai cuộc cho thước đo chung
@@ -144,6 +146,9 @@ fn main() -> ExitCode {
         }
         ["leaves", side, seconds, nodes, seed, dir, ref files @ ..] if !files.is_empty() => {
             leaves::run(side, seconds, nodes, seed, dir, files)
+        }
+        ["school", side, engine, seconds, ours, theirs, seed, dir] => {
+            school::run(side, engine, [seconds, ours, theirs, seed], dir)
         }
         ["mend", side, seconds, nodes, seed, dir] => mend::play(side, seconds, nodes, seed, dir),
         ["turns", side, seconds, nodes, seed, dir, ref files @ ..] if !files.is_empty() => {
