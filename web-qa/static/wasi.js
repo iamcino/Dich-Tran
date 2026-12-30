@@ -1,3 +1,5 @@
+// Mô-đun nhỏ nhất có một lệnh SIMD: một hàm trả về `i8x16.splat(0)`.
+const SIMD=new Uint8Array([0,97,115,109,1,0,0,0, 1,5,1,96,0,1,123, 3,2,1,0, 10,8,1,6,0,65,0,253,15,11]);
 // Minimal imports used by the compiled Rust wasi reactor; no filesystem or network capabilities.
 export async function openEngine(url = new URL("./engine.wasm", import.meta.url)) {
   let exp;
@@ -27,7 +29,12 @@ export async function openEngine(url = new URL("./engine.wasm", import.meta.url)
   }};
   const response=await fetch(url);
   if(!response.ok) throw new Error("Không tải được bộ máy Rust ("+response.status+")");
-  const result=await WebAssembly.instantiate(await response.arrayBuffer(),imports);
+  let result;
+  try { result=await WebAssembly.instantiate(await response.arrayBuffer(),imports); }
+  catch(error) {
+    if(WebAssembly.validate(SIMD)) throw error;
+    throw Object.assign(new Error("Trình duyệt này quá cũ, hãy cập nhật rồi mở lại"),{outdated:true});
+  }
   exp=result.instance.exports;
   if(exp._initialize)exp._initialize();
   return exp;

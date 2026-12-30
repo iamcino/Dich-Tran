@@ -495,8 +495,12 @@ Các mức, bảy người chơi giả, phần điểm của người chơi sau 
 Tăng tốc cùng đợt, không đổi nước nào (so 200 thế ở 20.000 nút, ra y hệt): nhớ điểm mạng của thế vừa gặp trong bảng 1 MB mỗi luồng, Tướng
 đi thì chỉ tính lại góc nhìn của bên đó, dò Mã chiếu bằng bảng. Bản 512 nút nhanh thêm chừng 1%, bản rộng chừng 6%.
 
-Bản web: 264 nghìn nút mỗi giây với mạng cũ, 221 nghìn với mạng rộng. Dựng thêm `-C target-feature=+simd128` thì được 526 nghìn, nhưng
-trình duyệt trước năm 2023 (Safari trước 16.4) sẽ không mở được, nên để riêng chờ Cino chọn. Đo bằng Node, một thế khai cuộc đi tiếp 12 nước.
+Trang web có máy chơi chạy trong trình duyệt (`web-qa`): 264 nghìn nút mỗi giây với mạng cũ, 215 tới 222 nghìn với mạng rộng. Cino chọn "Chỉ bản
+nhanh" (2026-12-30): dựng với `-C target-feature=+simd128`, được 498 tới 527 nghìn, 12 nước ở 60.000 nút ra y hệt cả nước lẫn điểm. Đổi lại
+Safari trước 16.4 không mở được và thấy một câu báo trình duyệt quá cũ. Đo bằng Node.
+
+Bản web đủ (`web-full`) thì máy chơi chạy trên máy chủ, có AVX2, nên không chậm như trên. SIMD ở đó chỉ giúp vẽ bàn, vì vậy `web-full/build.mjs`
+đặt `DT_WEB_SIMD=0` để máy cũ vẫn mở được.
 
 ### Tìm nước đi ngược lúc đánh
 

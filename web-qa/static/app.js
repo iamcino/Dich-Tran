@@ -228,4 +228,4 @@ try{
   e=await openEngine();soundDesk=new SoundDesk(e,prefs,savePrefs,$("voiceStatus"),$("musicStatus"));applyPrefs();e.dt_materials(prefs.board,prefs.piece);$("loading").hidden=true;
   for(const id of ["new","quick","flip","boardMaterial","pieceMaterial"])$(id).disabled=false;
   start(configFromUI());
-}catch(error){$("loading").textContent="Không mở được bản web";$("status").textContent="Lỗi tải WebAssembly";setHint(String(error.message||error));}
+}catch(error){$("loading").textContent=error.outdated?error.message:"Không mở được bản web";$("status").textContent="Lỗi tải WebAssembly";setHint(String(error.message||error));}
