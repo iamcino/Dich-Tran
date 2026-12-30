@@ -234,6 +234,18 @@ impl Position {
         (!self.board().iter().any(attacks)).then(|| Outcome::draw(Reason::NoWinningChance))
     }
 
+    /// Bên phải đổi nước nếu hai bên cứ đi mãi vòng nối lần xuất hiện trước của thế này với lần này.
+    /// Trống khi không ai phạm, khi thế chưa lặp, và ở luật thường, nơi lặp là hòa. Để engine thấy trước
+    /// phán quyết ngay từ vòng đầu, thay vì đợi thế lặp đủ số lần.
+    pub fn loop_offender(&self, ruleset: Ruleset) -> Option<Color> {
+        let offender = match ruleset {
+            Ruleset::CasualV1 => return None,
+            Ruleset::Wxf2018 => wxf::offender,
+            Ruleset::Cxa2020 => cxa::offender,
+        };
+        offender(&self.plies_since_repetition(1)?)
+    }
+
     /// Bên phạm luật suốt các vòng nối `times` lần xuất hiện gần nhất của thế
     /// hiện tại thì thua.
     fn perpetual_loss(

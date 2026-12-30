@@ -29,6 +29,8 @@ macro_rules! tune {
 }
 
 tune! {
+    /// Luật thi đấu: thấy trước vòng lặp nào là đuổi dai thì thua, thay vì coi là hòa.
+    chase = 1, 0, 1;
     /// Bù điểm tĩnh theo cấu trúc Tốt, phần 1024.
     fix_soldiers = 110, 0, 2048;
     /// Bù điểm tĩnh theo quân của từng bên.
