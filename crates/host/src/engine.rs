@@ -217,12 +217,30 @@ pub(crate) fn job(
 
 /// Số luồng cho ghế máy. Máy dùng hết sức (`full`) thì nghĩ hết giờ, nên thêm luồng là mạnh hơn.
 /// Máy nương tay phải ra cùng nước trên mọi máy tính, nên luôn một luồng.
+///
+/// Trên máy người chơi thì chỉ bản Windows dùng nhiều nhân. Máy chủ web đặt [`SERVER_CORES`].
 pub(crate) fn threads(full: bool) -> NonZeroU16 {
-    let cores = match full {
-        true if cfg!(windows) => std::thread::available_parallelism().map_or(1, |n| n.get()),
-        _ => 1,
-    };
-    share_of_cores(cores)
+    if !full {
+        return NonZeroU16::MIN;
+    }
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    match std::env::var(SERVER_CORES)
+        .ok()
+        .and_then(|n| n.parse().ok())
+    {
+        Some(most) => half_of_cores(cores, most),
+        None if cfg!(windows) => share_of_cores(cores),
+        None => NonZeroU16::MIN,
+    }
+}
+
+/// Biến môi trường do `web-full/gateway.mjs` đặt: ghế máy được dùng nhiều nhất chừng này nhân.
+const SERVER_CORES: &str = "DT_ENGINE_CORES";
+
+/// Máy chủ còn phải trả lời nhiều người cùng lúc, nên một ván không dùng quá nửa số nhân.
+fn half_of_cores(cores: usize, most: usize) -> NonZeroU16 {
+    let used = (cores / 2).min(most).min(8);
+    NonZeroU16::new(used as u16).unwrap_or(NonZeroU16::MIN)
 }
 
 /// Luôn chừa ít nhất một nhân cho phần còn lại của máy. Máy nhiều nhân thường đếm gấp đôi số nhân
@@ -322,6 +340,10 @@ mod tests {
         let used = [0, 1, 2, 3, 4, 6, 8, 16, 64].map(|n| share_of_cores(n).get());
         assert_eq!(used, [1, 1, 1, 2, 3, 3, 4, 8, 8]);
         assert_eq!(threads(false).get(), 1);
+        let used = [0, 1, 2, 3, 4, 8, 64].map(|n| half_of_cores(n, 8).get());
+        assert_eq!(used, [1, 1, 1, 1, 2, 4, 8]);
+        assert_eq!(half_of_cores(16, 3).get(), 3);
+        assert_eq!(half_of_cores(16, 0).get(), 1);
     }
 
     #[test]
