@@ -76,15 +76,14 @@ export class MusicDesk {
     ["Khai Cuộc","khai-cuoc.mp3"],
     ["Tàn Cuộc Tĩnh Tâm","tan-cuoc-tinh-tam.mp3"],
     ["Cờ Úp Cao Trào","co-up-cao-trao.mp3"],
-    ["Trúc Vân","truc-van.mp3"],
-    ["Tĩnh Án","tinh-an.mp3"],
   ];
   static scenes={battle:0,lobby:1,puzzle:2,co_up:3};
   constructor(prefs,save,status){
     this.prefs=prefs;this.save=save;this.status=status;this.audio=null;this.gesture=false;this.generation=0;this.pending=false;this.scene=null;
-    // Old releases stored 0/1 (Truc Van/Tinh An). New explicit choices
-    // use the stable filename, never the current playlist position.
-    const saved=Number.isInteger(prefs.musicTrack)?["truc-van.mp3","tinh-an.mp3"][Math.abs(prefs.musicTrack)%2]:prefs.musicTrack;
+    // Retired tracks and legacy numeric choices fall back to the first
+    // active scene without changing stored preferences. Stable filenames
+    // still restore valid explicit choices.
+    const saved=typeof prefs.musicTrack==="string"?prefs.musicTrack:null;
     const index=MusicDesk.tracks.findIndex(([,file])=>file===saved);
     this.track=index<0?0:index;this.restoreChoice=index>=0;
     this.update();

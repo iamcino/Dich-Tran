@@ -1,5 +1,5 @@
 import {spawnSync} from "node:child_process";
-import {cpSync,mkdirSync,readFileSync,writeFileSync} from "node:fs";
+import {cpSync,mkdirSync,readFileSync,writeFileSync,rmSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -18,6 +18,8 @@ cpSync(join(target,"wasm32-wasip1","release","dt_web_qa.wasm"),join(dist,"engine
 const files= [["Men-Su-48.png","logo.png"],["Men-Su-512.png","logo-full.png"],["fonts/DichTranThuTich-Medium.ttf","thutich.ttf"],["fonts/DichTranThuTich-SemiBold.ttf","thutich-bold.ttf"],["fonts/OFL-Thu-Tich.txt","OFL-Thu-Tich.txt"]];
 for(const [file,name] of files)cpSync(join(root,"assets","brand",file),join(dist,name));
 cpSync(join(root,"crates/audio/assets/VOICE-CREDITS.md"),join(dist,"VOICE-CREDITS.md"));
+// Replace generated music assets, including files retired since the last build.
+rmSync(join(dist,"music"),{recursive:true,force:true});
 cpSync(join(root,"crates/audio/assets/music"),join(dist,"music"),{recursive:true});
 const revision=spawnSync("git",["rev-parse","HEAD"],{cwd:root,encoding:"utf8"}).stdout?.trim();
 const head=/^[0-9a-f]{40}$/.test(revision||"")?revision:"local";

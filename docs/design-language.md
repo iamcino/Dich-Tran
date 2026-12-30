@@ -283,6 +283,6 @@ không dùng nét thư pháp mảnh. Mặt bàn, thành dưới và bóng tiếp
 một contour bo tròn được chiếu phối cảnh; không có đa giác góc nhọn
 chồng sau mặt bảng. Tọa độ giao điểm và kích thước hit target giữ nguyên.
 
-Phần nhạc nền là kênh riêng (Trúc Vân, Tĩnh Án, Cino đã duyệt dùng tạm).
+Phần nhạc nền là kênh riêng, gồm bốn bản Hào Khí đã được Cino duyệt.
 Âm lượng mặc định nhỏ; có bật/tắt, âm lượng và chuyển bản. Không làm ngắt
 tiếng quân/lời xướng, không lấy tiếng từ mạng. Bản web chỉ phát sau tương tác.
