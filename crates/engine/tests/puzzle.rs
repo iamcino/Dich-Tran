@@ -799,6 +799,28 @@ fn working_backward_gives_a_whole_proof() {
     assert_eq!(verify_win(&start, CASUAL, &tree).unwrap().moves, moves);
 }
 
+/// Đỏ sắp chiếu hết, Đen chỉ sống được nhờ Xe chiếu mãi: luật thi đấu xử Đen thua, luật thường thì hòa.
+#[test]
+fn a_defender_who_must_check_for_ever_loses_only_under_tournament_rules() {
+    let fen = "3P1k3/4P4/b2Pb4/5P3/9/3p5/9/4r1p2/9/C1C1K4 w - - 0 1";
+    let start = Position::from_fen(fen).unwrap();
+    let wxf = Terms {
+        ruleset: dt_rules::Ruleset::Wxf2018,
+        ..CASUAL
+    };
+    let mut searcher = Model::bundled().searcher(8 << 20);
+    let mut guide = Guide::new(&mut searcher, wxf, 5_000, 10_000);
+    let (_, tree) = guide.prove(&start, 50_000).unwrap();
+    assert!(needs_ruling(&tree));
+    let games = verify_by_playing(&start, wxf, &tree, 1_000_000).unwrap();
+    assert!(games.is_some_and(|games| games > 50));
+    // Cây này không bao giờ được nhận là lời giải của luật thường.
+    assert!(verify_win(&start, CASUAL, &tree).is_err());
+    assert!(verify_by_playing(&start, CASUAL, &tree, 1_000_000).is_err());
+    let mut guide = Guide::new(&mut searcher, CASUAL, 5_000, 10_000);
+    assert!(guide.prove(&start, 50_000).is_none());
+}
+
 /// Độ khó ghi trong tệp là độ khó `rate` đo được. Đo lại vài thế mỗi tệp, cả ba mức.
 #[test]
 fn difficulty_follows_the_effort_to_see_the_win() {
