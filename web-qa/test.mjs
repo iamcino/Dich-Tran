@@ -49,3 +49,15 @@ for(let k=1;k<=4;k++){
   assert.equal(new TextDecoder().decode(new Uint8Array(e.memory.buffer,p,4)),"RIFF");
 }
 console.log("PASS: compact touch, physical move interpolation, shared PCM, immutable history");
+// Trình duyệt không có SIMD phải thấy một câu dễ hiểu thay vì lỗi biên dịch.
+{
+ const {openEngine}=await import("./static/wasi.js");
+ const {fetch:load}=globalThis,{instantiate,validate}=WebAssembly;
+ globalThis.fetch=async()=>({ok:true,arrayBuffer:async()=>bytes});
+ try{
+  WebAssembly.instantiate=async()=>{throw new WebAssembly.CompileError("invalid opcode 0xfd");};
+  await assert.rejects(openEngine("x"),error=>error instanceof WebAssembly.CompileError);
+  WebAssembly.validate=()=>false;
+  await assert.rejects(openEngine("x"),error=>error.outdated&&error.message.includes("quá cũ"));
+ }finally{globalThis.fetch=load;Object.assign(WebAssembly,{instantiate,validate});}
+}

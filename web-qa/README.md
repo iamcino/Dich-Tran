@@ -13,6 +13,8 @@ node web-qa/test.mjs
 node web-qa/serve.mjs
 ```
 
+Bản này dựng với lệnh SIMD của WebAssembly, cần Chrome 91, Firefox 89 hay Safari 16.4 trở lên. Đặt `DT_WEB_SIMD=0` khi dựng thì mở được trên trình duyệt cũ hơn, đổi lại máy chơi nghĩ chậm hơn hai lần.
+
 Mở http://127.0.0.1:4173/. Lần đầu cần tải dependency Rust. Để thử trên điện thoại, triển khai thư mục `web-qa/dist` trên một static host được phép; không phải mở công khai dữ liệu native. Browser QA không cần backend.
 
 ## Phạm vi
