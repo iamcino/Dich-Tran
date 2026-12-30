@@ -137,7 +137,7 @@ pub fn play(
             env!("CARGO_MANIFEST_DIR"),
             "/Cargo.toml"
         ))),
-        nodes: nodes.to_string(),
+        nodes: crate::nodes_noted(nodes),
         seed: first.to_string(),
         from: Vec::new(),
     };

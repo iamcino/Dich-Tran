@@ -1,8 +1,8 @@
 {
   "format": "dt-plan-1",
-  "sha256": "f4105ce0337df6082e2c8762fc2145885532a3a2d0ccc5cb03a6603492b96d42",
-  "spots": 2509,
-  "model": "net-45ac34ad7fac2190",
+  "sha256": "232ade54171d27151bea4b9fd596d463c1eacb70c1926cf26bc94f2bda488509",
+  "spots": 2796,
+  "model": "net-0aa2c39a6101bf0f",
   "ruleset": "casual-v1",
   "recipe": {
     "tool": "dt-teach plan",

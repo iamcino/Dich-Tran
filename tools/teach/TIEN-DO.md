@@ -517,6 +517,25 @@ Safari trước 16.4 không mở được và thấy một câu báo trình duy�
 
 Bản web đủ (`web-full`) thì máy chơi chạy trên máy chủ, có AVX2, nên không chậm như trên. SIMD ở đó giúp vẽ bàn nhanh hơn chừng 17%. Cino muốn
 "Ưu tiên nhanh, mạnh" (2026-12-30), nên cả hai bản web đều dựng với SIMD và cùng nhắc khi trình duyệt quá cũ.
+### Mạng rộng học ván của chính nó (chặng 5)
+
+`rong3` tự đánh ra bài mới: 8.045.297 thế ván hai ghế cùng sửa (`mend`), 8.979.616 thế ván thường (`own`), 64.829.441 thế giữa đường tính
+của những ván đó (`leaves`, `glance`). Học ba vòng thế giữa đường tính rồi bốn vòng mọi kho, ra `r5` (`net-0aa2c39a6101bf0f`).
+Thắng-hòa-thua của `r5`:
+
+| Đối thủ | Giới hạn | Đợt | Thắng-hòa-thua |
+|---|---|---|---|
+| `rong3`, trung cuộc và khai cuộc | 8.000 nút | 191 | 305-663-232 |
+| `rong3`, cổng nhận mạng | 20.000 nút | 192 | 180-521-99 |
+| `rong3` | 0,1 giây | 193 | 76-267-57 |
+| Engine đối chứng, luật thường | 0,1 giây | 81 | 1-82-17 (`rong3`: 2-78-20) |
+| Engine đối chứng, luật thi đấu | 0,1 giây | 81 | 3-13-84 (`rong3`: 1-12-87) |
+
+Kỳ Tiên với kho khai cuộc dựng lại (2.796 thế), so với bản trong ứng dụng, 0,1 giây: trước người chắc tay (đợt 66, 200 ván mỗi bản) 57-138-5
+so với 69-112-19; trước người đi vội 20% (đợt 51, 120 ván mỗi bản) 99-21-0 so với 95-25-0. Bớt thua, số ván thắng chưa hơn rõ.
+
+Luật thi đấu là chỗ yếu nhất: 82 ván hòa ở luật thường phần lớn nhờ lặp thế, mất lối đó thì thua gần hết, đều do bị chiếu hết hoặc hết nước.
+Từ đây `LUAT=wxf` cho `own`, `mend`, `leaves` và `trial` đánh theo luật thi đấu, bản kê ghi `nut = 1000 wxf`.
 
 ### Tìm nước đi ngược lúc đánh
 

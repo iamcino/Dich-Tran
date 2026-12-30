@@ -1,14 +1,14 @@
 {
-  "id": "net-45ac34ad7fac2190",
+  "id": "net-0aa2c39a6101bf0f",
   "eval_version": 1,
   "engine_version": "0.1.0",
   "ruleset": "casual-v1",
-  "parent": "net-ab808f16285db7b7",
-  "samples": 39941732,
+  "parent": "net-097e016a211dbd58",
+  "samples": 55684018,
   "recipe": {
     "epochs": 4,
     "batch": 4096,
-    "rate": 0.0004,
+    "rate": 0.0003,
     "trust": 0.7,
     "width": 300.0,
     "seed": 1,
@@ -17,11 +17,11 @@
   "gate_nodes": 20000,
   "verdict": {
     "pairs": 400,
-    "wins": 239,
-    "draws": 464,
-    "losses": 97,
-    "score": 0.58875,
-    "low": 0.568711,
-    "high": 0.608789
+    "wins": 180,
+    "draws": 521,
+    "losses": 99,
+    "score": 0.550625,
+    "low": 0.532596,
+    "high": 0.568654
   }
 }

@@ -9,7 +9,7 @@ use std::{
     path::Path,
     process::ExitCode,
     sync::{
-        Mutex,
+        LazyLock, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     thread,
@@ -179,8 +179,23 @@ fn main() -> ExitCode {
     }
 }
 
+/// Luật cho mọi ván của công cụ này: luật thường, hoặc luật thi đấu khi có `LUAT=wxf`.
 fn terms() -> Terms {
-    Terms::new(Ruleset::CasualV1, Pace::Standard)
+    static WXF: LazyLock<bool> =
+        LazyLock::new(|| std::env::var("LUAT").is_ok_and(|word| word == "wxf"));
+    let rules = match *WXF {
+        true => Ruleset::Wxf2018,
+        false => Ruleset::CasualV1,
+    };
+    Terms::new(rules, Pace::Standard)
+}
+
+/// Số nút ghi vào bản kê, kèm luật khi không phải luật thường.
+fn nodes_noted(nodes: u64) -> String {
+    match terms().ruleset {
+        Ruleset::Wxf2018 => format!("{nodes} wxf"),
+        _ => nodes.to_string(),
+    }
 }
 
 /// Số việc làm cùng lúc: mỗi nhân một việc, hoặc `CINO_JOBS` khi mỗi việc tự dùng nhiều nhân.
