@@ -704,7 +704,22 @@ Chấm đúng hơn hẳn mà điểm trận gần như không đổi, nên soi l
 - 236 thế ở lượt của Fairy-Stockfish: nhớ các nước trước thì nó mất 0,43%, tìm mới 0,68%; mình 0,71% và 0,96%. Nó sâu 13,3 lượt ở 45.000 nút, mình 11,6
   lượt ở 75.000 nút.
 
-Vậy phần kém còn lại nghiêng về cách tìm nhiều hơn cách chấm. Đang thi 16 cách chỉnh ở 60.000 nút trên 4.997 thế lấy từ ván với thầy.
+Vậy phần kém còn lại nghiêng về cách tìm nhiều hơn cách chấm. Thi trên 4.997 thế lấy từ ván với thầy (`that5000.txt`, luật thi đấu, 60.000 nút, thầy
+nhìn 200.000 nút chấm), phần thắng hơn `r5` tính theo điểm phần trăm, sai số chừng 0,06:
+
+| Cách tìm | Hơn mốc | Cách tìm | Hơn mốc |
+|---|---|---|---|
+| `late_cut=2200` | +0,058 | `razor=250` | +0,009 |
+| `late_captures=512` | +0,047 | `no_hint=6` | −0,011 |
+| `probe=200` | +0,036 | `pass_base=4` | −0,013 |
+| `margin_depth=8` | +0,032 | `single=7,single_gap=32` | −0,015 |
+| `deeper=40` | +0,032 | `quiet_count=12` | −0,016 |
+| `hint_low=1` | +0,018 | `checks=1` | −0,023 |
+| `few_replies=2` | +0,013 | `late_slope=200` | −0,047 |
+| `late_history=8000` | +0,010 | `late_slope=260,late_base=0,late_main=900` | −0,048 |
+
+Gộp `margin_depth=8,probe=200,late_captures=512` được +0,034, không cộng dồn. Riêng mạng `r7a` với cách tìm cũ được **+0,083 ± 0,077**. Vặn số của
+cách tìm không còn lợi; học với thầy thì có, nên chặng 8 lặp lại từ `r7a`.
 
 ### Mạng của đợt này
 
