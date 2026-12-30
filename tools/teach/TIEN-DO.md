@@ -162,6 +162,19 @@ không đổi giữa các chặng. Số đo bằng cách khác, kể cả các b
 $T measure 100ms 1 64 khai-cuoc-do.txt cino=<cino-uci> <loại>=<engine>      # và lại với 100ms@wxf
 ```
 
+Lượt 1, 2026-12-30, thắng-hòa-thua nhìn từ bên đứng trước:
+
+| Cặp | Luật thường | Luật thi đấu |
+|---|---|---|
+| PR 65 gặp Fairy-Stockfish | 14-76-10 | 2-30-68 |
+| PR 62 gặp Fairy-Stockfish | 7-79-14 | 4-33-63 |
+| PR 65 gặp engine đối chứng | 0-86-14 | 0-16-84 |
+| PR 62 gặp engine đối chứng | 0-72-28 | 0-15-85 |
+| Fairy-Stockfish gặp engine đối chứng | 1-27-72 | 2-30-68 |
+
+Hai bên dùng 92 tới 99 ms mỗi nước ở mọi cặp. Ở luật thường 70 tới 78 ván hòa là do lặp thế. Hai engine kia không coi đuổi dai là hòa nên
+bỏ lỡ lối hòa mà luật thường cho; vì vậy luật thi đấu nói đúng sức hơn. Chưa đo: PR 49, 54, 60 và dòng 1 giây.
+
 ## Nhiều nhân và phần tăng tốc của PR 50 (2026-12-29, PR 49)
 
 Các luồng dùng chung bảng chuyển vị không khóa. 0,1 giây mỗi nước, luật thường, so với một luồng: hai luồng
