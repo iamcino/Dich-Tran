@@ -224,7 +224,10 @@ pub(crate) fn threads(full: bool) -> NonZeroU16 {
         return NonZeroU16::MIN;
     }
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    match std::env::var(SERVER_CORES).ok().and_then(|n| n.parse().ok()) {
+    match std::env::var(SERVER_CORES)
+        .ok()
+        .and_then(|n| n.parse().ok())
+    {
         Some(most) => half_of_cores(cores, most),
         None if cfg!(windows) => share_of_cores(cores),
         None => NonZeroU16::MIN,

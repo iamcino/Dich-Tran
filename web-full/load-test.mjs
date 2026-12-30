@@ -47,7 +47,7 @@ try{
  const think=async(x,level)=>{
   const made=await post('/api/host',{op:'create',match_id:'cores',setup:{ruleset:'casual-v1'},engine:{side:'black',level}},x.cookie);
   assert.equal(made.status,200);
-  const moved=await post('/api/host',{v:1,op:'move',match_id:'cores',expected_rev:made.value.snapshot.rev,request_id:crypto.randomUUID(),move:'a1a2'},x.cookie);
+  const moved=await post('/api/host',{v:1,op:'move',match_id:'cores',expected_rev:made.value.snapshot.rev,request_id:crypto.randomUUID(),move:'a0a1'},x.cookie);
   assert.ok(moved.status===200&&!moved.value.error&&!moved.value.failed);
   const answer=await post('/api/host',{op:'engine_move',match_id:'cores'},x.cookie);
   assert.ok(answer.status===200&&answer.value.receipt&&!answer.value.receipt.error);
