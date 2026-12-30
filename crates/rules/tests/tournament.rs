@@ -82,6 +82,23 @@ fn perpetual_chase_loses() {
     assert_eq!(repeat(&mut chasing(), CHASING, CXA), (loss, 4));
 }
 
+/// Ngay sau vòng đầu đã biết bên nào phải đổi nước.
+#[test]
+fn one_loop_shows_who_must_deviate() {
+    let once = |mut pos: Position, cycle: &str| {
+        for mv in cycle.split(' ') {
+            assert_eq!(pos.loop_offender(WXF), None);
+            pos.try_make(mv.parse().unwrap()).unwrap();
+        }
+        [Ruleset::CasualV1, WXF, CXA].map(|ruleset| pos.loop_offender(ruleset))
+    };
+    let red = [None, Some(Color::Red), Some(Color::Red)];
+    assert_eq!(once(checking(), CHECKING), red);
+    assert_eq!(once(chasing(), CHASING), red);
+    let idle = "h0g2 h9g7 g2h0 g7h9";
+    assert_eq!(once(Position::initial(), idle), [None; 3]);
+}
+
 #[test]
 fn idle_repetition_is_a_draw() {
     let cycle = "h0g2 h9g7 g2h0 g7h9";

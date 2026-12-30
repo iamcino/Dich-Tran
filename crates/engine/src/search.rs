@@ -701,6 +701,8 @@ pub(crate) struct Run<'a> {
     statics: Vec<Option<i32>>,
     /// Kết luận của luật thi đấu theo đường đi, vì phân xử vòng lặp rất chậm.
     verdicts: HashMap<u64, Option<Outcome>>,
+    /// Bên đuổi dai trong từng vòng lặp đã gặp.
+    chasers: HashMap<u64, Option<Color>>,
 }
 
 fn mix(x: u64) -> u64 {
@@ -794,6 +796,7 @@ impl<'a> Run<'a> {
             tried: vec![Vec::new(); MAX_PLY + 2],
             statics: vec![None; MAX_PLY + 2],
             verdicts: HashMap::new(),
+            chasers: HashMap::new(),
         };
         for mv in played {
             run.make(mv);
@@ -1364,6 +1367,23 @@ impl<'a> Run<'a> {
         Some(Value::historic(self.cycle_score(back, ply)))
     }
 
+    /// Bên đuổi dai trong vòng lặp từ `back` đến nút này. Hỏi luật tốn nhiều hơn cả một nút, mà cùng một
+    /// vòng thì gặp lại rất nhiều lần, nên nhớ theo các thế trong vòng.
+    fn chaser(&mut self, back: usize) -> Option<Color> {
+        let keys = self.frames[back + 1..].iter();
+        let cycle = keys.fold(0, |all, frame| mix(all ^ frame.key));
+        if let Some(&known) = self.chasers.get(&cycle) {
+            return known;
+        }
+        if self.chasers.len() >= MAX_VERDICTS {
+            self.chasers.clear();
+        }
+        let found = self.pos.loop_offender(self.terms.ruleset);
+        self.chasers.insert(cycle, found);
+        self.clock_due = true;
+        found
+    }
+
     fn verdict(&mut self, path: u64) -> Option<Outcome> {
         if let Some(&known) = self.verdicts.get(&path) {
             return known;
@@ -1408,7 +1428,7 @@ impl<'a> Run<'a> {
     }
 
     /// Điểm khi hai bên cứ đi mãi vòng lặp từ `back` đến nút này.
-    fn cycle_score(&self, back: usize, ply: usize) -> i32 {
+    fn cycle_score(&mut self, back: usize, ply: usize) -> i32 {
         if self.terms.ruleset == Ruleset::CasualV1 {
             return self.drawn(ply);
         }
@@ -1421,7 +1441,12 @@ impl<'a> Run<'a> {
         match (they, we) {
             (true, false) => PERPETUAL,
             (false, true) => -PERPETUAL,
-            _ => self.drawn(ply),
+            _ if self.options.tune.chase == 0 => self.drawn(ply),
+            _ => match self.chaser(back) {
+                Some(color) if color == self.pos.turn() => -PERPETUAL,
+                Some(_) => PERPETUAL,
+                None => self.drawn(ply),
+            },
         }
     }
 
