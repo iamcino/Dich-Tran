@@ -60,8 +60,10 @@ globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.
 const savedMachine=()=>{const {side,level,rule,control}=JSON.parse(storage.get('dt-full-prefs')||'{}');return {side,level,rule,control}};
 globalThis.devicePixelRatio=1;globalThis.ImageData=class {};globalThis.ResizeObserver=class{observe(){}};globalThis.matchMedia=()=>({matches:false});globalThis.confirm=()=>true;
 // Observe the real WASM render and pose calls without mocking match data.
-const instantiate=WebAssembly.instantiate;let motionTrace=null;
+const {instantiate,validate}=WebAssembly;let motionTrace=null,outdated=true;
+WebAssembly.validate=(...args)=>!outdated&&validate(...args);
 WebAssembly.instantiate=async(...args)=>{
+ if(outdated)throw new WebAssembly.CompileError('invalid opcode 0xfd');
  const result=await instantiate(...args),e=result.instance.exports;let pose=-1;
  const exports={...e,dt_motion_ms(ms){pose=ms;return e.dt_motion_ms(ms)},dt_render(w,h){
   if(motionTrace)motionTrace.push({ply:e.dt_ply(),pose});return e.dt_render(w,h);
@@ -87,6 +89,9 @@ async function start(mode,side='red',rule='0',control='none',opponent='local',le
 try{
  await import('./dist/full.js');
  assert.equal(storage.has('dt-full-prefs'),false,'initial render must not save preferences');
+ // Trình duyệt không có SIMD chỉ thấy câu nhắc cập nhật, không có nút thử lại và chưa gọi máy chủ.
+ assert.match(el('connectionStatus').textContent,/quá cũ/);assert.equal(el('connectionRetry').hidden,true);assert.equal(sessionRequests,0);
+ outdated=false;click('connectionRetry');await wait(()=>!el('connectionRetry').disabled&&sessionRequests===1);
  assert.equal(el('mainMenu').hidden,false);assert.equal(el('connectionNotice').hidden,false);assert.ok(el('menuQuick').disabled);
  assert.match(el('connectionStatus').textContent,/quá nhiều yêu cầu/);assert.equal(el('connectionRetry').hidden,false);
  click('connectionRetry');await wait(()=>/đang bận/.test(el('connectionStatus').textContent)&&!el('connectionRetry').disabled);assert.ok(el('menuQuick').disabled);

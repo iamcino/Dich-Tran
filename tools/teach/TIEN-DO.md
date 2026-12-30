@@ -499,8 +499,8 @@ Trang web có máy chơi chạy trong trình duyệt (`web-qa`): 264 nghìn nút
 nhanh" (2026-12-30): dựng với `-C target-feature=+simd128`, được 498 tới 527 nghìn, 12 nước ở 60.000 nút ra y hệt cả nước lẫn điểm. Đổi lại
 Safari trước 16.4 không mở được và thấy một câu báo trình duyệt quá cũ. Đo bằng Node.
 
-Bản web đủ (`web-full`) thì máy chơi chạy trên máy chủ, có AVX2, nên không chậm như trên. SIMD ở đó chỉ giúp vẽ bàn, vì vậy `web-full/build.mjs`
-đặt `DT_WEB_SIMD=0` để máy cũ vẫn mở được.
+Bản web đủ (`web-full`) thì máy chơi chạy trên máy chủ, có AVX2, nên không chậm như trên. SIMD ở đó giúp vẽ bàn nhanh hơn chừng 17%. Cino muốn
+"Ưu tiên nhanh, mạnh" (2026-12-30), nên cả hai bản web đều dựng với SIMD và cùng nhắc khi trình duyệt quá cũ.
 
 ### Tìm nước đi ngược lúc đánh
 

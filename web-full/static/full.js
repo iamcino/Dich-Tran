@@ -19,6 +19,7 @@ function showNotice(text,retry=false,expired=false){
  $("connectionRetry").textContent=expired?"Tải lại trang":"Thử kết nối lại";
 }
 function connectionMessage(err){
+ if(err.outdated)return err.message;
  if(!(err instanceof HostTransportError))return "Chưa mở được kỳ đài. Kiểm tra kết nối rồi thử lại.";
  if(err.status===401)return "Phiên khách đã hết hạn hoặc không còn khả dụng. Tải lại trang chỉ khi muốn mở phiên mới; ván lưu thuộc phiên cũ.";
  if(err.status===429)return "Kỳ đài nhận quá nhiều yêu cầu. Chờ một lát rồi thử kết nối lại.";
@@ -27,8 +28,8 @@ function connectionMessage(err){
 }
 function connectionFailure(err){
  ready=false;pointer=null;
- showNotice(connectionMessage(err),true,err instanceof HostTransportError&&err.status===401);
- $("menuStatus").textContent="Chưa kết nối được kỳ đài.";
+ showNotice(connectionMessage(err),!err.outdated,err instanceof HostTransportError&&err.status===401);
+ $("menuStatus").textContent=err.outdated?"Trình duyệt quá cũ.":"Chưa kết nối được kỳ đài.";
 }
 
 const contributions=new Map();let contributionKey=null;
