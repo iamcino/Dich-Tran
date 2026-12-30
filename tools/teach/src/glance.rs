@@ -28,7 +28,7 @@ pub fn run(engine: &str, seed: &str, dir: &str, files: &[&str]) -> Result<()> {
     let net = uci::network(home).map_err(|e| e.to_string())?;
     fs::create_dir_all(dir)?;
     let total = AtomicU64::new(0);
-    let threads = crate::cores() as usize;
+    let threads = crate::cores();
     everywhere(|worker| {
         let mut child = Command::new(&engine)
             .current_dir(home)

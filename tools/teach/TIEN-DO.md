@@ -148,6 +148,20 @@ sâu 39%, và chỉ 1,1% trong đó phải tìm lại. Nhưng 20 cách giảm v�
 **Nhãn của thầy:** thế chấm ở 100 nút lệch 9,7% so với 100.000 nút, ở 1.000 nút 6,9%, 3.000 nút 5,4%,
 10.000 nút 4,0%. Dữ liệu cũ chấm ở 60 tới 200 nút. `dt-teach relabel` chấm lại sâu hơn.
 
+## Thước đo chung
+
+Cino, 2026-12-30: "Ưu tiên cùng sức mạnh để chấm điểm và đấu với engine khác cùng thang đo". Từ đây số báo cáo lấy từ một cách đo duy nhất,
+không đổi giữa các chặng. Số đo bằng cách khác, kể cả các bảng `duel` và `trial` trong tệp này, không so được với bảng dưới.
+
+- Mọi engine chạy ở tiến trình riêng qua UCI, bản của mình là `cino-uci` dựng đúng như bản phát hành ở commit đã merge, không gài, không kho khai cuộc.
+- Mỗi bên một nhân, 0,1 giây mỗi nước, bảng nhớ 64 MB, bốn bàn cùng lúc trên máy bốn nhân, máy không chạy việc khác.
+- 50 khai cuộc trong `khai-cuoc-do.txt`, mỗi khai cuộc hai ván đổi màu, trọng tài của dự án xử, quá 300 lượt thì hòa.
+- Đo cả luật thường lẫn luật thi đấu. Dòng thứ hai ở 1 giây mỗi nước khi máy rảnh.
+
+```sh
+$T measure 100ms 1 64 khai-cuoc-do.txt cino=<cino-uci> <loại>=<engine>      # và lại với 100ms@wxf
+```
+
 ## Nhiều nhân và phần tăng tốc của PR 50 (2026-12-29, PR 49)
 
 Các luồng dùng chung bảng chuyển vị không khóa. 0,1 giây mỗi nước, luật thường, so với một luồng: hai luồng

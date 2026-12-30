@@ -14,6 +14,8 @@ use dt_rules::Move;
 pub enum Teacher {
     Fairy,
     Pikafish,
+    /// Engine của dự án, bản dựng nào cũng được, qua `cino-uci`. Không bao giờ là thầy.
+    Cino,
 }
 
 impl Teacher {
@@ -22,6 +24,7 @@ impl Teacher {
         match self {
             Teacher::Fairy => "fairy",
             Teacher::Pikafish => "pikafish",
+            Teacher::Cino => "cino",
         }
     }
 
@@ -61,7 +64,7 @@ impl Uci {
         // Thiếu mạng thì Fairy-Stockfish lặng lẽ dùng cách chấm cũ, yếu hơn nhiều.
         let net = match teacher {
             Teacher::Fairy => Some(network(dir)?),
-            Teacher::Pikafish => None,
+            Teacher::Pikafish | Teacher::Cino => None,
         };
         let mut child = Command::new(&path)
             .current_dir(dir)
@@ -158,7 +161,7 @@ impl Uci {
     /// Fairy-Stockfish đếm hàng từ 1, dự án và Pikafish đếm từ 0.
     pub fn write(&self, mv: Move) -> String {
         let text = mv.to_string();
-        if self.teacher == Teacher::Pikafish {
+        if self.teacher != Teacher::Fairy {
             return text;
         }
         let square = |s: &str| format!("{}{}", &s[..1], s[1..].parse::<u8>().unwrap_or(0) + 1);
@@ -166,7 +169,7 @@ impl Uci {
     }
 
     fn read(&self, text: &str) -> Result<Move, Box<dyn Error>> {
-        if self.teacher == Teacher::Pikafish {
+        if self.teacher != Teacher::Fairy {
             return text.parse().map_err(|_| format!("nước lạ: {text}").into());
         }
         let split = text[1..]

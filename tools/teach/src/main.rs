@@ -30,6 +30,7 @@ mod glance;
 mod lab;
 mod leaves;
 mod levels;
+mod measure;
 mod mend;
 mod own;
 mod plan;
@@ -76,6 +77,8 @@ const HELP: &str = "cách dùng:
   dt-teach mend <bên> <giây> <nút> <hạt giống> <thư mục>    # ván mà bên thua được lùi về sửa, hai ghế thay nhau
   dt-teach turns <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # đứng bên thua, tìm chỗ ngoặt
   dt-teach shapes <tệp ra> <dữ liệu tự đấu...>    # nhóm quân nào hứa thắng mà thật ra hòa
+  dt-teach starts <số khai cuộc> <hạt giống>    # bộ khai cuộc cho thước đo chung
+  dt-teach measure <giờ[@wxf]> <số nhân> <MB> <tệp khai cuộc> <loại=tệp> <loại=tệp>    # thước đo chung, xem measure.rs
   dt-teach speed <bên> <giới hạn>
   dt-teach ladder <cặp ván> <đợt> <bên...>    # từng nấc sức hơn nhau bao nhiêu điểm
   dt-teach climb <easy|medium|hard|auto> <số ván> <số lần> <người chơi giả...>    # máy theo họ có kịp không
@@ -157,6 +160,10 @@ fn main() -> ExitCode {
         ["depths", limit, fens, ref sides @ ..] => exam::depths(limit, fens, sides),
         ["lure", limit, fens, judge, nodes, ref sides @ ..] if !sides.is_empty() => {
             exam::lure(limit, fens, judge, nodes, sides)
+        }
+        ["starts", count, seed] => measure::starts(count, seed),
+        ["measure", limit, threads, hash, file, ours, theirs] => {
+            measure::run(limit, threads, hash, file, ours, theirs)
         }
         ["speed", side, limit] => arena::speed(side, limit),
         ["spsa", start, names, limit, steps, seed, log] => {
