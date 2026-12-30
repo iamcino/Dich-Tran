@@ -436,6 +436,22 @@ Chỉnh 27 con số của cách tìm cho mạng này bằng 8.000 ván `spsa`, 1
 **Bẫy khi dạy nối tiếp.** Phần để riêng của đợt sau có thế mà mạng cha đã học, nên sai số lúc chưa luyện thấp giả và `tune` trả lại đúng
 mạng cha. `CUOI=1` lấy vòng cuối, rồi để trận đấu phân xử. `XAO=1` rải phần để riêng khắp mọi kho.
 
+### Kho khai cuộc phải dựng lại khi đổi mạng
+
+Kỳ Tiên trên mạng rộng với kho cũ (dựng bằng `net-0db257f4c20e6cae`, ba đời mạng trước) kém bản không kỹ năng khi gặp người chắc tay: kho
+bắt mạng mạnh đi theo ý mạng yếu chừng năm nước mỗi ván. Dựng lại bằng chính mạng rộng, cùng lệnh `dt-teach plan - 40000 1500 0.5`, được
+2.509 thế thay vì 1.354. Đo 0,1 giây, 200 ván mỗi bản, thắng-hòa-thua:
+
+| Đối thủ | Đợt | Kho mới | Kho cũ | Không kỹ năng |
+|---|---|---|---|---|
+| Chắc tay | 62, kho cũ | | 40-145-15 | 52-139-9 |
+| Chắc tay | 62, kho mới | 64-115-21 | | 38-150-12 |
+| Chắc tay | 64 | 71-118-11 | 51-143-6 | |
+| Đi vội 20% | 51 | | 165-33-2 | 162-36-2 |
+| Đi vội 20%, chỉ 120 ván mỗi bản | 65 | 101-19-0 | 103-17-0 | |
+
+Mỗi lần thay `bundled.net` thì dựng lại `plan.bin` rồi đo lại bảng này.
+
 ### Vì sao nghĩ thêm mà ít khá lên
 
 2026-12-29, 1.000 thế từ ván thật, Fairy-Stockfish nhìn 200.000 nút chấm, phần thắng mất mỗi nước:
