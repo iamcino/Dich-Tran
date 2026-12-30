@@ -1,6 +1,6 @@
 # Nguồn của mạng kèm ứng dụng
 
-Mạng kèm ứng dụng hiện là `net-c229108204890df1`. Trang này ghi từng bước tạo ra nó, bước nào đã chứng minh và bằng cách nào. Mã đều là SHA-256.
+Mạng kèm ứng dụng hiện là `net-45ac34ad7fac2190`. Trang này ghi từng bước tạo ra nó, bước nào đã chứng minh và bằng cách nào. Mã đều là SHA-256.
 
 | Bước | Tệp | Mã |
 |---|---|---|
@@ -21,7 +21,17 @@ Mạng kèm ứng dụng hiện là `net-c229108204890df1`. Trang này ghi từn
 | Mạng học các thế khác nhau, mỗi thế một lần | `net-07bd3b71631781fb` | `07bd3b71631781fb41132840a844160a81de7de9620e48494f6bd55ce4600547` |
 | Ván hai ghế cùng sửa, 4.786.724 thế | 4 tệp `own-98800000000-*` | bản kê |
 | Ván thường cùng thời gian máy, 5.360.157 thế | 4 tệp `own-98900000000-*` | bản kê |
-| Mạng gộp hai nguồn đó | `net-c229108204890df1`, kèm ứng dụng từ PR này | `c229108204890df1d89050229b3017947a282a83fc3b73d0732a526990a1bb1b` |
+| Mạng gộp hai nguồn đó | `net-c229108204890df1`, kèm ứng dụng từ PR 60 | `c229108204890df1d89050229b3017947a282a83fc3b73d0732a526990a1bb1b` |
+| Thế nằm giữa đường tính, thầy chấm 400 nút, đợt đầu, 4.627.791 thế | 4 tệp `fairy-400-98600000000-*` | bản kê |
+| Học thêm đợt đầu | `net-f0b50cd9b05095d0` | `f0b50cd9b05095d0618338ccbfb4eba8859c92e73cd06bc78549a4994aa881d3` |
+| Đợt hai, thầy chấm 600 nút, 3.968.788 thế | 4 tệp `fairy-600-98610000000-*` | bản kê |
+| Học thêm đợt hai | `net-e9a69dbffe439fa0` | `e9a69dbffe439fa07cff5838cd1ceef367ffd88a48a7dc5092cc1d1babef20e1` |
+| 55.094.183 thế nằm giữa đường tính, điểm tĩnh của thầy | 4 tệp `fairy-0-98700000000-*` | bản kê |
+| Học cách nhìn một thoáng của thầy | `net-32446b50445b7f7b` | `32446b50445b7f7b97e72ee4fa200f06ccdf6243667ad6ce5638978b325c949a` |
+| Nới gấp đôi bằng `rong.py`, hạt giống 7 | tệp trung gian | `4ec527d183b9e40a5c5a76a30012de1daa1b9092578e3b76544680667fc039ba` |
+| Mạng rộng học cùng 55 triệu thế đó | `net-ab808f16285db7b7` | `ab808f16285db7b712c380383bf6a767a04a2392bf545453a8e11d011af755f6` |
+| Đợt ba thế giữa đường tính, thầy chấm 800 nút, 2.492.535 thế | 4 tệp `fairy-800-98630000000-*` | bản kê |
+| Mạng rộng học tiếp mọi kho | `net-45ac34ad7fac2190`, kèm ứng dụng từ PR này | `45ac34ad7fac2190994a98c504f489c9ce1c5cee9a30896e57336eae0bcf742c` |
 
 ## Đã chứng minh
 
@@ -31,6 +41,12 @@ Mạng kèm ứng dụng hiện là `net-c229108204890df1`. Trang này ghi từn
 - Vì vậy không có tệp thế nào khác góp vào hai mạng này.
 - **Các mạng sau** có bản kê do công cụ tự ghi lúc luyện, gồm mã mạng cha và mã từng tệp dữ liệu theo đúng thứ tự: `nguon/net-7866a4b88c0738e0.nguon` và `nguon/net-0ca8e04b17d52f8e.nguon`. Riêng `net-cea98fef7b7d929b` luyện trước khi có bản kê mạng, nên chỉ có lời ghi: `dt-teach tune <net-0db2…> ra.net 4 0.0001 1.0 <4 tệp own-7000000000> <4 tệp fairy-400-100>`. Chưa luyện lại các mạng này để so từng byte.
 - **Mạng `net-07bd3b71631781fb` rẽ nhánh từ `net-7866a4b88c0738e0`**, không qua mạng suy ngược ở trên, nhưng học đủ dữ liệu của mạng đó. Lệnh có `MOT=1`, tức mỗi thế chỉ học một lần: `dt-teach tune <net-7866…> ra.net 3 0.0001 1 <tệp theo thứ tự trong bản kê>`. Mạng kèm ứng dụng: `MOT=1 dt-teach tune <net-07bd…> ra.net 3 0.0001 kq0.3@sua+thuong2 <tệp theo thứ tự trong bản kê>`, tức riêng hai nguồn mới có 30% mục tiêu là kết quả ván.
+- **Mạng rộng.** `CUOI=1` là lấy vòng cuối, `MOT=1` là mỗi thế một lần. Thứ tự tệp như trong bản kê, 4 luồng:
+  - `CUOI=1 XAO=1 dt-teach tune <net-e9a69dbf…> ra.net 3 0.0005 1 <4 tệp fairy-0-98700000000>` ra `net-32446b50445b7f7b`;
+  - `python3 tools/teach/rong.py <net-32446b50…> rong.net 7`, chạy lại ra đúng từng byte;
+  - `CUOI=1 XAO=1 dt-teach tune rong.net ra.net 5 0.001 1 <4 tệp đó>` ra `net-ab808f16285db7b7`;
+  - `CUOI=1 XAO=1 MOT=1 dt-teach tune <net-ab808f16…> ra.net 4 0.0004 kq0.3@sua+thuong2 <tệp>` ra mạng kèm ứng dụng.
+- **Điểm tĩnh của thầy** lấy từ chính mạng thầy ở dòng đầu bảng, qua bản Fairy-Stockfish dựng trên máy luyện có thêm vài dòng để `eval` chỉ in một số. Bản dựng đó và mã của nó không nằm trong repo này.
 - Mọi điểm ngoài điểm do engine mình chấm đều từ mạng thầy ở dòng đầu bảng. Không có mạng thầy nào khác.
 
 - **Thế tự đấu do chính engine này chơi.** Chạy lại lệnh `dt-teach own - 1200 800 7000000000` ở commit `0d1578b` trong 4 giây đầu ra 12.865 thế, cả 12.865 có trong 4 tệp trên, đúng cả điểm và kết quả. Phần còn lại chưa chạy lại.

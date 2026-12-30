@@ -13,7 +13,7 @@ use dt_rules::{Color, Position};
 use crate::puzzle::sha256_hex;
 
 /// Số nút ẩn của mỗi góc nhìn.
-pub const HIDDEN: usize = 512;
+pub const HIDDEN: usize = 1024;
 /// Mỗi giai đoạn của ván, tính theo số quân còn lại, có lớp ra riêng.
 pub const STAGES: usize = 8;
 /// 14 loại quân (7 của mình, 7 của địch) trên 90 ô.
@@ -39,6 +39,31 @@ const MANY: &[u8; 8] = b"DTNET\0\0\x03";
 const fn file_bytes(groups: usize) -> usize {
     let weights = groups * INPUTS * HIDDEN + HIDDEN + STAGES * 2 * HIDDEN;
     ONE.len() + weights * 2 + STAGES * 4
+}
+
+/// Tệp của mạng hẹp bằng một nửa, đổi thành tệp rộng cho đúng điểm cũ: nửa thêm vào nối ra bằng 0.
+/// Nhờ vậy vẫn đấu và học tiếp được từ các mạng trước.
+fn widen(bytes: &[u8]) -> Option<Vec<u8>> {
+    // Số byte của nửa hàng, mỗi số hai byte.
+    const HALF: usize = HIDDEN;
+    let groups = if bytes.starts_with(MANY) { GROUPS } else { 1 };
+    let rows = (groups * INPUTS + 1 + STAGES * 2) * HALF;
+    if bytes.len() != ONE.len() + rows + STAGES * 4 {
+        return None;
+    }
+    let (magic, body) = bytes.split_at(ONE.len());
+    let (body, last) = body.split_at(rows);
+    let rows = body
+        .chunks_exact(HALF)
+        .flat_map(|row| row.iter().copied().chain([0; HALF]));
+    Some(
+        magic
+            .iter()
+            .copied()
+            .chain(rows)
+            .chain(last.iter().copied())
+            .collect(),
+    )
 }
 
 /// Trọng số của một mạng. Không đổi sau khi tạo.
@@ -103,6 +128,9 @@ impl Net {
             (_, Some(body)) => (GROUPS, body),
             _ => return Err(BadNet("không phải tệp mạng của Dịch Trận")),
         };
+        if let Some(bytes) = widen(bytes) {
+            return Self::from_bytes(&bytes);
+        }
         if bytes.len() != file_bytes(groups) {
             return Err(BadNet("tệp mạng thiếu hoặc thừa dữ liệu"));
         }
@@ -169,7 +197,7 @@ impl Net {
 
 /// Đầu ra của nút ẩn là bình phương của phần nằm trong 0 đến `QA`.
 ///
-/// Trọng số lớn nhất mà tệp mạng được phép có đủ làm tràn số 32 bit khi cộng cả 512 nút, nên cộng
+/// Trọng số lớn nhất mà tệp mạng được phép có đủ làm tràn số 32 bit khi cộng cả hàng, nên cộng
 /// từng 256 nút, phần này luôn vừa.
 fn dot(sums: &[i16; HIDDEN], weights: &[i16]) -> i64 {
     const PART: usize = 256;
@@ -340,6 +368,21 @@ impl Sums {
         sums
     }
 
+    /// Tính lại góc nhìn của bên vừa đổi bộ trọng số. Góc nhìn kia không đổi theo Tướng này.
+    pub fn regroup(&mut self, net: &Net, board: &[i8; 90], black: bool) {
+        let side = usize::from(black);
+        self.groups[side] = groups(board)[side];
+        let first = self.groups[side] * INPUTS;
+        let sums = &mut self.sides[side];
+        *sums = net.bias;
+        for (sq, &cell) in board.iter().enumerate() {
+            if cell != 0 {
+                let row = net.row(first + features(cell, sq)[side]);
+                sums.iter_mut().zip(row).for_each(|(s, w)| *s += w);
+            }
+        }
+    }
+
     /// Thành thế sau khi quân `moved` đi từ `from` tới `to` ở thế `last`, bắt `captured` nếu khác
     /// 0. `moved` là 0 khi nhường lượt.
     #[allow(unsafe_code)]
@@ -421,6 +464,37 @@ mod tests {
     }
 
     #[test]
+    fn a_network_half_as_wide_still_reads_and_keeps_its_scores() {
+        let mut net = noisy();
+        // Nửa sau không nối ra thì mạng rộng chỉ là mạng hẹp.
+        for row in net.output.chunks_exact_mut(HIDDEN) {
+            row[HIDDEN / 2..].fill(0);
+        }
+        let bytes = net.to_bytes();
+        let end = bytes.len() - STAGES * 4;
+        let halves = bytes[ONE.len()..end].chunks_exact(HIDDEN * 2);
+        let halves = halves.flat_map(|row| &row[..HIDDEN]);
+        let narrow: Vec<u8> = bytes[..ONE.len()]
+            .iter()
+            .chain(halves)
+            .chain(&bytes[end..])
+            .copied()
+            .collect();
+        let read = Net::from_bytes(&narrow).expect("tệp hẹp vẫn đọc được");
+        let mut below = random(4);
+        let mut pos = Position::initial();
+        for _ in 0..60 {
+            assert_eq!(read.evaluate(&pos), net.evaluate(&pos));
+            let moves = pos.legal_moves();
+            if moves.is_empty() {
+                break;
+            }
+            pos.make(moves[below(moves.len())]);
+        }
+        assert!(Net::from_bytes(&narrow[..narrow.len() - 1]).is_err());
+    }
+
+    #[test]
     fn changing_one_move_at_a_time_matches_a_full_count() {
         let net = noisy();
         let mut below = random(8);
@@ -439,7 +513,7 @@ mod tests {
                 sums.follow(&last, &net, moved, from, to, pos.board()[to]);
                 pos.make(mv);
                 if regroups(moved, from, to) {
-                    sums = Sums::new(&net, pos.board());
+                    sums.regroup(&net, pos.board(), moved < 0);
                 }
                 assert_eq!(sums, Sums::new(&net, pos.board()));
             }

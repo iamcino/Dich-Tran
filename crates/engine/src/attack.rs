@@ -116,7 +116,7 @@ pub(crate) fn wins(board: &Board, from: usize, to: usize, least: i32) -> bool {
 }
 
 /// Quân rẻ nhất của `side` bắt được quân ở `to`.
-fn cheapest(board: &Board, to: usize, side: i8) -> Option<usize> {
+pub(crate) fn cheapest(board: &Board, to: usize, side: i8) -> Option<usize> {
     let is = |sq: usize, piece: Piece| board[sq] * side == piece as i8;
     let home = if side > 0 { to >= 45 } else { to < 45 };
     let palace = matches!(to % 9, 3..=5) && if side > 0 { to >= 63 } else { to < 27 };
