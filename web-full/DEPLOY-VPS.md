@@ -6,6 +6,7 @@
 - Đặt release riêng, giữ bản cũ để rollback frontend. Chạy hai tiến trình bằng tài khoản dịch vụ không có quyền root, đường dẫn dữ liệu tách khỏi release và thư mục web.
 - Gói có `bin/cino-host`, `bin/dt-web-public`, `web-full/dist` cùng gateway và script ví dụ agent. `web-qa/dist` là bản tĩnh nhẹ nếu cần rollback về kiểm thử cũ; chọn **Full** để có Cờ úp, Cờ thế/hồ sơ và API cho agent.
 - Kiểm `sha256sum -c SHA256SUMS` ở thư mục gói. Dùng hai root DB mới cho pilot hoặc sao lưu và kiểm migration DB hiện có; không chép DB thử từ gói.
+- Khi nâng bản, thay trọn thư mục dist bằng bản mới, không chép đè lên dist cũ: tệp nhạc đã bỏ không được còn phục vụ. Giữ nguyên DB và sao lưu trước khi đổi bản.
 - Full: `DT_WEB_ORIGIN=https://cotuong.cino.work DT_WEB_PORT=4174 DT_WEB_PUBLIC_INTAKE=0 node web-full/gateway.mjs "$PWD/bin/cino-host" /var/lib/dich-tran/guests "$PWD/web-full/dist"`
 - Kỳ Tiên nghĩ tới 5 giây mỗi nước và dùng nhiều nhất một nửa số nhân của máy chủ, không quá 8. Đặt `DT_WEB_ENGINE_CORES=1` để về một nhân, hoặc số khác để hạ mức trần. Các mức còn lại luôn một nhân.
 - Intake: cấu hình `DT_PUBLIC_BIND=127.0.0.1:8787`, `DT_PUBLIC_DB=/var/lib/dich-tran/intake.sqlite`, `DT_PUBLIC_ORIGIN=https://cotuong.cino.work`, `DT_PUBLIC_BUILDS=HEAD,WASM_SHA256,2` (HEAD/WASM lấy từ **đúng** `web-full/dist/build.json`); chạy `bin/dt-web-public serve`. Có thể thêm tuple bản tĩnh nếu được deploy cùng. Không mở cả hai port trực tiếp ra Internet.

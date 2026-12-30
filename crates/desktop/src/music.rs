@@ -2,13 +2,11 @@
 //! PlaySoundW's material/voice cues. The playlist contains approved assets.
 use std::time::{Duration, Instant};
 
-pub const TRACKS: [(&str, &str); 6] = [
+pub const TRACKS: [(&str, &str); 4] = [
     ("Sở Hà Hán Giới", "so-ha-han-gioi.mp3"),
     ("Khai Cuộc", "khai-cuoc.mp3"),
     ("Tàn Cuộc Tĩnh Tâm", "tan-cuoc-tinh-tam.mp3"),
     ("Cờ Úp Cao Trào", "co-up-cao-trao.mp3"),
-    ("Trúc Vân", "truc-van.mp3"),
-    ("Tĩnh Án", "tinh-an.mp3"),
 ];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MusicScene {
@@ -238,6 +236,19 @@ mod tests {
         d.toggle(false);
         assert!(!d.enabled);
         assert_eq!(d.volume, 50);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../audio/assets/music");
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| {
+                let path = entry.unwrap().path();
+                (path.extension().and_then(|ext| ext.to_str()) == Some("mp3"))
+                    .then(|| path.file_name().unwrap().to_string_lossy().into_owned())
+            })
+            .collect();
+        files.sort();
+        let mut expected: Vec<_> = TRACKS.iter().map(|(_, file)| file.to_string()).collect();
+        expected.sort();
+        assert_eq!(files, expected);
         for (name, file) in TRACKS {
             assert!(!name.is_empty());
             assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
