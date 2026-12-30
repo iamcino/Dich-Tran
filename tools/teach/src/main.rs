@@ -34,6 +34,7 @@ mod measure;
 mod mend;
 mod own;
 mod plan;
+mod seats;
 mod serve;
 mod shapes;
 mod source;
@@ -78,7 +79,8 @@ const HELP: &str = "cách dùng:
   dt-teach turns <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # đứng bên thua, tìm chỗ ngoặt
   dt-teach shapes <tệp ra> <dữ liệu tự đấu...>    # nhóm quân nào hứa thắng mà thật ra hòa
   dt-teach starts <số khai cuộc> <hạt giống>    # bộ khai cuộc cho thước đo chung
-  dt-teach measure <giờ[@wxf]> <số nhân> <MB> <tệp khai cuộc> <loại=tệp> <loại=tệp>    # thước đo chung, xem measure.rs
+  dt-teach measure <giờ[@wxf]> <số nhân> <MB> <tệp khai cuộc> <loại=tệp> <loại=tệp> [tệp ghi ván]    # thước đo chung, xem measure.rs
+  dt-teach seats <tệp ghi ván của duel> <bên> <Fairy-Stockfish> <số nút của thầy> <tệp ra>    # mổ ván thua và hòa từ hai ghế
   dt-teach speed <bên> <giới hạn>
   dt-teach ladder <cặp ván> <đợt> <bên...>    # từng nấc sức hơn nhau bao nhiêu điểm
   dt-teach climb <easy|medium|hard|auto> <số ván> <số lần> <người chơi giả...>    # máy theo họ có kịp không
@@ -163,8 +165,12 @@ fn main() -> ExitCode {
         }
         ["starts", count, seed] => measure::starts(count, seed),
         ["measure", limit, threads, hash, file, ours, theirs] => {
-            measure::run(limit, threads, hash, file, ours, theirs)
+            measure::run(limit, threads, hash, file, ours, theirs, None)
         }
+        ["measure", limit, threads, hash, file, ours, theirs, log] => {
+            measure::run(limit, threads, hash, file, ours, theirs, Some(log))
+        }
+        ["seats", log, side, judge, nodes, out] => seats::run(log, side, judge, nodes, out),
         ["speed", side, limit] => arena::speed(side, limit),
         ["spsa", start, names, limit, steps, seed, log] => {
             arena::spsa(start, names, limit, steps, seed, log)
