@@ -624,7 +624,9 @@ nào cũng chiếu còn bên công thì không, và không nhớ kết quả nà
 (`verify_by_playing`). `DUOI=1` nhận thêm vòng đuổi dai; vòng đuổi hai quân khác nhau nối nhau có thể hết phạm luật, nên ở đó chỉ tin kết quả
 của trọng tài. Cây dựa vào luật có nút `=`, phần kiểm của luật thường không nhận, nên không lọt vào kho thường.
 
-`cino-puzzle rules puzzles` đánh lại cả kho: 1.320 trên 1.320 thế thắng vẫn thắng theo cả hai luật thi đấu.
+Lượt 40 giây mỗi thế theo `wxf-2018` cho 141 thế còn mở: thêm 11 thế (56, 74, 95, 294, 309, 322, 358, 368, 382, 389, 398) chỉ thắng nhờ bên thủ
+phải chiếu mãi, trọng tài đánh lại mọi đường đỡ đều đạt ở cả hai luật thi đấu; giữ ở `book-rules.txt`, luật thường vẫn hòa.
+`cino-puzzle rules puzzles` đánh lại cả kho: 1.322 trên 1.322 thế thắng vẫn thắng theo cả hai luật thi đấu.
 
 ### Mổ ván thua và ván hòa từ hai ghế (`dt-teach seats`)
 
