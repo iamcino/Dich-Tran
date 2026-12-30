@@ -158,6 +158,9 @@ tune! {
     /// người khuyên nhẫn, 5 là lá phiếu nặng nhẹ theo vòng ngũ hành, 6 là thêm hai người ngồi sang
     /// ghế đối phương. Xem `weave.rs`.
     weave = 0, 0, 6;
+    /// Hành nào dẫn suốt ván, để đo từng lối đánh: 1 tới 5 là Mộc, Hỏa, Thổ, Kim, Thủy. 0 là tự chọn theo
+    /// thế.
+    lead = 0, 0, 5;
     /// Ngồi ghế đối phương thì xem chừng này nước đáp của họ sau mỗi nước. 0 là chỉ xem đường thắng
     /// của họ.
     seat = 0, 0, 16;
@@ -219,6 +222,12 @@ tune! {
     soil = 0, 0, 2048;
     /// Quân đang bị dọa ăn thì nước chạy được thử sớm hơn, theo mỗi điểm sẽ mất.
     flee = 0, 0, 60;
+    /// Nước yên tĩnh dọa bắt thêm quân thì thử sớm hơn, theo mỗi điểm sẽ được.
+    press = 0, 0, 60;
+    /// Nước dọa bắt thêm quân thì giảm độ sâu ít hơn, tính bằng phần 1024 của một lượt.
+    press_deep = 0, 0, 2048;
+    /// 1 là không bỏ nước dọa bắt thêm quân ở độ sâu thấp.
+    press_keep = 0, 0, 1;
     /// Nước yên tĩnh đi vào chỗ mất quân thì thử muộn hơn chừng này.
     enter = 0, 0, 30000;
     /// Nước yên tĩnh có thể chiếu thì thử sớm hơn chừng này.

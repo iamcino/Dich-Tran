@@ -13,10 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dt_rules::{Move, Position, Terms};
+use dt_rules::{Move, Position, Ruleset, Terms};
 
-use super::WinNode;
-use crate::{CancelToken, Finish, Limits, Options, Searcher, mate_distance};
+use super::{AGAIN, WinNode};
+use crate::{
+    CancelToken, Finish, Limits, Options, Searcher, mate_distance,
+    search::{MAX_PLY, PERPETUAL},
+};
 
 /// Đường engine đếm ở thế gốc có thể hơi lạc quan, nên các nhánh được dài thêm chừng này nước.
 const SLACK: u32 = 3;
@@ -33,7 +36,24 @@ struct Step {
     /// Số nước của bên công trong cả cây.
     size: usize,
     replies: Vec<(Move, Rc<Step>)>,
+    /// Có nhánh quay lại một thế đứng trước nút này, tính theo chỗ của thế đó trên đường đang xét. Nước này
+    /// vì vậy chỉ đúng trên đường đó, không được nhớ để dùng chỗ khác.
+    back: Option<usize>,
 }
+
+/// Một thế bên công đến lượt trên đường đang chứng minh.
+struct Stop {
+    key: u64,
+    /// Nước đáp dẫn tới đây là nước chiếu.
+    checked: bool,
+    /// Nước công đi từ đây là nước chiếu.
+    checks: bool,
+}
+
+/// Số nước ghi cho nhánh thắng vì bên thủ phải chiếu mãi: đủ để thế lặp ba lần.
+const ENDLESS: u32 = 12;
+/// Điểm từ đây trở lên mà chưa phải chiếu hết là thắng vì bên kia phạm luật.
+const FOUL: i32 = PERPETUAL - MAX_PLY as i32;
 
 pub struct Guide<'a> {
     pub searcher: &'a mut Searcher,
@@ -48,6 +68,8 @@ pub struct Guide<'a> {
     /// Đang hỏi theo lối nào, xem [`Self::ask`].
     way: usize,
     known: HashMap<u64, Rc<Step>>,
+    /// Luật cấm chiếu mãi thì phải nhớ đường đi để biết thế nào đã lặp.
+    trail: Vec<Stop>,
     /// Khi giải ngược: các thế vừa thử mà chưa xong trong lượt này, để không thử lại, và lúc phải
     /// dừng.
     stuck: Option<HashMap<u64, u32>>,
@@ -75,6 +97,7 @@ impl<'a> Guide<'a> {
             watch: false,
             way: 0,
             known: HashMap::new(),
+            trail: Vec::new(),
             stuck: None,
             until: None,
             gap: None,
@@ -114,6 +137,7 @@ impl<'a> Guide<'a> {
             let path = self.walk(&knot, &mut walked, self.nodes >> (6 - failed.min(6)));
             let mut done = false;
             for (place, at) in path.iter().rev().enumerate() {
+                self.trail.clear();
                 let Some(step) = self.step(&mut at.clone(), WALK as u32) else {
                     break;
                 };
@@ -252,6 +276,7 @@ impl<'a> Guide<'a> {
     pub fn prove(&mut self, pos: &Position, first: u64) -> Option<(u32, WinNode)> {
         (0..WAYS).find_map(|way| {
             self.way = way;
+            self.trail.clear();
             let (_, moves) = self.ask(pos, first)?;
             let step = self.step(&mut pos.clone(), moves + SLACK)?;
             Some((step.moves, tree(&step)))
@@ -261,6 +286,11 @@ impl<'a> Guide<'a> {
     /// Thắng trong `limit` nước.
     fn step(&mut self, pos: &mut Position, limit: u32) -> Option<Rc<Step>> {
         let key = pos.key();
+        if self.terms.ruleset != Ruleset::CasualV1
+            && let Some(at) = self.trail.iter().rposition(|stop| stop.key == key)
+        {
+            return self.endless(at, pos);
+        }
         if let Some(step) = self.known.get(&key)
             && step.moves <= limit
         {
@@ -272,7 +302,9 @@ impl<'a> Guide<'a> {
         }
         let step = self.try_step(pos, limit);
         match &step {
-            Some(step) if self.stuck.is_some() => self.searcher.learn_win(key, step.moves),
+            Some(step) if self.stuck.is_some() && step.back.is_none() => {
+                self.searcher.learn_win(key, step.moves)
+            }
             None => {
                 if let Some(stuck) = &mut self.stuck {
                     stuck.insert(key, limit);
@@ -305,10 +337,20 @@ impl<'a> Guide<'a> {
                 seen?
             }
         };
+        let own = self.trail.len();
+        let checked = pos.in_check();
         pos.make(mv);
+        self.trail.push(Stop {
+            key,
+            checked,
+            checks: pos.in_check(),
+        });
         let replies = self.replies(pos, limit - 1);
+        self.trail.truncate(own);
         pos.unmake();
         let replies = replies?;
+        let back = replies.iter().filter_map(|(_, step)| step.back).min();
+        let back = back.filter(|&at| at < own);
         let size = 1 + replies.iter().map(|(_, step)| step.size).sum::<usize>();
         if size > self.max_size {
             return None;
@@ -319,9 +361,30 @@ impl<'a> Guide<'a> {
             moves: 1 + longest.unwrap_or(0),
             size,
             replies,
+            back,
         });
-        self.known.insert(key, step.clone());
+        if back.is_none() {
+            self.known.insert(key, step.clone());
+        }
         Some(step)
+    }
+
+    /// Thế vừa gặp lại thế ở chỗ `at` trên đường. Thắng khi suốt vòng đó bên thủ nước nào cũng phải chiếu mà
+    /// bên công thì không: bên công cứ đi lại như cũ, bên thủ bị xử thua. Chỉ nhận chiếu mãi, vì các vòng
+    /// chiếu mãi nối nhau kiểu gì vẫn là chiếu mãi, còn đuổi dai thì không chắc.
+    fn endless(&self, at: usize, pos: &Position) -> Option<Rc<Step>> {
+        let checked = self.trail[at + 1..].iter().all(|stop| stop.checked) && pos.in_check();
+        let checks = self.trail[at..].iter().all(|stop| stop.checks);
+        let defender = pos.turn().opposite();
+        (checked && !checks && pos.loop_offender(self.terms.ruleset) == Some(defender)).then(|| {
+            Rc::new(Step {
+                mv: pos.legal_moves()[0],
+                moves: ENDLESS,
+                size: 1,
+                replies: Vec::new(),
+                back: Some(at),
+            })
+        })
     }
 
     fn replies(&mut self, pos: &mut Position, limit: u32) -> Option<Vec<(Move, Rc<Step>)>> {
@@ -360,12 +423,22 @@ impl<'a> Guide<'a> {
         let Finish::Best { mv, report } = found else {
             return None;
         };
+        if report.value >= FOUL && mate_distance(report.value).is_none() {
+            // Bên thủ chỉ còn cách chiếu mãi, và theo luật thi đấu thì thua.
+            return Some((mv, 2 * ENDLESS));
+        }
         let plies = mate_distance(report.value).filter(|_| report.value > 0)?;
         Some((mv, plies.div_ceil(2)))
     }
 }
 
 fn tree(step: &Step) -> WinNode {
+    if step.back.is_some() && step.replies.is_empty() {
+        return WinNode {
+            mv: AGAIN.to_owned(),
+            replies: Default::default(),
+        };
+    }
     let mut node = WinNode::new(step.mv);
     for (reply, next) in &step.replies {
         node.replies.insert(reply.to_string(), tree(next));

@@ -1,6 +1,7 @@
 //! Máy chủ UCI tối thiểu của `dt-engine`, để đấu đo sức với engine ngoài. Không vào ứng dụng.
 //!
-//! Hỗ trợ: `uci`, `isready`, `setoption` (`Hash`, `Threads`, `Model`, `Ruleset`, `Skills`),
+//! Hỗ trợ: `uci`, `isready`, `setoption` (`Hash`, `Threads`, `Model`, `Ruleset`, `Skills`, `Net`,
+//! `Tune`),
 //! `ucinewgame`, `position startpos|fen ... moves ...`, `go`, `stop`, `quit`.
 
 use std::{
@@ -13,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use dt_engine::{CancelToken, Finish, Limits, Model, Options, Report, Searcher, plan::Plan};
+use dt_engine::{CancelToken, Finish, Limits, Model, Net, Options, Report, Searcher, plan::Plan};
 use dt_protocol::Score;
 use dt_rules::{Color, Move, Pace, Position, Ruleset, Terms};
 
@@ -25,10 +26,14 @@ struct Config {
     hash_mb: usize,
     threads: usize,
     use_bundled: bool,
+    /// Mạng khác thay cho mạng kèm engine, để đo mà không phải dựng lại.
+    net: Option<Arc<Net>>,
     ruleset: Ruleset,
     /// Đánh như Kỳ Tiên: mọi kỹ năng và kho khai cuộc. 0 là cách tìm thường, số khác là số ngẫu nhiên
     /// của ván đầu.
     skills: u64,
+    /// Các số cần đổi, như `press=15,lead=2`, đặt sau cùng.
+    tune: String,
     /// Số ván đã bắt đầu, để mỗi ván Kỳ Tiên đi một khác.
     games: u64,
 }
@@ -39,8 +44,10 @@ impl Default for Config {
             hash_mb: 64,
             threads: 1,
             use_bundled: true,
+            net: None,
             ruleset: Ruleset::CasualV1,
             skills: 0,
+            tune: String::new(),
             games: 0,
         }
     }
@@ -57,7 +64,11 @@ struct SearchTask {
 }
 
 enum Command {
-    NewGame { hash_mb: usize, use_bundled: bool },
+    NewGame {
+        hash_mb: usize,
+        use_bundled: bool,
+        net: Option<Arc<Net>>,
+    },
     Search(Box<SearchTask>),
     Stop,
 }
@@ -114,9 +125,11 @@ impl Drop for Worker {
     }
 }
 
-fn make_searcher(hash_mb: usize, use_bundled: bool) -> Searcher {
+fn make_searcher(hash_mb: usize, use_bundled: bool, net: Option<Arc<Net>>) -> Searcher {
     let bytes = hash_mb.clamp(1, 4096) << 20;
-    if use_bundled {
+    if let Some(net) = net {
+        Searcher::with_net(bytes, net)
+    } else if use_bundled {
         Model::bundled().searcher(bytes)
     } else {
         Searcher::new(bytes)
@@ -124,7 +137,7 @@ fn make_searcher(hash_mb: usize, use_bundled: bool) -> Searcher {
 }
 
 fn run_worker(rx: Receiver<Command>, hash_mb: usize, use_bundled: bool) {
-    let mut searcher = make_searcher(hash_mb, use_bundled);
+    let mut searcher = make_searcher(hash_mb, use_bundled, None);
 
     for cmd in rx {
         match cmd {
@@ -132,8 +145,9 @@ fn run_worker(rx: Receiver<Command>, hash_mb: usize, use_bundled: bool) {
             Command::NewGame {
                 hash_mb,
                 use_bundled,
+                net,
             } => {
-                searcher = make_searcher(hash_mb, use_bundled);
+                searcher = make_searcher(hash_mb, use_bundled, net);
             }
             Command::Search(task) => {
                 let SearchTask {
@@ -381,6 +395,12 @@ fn main() {
                             cfg.use_bundled = value.eq_ignore_ascii_case("bundled");
                             rebuild = true;
                         }
+                        "net" => {
+                            let bytes = std::fs::read(&value).expect("đọc mạng");
+                            cfg.net = Some(Arc::new(Net::from_bytes(&bytes).expect("mạng hỏng")));
+                            rebuild = true;
+                        }
+                        "tune" => cfg.tune = value.clone(),
                         "skills" => cfg.skills = value.parse().unwrap_or(0),
                         "ruleset" => {
                             cfg.ruleset = match value.to_lowercase().as_str() {
@@ -396,6 +416,7 @@ fn main() {
                         worker.send(Command::NewGame {
                             hash_mb: cfg.hash_mb,
                             use_bundled: cfg.use_bundled,
+                            net: cfg.net.clone(),
                         });
                     }
                 }
@@ -407,6 +428,7 @@ fn main() {
                 worker.send(Command::NewGame {
                     hash_mb: cfg.hash_mb,
                     use_bundled: cfg.use_bundled,
+                    net: cfg.net.clone(),
                 });
             }
             "position" => {
@@ -431,6 +453,11 @@ fn main() {
                         luck = (luck ^ pos.ply() as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
                         planned = Plan::bundled().pick(&pos, luck >> 24);
                     }
+                }
+                for word in cfg.tune.split(',').filter(|w| !w.is_empty()) {
+                    let (name, number) = word.split_once('=').expect("thiếu dấu =");
+                    let slot = options.tune.named(name).expect("không có số này");
+                    *slot = number.parse().expect("số sai");
                 }
                 let terms = Terms::new(cfg.ruleset, Pace::Standard);
                 worker.send(Command::Search(Box::new(SearchTask {

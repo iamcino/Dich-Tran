@@ -30,7 +30,10 @@ pub use guided::Guide;
 pub use hold::{Graph, Worth};
 pub use library::{Library, Study};
 pub use pack::{BookPuzzle, Packed};
-pub use proof::{HoldTable, ProofError, WinNode, WinSummary, verify_hold, verify_win};
+pub use proof::{
+    AGAIN, HoldTable, ProofError, WinNode, WinSummary, needs_ruling, verify_by_playing,
+    verify_hold, verify_win,
+};
 pub use rate::rate;
 
 use std::time::Instant;
