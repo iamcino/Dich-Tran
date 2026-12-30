@@ -167,13 +167,20 @@ Lượt 1, 2026-12-30, thắng-hòa-thua nhìn từ bên đứng trước:
 | Cặp | Luật thường | Luật thi đấu |
 |---|---|---|
 | PR 65 gặp Fairy-Stockfish | 14-76-10 | 2-30-68 |
+| PR 65 gặp Fairy-Stockfish, lượt 2 | 6-81-13 | 7-27-66 |
 | PR 62 gặp Fairy-Stockfish | 7-79-14 | 4-33-63 |
 | PR 65 gặp engine đối chứng | 0-86-14 | 0-16-84 |
+| PR 65 gặp engine đối chứng, lượt 2 | 0-72-28 | 0-14-86 |
 | PR 62 gặp engine đối chứng | 0-72-28 | 0-15-85 |
+| Kỳ Tiên (PR 66) gặp Fairy-Stockfish | 7-81-12 | 4-26-70 |
+| Kỳ Tiên (PR 66) gặp engine đối chứng | 0-75-25 | 0-13-87 |
 | Fairy-Stockfish gặp engine đối chứng | 1-27-72 | 2-30-68 |
 
 Hai bên dùng 92 tới 99 ms mỗi nước ở mọi cặp. Ở luật thường 70 tới 78 ván hòa là do lặp thế. Hai engine kia không coi đuổi dai là hòa nên
 bỏ lỡ lối hòa mà luật thường cho; vì vậy luật thi đấu nói đúng sức hơn. Chưa đo: PR 49, 54, 60 và dòng 1 giây.
+
+Hàng Kỳ Tiên bật mọi kỹ năng (`cino-uci` với `Skills=5`), dùng 103 tới 110 ms mỗi nước. Các khai cuộc này đã rời thế gốc nên kho khai cuộc
+không dùng tới. Trước hai engine này nó ngang bản không kỹ năng.
 
 ## Nhiều nhân và phần tăng tốc của PR 50 (2026-12-29, PR 49)
 
@@ -609,8 +616,52 @@ Chưa hơn vì tốn thời gian nghĩ, còn phải làm nhẹ.
 
 ### Giải thế ngược
 
-`cino-puzzle back <tệp> <giây>` gom dần các thế con đã chứng minh rồi đi lùi từ đó về đề, tự đổi giữa xuôi và ngược. Mới chạy 12 thế
-trong 40 giây mỗi thế, chưa ra lời giải nào; có thế gom được hơn 1.000 thế con. Còn phải chạy đủ 143 thế.
+`cino-puzzle back <tệp> <giây>` gom dần các thế con đã chứng minh rồi đi lùi từ đó về đề, tự đổi giữa xuôi và ngược. Mạng `r5`, 25 giây mỗi
+thế: thử đủ 143 thế còn mở, xong thế 399 và 440.
+
+`LUAT=wxf` thì giải theo luật thi đấu: bên thủ chỉ sống được nhờ chiếu mãi thì thua. Bộ giải nhận một vòng lặp khi trong vòng đó bên thủ nước
+nào cũng chiếu còn bên công thì không, và không nhớ kết quả nào còn tùy đường đi. Xong cây thì trọng tài đánh lại mọi đường đỡ tới hết ván
+(`verify_by_playing`). `DUOI=1` nhận thêm vòng đuổi dai; vòng đuổi hai quân khác nhau nối nhau có thể hết phạm luật, nên ở đó chỉ tin kết quả
+của trọng tài. Cây dựa vào luật có nút `=`, phần kiểm của luật thường không nhận, nên không lọt vào kho thường.
+
+`cino-puzzle rules puzzles` đánh lại cả kho: 1.320 trên 1.320 thế thắng vẫn thắng theo cả hai luật thi đấu.
+
+### Mổ ván thua và ván hòa từ hai ghế (`dt-teach seats`)
+
+`measure` ghi được ván ra tệp, `seats` đọc lại: ghế mình thì tìm thế cuối cùng còn giữ được (ván thua) hay còn đường thắng (ván hòa), ghế người
+thắng thì tìm nước của họ mà cách tìm của mình không thấy, rồi bộ giải chứng minh đoạn cuối. Thầy CC0 chấm, điểm của đối thủ không dùng.
+Tệp ra để đọc, không đem đi dạy, và không đưa vào kho mã.
+
+`r5`, luật thi đấu, 0,1 giây, gặp hai đối thủ của thước đo chung:
+
+| | Ván | Có chỗ ngoặt | Đánh lại 6 lần, giữ được từ một nửa | Có lần thắng |
+|---|---|---|---|---|
+| Thua | 152 | 135 | 99 | 57 |
+| Hòa | 41 | 24 | 24 | 23 |
+
+Đoạn cuối của cả 152 ván thua đều chứng minh được là bên kia thắng, chừng 5 thế mỗi ván. Chỗ mình hay sai nhất: chấm sai nước điều quân, rồi nước
+dọa bắt, phần lớn ở đầu trung cuộc. Nước của người thắng mà mình hay không thấy cũng là hai loại đó.
+
+Đấu lại từ mỗi chỗ ngoặt một ván với đúng đối thủ cũ (`MOT_GHE=1`, 0,1 giây, luật thi đấu), thắng-hòa-thua:
+
+| Chỗ ngoặt của | Bản không kỹ năng | Kỳ Tiên |
+|---|---|---|
+| 135 ván thua | 2-6-127 | 1-5-129 |
+| 24 ván hòa | 0-19-5 | 5-13-6 |
+| Trong đó phần để riêng (50 thua, 8 hòa) | 0-2-48 và 0-7-1 | 1-2-47 và 0-7-1 |
+
+Tự đánh hai ghế thì giữ được, gặp lại đối thủ mạnh hơn thì vẫn đuối: đó là khoảng cách sức, không phải một nước sai. `lead=1..5` cho một hành dẫn
+suốt ván để đo từng lối đánh; chưa đo xong.
+
+Thử ngay ý rút ra từ đây: nước yên tĩnh dọa bắt thêm quân thì xét sớm hơn (`press`) và giảm độ sâu ít hơn (`press_deep`). Bài chấm từng thế, 16.000
+nút: +0,124 ± 0,119 trên 3.000 thế, +0,044 ± 0,118 trên 3.000 thế khác. Nhưng 1.000 ván luật thi đấu ở 8.000 nút thì 268-418-314, kém hơn, nên
+để tắt. Lỗi chính là chấm sai chứ không phải bỏ sót, nên hướng kế tiếp là dạy mạng.
+
+### Tự đấu theo luật thi đấu (chặng 6, đang làm)
+
+`LUAT=wxf`, `chase=1`: cách tìm thấy trước đuổi dai là thua. Dữ liệu `sua3` đánh bằng bản chưa có `chase`, nên bỏ 43.280 trên 6.299.299 thế mang
+điểm đúng 0 trong ván không hòa. `mend` giờ sửa cả ván hòa từ hai ghế, và khi sắp lặp lại thế cũ mà chưa bí thì nghĩ lại một lần với ý chê hòa;
+điểm và kết quả ghi lại vẫn là thật. 17.633 ván: thua thành hòa 5.147 lần, thua thành thắng 3.656, hòa thành thắng 552.
 
 ### Mạng của đợt này
 

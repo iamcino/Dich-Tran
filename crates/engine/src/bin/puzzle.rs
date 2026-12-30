@@ -503,6 +503,7 @@ fn book(list: &Path, back: Option<Duration>) -> Result<()> {
         let mut work = Work::new(PROVE, CancelToken::default());
         let backward = |searcher: &mut Searcher, time| {
             let mut guide = Guide::new(searcher, terms(), BACK, MAX_TREE);
+            guide.chases = std::env::var_os("DUOI").is_some();
             guide.watch = std::env::var_os("XEM").is_some();
             let (moves, tree) = guide.prove_backward(&pos, time)?;
             if needs_ruling(&tree) {

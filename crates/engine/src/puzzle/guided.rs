@@ -63,6 +63,9 @@ pub struct Guide<'a> {
     /// Bỏ cuộc khi cây có nhiều nước hơn chừng này.
     pub max_size: usize,
     pub cancel: CancelToken,
+    /// Nhận cả vòng mà bên thủ phải đuổi dai. Hai vòng đuổi hai quân khác nhau nối vào nhau thì có thể hết
+    /// phạm luật, nên cây như vậy chỉ là thật khi [`super::verify_by_playing`] đánh hết mọi đường đỡ.
+    pub chases: bool,
     /// In ra từng lượt giải ngược, cho người phát triển xem.
     pub watch: bool,
     /// Đang hỏi theo lối nào, xem [`Self::ask`].
@@ -95,6 +98,7 @@ impl<'a> Guide<'a> {
             max_size,
             cancel: CancelToken::default(),
             watch: false,
+            chases: false,
             way: 0,
             known: HashMap::new(),
             trail: Vec::new(),
@@ -370,21 +374,24 @@ impl<'a> Guide<'a> {
     }
 
     /// Thế vừa gặp lại thế ở chỗ `at` trên đường. Thắng khi suốt vòng đó bên thủ nước nào cũng phải chiếu mà
-    /// bên công thì không: bên công cứ đi lại như cũ, bên thủ bị xử thua. Chỉ nhận chiếu mãi, vì các vòng
+    /// bên công thì không: bên công cứ đi lại như cũ, bên thủ bị xử thua. Mặc định chỉ nhận chiếu mãi, vì các vòng
     /// chiếu mãi nối nhau kiểu gì vẫn là chiếu mãi, còn đuổi dai thì không chắc.
     fn endless(&self, at: usize, pos: &Position) -> Option<Rc<Step>> {
         let checked = self.trail[at + 1..].iter().all(|stop| stop.checked) && pos.in_check();
         let checks = self.trail[at..].iter().all(|stop| stop.checks);
         let defender = pos.turn().opposite();
-        (checked && !checks && pos.loop_offender(self.terms.ruleset) == Some(defender)).then(|| {
-            Rc::new(Step {
-                mv: pos.legal_moves()[0],
-                moves: ENDLESS,
-                size: 1,
-                replies: Vec::new(),
-                back: Some(at),
-            })
-        })
+        let checking = checked && !checks;
+        ((checking || self.chases) && pos.loop_offender(self.terms.ruleset) == Some(defender)).then(
+            || {
+                Rc::new(Step {
+                    mv: pos.legal_moves()[0],
+                    moves: ENDLESS,
+                    size: 1,
+                    replies: Vec::new(),
+                    back: Some(at),
+                })
+            },
+        )
     }
 
     fn replies(&mut self, pos: &mut Position, limit: u32) -> Option<Vec<(Move, Rc<Step>)>> {
