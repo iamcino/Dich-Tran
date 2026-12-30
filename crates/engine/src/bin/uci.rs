@@ -1,6 +1,6 @@
 //! Máy chủ UCI tối thiểu của `dt-engine`, để đấu đo sức với engine ngoài. Không vào ứng dụng.
 //!
-//! Hỗ trợ: `uci`, `isready`, `setoption` (`Hash`, `Threads`, `Model`, `Ruleset`),
+//! Hỗ trợ: `uci`, `isready`, `setoption` (`Hash`, `Threads`, `Model`, `Ruleset`, `Skills`),
 //! `ucinewgame`, `position startpos|fen ... moves ...`, `go`, `stop`, `quit`.
 
 use std::{
@@ -13,17 +13,24 @@ use std::{
     time::Duration,
 };
 
-use dt_engine::{CancelToken, Finish, Limits, Model, Options, Report, Searcher};
+use dt_engine::{CancelToken, Finish, Limits, Model, Options, Report, Searcher, plan::Plan};
 use dt_protocol::Score;
 use dt_rules::{Color, Move, Pace, Position, Ruleset, Terms};
 
 const STACK: usize = 8 << 20;
+/// Nghĩ nhiều nhất chừng này khi nước đã có trong kho khai cuộc, như trong ứng dụng.
+const PLANNED: Duration = Duration::from_millis(700);
 
 struct Config {
     hash_mb: usize,
     threads: usize,
     use_bundled: bool,
     ruleset: Ruleset,
+    /// Đánh như Kỳ Tiên: mọi kỹ năng và kho khai cuộc. 0 là cách tìm thường, số khác là số ngẫu nhiên
+    /// của ván đầu.
+    skills: u64,
+    /// Số ván đã bắt đầu, để mỗi ván Kỳ Tiên đi một khác.
+    games: u64,
 }
 
 impl Default for Config {
@@ -33,6 +40,8 @@ impl Default for Config {
             threads: 1,
             use_bundled: true,
             ruleset: Ruleset::CasualV1,
+            skills: 0,
+            games: 0,
         }
     }
 }
@@ -42,6 +51,8 @@ struct SearchTask {
     terms: Terms,
     limits: Limits,
     options: Options,
+    /// Nước lấy từ kho khai cuộc, chỉ cần tính đủ để biết điểm.
+    planned: Option<Move>,
     cancel: CancelToken,
 }
 
@@ -128,17 +139,25 @@ fn run_worker(rx: Receiver<Command>, hash_mb: usize, use_bundled: bool) {
                 let SearchTask {
                     pos,
                     terms,
-                    limits,
+                    mut limits,
                     options,
+                    planned,
                     cancel,
                 } = *task;
                 let turn = pos.turn();
                 // Bị `stop` thì trả nước tốt nhất của vòng cuối đã xong.
                 let mut last = pos.legal_moves().first().copied();
-                let finish = searcher.search(&pos, terms, limits, options, &cancel, |report| {
+                let on_depth = |report: &Report| {
                     last = report.pv.first().copied().or(last);
                     print_info(report, turn);
-                });
+                };
+                let finish = match planned {
+                    Some(mv) => {
+                        limits.time = limits.time.map(|time| time.min(PLANNED));
+                        searcher.search_move(&pos, terms, mv, limits, options, &cancel, on_depth)
+                    }
+                    None => searcher.search(&pos, terms, limits, options, &cancel, on_depth),
+                };
                 let best = match finish {
                     Finish::Best { mv, .. } => Some(mv),
                     Finish::Over(_) | Finish::Cancelled => last,
@@ -325,6 +344,11 @@ fn main() {
                     "option name Ruleset type combo default casual-v1 var casual-v1 var wxf-2018 var cxa-2020"
                 )
                 .ok();
+                writeln!(
+                    out,
+                    "option name Skills type spin default 0 min 0 max 1000000"
+                )
+                .ok();
                 writeln!(out, "uciok").ok();
                 out.flush().ok();
             }
@@ -357,6 +381,7 @@ fn main() {
                             cfg.use_bundled = value.eq_ignore_ascii_case("bundled");
                             rebuild = true;
                         }
+                        "skills" => cfg.skills = value.parse().unwrap_or(0),
                         "ruleset" => {
                             cfg.ruleset = match value.to_lowercase().as_str() {
                                 "wxf-2018" => Ruleset::Wxf2018,
@@ -377,6 +402,7 @@ fn main() {
             }
             "ucinewgame" => {
                 worker.cancel();
+                cfg.games += 1;
                 pos = Position::initial();
                 worker.send(Command::NewGame {
                     hash_mb: cfg.hash_mb,
@@ -390,17 +416,29 @@ fn main() {
             }
             "go" => {
                 let limits = parse_go(&tokens[1..], pos.turn(), cfg.threads);
-                let options = if cfg.use_bundled {
+                let mut options = if cfg.use_bundled {
                     Options::default()
                 } else {
                     Options::FIRST
                 };
+                let mut planned = None;
+                if cfg.skills > 0 {
+                    let mut luck =
+                        (cfg.skills ^ cfg.games << 32).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                    options.tune = options.tune.cunning();
+                    options.tune.luck = ((luck >> 24) % 1_000_000) as i32;
+                    if pos.from_opening() {
+                        luck = (luck ^ pos.ply() as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                        planned = Plan::bundled().pick(&pos, luck >> 24);
+                    }
+                }
                 let terms = Terms::new(cfg.ruleset, Pace::Standard);
                 worker.send(Command::Search(Box::new(SearchTask {
                     pos: pos.clone(),
                     terms,
                     limits,
                     options,
+                    planned,
                     cancel: CancelToken::default(),
                 })));
             }

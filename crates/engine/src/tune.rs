@@ -30,7 +30,7 @@ macro_rules! tune {
 
 tune! {
     /// Luật thi đấu: thấy trước vòng lặp nào là đuổi dai thì thua, thay vì coi là hòa.
-    chase = 1, 0, 1;
+    chase = 0, 0, 1;
     /// Bù điểm tĩnh theo cấu trúc Tốt, phần 1024.
     fix_soldiers = 110, 0, 2048;
     /// Bù điểm tĩnh theo quân của từng bên.
@@ -227,7 +227,7 @@ tune! {
 
 impl Tune {
     /// Thêm phần gài bẫy, cho lúc ngồi đánh với người.
-    pub(crate) const fn cunning(self) -> Self {
+    pub const fn cunning(self) -> Self {
         Self {
             weave: 5,
             guess: 1024,
