@@ -617,7 +617,7 @@ Chưa hơn vì tốn thời gian nghĩ, còn phải làm nhẹ.
 ### Giải thế ngược
 
 `cino-puzzle back <tệp> <giây>` gom dần các thế con đã chứng minh rồi đi lùi từ đó về đề, tự đổi giữa xuôi và ngược. Mạng `r5`, 25 giây mỗi
-thế: thử đủ 143 thế còn mở, xong thế 399 và 440.
+thế: thử đủ 143 thế còn mở, xong thế 399 và 440, đã vào kho: 1.323 thế, còn 141 thế mở.
 
 `LUAT=wxf` thì giải theo luật thi đấu: bên thủ chỉ sống được nhờ chiếu mãi thì thua. Bộ giải nhận một vòng lặp khi trong vòng đó bên thủ nước
 nào cũng chiếu còn bên công thì không, và không nhớ kết quả nào còn tùy đường đi. Xong cây thì trọng tài đánh lại mọi đường đỡ tới hết ván
