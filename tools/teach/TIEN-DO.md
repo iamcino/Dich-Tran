@@ -162,6 +162,19 @@ không đổi giữa các chặng. Số đo bằng cách khác, kể cả các b
 $T measure 100ms 1 64 khai-cuoc-do.txt cino=<cino-uci> <loại>=<engine>      # và lại với 100ms@wxf
 ```
 
+Lượt 1, 2026-12-30, thắng-hòa-thua nhìn từ bên đứng trước:
+
+| Cặp | Luật thường | Luật thi đấu |
+|---|---|---|
+| PR 65 gặp Fairy-Stockfish | 14-76-10 | 2-30-68 |
+| PR 62 gặp Fairy-Stockfish | 7-79-14 | 4-33-63 |
+| PR 65 gặp engine đối chứng | 0-86-14 | 0-16-84 |
+| PR 62 gặp engine đối chứng | 0-72-28 | 0-15-85 |
+| Fairy-Stockfish gặp engine đối chứng | 1-27-72 | 2-30-68 |
+
+Hai bên dùng 92 tới 99 ms mỗi nước ở mọi cặp. Ở luật thường 70 tới 78 ván hòa là do lặp thế. Hai engine kia không coi đuổi dai là hòa nên
+bỏ lỡ lối hòa mà luật thường cho; vì vậy luật thi đấu nói đúng sức hơn. Chưa đo: PR 49, 54, 60 và dòng 1 giây.
+
 ## Nhiều nhân và phần tăng tốc của PR 50 (2026-12-29, PR 49)
 
 Các luồng dùng chung bảng chuyển vị không khóa. 0,1 giây mỗi nước, luật thường, so với một luồng: hai luồng
@@ -547,6 +560,18 @@ Thắng-hòa-thua của `r5`:
 
 Kỳ Tiên với kho khai cuộc dựng lại (2.796 thế), so với bản trong ứng dụng, 0,1 giây: trước người chắc tay (đợt 66, 200 ván mỗi bản) 57-138-5
 so với 69-112-19; trước người đi vội 20% (đợt 51, 120 ván mỗi bản) 99-21-0 so với 95-25-0. Bớt thua, số ván thắng chưa hơn rõ.
+
+Cino muốn thắng nhiều hơn, dù thua thêm vài ván ("thà bại chứ ít cầu hoà", 2026-12-30). Giữ nguyên `r5`, chỉ đổi kho khai cuộc, thắng-hòa-thua
+trước người chắc tay (`rush=0`, `rong3`), 0,1 giây:
+
+| Đợt | Ván mỗi bản | Kho dựng bằng `rong3` (2.509 thế) | Kho dựng bằng `r5` (2.796 thế) |
+|---|---|---|---|
+| 66 | 200 | 83-106-11 | 57-134-9 (chê hòa 60 thay vì 30) |
+| 171 | 200 | 80-104-16 | 58-132-10 |
+
+Trước người đi vội 20% số nước (đợt 172, 120 ván mỗi bản): 102-18-0 so với 99-21-0.
+Ứng dụng quay về kho 2.509 thế. Vậy kho dựng bằng mạng mới hơn chưa chắc đã hơn: mỗi lần dựng lại phải đo với kho đang dùng. Chê hòa 100
+hay liều 100 chưa đo xong.
 
 Luật thi đấu là chỗ yếu nhất: 82 ván hòa ở luật thường phần lớn nhờ lặp thế, mất lối đó thì thua gần hết, đều do bị chiếu hết hoặc hết nước.
 Từ đây `LUAT=wxf` cho `own`, `mend`, `leaves` và `trial` đánh theo luật thi đấu, bản kê ghi `nut = 1000 wxf`.
