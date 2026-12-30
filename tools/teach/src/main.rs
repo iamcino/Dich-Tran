@@ -27,6 +27,7 @@ mod breaks;
 mod deepen;
 mod exam;
 mod glance;
+mod kinds;
 mod lab;
 mod leaves;
 mod levels;
@@ -118,6 +119,10 @@ fn main() -> ExitCode {
         ["plan", side, nodes, seconds, sound, out] => plan::run(side, nodes, seconds, sound, out),
         ["traps", side, plain, foe, limit, theirs, pairs, round] => {
             trap::run([side, plain, foe], limit, theirs, pairs, round)
+        }
+        ["kinds", fens] => kinds::tags(fens),
+        ["kinds", fens, foe, limit, theirs, ref sides @ ..] if !sides.is_empty() => {
+            kinds::run(fens, foe, [limit, theirs], sides)
         }
         ["ladder", pairs, round, ref sides @ ..] if sides.len() > 1 => {
             levels::ladder(pairs, round, sides)

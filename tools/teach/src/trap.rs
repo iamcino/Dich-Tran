@@ -43,7 +43,7 @@ struct Count {
     black: [u64; 3],
 }
 
-fn think(
+pub(crate) fn think(
     searcher: &mut Searcher,
     pos: &Position,
     limits: Limits,
@@ -67,7 +67,7 @@ fn think(
 ///
 /// Khi ván bắt đầu từ thế gốc (`fresh`) thì mười lượt đầu đi vội một nửa số nước, để các ván khác
 /// nhau. Ít hơn thì nhiều ván trùng hệt nhau, và số đo thành số của vài ván lặp lại.
-fn careless(rush: u64, turn: u64, fresh: bool, pos: &Position) -> Option<Limits> {
+pub(crate) fn careless(rush: u64, turn: u64, fresh: bool, pos: &Position) -> Option<Limits> {
     let rush = match (fresh, pos.ply()) {
         (true, 0..10) => rush.max(50),
         _ => rush,
@@ -91,6 +91,21 @@ fn planned(side: &str) -> Result<(Option<Plan>, &str)> {
     Ok((Some(plan), side))
 }
 
+/// Tách `heo=40,rush=30,đối thủ` thành số lượt giả yếu, phần trăm số nước đi vội, và đối thủ.
+///
+/// `heo=40` là đối thủ giả yếu: bốn mươi lượt đầu đi vội một nửa số nước, rồi đánh hết sức.
+pub(crate) fn manner(foe: &str) -> Result<(usize, u64, &str)> {
+    let (hidden, foe) = match foe.strip_prefix("heo=") {
+        Some(rest) => rest.split_once(',').ok_or("thiếu tên đối thủ")?,
+        None => ("0", foe),
+    };
+    let (rush, foe) = match foe.strip_prefix("rush=") {
+        Some(rest) => rest.split_once(',').ok_or("thiếu tên đối thủ")?,
+        None => ("0", foe),
+    };
+    Ok((hidden.parse()?, rush.parse()?, foe))
+}
+
 /// `side` là bản gài, `plain` là bản thường, `foe` là đối thủ. `foe` là `first` thì dùng engine gốc,
 /// còn `rush=30,…` là đối thủ có 30% số nước đi vội.
 pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str) -> Result<()> {
@@ -100,19 +115,7 @@ pub fn run(sides: [&str; 3], limit: &str, theirs: &str, pairs: &str, round: &str
     let plans = [base, plan];
     let fresh = plans.iter().any(Option::is_some);
     let ours = [Player::parse(plain)?, Player::parse(side)?];
-    // `heo=40,…` là đối thủ giả yếu: bốn mươi lượt đầu đi vội một nửa số nước, rồi đánh hết sức.
-    let (hidden, foe) = match foe.strip_prefix("heo=") {
-        Some(rest) => {
-            let (plies, foe) = rest.split_once(',').ok_or("thiếu tên đối thủ")?;
-            (plies.parse()?, foe)
-        }
-        None => (0, foe),
-    };
-    let (rush, foe) = match foe.strip_prefix("rush=") {
-        Some(rest) => rest.split_once(',').ok_or("thiếu tên đối thủ")?,
-        None => ("0", foe),
-    };
-    let rush: u64 = rush.parse()?;
+    let (hidden, rush, foe) = manner(foe)?;
     let foe = (foe != "first").then(|| Player::parse(foe)).transpose()?;
     let ((_, limit), (_, theirs)) = (limits(limit)?, limits(theirs)?);
     let pairs: u64 = pairs.parse()?;
