@@ -48,9 +48,9 @@ function json(res,status,result){
 }
 class WorkerHost {
  #active=null;#lines='';#closed=false;#broken=false;#closing=null;#exit;
- constructor(exe,path,timeoutMs,onExit){
+ constructor(exe,path,timeoutMs,engineCores,onExit){
   this.last=Date.now();this.timeoutMs=timeoutMs;
-  this.proc=spawn(exe,[path,WHO],{stdio:['pipe','pipe','ignore'],windowsHide:true});
+  this.proc=spawn(exe,[path,WHO],{stdio:['pipe','pipe','ignore'],windowsHide:true,env:{...process.env,DT_ENGINE_CORES:String(engineCores)}});
   this.#exit=new Promise(resolveExit=>{
    this.proc.once('close',()=>{this.#closed=true;this.#fail(asError(503,'host_closed'));onExit();resolveExit();});
    this.proc.once('error',()=>{this.#closed=true;this.#fail(asError(503,'host_unavailable'));});
@@ -85,11 +85,11 @@ class WorkerHost {
   return this.#closing;
  }
 }
-export async function createGateway({exe,dataRoot,dist,origin,port=0,maxWorkers=4,maxSessions=64,idleMs=300000,timeoutMs=120000,sessionTtlMs=2592000000,purgeExpired=false,maxStoredSessions=maxSessions*2,maxRequestsPerMinute=300,maxNewSessionsPerMinute=30,publicIntake=false}){
+export async function createGateway({exe,dataRoot,dist,origin,port=0,maxWorkers=4,engineCores=8,maxSessions=64,idleMs=300000,timeoutMs=120000,sessionTtlMs=2592000000,purgeExpired=false,maxStoredSessions=maxSessions*2,maxRequestsPerMinute=300,maxNewSessionsPerMinute=30,publicIntake=false}){
  if(!isAbsolute(exe)||!isAbsolute(dataRoot)||!isAbsolute(dist))throw new Error('Use absolute paths for executable, private data and static files.');
  // Data must never be below the static files directory.
  const data=resolve(dataRoot),root=resolve(dist);
- if(!Number.isSafeInteger(sessionTtlMs)||sessionTtlMs<100||[maxSessions,maxStoredSessions,maxWorkers,idleMs,timeoutMs,maxRequestsPerMinute,maxNewSessionsPerMinute].some(x=>!Number.isSafeInteger(x)||x<1)||maxStoredSessions<maxSessions)throw new Error("Invalid session limits");
+ if(!Number.isSafeInteger(sessionTtlMs)||sessionTtlMs<100||[maxSessions,maxStoredSessions,maxWorkers,engineCores,idleMs,timeoutMs,maxRequestsPerMinute,maxNewSessionsPerMinute].some(x=>!Number.isSafeInteger(x)||x<1)||maxStoredSessions<maxSessions)throw new Error("Invalid session limits");
  if(data===root||data.startsWith(root+sep)||root.startsWith(data+sep))throw new Error('Static and private data roots must be distinct.');
  await mkdir(data,{recursive:true,mode:0o700});
  const workers=new Map(),starting=new Map();
@@ -103,7 +103,7 @@ export async function createGateway({exe,dataRoot,dist,origin,port=0,maxWorkers=
   if(starting.has(id))return starting.get(id);
   if(workers.size+starting.size>=maxWorkers)throw asError(503,'capacity_busy');
   const p=Promise.resolve().then(()=>{
-   const w=new WorkerHost(exe,join(data,id,'games.sqlite'),timeoutMs,()=>{if(workers.get(id)===w)workers.delete(id);});
+   const w=new WorkerHost(exe,join(data,id,'games.sqlite'),timeoutMs,engineCores,()=>{if(workers.get(id)===w)workers.delete(id);});
    workers.set(id,w);return w;
   });
   starting.set(id,p);try{return await p;}finally{starting.delete(id);}
@@ -150,7 +150,7 @@ export async function createGateway({exe,dataRoot,dist,origin,port=0,maxWorkers=
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const [exe,dataRoot,dist]=process.argv.slice(2);
  if(!exe||!dataRoot||!dist){console.error('node web-full/gateway.mjs <cino-host binary> <private data dir> <web dist>');process.exit(2);}
- const gateway=await createGateway({exe:resolve(exe),dataRoot:resolve(dataRoot),dist:resolve(dist),origin:process.env.DT_WEB_ORIGIN,port:Number(process.env.DT_WEB_PORT||4174),purgeExpired:process.env.DT_WEB_PURGE_EXPIRED==='1',sessionTtlMs:Number(process.env.DT_WEB_TTL_DAYS||30)*86400000,maxWorkers:Number(process.env.DT_WEB_MAX_WORKERS||4),maxSessions:Number(process.env.DT_WEB_MAX_SESSIONS||64),publicIntake:process.env.DT_WEB_PUBLIC_INTAKE==='1'});
+ const gateway=await createGateway({exe:resolve(exe),dataRoot:resolve(dataRoot),dist:resolve(dist),origin:process.env.DT_WEB_ORIGIN,port:Number(process.env.DT_WEB_PORT||4174),purgeExpired:process.env.DT_WEB_PURGE_EXPIRED==='1',sessionTtlMs:Number(process.env.DT_WEB_TTL_DAYS||30)*86400000,maxWorkers:Number(process.env.DT_WEB_MAX_WORKERS||4),engineCores:Number(process.env.DT_WEB_ENGINE_CORES||8),maxSessions:Number(process.env.DT_WEB_MAX_SESSIONS||64),publicIntake:process.env.DT_WEB_PUBLIC_INTAKE==='1'});
  console.log('Dịch Trận full gateway (loopback): '+gateway.url);
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>void gateway.close().then(()=>process.exit(0)));
 }

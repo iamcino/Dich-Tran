@@ -2,7 +2,7 @@
 // It measures the local gateway only; production VPS sizing needs its own run.
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {availableParallelism,tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {createGateway} from './gateway.mjs';
@@ -39,4 +39,24 @@ try{
  const resumed=await Promise.all(admitted.map(x=>post('/api/host',{op:'get_state',match_id:create.match_id},x.cookie)));
  assert.ok(resumed.every(x=>x.status===200&&x.value.snapshot.ply===1&&x.value.snapshot.status==='paused'));
  console.log('PASS: bounded eight guests/four real Hosts, fair rejection, idle re-admission and persistent isolated state');
+
+ // Bốn ván Kỳ Tiên cùng nghĩ, mỗi ván nhiều nhân, thì mức khác vẫn phải trả lời.
+ await g.close();
+ g=await createGateway({exe,dataRoot:join(root,'cores'),dist:resolve('web-full/dist'),maxWorkers:5,timeoutMs:120000});
+ const guests=await Promise.all(Array.from({length:5},()=>post('/api/session',{})));
+ const think=async(x,level)=>{
+  const made=await post('/api/host',{op:'create',match_id:'cores',setup:{ruleset:'casual-v1'},engine:{side:'black',level}},x.cookie);
+  assert.equal(made.status,200);
+  const moved=await post('/api/host',{v:1,op:'move',match_id:'cores',expected_rev:made.value.snapshot.rev,request_id:crypto.randomUUID(),move:'a1a2'},x.cookie);
+  assert.ok(moved.status===200&&!moved.value.error&&!moved.value.failed);
+  const answer=await post('/api/host',{op:'engine_move',match_id:'cores'},x.cookie);
+  assert.ok(answer.status===200&&answer.value.receipt&&!answer.value.receipt.error);
+  return Math.round(answer.ms);
+ };
+ const masters=guests.slice(0,4).map(x=>think(x,'master'));
+ await new Promise(ok=>setTimeout(ok,1000));
+ const mediumMs=await think(guests[4],'medium'),masterMs=await Promise.all(masters);
+ console.log(JSON.stringify({cores:availableParallelism(),masterMs,mediumMs}));
+ assert.ok(mediumMs<5000);assert.ok(masterMs.every(ms=>ms<12000));
+ console.log('PASS: four Kỳ Tiên games at once keep to their time and leave other levels responsive');
 }finally{if(g)await g.close();await rm(root,{recursive:true,force:true})}
