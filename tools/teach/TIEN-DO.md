@@ -675,7 +675,7 @@ luật thi đấu 136-158-106. Chưa hơn, nên không thay.
 
 - Mỗi nước mình mất 0,96% phần thắng, Fairy-Stockfish 0,19%.
 - Tìm lại từ đầu ở đúng các thế đó với 75.000 nút mất 0,85%, với 300.000 nút vẫn mất 0,84%, giảm sâu mạnh tay hơn (`late_slope=200`)
-  cũng 0,86%. Nghĩ lâu gấp bốn không bớt sai, nên lỗi nằm ở cách chấm thế, không ở cách tìm.
+  cũng 0,86%. Lúc đầu tôi kết luận lỗi nằm cả ở cách chấm thế, nhưng chỉ có 100 thế nên sai số tới 0,3%; đo lại ở dưới.
 - Điểm tĩnh lệch so với thầy nhìn 60.000 nút, theo phần thắng:
 
 | Thế lấy từ | r5 | r6 | rong3 | la2 | Thầy nhìn một thoáng |
@@ -685,6 +685,26 @@ luật thi đấu 136-158-106. Chưa hơn, nên không thay.
 
 Vậy bài kiểm tra cũ đã chạm trần: trên thế của chính mình thì mình chấm ngang thầy, còn trên thế mà đối thủ mạnh dắt tới thì kém hẳn, và ba đợt
 gần đây không khá lên ở đó. Từ giờ đo cả hai loại thế. Lệnh mới `school` cho engine mình đánh với thầy, thầy chấm mọi thế của cả hai ghế.
+
+### Chặng 7: đi học với thầy
+
+`truong1`: 6.022 ván luật thi đấu, mình 6.000 nút gặp thầy 4.000 nút, 1.302-1.298-3.422, 602.752 thế. `liec4`: 27,5 triệu thế giằng co quanh đó, điểm
+tĩnh của thầy. `r7a` = r6 học `liec4` 3 vòng; `r7` = r7a học 52 triệu thế gồm `truong1` ba lần.
+
+| Mạng | Lệch trên ván gặp Fairy-Stockfish | Lệch trên ván tự đấu | Kết quả |
+|---|---|---|---|
+| r6 | 12,11% | 8,39% | |
+| r7a | **10,76%** | 8,38% | gặp Fairy-Stockfish, luật thi đấu, 200 ván: 11-61-128 (20,8%) |
+| r7 | 11,89% | 8,36% | gặp r5, 20.000 nút, 800 ván: 149-511-140 |
+
+Chấm đúng hơn hẳn mà điểm trận gần như không đổi, nên soi lại, giám khảo là engine đối chứng 150.000 tới 200.000 nút:
+
+- 300 thế trong ván, tìm mới từ đầu: Fairy-Stockfish 33.000 nút mất 0,95%, cách tìm của mình với điểm của thầy 75.000 nút 1,10%, `r5` 1,18%,
+  `r7a` 1,13%, `r7` 1,09%, sai số mỗi số chừng 0,28%.
+- 236 thế ở lượt của Fairy-Stockfish: nhớ các nước trước thì nó mất 0,43%, tìm mới 0,68%; mình 0,71% và 0,96%. Nó sâu 13,3 lượt ở 45.000 nút, mình 11,6
+  lượt ở 75.000 nút.
+
+Vậy phần kém còn lại nghiêng về cách tìm nhiều hơn cách chấm. Đang thi 16 cách chỉnh ở 60.000 nút trên 4.997 thế lấy từ ván với thầy.
 
 ### Mạng của đợt này
 
