@@ -721,6 +721,41 @@ nhìn 200.000 nút chấm), phần thắng hơn `r5` tính theo điểm phần t
 Gộp `margin_depth=8,probe=200,late_captures=512` được +0,034, không cộng dồn. Riêng mạng `r7a` với cách tìm cũ được **+0,083 ± 0,077**. Vặn số của
 cách tìm không còn lợi; học với thầy thì có, nên chặng 8 lặp lại từ `r7a`.
 
+### Chặng 8: học mọi kho cùng lúc
+
+`r7a` chấm sát thầy hơn hẳn mà gặp `r5` ở 20.000 nút, 800 ván, chỉ được **100-490-210**. Vậy bài thi do thầy làm giám khảo thiên vị mạng
+nhìn giống thầy: **chỉ trận đấu mới quyết**. Học nối tiếp còn làm bài sau xóa bài trước, nên lần này xáo chung mọi kho: 211 triệu thế, tám lượt, mỗi
+lượt một phần tư mọi kho, từ `r7`, bước giảm dần từ 0,0004 tới 0,00007. Tốn 55 phút trên 4 nhân.
+
+| Sau lượt | Lệch trên ván gặp Fairy-Stockfish | Lệch trên ván tự đấu |
+|---|---|---|
+| `r5` | 12,1% | 8,4% |
+| 1 | 11,18% | 8,12% |
+| 3 | 10,93% | 8,05% |
+| 8 | 10,94% | **7,98%** |
+
+`r8` = `net-34a1d368dc21845b`, gặp `r5` (bản trong ứng dụng), 2026-12-30 tối:
+
+| Trận | Thắng-hòa-thua |
+|---|---|
+| Luật thi đấu, 20.000 nút, 800 ván | **301-323-176**, +54,7 ± 16,8 Elo |
+| Luật thường, 20.000 nút, 800 ván | 120-551-129 |
+| Luật thường, 0,1 giây, 400 ván | 52-305-43 |
+| Kỳ Tiên trước người chắc tay, 200 ván mỗi bản | 80-112-8, `r5` 79-109-12 |
+| Kỳ Tiên trước người hay vội, 120 ván mỗi bản | 98-20-2, `r5` 96-22-2 |
+
+Luật thường hòa nhiều vì được chiếu và đuổi mãi, nên nó che mất phần mạnh lên. Từ nay kiểm định cả hai luật.
+
+Thước đo chung, luật thi đấu, 0,1 giây, một nhân, 64 MB, 100 khai cuộc đổi màu (200 ván mỗi hàng):
+
+| Bản | Gặp Fairy-Stockfish | Gặp engine đối chứng |
+|---|---|---|
+| `r8`, thấy trước đuổi dai là thua (`chase=1`) | 13-63-124 | 1-40-159 |
+| `r8` | 13-57-130 | đang đo |
+
+Hai hàng đầu cách nhau trong sai số, nên `chase=1` vẫn để tắt: **chưa rõ**, không phải kém. Các hàng còn lại (`r5` với `chase=1`, Kỳ Tiên trên `r8`,
+luật thường) ghi thêm sau.
+
 ### Mạng của đợt này
 
 8.000 nút mỗi nước, khai cuộc ngẫu nhiên, đấu với mạng trong ứng dụng:
