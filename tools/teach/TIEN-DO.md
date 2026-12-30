@@ -487,6 +487,11 @@ Lần đầu nới từ 512 lên 1.024 nút, chỉ dạy một vòng: ngang mạ
 
 Điểm tĩnh lệch 8,38% ở thế trong ván và 15,03% ở thế giữa đường tính; mạng thầy nhìn một thoáng lệch 8,13% và 15,08%.
 
+Đấu engine đối chứng 0,1 giây, 100 ván mỗi luật: luật thường 2-78-20 (mạng PR 60: 3-71-26), luật thi đấu 1-12-87 (2-15-83). Ở luật thường
+72 trong 78 ván hòa là do lặp thế; luật thi đấu cấm chiếu dai và đuổi dai nên lối hòa đó mất.
+
+Các mức, bảy người chơi giả, phần điểm của người chơi sau ván 20: Dễ 71–77%, Vừa 56–66%, Khó 45–54%, Thích nghi 60–72%.
+
 Tăng tốc cùng đợt, không đổi nước nào (so 200 thế ở 20.000 nút, ra y hệt): nhớ điểm mạng của thế vừa gặp trong bảng 1 MB mỗi luồng, Tướng
 đi thì chỉ tính lại góc nhìn của bên đó, dò Mã chiếu bằng bảng. Bản 512 nút nhanh thêm chừng 1%, bản rộng chừng 6%.
 
