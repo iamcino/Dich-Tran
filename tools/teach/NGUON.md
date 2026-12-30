@@ -1,6 +1,6 @@
 # Nguồn của mạng kèm ứng dụng
 
-Mạng kèm ứng dụng hiện là `net-45ac34ad7fac2190`. Trang này ghi từng bước tạo ra nó, bước nào đã chứng minh và bằng cách nào. Mã đều là SHA-256.
+Mạng kèm ứng dụng hiện là `net-0aa2c39a6101bf0f`. Trang này ghi từng bước tạo ra nó, bước nào đã chứng minh và bằng cách nào. Mã đều là SHA-256.
 
 | Bước | Tệp | Mã |
 |---|---|---|
@@ -31,7 +31,12 @@ Mạng kèm ứng dụng hiện là `net-45ac34ad7fac2190`. Trang này ghi từn
 | Nới gấp đôi bằng `rong.py`, hạt giống 7 | tệp trung gian | `4ec527d183b9e40a5c5a76a30012de1daa1b9092578e3b76544680667fc039ba` |
 | Mạng rộng học cùng 55 triệu thế đó | `net-ab808f16285db7b7` | `ab808f16285db7b712c380383bf6a767a04a2392bf545453a8e11d011af755f6` |
 | Đợt ba thế giữa đường tính, thầy chấm 800 nút, 2.492.535 thế | 4 tệp `fairy-800-98630000000-*` | bản kê |
-| Mạng rộng học tiếp mọi kho | `net-45ac34ad7fac2190`, kèm ứng dụng từ PR này | `45ac34ad7fac2190994a98c504f489c9ce1c5cee9a30896e57336eae0bcf742c` |
+| Mạng rộng học tiếp mọi kho | `net-45ac34ad7fac2190`, kèm ứng dụng từ PR 61 | `45ac34ad7fac2190994a98c504f489c9ce1c5cee9a30896e57336eae0bcf742c` |
+| Ván hai ghế cùng sửa của mạng rộng, 1.000 nút mỗi nước, 8.045.297 thế | 4 tệp `own-98830000000-*` | bản kê |
+| Ván thường của mạng rộng, 1.000 nút mỗi nước, 8.979.616 thế | 4 tệp `own-98930000000-*` | bản kê |
+| 64.829.441 thế giữa đường tính của mạng rộng, điểm tĩnh của thầy | 4 tệp `fairy-0-98710000000-*` | bản kê |
+| Học thêm các thế giữa đường tính đó | `net-097e016a211dbd58` | `097e016a211dbd58593ea16afab8bc666f2c3ca3ee2a0294eeb43331c2a3f615` |
+| Mạng rộng học ván của chính nó | `net-0aa2c39a6101bf0f`, kèm ứng dụng từ PR này | `0aa2c39a6101bf0fda089ae7c6ef34523d9b86c3946eb8da8e1c3fe37fcfca6d` |
 
 ## Đã chứng minh
 
@@ -46,6 +51,9 @@ Mạng kèm ứng dụng hiện là `net-45ac34ad7fac2190`. Trang này ghi từn
   - `python3 tools/teach/rong.py <net-32446b50…> rong.net 7`, chạy lại ra đúng từng byte;
   - `CUOI=1 XAO=1 dt-teach tune rong.net ra.net 5 0.001 1 <4 tệp đó>` ra `net-ab808f16285db7b7`;
   - `CUOI=1 XAO=1 MOT=1 dt-teach tune <net-ab808f16…> ra.net 4 0.0004 kq0.3@sua+thuong2 <tệp>` ra mạng kèm ứng dụng.
+- **Mạng rộng học ván của chính nó.** Thứ tự tệp như trong bản kê, 4 luồng:
+  - `CUOI=1 XAO=1 dt-teach tune <net-45ac34ad…> ra.net 3 0.0005 1 <4 tệp fairy-0-98710000000>` ra `net-097e016a211dbd58`;
+  - `CUOI=1 XAO=1 MOT=1 dt-teach tune <net-097e016a…> ra.net 4 0.0003 kq0.3@sua+thuong2+sua2+thuong3 <tệp>` ra mạng kèm ứng dụng.
 - **Điểm tĩnh của thầy** lấy từ chính mạng thầy ở dòng đầu bảng, qua bản Fairy-Stockfish dựng trên máy luyện có thêm vài dòng để `eval` chỉ in một số. Bản dựng đó và mã của nó không nằm trong repo này.
 - Mọi điểm ngoài điểm do engine mình chấm đều từ mạng thầy ở dòng đầu bảng. Không có mạng thầy nào khác.
 

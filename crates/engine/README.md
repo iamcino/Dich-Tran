@@ -129,12 +129,17 @@ let upgrade = AutoUpgrade::start(&host, &dir, |event| { /* UpgradeEvent, có th�
 
 Bản này học từ thầy ngoài rồi tự học thêm nhiều đợt, đều trên máy phát triển, không phải trên máy người chơi. Ứng dụng không chứa và không gọi engine ngoài nào.
 
-Mạng rộng gấp đôi (`net-45ac34ad7fac2190`):
+Mạng rộng học ván của chính nó (`net-0aa2c39a6101bf0f`):
+
+- Học thêm 8 triệu thế từ ván hai ghế cùng sửa, 9 triệu thế ván thường và 65 triệu thế giữa đường tính, đều do mạng trước của chính engine đánh ra. Kho khai cuộc dựng lại theo mạng này.
+- Kiểm định với bản kèm ứng dụng trước (`net-45ac34ad7fac2190`), cùng cách tìm, 400 cặp ván, 20.000 nút: thắng 180, hòa 521, thua 99, được 55,1%, cận dưới 53,3%. Ở 0,1 giây mỗi nước, 400 ván: thắng 76, hòa 267, thua 57.
+- Từng bước, dữ liệu và mã SHA-256 ở [`tools/teach/NGUON.md`](../../tools/teach/NGUON.md).
+
+Mạng rộng gấp đôi, kèm ứng dụng từ PR 61 (`net-45ac34ad7fac2190`):
 
 - 1.024 nút ẩn mỗi bên thay vì 512. Học trước cách nhìn một thoáng của mạng thầy trên 55 triệu thế nằm giữa đường tính, lúc hai bên đang giằng co, rồi học tiếp mọi kho cũ, mỗi thế một lần.
 - Kiểm định với bản kèm ứng dụng trước (`net-c229108204890df1`), cùng cách tìm, 400 cặp ván, 20.000 nút: thắng 239, hòa 464, thua 97, được 58,9%, cận dưới 56,9%. Ở 0,1 giây mỗi nước, đấu với bản trong ứng dụng, 400 ván: thắng 74, hòa 284, thua 42.
 - Mỗi giây xét ít hơn chừng 10 tới 16% số nút, đã tính cả phần tăng tốc cùng đợt: nhớ điểm mạng của thế vừa gặp, Tướng đi thì chỉ tính lại một góc nhìn.
-- Từng bước, dữ liệu và mã SHA-256 ở [`tools/teach/NGUON.md`](../../tools/teach/NGUON.md).
 
 Đợt hai ghế cùng sửa, kèm ứng dụng từ PR 60 (`net-c229108204890df1`):
 
