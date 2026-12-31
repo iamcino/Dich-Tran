@@ -68,7 +68,7 @@ function artifact(manifest,backend){
 }
 // Deadline is acknowledgement of an aligned render epoch after pipeline
 // cleanup, not a compositor-presented FPS counter. Settled no-work is valid.
-const FIRST_MS=30000, RESIZE_MS=2000, SETTLED_MS=500, MOTION_MS=100, QUIET_MS=150;
+const FIRST_MS=30000, RESIZE_PREP_MS=2000, RESIZE_MS=2000, SETTLED_MS=500, MOTION_MS=100, QUIET_MS=150;
 // Winit observes the device-pixel content box, not a CSS transform. On
 // real DPR displays this normally matches devicePixelRatio; Chromium
 // emulation can report a CSS-pixel box even with a high devicePixelRatio.
@@ -92,7 +92,7 @@ export class BevyBoard{
   this.wrap=wrap;this.board=board;this.paintMaterialSurface=paintMaterialSurface;this.background=null;this.materialKey='';this.status=status;this.onChange=onChange;this.onFailure=onFailure;
   this.available=BEVY_AVAILABLE;this.desired=false;this.active=false;this.api=null;this.loading=null;this.dead=false;
   this.count=0;this.pending=null;this.queued=null;this.lastData=null;this.lastKey='';this.lastSignature='';this.timer=null;
-  this.canvas=null;this.layer=null;this.lastDpr=globalThis.devicePixelRatio||1;this.pixelScale=null;this.layout=null;this.surfaceNeedsAck=false;this.wrapObserver=null;this.surfaceObserver=null;this.backend='';this.settledOnly=true;this.readyOnce=false;this.motion=null;
+  this.canvas=null;this.layer=null;this.lastDpr=globalThis.devicePixelRatio||1;this.pixelScale=null;this.layout=null;this.surfaceNeedsAck=false;this.surfacePrep=null;this.wrapObserver=null;this.surfaceObserver=null;this.backend='';this.settledOnly=true;this.readyOnce=false;this.motion=null;
   document.addEventListener('visibilitychange',()=>{if(document.hidden)this.suspend();else if(this.desired&&!this.dead){this.suspend();this.onChange?.();}});
  }
  message(text){if(this.status)this.status.textContent=text;}
@@ -117,7 +117,7 @@ export class BevyBoard{
  }
  suspend(){
   const hadScene=!!this.pending||!!this.queued||this.active||!!this.lastSignature;
-  this.stopTimer();this.pending=null;this.queued=null;this.lastKey='';this.lastSignature='';this.motion=null;this.setActive(false);
+  this.stopTimer();this.pending=null;this.queued=null;this.surfacePrep=null;this.lastKey='';this.lastSignature='';this.motion=null;this.setActive(false);
   if(hadScene&&this.api&&this.lastData){const data=this.lastData.slice();data[0]=++this.count;data[17]=0;this.api.dt_bevy_submit(data);}
  }
  request(enabled){
@@ -202,7 +202,25 @@ export class BevyBoard{
    this.onChange?.();
   });
  }
- backingMatches(w,h){return this.canvas?.width===w&&this.canvas?.height===h&&(!this.background||(this.background.width===w&&this.background.height===h));}
+ gpuBackingMatches(w,h){return this.canvas?.width===w&&this.canvas?.height===h;}
+ backingMatches(w,h){return this.gpuBackingMatches(w,h)&&(!this.background||(this.background.width===w&&this.background.height===h));}
+ prepareBacking(data,now){
+  // Initial activation already has a 30-second startup gate. Later resizes
+  // must separate Winit surface configuration from active render cleanup.
+  if(!this.readyOnce||!this.surfaceNeedsAck||this.gpuBackingMatches(data[1],data[2])){this.surfacePrep=null;return true;}
+  const key=this.layout?.key||[data[1],data[2]].join(':');
+  let p=this.surfacePrep;
+  if(!p||p.key!==key){p={key,start:now,wakes:0,lastWake:0};this.surfacePrep=p;}
+  if(now-p.start>RESIZE_PREP_MS){this.fail('GPU không cấp được surface đúng độ phân giải.');return false;}
+  // Inactive epoch wakes Winit to apply the new dimensions, but does not
+  // render or count as a presented frame. One bounded retry if the actual
+  // browser content-box resize arrives after the first wake.
+  if(!p.wakes||(p.wakes===1&&now-p.lastWake>=250)){
+   const probe=data.slice();probe[0]=++this.count;probe[17]=0;this.lastData=probe.slice();p.wakes++;p.lastWake=now;
+   if(!this.api.dt_bevy_submit(probe)){this.fail('GPU từ chối cấp lại surface.');return false;}
+  }
+  return false;
+ }
  prepareMaterial(data){
   if(!this.background)return true; // scheduler fixture, real load always creates the layer
   const key=[data[1],data[2],data[3],data[6]].join(':');
@@ -229,7 +247,7 @@ export class BevyBoard{
    const recentMotion=p.moving&&p.key===this.lastKey&&now-ms<=66;
    if(current||recentMotion){
     if(!this.backingMatches(p.w,p.h)||p.materialKey!==this.materialKey){this.fail('GPU không khớp độ phân giải bàn cờ.');return false;}
-    this.setActive(true);
+    this.surfaceNeedsAck=false;this.surfacePrep=null;this.setActive(true);
     this.message(this.settledOnly?'Bevy 2.5D · WebGL2 thích ứng, chuyển động dùng bản nhẹ.':`Bevy 2.5D · ${this.backend==='webgpu'?'WebGPU':'WebGL2'} thử nghiệm.`);
    }
    return true;
@@ -239,13 +257,15 @@ export class BevyBoard{
  }
  dispatch(now=performance.now()){
   if(this.pending||!this.queued||now<this.queued.when)return;
-  const q=this.queued;this.queued=null;const data=q.data;
+  const q=this.queued;const data=q.data;
+  if(!this.prepareBacking(data,now))return;
+  this.queued=null;
   // Bake only the latest due material geometry, not superseded resize
   // snapshots. The synchronous source painter is not GPU cleanup time.
   if(!this.prepareMaterial(data))return;
   if(document.hidden){this.suspend();return;}
   const sent=performance.now();data[0]=++this.count;this.lastData=data.slice();
-  const sizing=this.surfaceNeedsAck;this.surfaceNeedsAck=false;
+  const sizing=this.surfaceNeedsAck;
   this.pending={epoch:data[0],signature:q.signature,key:q.key,moving:q.moving,w:data[1],h:data[2],materialKey:this.materialKey,sent,limit:this.readyOnce?(q.moving?MOTION_MS:sizing?RESIZE_MS:SETTLED_MS):FIRST_MS};
   if(!this.api.dt_bevy_submit(data)){this.fail('GPU từ chối dữ liệu hình chiếu.');}
  }
@@ -282,7 +302,7 @@ export class BevyBoard{
   const quiet=data[1]*data[2]>350000?300:QUIET_MS;
   const when=now+(this.readyOnce&&this.settledOnly&&!moving?quiet:0);
   this.queued={data:data.slice(),signature,key,moving,when};
-  this.dispatch(now);this.schedule(this.pending?25:Math.max(0,when-now));return this.active;
+  this.dispatch(now);this.schedule(this.pending||this.surfacePrep?25:Math.max(0,when-now));return this.active;
  }
  watch(){
   if(!this.api||this.dead||!this.desired||document.hidden)return;
@@ -299,6 +319,6 @@ export class BevyBoard{
   const now=performance.now();if(!this.observe(now))return;
   this.dispatch(now);if(this.dead)return;
   // Idle heartbeat checks device failure only; no scene submit or redraw.
-  this.schedule(this.pending?25:this.queued?Math.max(0,this.queued.when-now):1000);
+  this.schedule(this.pending||this.surfacePrep?25:this.queued?Math.max(0,this.queued.when-now):1000);
  }
 }

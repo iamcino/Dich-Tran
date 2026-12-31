@@ -149,7 +149,11 @@ kích thước content box theo số pixel thực mà Winit quan sát, rồi kh�
 thước nhìn thấy bằng transform; không thay đổi canvas nhận bấm hay tọa độ
 chuột/chạm. Khi đổi kích thước hoặc DPR, chỉ hiện raster đúng trạng thái
 trong lúc chờ xác nhận backing mới; có hạn riêng 2 giây cho việc cấp lại
-surface, không nới thời hạn chuyển động. Khi DPR đổi mà trình duyệt không
+surface. Tách chuẩn bị backing bằng epoch không hoạt động (tối đa 2 giây,
+không tính là khung hình) khỏi lần dựng xác nhận resize (2 giây); chỉ gửi
+lần dựng khi canvas GPU đã đúng backing. Raster vẫn chơi được trong cả
+hai bước; chỉ xác nhận đúng epoch hiện hành mới xóa trạng thái resize.
+Không nới thời hạn chuyển động hay cảnh thường. Khi DPR đổi mà trình duyệt không
 phát sự kiện, lần kiểm tra thiết bị đứng yên kế tiếp phát hiện và xin lại
 epoch; không dựng liên tục khi không đổi. Bộ dựng có khả năng chuyển động GPU xác nhận mỗi epoch trong 100 ms
 và kiểm nhịp chuyển động mục tiêu 30 khung/giây; cảnh mới đã khởi động

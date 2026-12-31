@@ -68,8 +68,9 @@ const tests=[];
  const next=datum();next[1]=663;next[2]=673;
  b.sync(next);assert(!b.active);assert.equal(s.sent.at(-1)[17],0);
  assert.equal(b.layer.style.width,'663px');
- clock+=310;b.watch();assert.equal(b.pending.w,663);assert.equal(b.pending.limit,2000);
- b.canvas.width=663;b.canvas.height=673;clock+=900;ack();assert(b.active);
+ clock+=310;b.watch();assert(!b.pending&&b.surfacePrep);assert.equal(s.sent.at(-1)[17],0);
+ b.canvas.width=663;b.canvas.height=673;clock+=100;b.watch();assert.equal(b.pending.w,663);assert.equal(b.pending.limit,2000);
+ clock+=900;ack();assert(b.active&&!b.surfaceNeedsAck);
  assert.equal(b.layer.style.height,'673px');
  tests.push('resize parks prior frame, bounded exact new backing before swap');
 }
@@ -117,5 +118,16 @@ const tests=[];
  const last=datum();last[1]=396;b.sync(last);assert.equal(renders,1);
  b.canvas.width=396;clock+=400;b.watch();assert.equal(renders,2);assert.equal(b.pending.sent,clock);clock+=30;ack();assert(b.active&&!b.dead);
  tests.push('source painter runs only latest due geometry; GPU deadline starts at real submit, never charges source bake');
+}
+{
+ const {board:b,state:s,ack}=make();b.layer={style:{}};b.wrap.getBoundingClientRect=()=>({width:390,height:396});b.pixelScale=1;
+ b.sync(datum());clock+=40;ack();assert(b.active);
+ const x=datum();x[1]=663;b.sync(x);clock+=310;b.watch();assert(b.surfacePrep&&!b.pending&&!b.active);
+ clock+=250;b.watch();assert.equal(s.sent.at(-1)[17],0);clock+=1800;b.watch();assert(b.dead&&!b.active);tests.push('unavailable physical resize backing has bounded inactive preparation and falls back');
+}
+{
+ const {board:b,state:s,ack}=make();b.layer={style:{}};b.wrap.getBoundingClientRect=()=>({width:390,height:396});b.pixelScale=1;
+ b.sync(datum());clock+=40;ack();const x=datum();x[1]=663;b.sync(x);b.canvas.width=663;clock+=310;b.watch();assert.equal(b.pending.limit,2000);
+ const latest=x.slice();latest[18]=1;b.sync(latest);clock+=100;ack();assert(!b.active&&b.surfaceNeedsAck);clock+=310;b.watch();assert.equal(b.pending.limit,2000);clock+=40;ack();assert(b.active&&!b.surfaceNeedsAck);tests.push('resize budget retained until matching visible latest epoch, never consumed by superseded frame');
 }
 console.log(JSON.stringify({tests,passed:tests.length},null,2));
