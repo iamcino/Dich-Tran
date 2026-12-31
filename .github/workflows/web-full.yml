@@ -34,6 +34,8 @@ jobs:
       - run: cargo +1.95.0 build --locked -p dt-host --bin cino-host
       - run: node web-full/build.mjs
       - run: node web-qa/test.mjs
+      - run: node web-full/projection-test.mjs
+      - run: node web-full/journal-test.mjs
       - run: node web-qa/ui-test.mjs
       - run: node web-qa/audio-test.mjs
       - run: node web-qa/music-test.mjs

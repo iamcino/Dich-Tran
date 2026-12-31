@@ -4,7 +4,7 @@
 ## Cách chạy
 - Linux x86_64, Node.js 24. Binary trong gói được build trên Linux; nếu hệ thống thiếu phiên bản glibc tương thích, build lại trên VPS từ **đúng commit trong release.json**, không lấy bản main khác.
 - Đặt release riêng, giữ bản cũ để rollback frontend. Chạy hai tiến trình bằng tài khoản dịch vụ không có quyền root, đường dẫn dữ liệu tách khỏi release và thư mục web.
-- Gói có `bin/cino-host`, `bin/dt-web-public`, `web-full/dist` cùng gateway và script ví dụ agent. `web-qa/dist` là bản tĩnh nhẹ nếu cần rollback về kiểm thử cũ; chọn **Full** để có Cờ úp, Cờ thế/hồ sơ và API cho agent.
+- Gói có `bin/cino-host`, `bin/dt-web-public`, `web-full/dist` cùng gateway và script ví dụ agent. `web-qa/dist` là bản tĩnh tự chơi có mạng học riêng; hash `release.json.qa_wasm_sha256` khác bản Full; chọn **Full** để có Cờ úp, Cờ thế/hồ sơ và API cho agent. Khi thiết lập allowlist đóng góp, giữ `wasm_sha256` của chính bản Full, không dùng `qa_wasm_sha256`.
 - Kiểm `sha256sum -c SHA256SUMS` ở thư mục gói. Dùng hai root DB mới cho pilot hoặc sao lưu và kiểm migration DB hiện có; không chép DB thử từ gói.
 - Khi nâng bản, thay trọn thư mục dist bằng bản mới, không chép đè lên dist cũ: tệp nhạc đã bỏ không được còn phục vụ. Giữ nguyên DB và sao lưu trước khi đổi bản.
 - Full: `DT_WEB_ORIGIN=https://cotuong.cino.work DT_WEB_PORT=4174 DT_WEB_PUBLIC_INTAKE=0 node web-full/gateway.mjs "$PWD/bin/cino-host" /var/lib/dich-tran/guests "$PWD/web-full/dist"`

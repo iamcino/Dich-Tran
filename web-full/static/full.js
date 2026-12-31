@@ -1,6 +1,7 @@
 import {openEngine} from "./wasi.js";
 import {SoundDesk} from "./audio.js";
 import {createResultSeal,resultInfo} from "./result.mjs";
+import {formatJournal} from "./journal.mjs";
 import {HostTransportError,NativeHostClient,projectSnapshot,coordinate} from "./client.mjs";
 import {eligibleContribution,contributionPayload} from "./contribution.mjs";
 import {contributionResult,declaredActors,withConsentV2} from "./consent.mjs";
@@ -11,7 +12,7 @@ function setHint(text){$("hint").textContent=text;$("hint").hidden=!text}
 const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard","master"];
 const labels={active:"Đến lượt",paused:"Đã tạm dừng",finished:"Ván đã kết thúc",red:"Đỏ",black:"Xanh",draw:"Hòa",casual:"Phổ thông",easy:"Dễ",medium:"Vừa",hard:"Khó",auto:"Thích nghi",master:"Kỳ Tiên",beginner:"Đang làm quen"};
 let e,sound,match=null,covered=false,flipped=false,busy=false,ready=false,focus=85,pointer=null,profile=null,review=null,editing=null,screen="menu",attempt=null,catalog=[],catalogLimit=48,study=null,studyLine=null,studyPly=0;
-let lastFocusedScreen=null,publicIntake=false,initialised=false,connecting=false,notice=null,clockPollStarted=false,pollTask=null,pollFailures=0;
+let journalKey=null,lastFocusedScreen=null,publicIntake=false,initialised=false,connecting=false,notice=null,clockPollStarted=false,pollTask=null,pollFailures=0;
 function showNotice(text,retry=false,expired=false){
  notice=text?{text,retry,expired}:null;
  $("connectionNotice").hidden=!notice;$("connectionStatus").textContent=text||"";
@@ -70,8 +71,9 @@ function syncMusicScene(){
 function render(paint=true){
  if(!e)return;
  syncMusicScene();
+ document.documentElement.dataset.dtScreen=screen;
  $("mainMenu").hidden=screen!=="menu";$("gameShell").hidden=screen==="menu";$("gameShell").dataset.screen=screen;$("gameShell").dataset.editing=String(!!editing);
- $("homeOpen").hidden=screen==="menu";$("materialsOpen").hidden=screen!=="game";$("audioOpen").hidden=screen!=="game";
+ $("homeOpen").hidden=screen==="menu";enable("materialsOpen",!busy);$("audioOpen").hidden=screen!=="game";
  for(const id of ["menuQuick","menuMachine","menuLocal","menuCovered","menuPuzzles","menuSaved","menuProfile"])enable(id,ready&&!busy);
  $("menuContinue").hidden=!snap();enable("menuContinue",ready&&!busy&&!!snap());
  $("menuContinue").textContent=attempt?(attempt.mode==="self_solve"&&attempt.phase==="active"?"Tiếp tục giải thế":"Xem lượt giải"):snap()?.status==="finished"?"Xem ván vừa chơi":"Tiếp tục ván đang chơi";
@@ -98,7 +100,11 @@ function render(paint=true){
  $("gameAnalysis").hidden=!reviewable;enable("gameReport",available&&reviewable);
  if(machine()){$("analysisSide").value=machine().side==="red"?"black":"red";enable("analysisSide",false)}else enable("analysisSide",available);
 
+ const exportable=screen==="game"&&s?.status==="finished"&&!attempt&&review===null&&studyLine===null;
+ $("exportJournal").hidden=!exportable;$("undo").hidden=exportable;enable("exportJournal",available&&exportable);
  const gameplay=available&&!editing&&review===null&&studyLine===null&&(!attempt||attempt.mode==="self_solve"&&attempt.phase==="active");
+ $("actionRail").hidden=review!==null||studyLine!==null;
+ $("reviewRail").hidden=review===null||studyLine!==null;
  $("studyControls").hidden=studyLine===null;enable("studyBack",available&&studyLine!==null&&studyPly>0);enable("studyNext",available&&studyLine!==null&&studyPly<study.view.lines[studyLine].moves.length);enable("studyClose",available&&studyLine!==null);
  for(const id of ["new","refreshSaved","refreshProfile"])enable(id,available&&studyLine===null);
  if(editing){
@@ -114,6 +120,7 @@ function render(paint=true){
  const offer=!attempt&&!!match?.draw_offer;for(const id of ["accept","decline"]){$(id).hidden=!offer;enable(id,gameplay&&active&&!machineTurn())}
  if(offer&&review===null&&!editing)setHint(labels[match.draw_offer.offered_by]+" đề nghị hòa.");
  $("reviewPosition").textContent=review===null?"Ván thật":"Nước "+review+" / "+s.ply;
+ enable("reviewOpen",available&&studyLine===null&&!editing&&!!s&&s.ply>0&&!machineTurn());
  enable("reviewBack",available&&studyLine===null&&!editing&&!!s&&(review??s.ply)>0&&!machineTurn());
  enable("reviewForward",available&&studyLine===null&&review!==null&&review<s.ply);
  enable("reviewLive",available&&studyLine===null&&review!==null);
@@ -134,10 +141,16 @@ function render(paint=true){
    ?[["","Tướng","Sĩ","Tượng","Mã","Xe","Pháo","Tốt"][Math.abs(p.captured.piece)]]:[]):[];
  $("privateCaptures").hidden=!privatePieces.length;
  $("privateCaptures").textContent=privatePieces.length?"Quân úp bạn đã bắt (chỉ bạn thấy): "+privatePieces.join(", "):"";
- const history=$("history");history.replaceChildren();
- const moves=s?.history||s?.plies?.map(x=>x.move)||[];
- if(!moves.length){const li=document.createElement("li");li.textContent="Chưa có nước đi";history.append(li)}
- for(const [i,move] of moves.slice(-60).entries()){const li=document.createElement("li");li.value=Math.max(0,moves.length-60)+i+1;li.textContent=move.slice(0,2)+" → "+move.slice(2);history.append(li)}
+ // Retain journal rows while selecting, resizing or changing materials;
+ // only confirmed move history (including undo/reopen) invalidates them.
+ const moves=s?.history||s?.plies?.map(x=>x.move)||[],tail=moves.slice(-60);
+ const nextJournalKey=JSON.stringify([moves.length,tail]);
+ if(journalKey!==nextJournalKey){
+  journalKey=nextJournalKey;
+  const history=$("history");history.replaceChildren();
+  if(!moves.length){const li=document.createElement("li");li.textContent="Chưa có nước đi";history.append(li)}
+  for(const [i,move] of tail.entries()){const li=document.createElement("li");li.value=Math.max(0,moves.length-60)+i+1;li.textContent=move.slice(0,2)+" → "+move.slice(2);history.append(li)}
+ }
  // Focus moves only after a destination is ready, never on clock polls.
  if(available&&lastFocusedScreen!==screen){
   lastFocusedScreen=screen;
@@ -323,7 +336,7 @@ function choose(index){
  if(editing){if(index>=0&&!busy){const result=e.dt_setup_choose(index);if(result){sound?.cue(1);render()}}return;}
  if(index<0||busy||studyLine!==null||attempt&&(attempt.mode!=="self_solve"||attempt.phase!=="active")||review!==null||!snap()||snap().status!=="active"||machineTurn())return;
  const from=e.dt_selected(),result=e.dt_remote_choose(index);
- if(result===1){sound?.cue(1);render()}
+ if(result===1){sound?.cue(1);paintBoard()}
  else if(result===2&&from>=0)void userMove(from,index)
 }
 function hit(event){const r=board.getBoundingClientRect();return e.dt_hit((event.clientX-r.left)*board.width/r.width,(event.clientY-r.top)*board.height/r.height)}
@@ -332,10 +345,10 @@ board.addEventListener("pointercancel",()=>{pointer=null});
 board.addEventListener("pointerup",ev=>{if(!pointer||pointer.id!==ev.pointerId)return;const p=pointer;pointer=null;const to=hit(ev);if(Math.hypot(ev.clientX-p.x,ev.clientY-p.y)>8&&p.from>=0&&to>=0&&to!==p.from){if(e.dt_selected()!==p.from)choose(p.from);if(e.dt_selected()===p.from)choose(to)}else choose(to)});
 board.addEventListener("keydown",ev=>{
  sound?.unlock();if(!e)return;const ds={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
- if(ds[ev.key]){ev.preventDefault();const [dx,dy]=ds[ev.key],m=flipped?-1:1;focus=Math.max(0,Math.min(9,Math.floor(focus/9)+dy*m))*9+Math.max(0,Math.min(8,focus%9+dx*m));e.dt_focus(focus);const v=e.dt_cell(focus),name=["","Tướng","Sĩ","Tượng","Mã","Xe","Pháo","Tốt","Quân úp"][Math.abs(v)];$("focusLabel").textContent=coordinate(focus)+(v?": "+(v>0?"Đỏ ":"Xanh ")+name:" trống");render();}
+ if(ds[ev.key]){ev.preventDefault();const [dx,dy]=ds[ev.key],m=flipped?-1:1;focus=Math.max(0,Math.min(9,Math.floor(focus/9)+dy*m))*9+Math.max(0,Math.min(8,focus%9+dx*m));e.dt_focus(focus);const v=e.dt_cell(focus),name=["","Tướng","Sĩ","Tượng","Mã","Xe","Pháo","Tốt","Quân úp"][Math.abs(v)];$("focusLabel").textContent=coordinate(focus)+(v?": "+(v>0?"Đỏ ":"Xanh ")+name:" trống");paintBoard();}
  else if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();choose(focus)}
 });
-board.addEventListener("blur",()=>{if(e){e.dt_focus(-1);render()}});
+board.addEventListener("blur",()=>{if(e){e.dt_focus(-1);paintBoard()}});
 function startSpec() {
  if(editing==="piece_odds"){const first=$("oddsFirst").value;return {kind:"piece_odds",giver:$("oddsGiver").value,remove:Array.from({length:e.dt_setup_count()},(_,i)=>coordinate(e.dt_setup_entry(i))),...(first&&first!=="giver"?{first}:{})};}
  if(editing==="move_odds")return {kind:"move_odds",moves:Array.from({length:e.dt_setup_count()},(_,i)=>{const m=e.dt_setup_entry(i);return coordinate(Math.floor(m/128))+coordinate(m%128)})};
@@ -384,15 +397,25 @@ for(const id of ["mode","coveredOpponent","startType","side","level","rule","con
 $("flip").addEventListener("click",()=>{if(!e)return;flipped=!flipped;e.dt_flip(+flipped);render()});
 function command(op,extra={}){
  if(review!==null||editing||studyLine!==null||attempt&&(attempt.mode!=="self_solve"||attempt.phase!=="active"))return;
- sound?.unlock();void run(async()=>{const r=await host.command(snap(),op,extra);requireReceipt(r);await loadState();if(op==="undo")sound?.sfx(6);else if(op==="answer_draw"&&extra.accept&&snap()?.status==="finished")sound?.sfx(10);if(op==="resume")await playMachine()},{refresh:true});
+ closeMatchForBoard();sound?.unlock();void run(async()=>{const r=await host.command(snap(),op,extra);requireReceipt(r);await loadState();if(op==="undo")sound?.sfx(6);else if(op==="answer_draw"&&extra.accept&&snap()?.status==="finished")sound?.sfx(10);if(op==="resume")await playMachine()},{refresh:true});
 }
 $("pause").addEventListener("click",()=>command(snap()?.status==="paused"?"resume":"pause"));
 $("undo").addEventListener("click",()=>command("undo"));
+$("exportJournal").addEventListener("click",()=>{
+ if(busy||!ready||attempt||review!==null||studyLine!==null)return;
+ const text=formatJournal(snap(),covered);
+ if(!text)return;
+ const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
+ const link=document.createElement("a");
+ link.href=url;link.download="dich-tran-ky-pho.txt";
+ document.body.append(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
 $("offer").addEventListener("click",()=>command("offer_draw"));
 $("accept").addEventListener("click",()=>command("answer_draw",{accept:true}));
 $("decline").addEventListener("click",()=>command("answer_draw",{accept:false}));
 $("resign").addEventListener("click",()=>{if(confirm("Anh/chị chắc chắn muốn xin thua ván này?"))command("resign")});
-$("requestHint").addEventListener("click",async()=>{if(review!==null||editing||studyLine!==null||attempt&&(attempt.mode!=="self_solve"||attempt.phase!=="active"))return;let text;await run(async()=>{let reply;
+$("requestHint").addEventListener("click",async()=>{if(review!==null||editing||studyLine!==null||attempt&&(attempt.mode!=="self_solve"||attempt.phase!=="active"))return;closeMatchForBoard();let text;await run(async()=>{let reply;
  if(attempt){
   const marked=await host.attemptCommand(attempt,{op:"hint",level:"move"});requireReceipt(marked.receipt);attempt=marked.attempt;
   reply=await host.request({op:"attempt_hint",attempt_id:attempt.attempt_id});
@@ -400,7 +423,8 @@ $("requestHint").addEventListener("click",async()=>{if(review!==null||editing||s
 for(const id of ["boardMaterial","pieceMaterial"])$(id).addEventListener("change",()=>{prefs.board=+$("boardMaterial").value;prefs.piece=+$("pieceMaterial").value;save();e.dt_materials(prefs.board,prefs.piece);render()});
 function theme(){document.documentElement.dataset.theme=prefs.day?"light":"dark";$("light").textContent=prefs.day?"Đèn · Ngày":"Đèn · Đêm";$("light").setAttribute("aria-pressed",String(prefs.day));e.dt_light(+prefs.day)}
 $("light").addEventListener("click",()=>{if(!e)return;prefs.day=!prefs.day;save();theme();render()});
-$("audioOpen").addEventListener("click",()=>{sound?.unlock();$("audioPanel").open=!$("audioPanel").open;$("audioOpen").setAttribute("aria-expanded",String($("audioPanel").open));if($("audioPanel").open)$("audioPanel").scrollIntoView({block:"nearest"})});
+// The audio dialog uses the same modal/focus rules as Appearance and game info.
+bindDialog("audioPanel",["audioOpen"],"audioClose",()=>sound?.unlock());
 for(const [key,id,label] of [["cueVolume","cueVolume","cueLevel"],["voiceVolume","voiceVolume","voiceLevel"]])$(id).addEventListener("input",()=>{sound?.unlock();prefs[key]=+$(id).value;$(label).textContent=prefs[key]+"%";save()});
 $("musicEnabled").addEventListener("change",()=>sound?.music.enable($("musicEnabled").checked));
 $("musicVolume").addEventListener("input",()=>{prefs.musicVolume=+$("musicVolume").value;$("musicLevel").textContent=prefs.musicVolume+"%";save();sound?.music.volume()});
@@ -446,7 +470,33 @@ function goHome(){
 }
 $("homeOpen").addEventListener("click",goHome);
 $("brandHome").addEventListener("click",event=>{event.preventDefault?.();goHome()});
-$("materialsOpen").addEventListener("click",()=>{$("toolsPanel").open=!$("toolsPanel").open;if($("toolsPanel").open)$("toolsPanel").scrollIntoView({block:"nearest"});});
+// One native Appearance dialog for both menu and match. Settings do not
+// change the current screen, legal selection, history or Host clock.
+function bindDialog(id,openIds,closeId,beforeOpen=()=>{}){
+ const panel=$(id);let opener;
+ for(const openId of openIds){
+  const key=$(openId);
+  key.addEventListener("click",()=>{
+   if(!e||panel.open)return;
+   beforeOpen();opener=key;panel.showModal();key.setAttribute("aria-expanded","true");
+  });
+ }
+ $(closeId).addEventListener("click",()=>panel.close());
+ panel.addEventListener("close",()=>{
+  opener?.setAttribute("aria-expanded","false");
+  const boardFocus=panel.dataset.returnFocus==="board";
+  delete panel.dataset.returnFocus;
+  if(boardFocus)board.focus?.();
+  else if(opener&&!opener.disabled&&!opener.hidden)opener.focus?.();
+  else if(screen==="game")board.focus?.();
+ });
+}
+bindDialog("toolsPanel",["materialsOpen"],"materialsClose");
+bindDialog("matchPanel",["matchInfoOpen","reviewInfoOpen","studyInfoOpen"],"matchInfoClose");
+function closeMatchForBoard(){
+ const panel=$("matchPanel");
+ if(panel.open){panel.dataset.returnFocus="board";panel.close();}
+}
 $("menuSaved").addEventListener("click",()=>{screen="saved";$("savedPanel").open=true;render();refreshSaved();});
 $("menuProfile").addEventListener("click",()=>{screen="profile";$("profilePanel").open=true;render();refreshProfile();});
 function sameKey(a,b){return a?.puzzle_id===b?.puzzle_id&&a?.catalog_version===b?.catalog_version;}
@@ -529,7 +579,7 @@ async function fetchReport(){
 async function puzzleOp(action){
  if(!attempt)return;
  const result=await host.attemptCommand(attempt,action);requireReceipt(result.receipt);
- if(action.op==="retry"){await installAttempt(result.attempt);return;}
+ if(action.op==="retry"){closeMatchForBoard();await installAttempt(result.attempt);return;}
  attempt=result.attempt;clearStudy();await loadState();
  $("puzzleResult").replaceChildren();$("studyResult").replaceChildren();
 }
@@ -559,28 +609,30 @@ function studyAt(line,ply){
  new Uint8Array(e.memory.buffer,ptr,data.length).set(data);
  const outcome=e.dt_study_step(line,ply);
  if(!outcome){setHint("Biến học không khớp luật");return;}
- if(studyLine!==line)lastFocusedScreen=null;studyLine=line;studyPly=ply;
+ closeMatchForBoard();if(studyLine!==line)lastFocusedScreen=null;studyLine=line;studyPly=ply;
  const total=study.view.lines[line].moves.length,kind=line<study.book_lines?"Biến sách":"Biến chứng minh";
  $("studyPosition").textContent=kind+" · "+ply+"/"+total+" nước"+(ply===total&&outcome>1?" · "+({2:"Đỏ thắng",3:"Xanh thắng",4:"Hòa"}[outcome]):"");
  render();
 }
 $("studyBack").addEventListener("click",()=>studyAt(studyLine,studyPly-1));
 $("studyNext").addEventListener("click",()=>studyAt(studyLine,studyPly+1));
-$("studyClose").addEventListener("click",()=>{clearStudy();render();$("puzzleReveal").focus?.()});
+$("studyClose").addEventListener("click",()=>{clearStudy();render();$("matchInfoOpen").focus?.()});
 function setReview(ply){
  if(busy||editing||studyLine!==null||!snap()||machineTurn())return;
  if(e.dt_remote_review(ply)!==1)return;
- review=ply<0?null:ply;render();
+ closeMatchForBoard();review=ply<0?null:ply;render();board.focus?.();
 }
+$("reviewOpen").addEventListener("click",()=>setReview(Math.max(0,snap().ply-1)));
 $("reviewBack").addEventListener("click",()=>setReview(Math.max(0,(review??snap().ply)-1)));
 $("reviewForward").addEventListener("click",()=>setReview(Math.min(snap().ply,(review??snap().ply)+1)));
 $("reviewLive").addEventListener("click",()=>setReview(-1));
-new ResizeObserver(render).observe(wrap);
+// Resize is paint-only; do not rebuild the whole UI or journal.
+new ResizeObserver(()=>paintBoard()).observe(wrap);
 async function initialise(){
  if(initialised)return;
  e=await openEngine();sound=new SoundDesk(e,prefs,save,$("voiceStatus"),$("musicStatus"));applySetup(prefs);$("boardMaterial").value=prefs.board;$("pieceMaterial").value=prefs.piece;e.dt_materials(prefs.board,prefs.piece);theme();
  $("cueVolume").value=prefs.cueVolume;$("cueLevel").textContent=prefs.cueVolume+"%";$("voiceVolume").value=prefs.voiceVolume;$("voiceLevel").textContent=prefs.voiceVolume+"%";$("voiceEnabled").checked=prefs.voiceEnabled;$("musicEnabled").checked=prefs.musicEnabled;$("musicVolume").value=String(prefs.musicVolume);$("musicLevel").textContent=prefs.musicVolume+"%";
- $("toolsPanel").open=false;$("audioPanel").open=false;$("journalPanel").open=false;initialised=true;
+ initialised=true;
 }
 async function connectOrRecover(){
  if(connecting||busy||ready)return;

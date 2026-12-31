@@ -290,7 +290,7 @@ try{
  click('studyNext');assert.match(el('studyPosition').textContent,/1\//);
  at(70);at(67);assert.deepEqual(await get({op:'attempt',attempt_id:id}),beforeStudy);
  click('studyBack');assert.match(el('studyPosition').textContent,/0\//);
- click('studyClose');assert.equal(el('studyControls').hidden,true);assert.equal(document.activeElement,el('puzzleReveal'));assert.equal(el('studyResult').children.length,0);
+ click('studyClose');assert.equal(el('studyControls').hidden,true);assert.equal(document.activeElement,el('matchInfoOpen'));assert.equal(el('studyResult').children.length,0);
  click('puzzleRetry');await wait(()=>el('studyResult').children.length===0&&!el('new').disabled);
  assert.match(el('attemptStatus').textContent,/Đã xem lời giải/);
  // A printed excerpt is not a terminal result. Exercise a known one-move book line.
