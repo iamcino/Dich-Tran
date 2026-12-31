@@ -44,8 +44,18 @@ export function sceneKey(data){return data?Array.from(data.subarray(1)).map((v,i
 async function digest(buffer){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buffer)),b=>b.toString(16).padStart(2,'0')).join('');}
 async function chooseBackend(){
  if(!globalThis.crypto?.subtle||!globalThis.DecompressionStream)return null;
- if(navigator.gpu){try{const a=await navigator.gpu.requestAdapter({powerPreference:'low-power'});if(a&&!a.info?.isFallbackAdapter)return 'webgpu';}catch{}}
- try{const c=document.createElement('canvas'),gl=c.getContext('webgl2',{alpha:true,powerPreference:'low-power'});if(gl){gl.getExtension('WEBGL_lose_context')?.loseContext();return 'webgl2';}}catch{}
+ if(navigator.gpu){try{const a=await navigator.gpu.requestAdapter({powerPreference:'low-power'});if(a&&!a.info?.isFallbackAdapter)return {backend:'webgpu',settledOnly:false};}catch{}}
+ try{
+  const c=document.createElement('canvas'),gl=c.getContext('webgl2',{alpha:true,powerPreference:'low-power'});
+  if(gl){
+   // Local-only capability hint; never retained, transported or used as
+   // identity. Unknown/weak GL uses raster motion and GPU settled tableaux.
+   const ext=gl.getExtension('WEBGL_debug_renderer_info');
+   const hardware=ext&&!/swiftshader|llvmpipe|lavapipe|software|softpipe/i.test(String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)));
+   const settledOnly=!hardware||!(navigator.deviceMemory>=6);
+   gl.getExtension('WEBGL_lose_context')?.loseContext();return {backend:'webgl2',settledOnly};
+  }
+ }catch{}
  return null;
 }
 function artifact(manifest,backend){
@@ -56,12 +66,16 @@ function artifact(manifest,backend){
   !Number.isSafeInteger(m.gzipBytes)||m.gzipBytes<=0||m.gzipBytes>LIMIT_GZ)throw Error('Thiếu gói renderer GPU tương thích.');
  return m;
 }
+// Deadline is acknowledgement of an aligned render epoch after pipeline
+// cleanup, not a compositor-presented FPS counter. Settled no-work is valid.
+const FIRST_MS=30000, SETTLED_MS=500, MOTION_MS=100, QUIET_MS=150;
 export class BevyBoard{
  constructor({wrap,board,status,onChange,onFailure}){
   this.wrap=wrap;this.board=board;this.status=status;this.onChange=onChange;this.onFailure=onFailure;
   this.available=BEVY_AVAILABLE;this.desired=false;this.active=false;this.api=null;this.loading=null;this.dead=false;
-  this.count=0;this.pending=null;this.lastData=null;this.lastKey='';this.minEpoch=0;this.timer=null;
-  this.canvas=null;this.backend='';this.sceneStarted=0;this.lastPulse=0;this.pulseAt=0;this.activeSince=0;this.rateAt=0;this.ratePulse=0;this.slowWindows=0;
+  this.count=0;this.pending=null;this.queued=null;this.lastData=null;this.lastKey='';this.lastSignature='';this.timer=null;
+  this.canvas=null;this.backend='';this.settledOnly=true;this.readyOnce=false;this.motion=null;
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)this.suspend();else if(this.desired&&!this.dead){this.suspend();this.onChange?.();}});
  }
  message(text){if(this.status)this.status.textContent=text;}
  setActive(v){
@@ -69,28 +83,33 @@ export class BevyBoard{
   if(this.canvas)this.canvas.style.opacity=v?'1':'0';
   this.board.style.opacity=v?'0':'';
   this.wrap.dataset.renderer=v?`bevy-${this.backend}`:'canvas';
-  if(v){this.activeSince=performance.now();this.rateAt=this.activeSince;this.ratePulse=this.api.dt_bevy_pulse();this.slowWindows=0;}
   requestAnimationFrame(()=>this.onChange?.());
  }
- disable(reason){this.desired=false;this.suspend();if(this.timer){clearInterval(this.timer);this.timer=null;}this.message(reason||'Renderer nhẹ đang hoạt động.');}
+ stopTimer(){if(this.timer!==null){clearTimeout(this.timer);this.timer=null;}}
+ schedule(ms=40){
+  if(!this.desired||!this.api||this.dead||document.hidden)return;
+  this.stopTimer();this.timer=setTimeout(()=>{this.timer=null;this.watch();},ms);
+ }
+ disable(reason){this.desired=false;this.suspend();this.message(reason||'Renderer nhẹ đang hoạt động.');}
  fail(reason){
-  this.dead=!!this.api;this.desired=false;this.suspend();if(this.timer){clearInterval(this.timer);this.timer=null;}
+  this.dead=!!this.api;this.desired=false;this.suspend();
   this.message(reason+' Đã dùng renderer nhẹ.');this.onFailure?.(reason);
  }
  suspend(){
-  const hadScene=!!this.pending||this.active;this.pending=null;this.lastKey='';this.lastSignature='';this.setActive(false);
+  const hadScene=!!this.pending||!!this.queued||this.active||!!this.lastSignature;
+  this.stopTimer();this.pending=null;this.queued=null;this.lastKey='';this.lastSignature='';this.motion=null;this.setActive(false);
   if(hadScene&&this.api&&this.lastData){const data=this.lastData.slice();data[0]=++this.count;data[17]=0;this.api.dt_bevy_submit(data);}
  }
  request(enabled){
   this.desired=!!enabled&&this.available;if(!this.desired){this.suspend();this.message('Renderer nhẹ đang hoạt động.');return;}
   if(this.dead){this.fail('GPU đã dừng ở phiên này; tải lại trang để thử lại.');return;}
   this.message('GPU thử nghiệm · đang chọn bộ dựng, bàn cờ nhẹ vẫn dùng bình thường.');
-  if(this.api){if(!this.timer)this.timer=setInterval(()=>this.watch(),200);this.onChange?.();return;}
+  if(this.api){this.schedule(0);this.onChange?.();return;}
   if(this.loading)return;
   this.loading=this.load().catch(err=>this.fail(err?.message||'Bộ dựng GPU không khởi động.')).finally(()=>{this.loading=null;});
  }
  async load(){
-  const backend=await chooseBackend();if(!backend)throw Error('Trình duyệt không có GPU tương thích.');
+  const capability=await chooseBackend();if(!capability)throw Error('Trình duyệt không có GPU tương thích.');const {backend,settledOnly}=capability;this.settledOnly=settledOnly;
   const res=await fetch('./bevy/manifest.json',{cache:'no-cache',signal:AbortSignal.timeout(10000)});
   if(!res.ok)throw Error('Chưa có gói Bevy trong bản này.');
   const m=artifact(await res.json(),backend);this.backend=backend;
@@ -109,37 +128,73 @@ export class BevyBoard{
   this.board.after(this.canvas);this.wrap.dataset.renderer='canvas';
   const api=await import('./bevy/'+m.js);await api.default({module_or_path:raw});
   addEventListener('error',ev=>{if(this.desired&&ev.error instanceof WebAssembly.RuntimeError&&String(ev.error.stack).includes('/bevy/'))this.fail('GPU gặp lỗi dựng hình.');});
-  this.api=api;this.lastPulse=api.dt_bevy_pulse();this.pulseAt=performance.now();
+  if(typeof api.dt_bevy_ack_ms!=='function')throw Error('Bộ dựng GPU không đúng giao ước dựng theo yêu cầu.');this.api=api;
   if(!this.desired){this.suspend();return;}
-  this.timer=setInterval(()=>this.watch(),200);
+  this.schedule(0);
   this.message('GPU đã tải, đang kiểm tra khung hình và tọa độ bàn cờ.');
   this.onChange?.();
  }
+ observe(now=performance.now()){
+  if(this.api?.dt_bevy_failed()){this.fail('GPU gặp lỗi thiết bị.');return false;}
+  const p=this.pending;if(!p)return true;
+  const ack=this.api.dt_bevy_presented();
+  if(ack>=p.epoch){
+   // Rust timestamps the actual new-epoch render cleanup, not the polling
+   // callback. Bound to this document timeline; fail closed on invalid ack.
+   const ms=this.api.dt_bevy_ack_ms();
+   if(ack!==p.epoch||!Number.isFinite(ms)||ms<p.sent-2||ms>now+2){this.fail('GPU xác nhận khung hình không đúng yêu cầu.');return false;}
+   const lag=Math.max(0,ms-p.sent);
+   if(lag>p.limit){this.fail(p.moving?'GPU quá chậm khi quân đang chuyển động.':'GPU quá chậm khi dựng thế mới.');return false;}
+   this.pending=null;this.readyOnce=true;
+   if(p.moving&&this.motion){this.motion.acks++;this.motion.lastAck=ms;}
+   const current=p.signature===this.lastSignature&&!this.queued;
+   const recentMotion=p.moving&&p.key===this.lastKey&&now-ms<=66;
+   if(current||recentMotion){
+    this.setActive(true);
+    this.message(this.settledOnly?'Bevy 2.5D · WebGL2 thích ứng, chuyển động dùng bản nhẹ.':`Bevy 2.5D · ${this.backend==='webgpu'?'WebGPU':'WebGL2'} thử nghiệm.`);
+   }
+   return true;
+  }
+  if(now-p.sent>p.limit){this.fail(p.moving?'GPU quá chậm khi quân đang chuyển động.':'GPU không xác nhận được khung hình đúng tọa độ.');return false;}
+  return true;
+ }
+ dispatch(now=performance.now()){
+  if(this.pending||!this.queued||now<this.queued.when)return;
+  const q=this.queued;this.queued=null;const data=q.data;data[0]=++this.count;this.lastData=data.slice();
+  this.pending={epoch:data[0],signature:q.signature,key:q.key,moving:q.moving,sent:now,limit:this.readyOnce?(q.moving?MOTION_MS:SETTLED_MS):FIRST_MS};
+  if(!this.api.dt_bevy_submit(data)){this.fail('GPU từ chối dữ liệu hình chiếu.');}
+ }
  sync(data){
-  if(!this.desired||!this.api||this.dead||!data){if(this.active||this.pending)this.suspend();return false;}
-  const key=sceneKey(data);const signature=Array.from(data.subarray(1)).join(',');
-  if(signature===this.lastSignature&&this.pending)return this.active;
-  if(key!==this.lastKey){this.lastKey=key;this.minEpoch=this.count+1;this.sceneStarted=performance.now();this.setActive(false);}
-  data[0]=++this.count;this.lastData=data.slice();this.lastSignature=signature;this.pending=data[0];
-  if(!this.api.dt_bevy_submit(data)){this.fail('GPU từ chối dữ liệu hình chiếu.');return false;}
-  return this.active;
+  if(!this.desired||!this.api||this.dead||!data||document.hidden){if(this.active||this.pending||this.queued||this.lastSignature)this.suspend();return false;}
+  const now=performance.now();if(!this.observe(now))return false;
+  const moving=data[13]>=0;
+  if(this.settledOnly&&moving){if(this.active||this.pending||this.queued||this.lastSignature)this.suspend();return false;}
+  const key=sceneKey(data), signature=Array.from(data.subarray(1)).join(',');
+  if(signature===this.lastSignature){this.dispatch(now);return this.active;}
+  // Any changed authorized board/selection/settings must show immediately
+  // from the correct lightweight projection. Only a matching ack may swap.
+  if(key!==this.lastKey||!moving){this.setActive(false);}
+  if(moving&&!this.motion)this.motion={start:now,requested:0,acks:0,lastAck:0};
+  if(moving)this.motion.requested++;
+  if(!moving&&this.motion){
+   const m=this.motion;this.motion=null;
+   // Distinct acknowledged motion epochs, never idle cleanup pulses.
+   // Short motions still require actual 30/s cadence when >100ms.
+   const elapsed=now-m.start;
+   if(elapsed>100&&m.acks<Math.max(2,Math.floor(elapsed*30/1000)-1)){
+    this.fail('GPU không đủ nhịp khi quân đang chuyển động.');return false;
+   }
+  }
+  this.lastKey=key;this.lastSignature=signature;
+  const when=now+(this.readyOnce&&this.settledOnly&&!moving?QUIET_MS:0);
+  this.queued={data:data.slice(),signature,key,moving,when};
+  this.dispatch(now);this.schedule(this.pending?25:Math.max(0,when-now));return this.active;
  }
  watch(){
-  if(!this.api||this.dead)return;
-  const now=performance.now(),pulse=this.api.dt_bevy_pulse();
-  if(this.api.dt_bevy_failed()){this.fail('GPU gặp lỗi thiết bị.');return;}
-  if(pulse!==this.lastPulse){this.lastPulse=pulse;this.pulseAt=now;}
-  if(!this.desired||!this.pending||document.hidden)return;
-  if(this.api.dt_bevy_presented()>=this.minEpoch){
-   if(!this.active){this.setActive(true);this.message(`Bevy 2.5D · ${this.backend==='webgpu'?'WebGPU':'WebGL2'} thử nghiệm.`);}
-  }else if(now-this.sceneStarted>30000){this.fail('GPU không xác nhận được khung hình đúng tọa độ.');return;}
-  if(this.active&&now-this.pulseAt>6000){this.fail('GPU không phản hồi.');return;}
-  // A software/weak adapter can render correctly yet be unplayably slow.
-  // Do not keep it on by default or hold gameplay behind shader compilation.
-  if(this.active&&now-this.activeSince>5000&&now-this.rateAt>=5000){
-   const fps=(pulse-this.ratePulse)*1000/(now-this.rateAt);this.ratePulse=pulse;this.rateAt=now;
-   this.slowWindows=fps<30?this.slowWindows+1:0;
-   if(this.slowWindows>=2){this.fail('GPU quá chậm cho chế độ thử nghiệm.');}
-  }
+  if(!this.api||this.dead||!this.desired||document.hidden)return;
+  const now=performance.now();if(!this.observe(now))return;
+  this.dispatch(now);if(this.dead)return;
+  // Idle heartbeat checks device failure only; no scene submit or redraw.
+  this.schedule(this.pending?25:this.queued?Math.max(0,this.queued.when-now):1000);
  }
 }

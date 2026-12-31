@@ -84,7 +84,7 @@ function paintBoard(){
  // Keep the existing Rust hit geometry even when RGB presentation is
  // delegated to Bevy; its checked camera matches this exact projection.
  const geoKey=[w,h,compact,flipped].join(":");
- const supported=screen==="game"&&!editing&&review===null&&studyLine===null&&!!snap()&&prefs.renderer==="bevy"&&bevyBoard.available&&!bevyBoard.dead;
+ const supported=screen==="game"&&!localThinking&&!editing&&review===null&&studyLine===null&&!!snap()&&prefs.renderer==="bevy"&&bevyBoard.available&&!bevyBoard.dead;
  if(supported&&!bevyBoard.desired)bevyBoard.request(true);
  const projection=supported?packProjection({e,snapshot:snap(),covered,w,h,compact,flipped,prefs,focus:document.activeElement===board?focus:-1,motion:bevyMotion}):null;
  const gpu=bevyBoard.sync(projection);
@@ -364,7 +364,7 @@ function requireReceipt(value){if(value?.error)throw new Error(value.error);if(v
 async function playMachine(){
  if(!machineTurn())return;
  if(isLocal()){
-  const before=previous();localThinking=true;localInterrupted=false;render(false);let selected;
+  const before=previous();localThinking=true;localInterrupted=false;bevyBoard.suspend();render(false);paintBoard();let selected;
   try{selected=await localGame.search();}
   catch(err){localInterrupted=true;if(!localGame.cancelled)showNotice("Máy trên thiết bị chưa đi được. Chọn thử lại hoặc tạo ván Host mới; ván hiện tại vẫn giữ nguyên. "+err.message);return;}
   finally{localThinking=false;render(false);}

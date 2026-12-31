@@ -41,6 +41,7 @@ jobs:
       - run: cargo +1.101.0 fmt --manifest-path web-full/bevy/Cargo.toml --check
       - run: DT_WEB_BEVY=1 node web-full/build.mjs
       - run: node web-full/bevy-projection-test.mjs
+      - run: node web-full/bevy-scheduler-test.mjs
       - run: node web-qa/test.mjs
       - run: node web-full/projection-test.mjs
       - run: node web-full/journal-test.mjs

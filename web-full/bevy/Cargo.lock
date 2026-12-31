@@ -2305,6 +2305,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "fontdue",
+ "ttf-parser",
  "wasm-bindgen",
  "web-sys",
 ]
