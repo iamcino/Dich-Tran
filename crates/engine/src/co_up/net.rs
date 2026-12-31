@@ -328,9 +328,10 @@ mod tests {
     }
 
     #[test]
-    fn searching_with_a_network_keeps_its_sums_right() {
+    fn searching_with_a_network_and_a_helper_keeps_its_sums_right() {
         let limits = Limits {
             nodes: 3_000,
+            threads: 2,
             ..Limits::default()
         };
         let mut searcher = crate::co_up::Searcher::new(1 << 20);

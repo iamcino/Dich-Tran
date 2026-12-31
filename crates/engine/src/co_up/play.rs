@@ -165,7 +165,6 @@ impl Player {
                 .map(|time| time * SHARE as u32 / 300 / checks as u32),
             // Lần tìm quá ngắn thì mở thêm luồng chỉ tốn giờ.
             threads: 1,
-            ..limits
         };
         // Tìm nông thì điểm khác tìm sâu, nên chỉ so với nước hay nhất khi nhìn cùng ngân sách này.
         let base = self
