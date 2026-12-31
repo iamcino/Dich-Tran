@@ -4,7 +4,7 @@ use bevy::{
     anti_alias::fxaa::{Fxaa, Sensitivity},
     asset::RenderAssetUsages,
     camera::ScalingMode,
-    core_pipeline::tonemapping::Tonemapping,
+    core_pipeline::tonemapping::{DebandDither, Tonemapping},
     light::NotShadowCaster,
     mesh::Indices,
     prelude::*,
@@ -325,6 +325,7 @@ struct Palette {
     faces: Vec<Vec<Handle<StandardMaterial>>>,
     inks: Vec<Vec<Handle<StandardMaterial>>>,
     edges: Vec<Vec<Handle<StandardMaterial>>>,
+    face_meshes: [Handle<Mesh>; 2],
     glyph_caps: Vec<Handle<Mesh>>,
     glyph_edges: Vec<Handle<Mesh>>,
     dot: Handle<Mesh>,
@@ -536,6 +537,7 @@ fn setup(
     commands.spawn((
         Camera3d::default(),
         Tonemapping::SomewhatBoringDisplayTransform,
+        DebandDither::Disabled,
         // The original raster face uses analytic coverage. For true mesh
         // glyph edges, sample coverage rather than blur the Han strokes.
         // Weak GL remains retained/settled-only; no continuous render loop.
@@ -584,7 +586,8 @@ fn setup(
     let mut edges: Vec<Vec<Handle<StandardMaterial>>> = Vec::new();
     let font_bytes = include_bytes!("../assets/DichTranHanKai-Bold.ttf");
     let outline_font = ttf_parser::Face::parse(font_bytes, 0).expect("pinned contour face");
-    let face = meshes.add(piece_art::face_mesh());
+    let face = meshes.add(piece_art::face_mesh(true));
+    let sculpted_face = meshes.add(piece_art::face_mesh(false));
     let zero = vec![0.; piece_art::FACE * piece_art::FACE];
     let face_normal = tex_normal(
         &mut images,
@@ -777,7 +780,9 @@ fn setup(
         });
         let side_edges = [true, false].map(|red| {
             let p = piece.profile(red);
-            let c = if piece == Finish::CarvedWood && !red {
+            let c = if piece == Finish::Porcelain {
+                piece_art::ink_color(piece, red)
+            } else if piece == Finish::CarvedWood && !red {
                 [204, 166, 106]
             } else if piece == Finish::Bronze {
                 if red { [142, 74, 33] } else { [76, 83, 65] }
@@ -788,9 +793,17 @@ fn setup(
             };
             mats.add(StandardMaterial {
                 base_color: rgb(c),
-                perceptual_roughness: (p.roughness + 0.08).clamp(0.18, 0.85),
+                perceptual_roughness: if piece == Finish::Porcelain {
+                    0.76
+                } else {
+                    (p.roughness + 0.08).clamp(0.18, 0.85)
+                },
                 metallic: p.metallic * 0.40,
-                reflectance: 0.43,
+                reflectance: if piece == Finish::Porcelain {
+                    0.22
+                } else {
+                    0.43
+                },
                 ..default()
             })
         });
@@ -994,6 +1007,7 @@ fn setup(
         faces,
         inks,
         edges,
+        face_meshes: [face, sculpted_face],
         glyph_caps,
         glyph_edges,
         dot,
@@ -1257,6 +1271,13 @@ fn update_scene(
             if let Some(p) = poses.get(body.0) {
                 let mat = &pal.body[s.piece][if p.code > 0 { 0 } else { 1 }];
                 let disk = &pal.discs[usize::from(s.piece != 0)];
+                // Same physical face-to-wall join, even at rounded
+                // high-DPR and small captured-token radii.
+                child.scale = if s.piece == 0 {
+                    Vec3::new(p.face_scale, 1., p.face_scale)
+                } else {
+                    Vec3::ONE
+                };
                 if mesh.0 != *disk {
                     mesh.0 = disk.clone();
                 }
@@ -1267,6 +1288,10 @@ fn update_scene(
         } else if let Some(face) = face {
             if let Some(p) = poses.get(face.0) {
                 let mat = &pal.faces[s.piece][code_idx(p.code)];
+                let surface = &pal.face_meshes[usize::from(s.piece != 0)];
+                if mesh.0 != *surface {
+                    mesh.0 = surface.clone();
+                }
                 if m.0 != *mat {
                     m.0 = mat.clone();
                 }
@@ -1278,8 +1303,13 @@ fn update_scene(
                 if m.0 != *mat {
                     m.0 = mat.clone();
                 }
-                if mesh.0 != pal.glyph_caps[id] {
-                    mesh.0 = pal.glyph_caps[id].clone();
+                let glyph = if p.code.abs() == 8 || p.code == 0 {
+                    &pal.face_meshes[usize::from(s.piece != 0)]
+                } else {
+                    &pal.glyph_caps[id]
+                };
+                if mesh.0 != *glyph {
+                    mesh.0 = glyph.clone();
                 }
             }
         } else if let Some(edge) = edge {

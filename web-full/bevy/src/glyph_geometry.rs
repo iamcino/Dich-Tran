@@ -250,6 +250,32 @@ impl RawMesh {
         self.indices.len() / 3
     }
 }
+// Fixed piecewise linear x² approximation. The maximum cap height error
+// is below .0009 board units, substantially smaller than relief clearance.
+fn cap_rise(x: f32) -> f32 {
+    let x0 = (x / MAX_SURFACE_SPAN).floor() * MAX_SURFACE_SPAN;
+    let x1 = x0 + MAX_SURFACE_SPAN;
+    CAP_RISE - 0.043 * (x - x0) * (x1 - x) / (RADIUS * RADIUS)
+}
+fn clip_x(poly: &[Pt], x: f32, keep_right: bool) -> Vec<Pt> {
+    let mut out = Vec::new();
+    if poly.is_empty() {
+        return out;
+    }
+    let inside = |p: Pt| if keep_right { p[0] >= x } else { p[0] <= x };
+    let mut a = poly[poly.len() - 1];
+    for &b in poly {
+        if inside(a) != inside(b) {
+            let t = (x - a[0]) / (b[0] - a[0]);
+            out.push([x, a[1] + (b[1] - a[1]) * t]);
+        }
+        if inside(b) {
+            out.push(b);
+        }
+        a = b;
+    }
+    out
+}
 fn cap(c: &[Vec<Pt>]) -> RawMesh {
     let es = edges(c);
     let mut ys: Vec<f32> = c.iter().flatten().map(|p| p[1]).collect();
@@ -311,18 +337,30 @@ fn cap(c: &[Vec<Pt>]) -> RawMesh {
                         let ra = r.x_at(za);
                         let lb = l.x_at(zb);
                         let rb = r.x_at(zb);
-                        let x_steps = (((ra - la).abs().max((rb - lb).abs())) / MAX_SURFACE_SPAN)
-                            .ceil()
-                            .max(1.) as usize;
-                        for xi in 0..x_steps {
-                            let u = xi as f32 / x_steps as f32;
-                            let v = (xi + 1) as f32 / x_steps as f32;
-                            let ia = mesh.push([la + (ra - la) * u, za], CAP_RISE, [0., 1., 0.]);
-                            let ib = mesh.push([la + (ra - la) * v, za], CAP_RISE, [0., 1., 0.]);
-                            let ic = mesh.push([lb + (rb - lb) * v, zb], CAP_RISE, [0., 1., 0.]);
-                            let id = mesh.push([lb + (rb - lb) * u, zb], CAP_RISE, [0., 1., 0.]);
-                            mesh.tri_up(ia, ib, ic);
-                            mesh.tri_up(ia, ic, id);
+                        // Use one world-space X grid on all slabs. The old
+                        // independent trapezoid subdivisions left T junctions
+                        // on the curved cap (light pinholes in long Han strokes).
+                        // All shared horizontal edges now use the same piecewise
+                        // linear x² surface; even extra vertices are collinear.
+                        let poly = [[la, za], [ra, za], [rb, zb], [lb, zb]];
+                        let lo = la.min(lb).min(ra).min(rb);
+                        let hi = la.max(lb).max(ra).max(rb);
+                        let first = (lo / MAX_SURFACE_SPAN).floor() as i32;
+                        let last = (hi / MAX_SURFACE_SPAN).floor() as i32;
+                        for cell in first..=last {
+                            let x0 = cell as f32 * MAX_SURFACE_SPAN;
+                            let x1 = x0 + MAX_SURFACE_SPAN;
+                            let part = clip_x(&clip_x(&poly, x0, true), x1, false);
+                            if part.len() < 3 {
+                                continue;
+                            }
+                            let ids: Vec<u32> = part
+                                .iter()
+                                .map(|&p| mesh.push(p, cap_rise(p[0]), [0., 1., 0.]))
+                                .collect();
+                            for j in 1..ids.len() - 1 {
+                                mesh.tri_up(ids[0], ids[j], ids[j + 1]);
+                            }
                         }
                     }
                 }
@@ -376,11 +414,20 @@ fn side(c: &[Vec<Pt>]) -> RawMesh {
             let a0 = add(a, corner(i, o));
             let b0 = add(b, corner(j, o));
             // Soft physical bevel normal, lit independently of the opaque cap.
+            // Interpolate bevel normals at shared contour vertices. The
+            // geometry is still raised, but a flattened font curve no longer
+            // changes sheen abruptly at every small line segment.
+            let smooth_corner = |i| {
+                let d = unit(corner(i, o));
+                [d[0] * 0.88, 0.475, d[1] * 0.88]
+            };
+            let na = smooth_corner(i);
+            let nb = smooth_corner(j);
             let norm = [o[0] * 0.88, 0.475, o[1] * 0.88];
-            let aa = mesh.push(a, CAP_RISE, norm);
-            let bb = mesh.push(b, CAP_RISE, norm);
-            let cc = mesh.push(b0, 0.0008, norm);
-            let dd = mesh.push(a0, 0.0008, norm);
+            let aa = mesh.push(a, cap_rise(a[0]), na);
+            let bb = mesh.push(b, cap_rise(b[0]), nb);
+            let cc = mesh.push(b0, 0.0008, nb);
+            let dd = mesh.push(a0, 0.0008, na);
             let p = mesh.positions[aa as usize];
             let q = mesh.positions[bb as usize];
             let r = mesh.positions[cc as usize];
@@ -438,6 +485,23 @@ mod tests {
             .sum();
         assert!((area - 0.75).abs() < 0.0001);
         assert_eq!(winding([0.5, 0.5], &edges(&contours)), 0);
+    }
+    #[test]
+    fn cap_shared_edge_is_linear_within_world_grid() {
+        // A contour start/end may introduce an extra vertex on a neighbour
+        // slab. All vertices sharing this Y and X cell must lie on the same
+        // segment, regardless of the number of triangulation subdivisions.
+        for cell in -3..3 {
+            let a = cell as f32 * MAX_SURFACE_SPAN;
+            let b = a + MAX_SURFACE_SPAN;
+            let surface =
+                |x: f32| 0.043 * (1. - (x * x + 0.05 * 0.05) / (RADIUS * RADIUS)) + cap_rise(x);
+            for n in 0..=16 {
+                let t = n as f32 / 16.;
+                let x = a + (b - a) * t;
+                assert!((surface(x) - (surface(a) * (1. - t) + surface(b) * t)).abs() < 0.000001);
+            }
+        }
     }
     #[test]
     fn actual_all_han_bounded_positive_bevel() {

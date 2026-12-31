@@ -206,7 +206,7 @@ mod tests {
 
 // A shallow convex glazed top produces real moving specular response rather
 // than a pre-painted reflection. Geometry is local and shared by all codes.
-pub fn face_mesh() -> super::Mesh {
+pub fn face_mesh(heritage: bool) -> super::Mesh {
     use super::{Indices, Mesh, PI, PrimitiveTopology, RenderAssetUsages, Vec3};
     let radius = 0.416_f32;
     let rise = 0.043_f32;
@@ -218,6 +218,13 @@ pub fn face_mesh() -> super::Mesh {
         let base = rise * (1. - r * r);
         if r <= 0.82 {
             return base;
+        }
+        // Porcelain's authored glaze already paints the fine ring. Turn
+        // its annulus planar and leave a tiny pale lip outside the pigment
+        // so ring coverage cannot intersect the physical silhouette.
+        // The true convex substrate underneath the raised Han is unchanged.
+        if heritage {
+            return base * (1. - mat::smooth((r - 0.82) / 0.055));
         }
         let g = |at: f32, w: f32| (-((r - at) / w).powi(2)).exp();
         let envelope = mat::smooth((r - 0.82) / 0.025) * mat::smooth((1. - r) / 0.023);

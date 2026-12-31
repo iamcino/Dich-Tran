@@ -115,27 +115,39 @@ pub fn face_pixel(x: f32, y: f32, red: bool) -> [u8; 3] {
     );
     let mut c = byte(c);
     let outline = if red { [127, 32, 21] } else { [36, 55, 82] };
-    c = mat::mix(c, outline, mat::stroke((r - 0.95).abs(), 0.10, 0.006));
+    // Continuous fired pigment through the physical outer edge: no
+    // white off-disc texels or bright HDR coverage at the silhouette.
+    // The narrow warm inlay remains wholly inside the dark ceramic lip.
+    c = mat::mix(c, outline, sm(0.884, 0.905, r));
     c = mat::mix(
         c,
         [248, 223, 179],
-        mat::stroke(((x + 0.012).hypot(y + 0.018) - 0.92).abs(), 0.028, 0.006) * 220. / 255.,
+        mat::stroke(((x + 0.012).hypot(y + 0.018) - 0.914).abs(), 0.028, 0.010) * 220. / 255.,
     );
     mat::mix(
         c,
         [120, 80, 49],
-        mat::stroke((r - 0.865).abs(), 0.022, 0.006) * 155. / 255.,
+        mat::stroke((r - 0.865).abs(), 0.022, 0.010) * 155. / 255.,
     )
 }
 pub fn face(red: bool) -> Vec<u8> {
     let mut out = vec![255; SIDE * SIDE * 4];
     for y in 0..SIDE {
         for x in 0..SIDE {
-            let (u, v) = (
-                2. * x as f32 / (SIDE - 1) as f32 - 1.,
-                2. * y as f32 / (SIDE - 1) as f32 - 1.,
-            );
-            mat::put_pixel(&mut out, y * SIDE + x, face_pixel(u, v, red));
+            // Area coverage in display RGB before HDR compensation.
+            // Texel centres agree with GPU normalized sampler coordinates.
+            let mut rgb = [0_u32; 3];
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let u = 2. * (x as f32 + (sx as f32 + 0.5) / 4.) / SIDE as f32 - 1.;
+                    let v = 2. * (y as f32 + (sy as f32 + 0.5) / 4.) / SIDE as f32 - 1.;
+                    let c = face_pixel(u, v, red);
+                    for k in 0..3 {
+                        rgb[k] += u32::from(c[k]);
+                    }
+                }
+            }
+            mat::put_pixel(&mut out, y * SIDE + x, rgb.map(|v| ((v + 8) / 16) as u8));
         }
     }
     out
@@ -169,7 +181,7 @@ pub fn wall_pixel(x: f32, y: f32, red: bool) -> [u8; 3] {
         }
     }
     let c = mat::mix(base, lip, (1. - t).powf(0.75));
-    mat::mix(
+    let c = mat::mix(
         c,
         [255, 232, 190],
         ellipse(
@@ -181,7 +193,11 @@ pub fn wall_pixel(x: f32, y: f32, red: bool) -> [u8; 3] {
             0.44 * 0.78 * 0.72,
         ) * 34.
             / 255.,
-    )
+    );
+    // The painted lip of the wall meets the same pigment at the face.
+    // Only the top <3.5% of the source wall is glazed dark, not the body.
+    let outline = if red { [127, 32, 21] } else { [36, 55, 82] };
+    mat::mix(c, outline, 1. - sm(0.015, 0.035, t))
 }
 pub fn wall(red: bool) -> Vec<u8> {
     let mut out = vec![255; SIDE * SIDE * 4];
@@ -275,6 +291,18 @@ mod tests {
             .map(|s| s * s * 4)
             .sum::<usize>();
         assert_eq!(mips.len(), expected);
+    }
+    #[test]
+    fn fired_outer_edge_is_continuous_without_white_padding() {
+        for red in [true, false] {
+            let pigment = if red { [127, 32, 21] } else { [36, 55, 82] };
+            for i in 0..360 {
+                let a = i as f32 * std::f32::consts::PI / 180.;
+                for r in [0.99, 1.0, 1.05] {
+                    assert_eq!(face_pixel(r * a.cos(), r * a.sin(), red), pigment);
+                }
+            }
+        }
     }
     #[test]
     fn authored_glaze_and_wall_are_not_flat() {

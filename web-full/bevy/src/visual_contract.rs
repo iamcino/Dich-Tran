@@ -7,6 +7,21 @@ pub const BODY_RADIUS: f32 = 0.44;
 pub const FACE_RADIUS: f32 = 0.416;
 pub const FACE_PLANE_Y: f32 = 0.121;
 pub const BODY_HALF_HEIGHT: f32 = 0.12;
+// Continuous porcelain top joint uses the exact same local radius and
+// world X/Z scale as the face; the rest of the wall retains familiar size.
+pub const CERAMIC_NOMINAL_FACE_RADIUS: f32 = 0.432;
+pub fn ceramic_wall_radius(t: f32) -> f32 {
+    let source = if t < 0.22 {
+        0.96 + t * 0.18
+    } else {
+        1. - (t - 0.22) * 0.065
+    };
+    let nominal = BODY_RADIUS * source * FACE_RADIUS / CERAMIC_NOMINAL_FACE_RADIUS;
+    // The first 5% gently merges with the exact face radius at t=0.
+    nominal
+        + (FACE_RADIUS - BODY_RADIUS * 0.96 * FACE_RADIUS / CERAMIC_NOMINAL_FACE_RADIUS)
+            * (1. - (t / 0.05).clamp(0., 1.))
+}
 
 /// Source paint_ceramic_wall: thickness in row-scaled intersection units.
 pub fn wall_depth(piece: usize) -> f32 {
@@ -125,6 +140,15 @@ mod tests {
                     assert!(p.y - BODY_HALF_HEIGHT * p.sy >= 0.0019);
                 }
             }
+        }
+    }
+    #[test]
+    fn porcelain_top_wall_and_face_share_exact_radius() {
+        assert!((ceramic_wall_radius(0.) - FACE_RADIUS).abs() < 0.000001);
+        for pitch in [20., 36., 78., 122.] {
+            let scale = raster_face_radius(pitch) / FACE_RADIUS;
+            assert!((ceramic_wall_radius(0.) * scale - raster_face_radius(pitch)).abs() < 0.000001);
+            assert!(ceramic_wall_radius(1.) * scale < raster_face_radius(pitch));
         }
     }
     #[test]

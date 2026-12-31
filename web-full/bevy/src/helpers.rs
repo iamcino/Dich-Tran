@@ -275,7 +275,16 @@ fn disc(heritage: bool) -> Mesh {
     // radius at the foot; keep the exact old maximum .44. Other finishes
     // retain their existing sculpted body.
     let profile = if heritage {
-        (0..=20).rev().map(|i| { let t=i as f32/20.; let round=if t<0.22 {0.96+t*0.18}else{1.-(t-0.22)*0.065}; (0.44*round,0.12-0.24*t) }).collect::<Vec<_>>()
+        (0..=20)
+            .rev()
+            .map(|i| {
+                let t = i as f32 / 20.;
+                (
+                    visual::ceramic_wall_radius(t),
+                    visual::FACE_PLANE_Y - (visual::FACE_PLANE_Y + visual::BODY_HALF_HEIGHT) * t,
+                )
+            })
+            .collect::<Vec<_>>()
     } else { old.to_vec() };
     let seg = 96;
     let mut pos = Vec::new();
@@ -291,7 +300,16 @@ fn disc(heritage: bool) -> Mesh {
             let (s, c) = t.sin_cos();
             pos.push([r * c, y, r * s]);
             norm.push([nr.x * c, nr.y, nr.x * s]);
-            uv.push(heritage_porcelain::wall_uv(r*c,y,r*s));
+            let uv_scale = if heritage {
+                visual::CERAMIC_NOMINAL_FACE_RADIUS / visual::FACE_RADIUS
+            } else {
+                1.
+            };
+            uv.push(heritage_porcelain::wall_uv(
+                r * c * uv_scale,
+                y.min(0.12),
+                r * s * uv_scale,
+            ));
             if k + 1 < profile.len() && i < seg {
                 let a = (k * (seg + 1) + i) as u32;
                 let b = a + (seg + 1) as u32;
