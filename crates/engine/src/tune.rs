@@ -50,7 +50,7 @@ tune! {
     /// Bỏ nước yên tĩnh để mất hơn chừng này, nhân bình phương độ sâu.
     swap_quiet = 19, 0, 120;
     /// Bảng chưa có nước thì tìm nông hơn một lượt, từ độ sâu này.
-    no_hint = 0, 0, 10;
+    no_hint = 6, 0, 10;
     /// Kéo dài nước hay hơn hẳn các nước khác, từ độ sâu này.
     single = 0, 0, 12;
     /// Cách điểm trong bảng chừng này mỗi độ sâu, phần 16.
@@ -110,7 +110,7 @@ tune! {
     /// Cắt theo độ sâu đã giảm thay vì độ sâu của nút.
     prune_reduced = 0, 0, 1;
     /// Chỉ ghi nước hay vào bảng khi nó thật sự vượt cửa sổ.
-    hint_low = 0, 0, 1;
+    hint_low = 1, 0, 1;
     /// Thưởng nước trong bảng khi nó gây cắt ngay, phần 1024.
     praise_known = 0, 0, 1024;
     /// Giảm độ sâu ngay từ nước thứ hai và độ sâu 2.
@@ -140,11 +140,11 @@ tune! {
     /// Chỉ xếp hạng nước yên tĩnh khi đã thử hết nước bắt quân có lời.
     quiet_late = 0, 0, 1;
     /// Tìm lại sâu hơn một lượt khi nước giảm hóa ra hơn hẳn.
-    deeper = 0, 0, 150;
+    deeper = 40, 0, 150;
     /// Bảng có cận dưới hơn cửa sổ chừng này, nông hơn nhiều nhất bốn lượt, thì cắt luôn.
     near_sure = 0, 0, 600;
     /// Nút bị tìm nông đi từ chừng này lượt mà đối phương không khá lên thì tìm sâu lại một lượt.
-    back_deep = 0, 0, 5;
+    back_deep = 3, 0, 5;
     /// Nút bị tìm nông mà nước trước làm đối phương kém đi quá chừng này thì bớt thêm một lượt.
     back_less = 0, 0, 500;
     /// Bỏ nước bắt quân khi cộng cả quân bắt được vẫn kém cửa sổ hơn chừng này mỗi độ sâu.

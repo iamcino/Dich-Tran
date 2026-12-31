@@ -800,6 +800,52 @@ chừng một phần sáu thời gian cho gài. `doubt=12` cho nó nhạt dần 
 Bớt thua ở hai loại đầu nhưng thắng không nhiều hơn, mà đích là thắng, nên còn để tắt: **chưa rõ**. Bản nhanh hơn thì tự nó đã giúp: gặp
 Fairy-Stockfish Kỳ Tiên từ 7-64-129 (đo với `chase=1`) lên 12-68-120.
 
+### Sàng cách tìm trên mạng `r8` (2026-12-31)
+
+Mỗi ý 800 ván luật thi đấu, 12.000 nút, cùng một loạt khai cuộc (đợt 921), gặp bản trong ứng dụng, thắng-hòa-thua:
+
+| Ý | Kết quả | Ý | Kết quả |
+|---|---|---|---|
+| `hint_low=1` | **242-368-190** | `raise_less=1` | 219-354-227 |
+| `back_deep=3` | 227-377-196 | `raise_less=2` | 223-335-242 |
+| `deeper=40` | 223-385-192 | `single=7,single_gap=32` | 205-390-205 |
+| `no_hint=6` | 231-361-208 | thêm `single_twice=30` | 216-364-220 |
+| `quiet_late=1` | 233-343-224 | `late_captures=512` | 218-359-223 |
+| `razor=250` | 224-359-217 | `probe=180` | 216-346-238 |
+| `late_first=1` | 220-367-213 | `late_unsure=600` | 215-345-240 |
+| `near_sure=200` | 226-346-228 | `back_less=180` | 199-365-236 |
+| `take_gap=100` | 214-369-217 | `quiet_bad=1500` | 180-378-242 |
+
+`hint_low` là ý ăn rõ nhất: nút không nước nào vượt cửa sổ thì không biết nước nào hay nhất, nên không ghi nước vào bảng.
+Trước đây bảng nhớ một nước gần như ngẫu nhiên và lần sau thử nó trước tiên.
+
+Loạt khai cuộc mới (đợt 931), 800 ván mỗi dòng:
+
+| Bộ số | Kết quả |
+|---|---|
+| `hint_low=1` | 258-377-165 |
+| thêm `back_deep=3` | 261-357-182 |
+| thêm `deeper=40` | 265-366-169 |
+| thêm `no_hint=6` | **271-362-167** (+45,4 ± 16,7 Elo) |
+
+Cả bốn đã bật sẵn. Đo ở 0,1 giây, một nhân, 64 MB, cùng mạng `r8`, bản nhanh:
+
+| Trận | Bốn ý mới | Bản trước |
+|---|---|---|
+| Gặp bản trước, luật thi đấu, 400 ván | 104-229-67 | |
+| Gặp bản trước, luật thường, 400 ván | 64-293-43 | |
+| Fairy-Stockfish, luật thi đấu, 200 ván | 21-75-104 | 17-73-110 |
+| Engine đối chứng, luật thi đấu, 200 ván | 0-46-154 | 3-37-160 (đo trên bản chậm hơn) |
+
+Kỳ Tiên, mọi kỹ năng bật, 0,1 giây:
+
+| Đối thủ | Bốn ý mới | Bản trước |
+|---|---|---|
+| Người chắc tay, 200 ván | 65-124-11 | 57-129-14 |
+| Người hay vội, 120 ván | 95-25-0 | 99-21-0 |
+
+Trước người hay vội thắng ít hơn 4 ván trên 120, trong sai số (−1,7 ± 4,5 điểm phần trăm).
+
 ### Mạng của đợt này
 
 8.000 nút mỗi nước, khai cuộc ngẫu nhiên, đấu với mạng trong ứng dụng:
