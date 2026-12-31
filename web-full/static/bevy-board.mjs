@@ -68,19 +68,38 @@ function artifact(manifest,backend){
 }
 // Deadline is acknowledgement of an aligned render epoch after pipeline
 // cleanup, not a compositor-presented FPS counter. Settled no-work is valid.
-const FIRST_MS=30000, SETTLED_MS=500, MOTION_MS=100, QUIET_MS=150;
+const FIRST_MS=30000, RESIZE_MS=2000, SETTLED_MS=500, MOTION_MS=100, QUIET_MS=150;
+// Winit observes the device-pixel content box, not a CSS transform. On
+// real DPR displays this normally matches devicePixelRatio; Chromium
+// emulation can report a CSS-pixel box even with a high devicePixelRatio.
+// Measure the actual box used by Winit, then size an out-of-flow surface.
+function boxPixels(entry){
+ const b=entry?.devicePixelContentBoxSize?.[0];return b&&b.inlineSize>0&&b.blockSize>0?[b.inlineSize,b.blockSize]:null;
+}
+export function measuredPixelScale(entry,dpr=1){
+ const p=boxPixels(entry),r=entry?.contentRect;
+ if(!p||!r||r.width<=0||r.height<=0)return dpr;
+ if(Math.abs(p[0]-r.width*dpr)<=1.5&&Math.abs(p[1]-r.height*dpr)<=1.5)return dpr;
+ if(Math.abs(p[0]-r.width)<=1.5&&Math.abs(p[1]-r.height)<=1.5)return 1;
+ return Math.max(.25,Math.min(8,p[0]/r.width));
+}
+export function surfacePlan(w,h,rect,scale){
+ const width=w/scale,height=h/scale;
+ return {w,h,width,height,sx:rect.width/width,sy:rect.height/height};
+}
 export class BevyBoard{
- constructor({wrap,board,status,onChange,onFailure}){
-  this.wrap=wrap;this.board=board;this.status=status;this.onChange=onChange;this.onFailure=onFailure;
+ constructor({wrap,board,status,onChange,onFailure,paintMaterialSurface}){
+  this.wrap=wrap;this.board=board;this.paintMaterialSurface=paintMaterialSurface;this.background=null;this.materialKey='';this.status=status;this.onChange=onChange;this.onFailure=onFailure;
   this.available=BEVY_AVAILABLE;this.desired=false;this.active=false;this.api=null;this.loading=null;this.dead=false;
   this.count=0;this.pending=null;this.queued=null;this.lastData=null;this.lastKey='';this.lastSignature='';this.timer=null;
-  this.canvas=null;this.backend='';this.settledOnly=true;this.readyOnce=false;this.motion=null;
+  this.canvas=null;this.layer=null;this.lastDpr=globalThis.devicePixelRatio||1;this.pixelScale=null;this.layout=null;this.surfaceNeedsAck=false;this.wrapObserver=null;this.surfaceObserver=null;this.backend='';this.settledOnly=true;this.readyOnce=false;this.motion=null;
   document.addEventListener('visibilitychange',()=>{if(document.hidden)this.suspend();else if(this.desired&&!this.dead){this.suspend();this.onChange?.();}});
  }
  message(text){if(this.status)this.status.textContent=text;}
  setActive(v){
   v=!!v;if(this.active===v)return;this.active=v;
   if(this.canvas)this.canvas.style.opacity=v?'1':'0';
+  if(this.background)this.background.style.opacity=v?'1':'0';
   this.board.style.opacity=v?'0':'';
   this.wrap.dataset.renderer=v?`bevy-${this.backend}`:'canvas';
   requestAnimationFrame(()=>this.onChange?.());
@@ -93,6 +112,7 @@ export class BevyBoard{
  disable(reason){this.desired=false;this.suspend();this.message(reason||'Renderer nhẹ đang hoạt động.');}
  fail(reason){
   this.dead=!!this.api;this.desired=false;this.suspend();
+  this.wrapObserver?.disconnect();this.surfaceObserver?.disconnect();
   this.message(reason+' Đã dùng renderer nhẹ.');this.onFailure?.(reason);
  }
  suspend(){
@@ -123,16 +143,74 @@ export class BevyBoard{
   if(raw.byteLength!==m.rawBytes||await digest(raw)!==m.rawSha256)throw Error('Dung lượng hoặc mã kiểm WASM không đúng.');
   if(!this.desired)return;
   this.canvas=document.createElement('canvas');this.canvas.id='dtBevyCanvas';this.canvas.setAttribute('aria-hidden','true');
+  // The surface content size is independent of its on-screen CSS size.
+  // A transform on the out-of-flow layer cannot change input/hit geometry.
+  this.layer=document.createElement('div');this.layer.setAttribute('aria-hidden','true');
+  Object.assign(this.layer.style,{position:'absolute',left:'0',top:'0',width:'100%',height:'100%',transformOrigin:'0 0',pointerEvents:'none'});
   Object.assign(this.canvas.style,{position:'absolute',inset:'0',width:'100%',height:'100%',pointerEvents:'none',opacity:'0',display:'block'});
-  // Insert directly after the input canvas, beneath existing result/notice overlays.
-  this.board.after(this.canvas);this.wrap.dataset.renderer='canvas';
+  this.background=document.createElement('canvas');this.background.id='dtBevyMaterial';this.background.setAttribute('aria-hidden','true');
+  Object.assign(this.background.style,{position:'absolute',inset:'0',width:'100%',height:'100%',pointerEvents:'none',opacity:'0',display:'block'});
+  this.layer.append(this.canvas);this.board.after(this.background,this.layer);this.wrap.dataset.renderer='canvas';
+  const observe=(observer,node)=>{try{observer.observe(node,{box:'device-pixel-content-box'});}catch{observer.observe(node);}};
+  this.wrapObserver=new ResizeObserver(entries=>{
+   const scale=measuredPixelScale(entries[0],devicePixelRatio||1);
+   if(Math.abs(scale-(this.pixelScale??0))>.001){this.pixelScale=scale;if(this.desired&&this.api&&!this.dead)this.onChange?.();}
+  });
+  this.surfaceObserver=new ResizeObserver(entries=>this.correctSurface(entries[0]));
+  observe(this.wrapObserver,this.wrap);observe(this.surfaceObserver,this.canvas);
   const api=await import('./bevy/'+m.js);await api.default({module_or_path:raw});
   addEventListener('error',ev=>{if(this.desired&&ev.error instanceof WebAssembly.RuntimeError&&String(ev.error.stack).includes('/bevy/'))this.fail('GPU gặp lỗi dựng hình.');});
-  if(typeof api.dt_bevy_ack_ms!=='function')throw Error('Bộ dựng GPU không đúng giao ước dựng theo yêu cầu.');this.api=api;
+  if(typeof api.dt_bevy_ack_ms!=='function'||api.dt_bevy_material_layer_version?.()!==1)throw Error('Bộ dựng GPU không đúng giao ước lớp vật liệu.');this.api=api;
   if(!this.desired){this.suspend();return;}
   this.schedule(0);
   this.message('GPU đã tải, đang kiểm tra khung hình và tọa độ bàn cờ.');
   this.onChange?.();
+ }
+ applySurface(data){
+  if(!this.layer)return;
+  const rect=this.wrap.getBoundingClientRect(),scale=this.pixelScale??(devicePixelRatio||1);
+  if(rect.width<=0||rect.height<=0)return;
+  const key=[data[1],data[2],rect.width,rect.height,scale].join(':');
+  if(this.layout?.key===key)return;
+  // A previous epoch at another resolution can never swap in.
+  if(this.active||this.pending||this.queued||this.lastSignature)this.suspend();
+  this.layout={...surfacePlan(data[1],data[2],rect,scale),key,rect,scale,corrections:0};
+  this.surfaceNeedsAck=true;this.setSurfaceStyle();
+ }
+ setSurfaceStyle(){
+  const p=this.layout;if(!p||!this.layer)return;
+  Object.assign(this.layer.style,{width:p.width+'px',height:p.height+'px',transform:`scale(${p.rect.width/p.width},${p.rect.height/p.height})`});
+ }
+ correctSurface(entry){
+  const p=this.layout;if(!p||!this.desired||this.dead)return;
+  // Ignore the observer delivery for the earlier CSS content size.
+  if(Math.abs(entry.contentRect.width-p.width)>1.1||Math.abs(entry.contentRect.height-p.height)>1.1)return;
+  const actual=boxPixels(entry)??[Math.round(entry.contentRect.width*p.scale),Math.round(entry.contentRect.height*p.scale)];
+  const dx=p.w-actual[0],dy=p.h-actual[1];if(dx===0&&dy===0)return;
+  if(p.corrections>=4)return; // bounded; the render acknowledgement deadline fails closed
+  p.corrections++;
+  requestAnimationFrame(()=>{
+   if(this.layout!==p||!this.desired||this.dead)return;
+   if(this.active){this.suspend();this.surfaceNeedsAck=true;}
+   const observed=measuredPixelScale(entry,globalThis.devicePixelRatio||1);
+   if(Math.abs(observed-p.scale)>.005){
+    this.pixelScale=observed;p.scale=observed;p.width=p.w/observed;p.height=p.h/observed;
+   }else{
+    p.width=Math.max(1,p.width+dx/p.scale);p.height=Math.max(1,p.height+dy/p.scale);
+   }
+   this.setSurfaceStyle();
+   this.onChange?.();
+  });
+ }
+ backingMatches(w,h){return this.canvas?.width===w&&this.canvas?.height===h&&(!this.background||(this.background.width===w&&this.background.height===h));}
+ prepareMaterial(data){
+  if(!this.background)return true; // scheduler fixture, real load always creates the layer
+  const key=[data[1],data[2],data[3],data[6]].join(':');
+  if(key===this.materialKey)return true;
+  this.setActive(false);
+  try{if(!this.paintMaterialSurface?.(this.background,data[1],data[2],data[3],data[6]))throw Error('material export');}
+  catch{this.fail('Không tạo được lớp vật liệu gốc.');return false;}
+  this.materialKey=key;return true;
  }
  observe(now=performance.now()){
   if(this.api?.dt_bevy_failed()){this.fail('GPU gặp lỗi thiết bị.');return false;}
@@ -150,6 +228,7 @@ export class BevyBoard{
    const current=p.signature===this.lastSignature&&!this.queued;
    const recentMotion=p.moving&&p.key===this.lastKey&&now-ms<=66;
    if(current||recentMotion){
+    if(!this.backingMatches(p.w,p.h)||p.materialKey!==this.materialKey){this.fail('GPU không khớp độ phân giải bàn cờ.');return false;}
     this.setActive(true);
     this.message(this.settledOnly?'Bevy 2.5D · WebGL2 thích ứng, chuyển động dùng bản nhẹ.':`Bevy 2.5D · ${this.backend==='webgpu'?'WebGPU':'WebGL2'} thử nghiệm.`);
    }
@@ -160,15 +239,29 @@ export class BevyBoard{
  }
  dispatch(now=performance.now()){
   if(this.pending||!this.queued||now<this.queued.when)return;
-  const q=this.queued;this.queued=null;const data=q.data;data[0]=++this.count;this.lastData=data.slice();
-  this.pending={epoch:data[0],signature:q.signature,key:q.key,moving:q.moving,sent:now,limit:this.readyOnce?(q.moving?MOTION_MS:SETTLED_MS):FIRST_MS};
+  const q=this.queued;this.queued=null;const data=q.data;
+  // Bake only the latest due material geometry, not superseded resize
+  // snapshots. The synchronous source painter is not GPU cleanup time.
+  if(!this.prepareMaterial(data))return;
+  if(document.hidden){this.suspend();return;}
+  const sent=performance.now();data[0]=++this.count;this.lastData=data.slice();
+  const sizing=this.surfaceNeedsAck;this.surfaceNeedsAck=false;
+  this.pending={epoch:data[0],signature:q.signature,key:q.key,moving:q.moving,w:data[1],h:data[2],materialKey:this.materialKey,sent,limit:this.readyOnce?(q.moving?MOTION_MS:sizing?RESIZE_MS:SETTLED_MS):FIRST_MS};
   if(!this.api.dt_bevy_submit(data)){this.fail('GPU từ chối dữ liệu hình chiếu.');}
  }
  sync(data){
   if(!this.desired||!this.api||this.dead||!data||document.hidden){if(this.active||this.pending||this.queued||this.lastSignature)this.suspend();return false;}
+  this.lastDpr=globalThis.devicePixelRatio||1;
+  this.applySurface(data);
+  if(this.active&&!this.backingMatches(data[1],data[2])){this.fail('GPU thay đổi độ phân giải ngoài giao ước.');return false;}
   const now=performance.now();if(!this.observe(now))return false;
   const moving=data[13]>=0;
-  if(this.settledOnly&&moving){if(this.active||this.pending||this.queued||this.lastSignature)this.suspend();return false;}
+  // A weak GPU must not compete with the target tap after selecting a
+  // piece. Keep the entire select/drag/move/search interaction on raster;
+  // only the settled unselected position gets a new GPU epoch.
+  if((this.settledOnly&&(moving||data[8]>=0))||(this.surfaceNeedsAck&&moving)){
+   if(this.active||this.pending||this.queued||this.lastSignature)this.suspend();return false;
+  }
   const key=sceneKey(data), signature=Array.from(data.subarray(1)).join(',');
   if(signature===this.lastSignature){this.dispatch(now);return this.active;}
   // Any changed authorized board/selection/settings must show immediately
@@ -186,12 +279,23 @@ export class BevyBoard{
    }
   }
   this.lastKey=key;this.lastSignature=signature;
-  const when=now+(this.readyOnce&&this.settledOnly&&!moving?QUIET_MS:0);
+  const quiet=data[1]*data[2]>350000?300:QUIET_MS;
+  const when=now+(this.readyOnce&&this.settledOnly&&!moving?quiet:0);
   this.queued={data:data.slice(),signature,key,moving,when};
   this.dispatch(now);this.schedule(this.pending?25:Math.max(0,when-now));return this.active;
  }
  watch(){
   if(!this.api||this.dead||!this.desired||document.hidden)return;
+  const dpr=globalThis.devicePixelRatio||1;
+  if(dpr!==this.lastDpr){
+   // Some browser/emulation DPR-only changes dispatch neither a resize
+   // nor a resolution media event. Reuse the existing idle heartbeat,
+   // never a new render loop, to invalidate the old pixel budget.
+   this.lastDpr=dpr;this.setActive(false);
+   if(this.wrapObserver){this.wrapObserver.unobserve(this.wrap);try{this.wrapObserver.observe(this.wrap,{box:'device-pixel-content-box'});}catch{this.wrapObserver.observe(this.wrap);}}
+   this.onChange?.();this.schedule(25);return;
+  }
+  if(this.active&&this.layout&&!this.backingMatches(this.layout.w,this.layout.h)){this.fail('GPU thay đổi độ phân giải ngoài giao ước.');return;}
   const now=performance.now();if(!this.observe(now))return;
   this.dispatch(now);if(this.dead)return;
   // Idle heartbeat checks device failure only; no scene submit or redraw.

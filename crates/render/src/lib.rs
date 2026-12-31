@@ -1211,6 +1211,22 @@ impl BoardPainter {
             self.layers = None;
         }
     }
+    /// The exact stationary board material, frame and cast shadow, without
+    /// any game position, markers, capture or private information. The caller
+    /// supplies the physical viewport geometry and can add empty drawers
+    /// with paint_capture_drawer. Existing paint_frame behavior is unchanged.
+    pub fn paint_material_frame(&self, canvas: &mut Canvas, geometry: BoardGeometry) -> bool {
+        let bounds = geometry.bounds();
+        let Some(mut base) = Canvas::new(bounds.width.ceil() as u32, bounds.height.ceil() as u32)
+        else {
+            return false;
+        };
+        make_projected_board(&mut base, geometry, self.materials.board);
+        canvas.fill([0, 0, 0, 0]);
+        paint_board_shadow(canvas, geometry, self.materials.board, base.width() as f32);
+        canvas.blit(&base, bounds.x.round() as i32, bounds.y.round() as i32);
+        true
+    }
     /// Low pull-out wooden drawer with a deep well and a solid front lip.
     /// Board material colors carry into the frame; labels remain on the well.
     pub fn paint_capture_drawer(&self, c: &mut Canvas, r: Rect, scale: f32) {
@@ -2974,6 +2990,51 @@ mod solid_edge_tests {
         assert!(cropped.rgba() == full.rgba());
     }
 
+    #[test]
+    fn material_frame_is_exact_empty_legacy_projection() {
+        let board = Board::try_from(vec![0; 90]).unwrap();
+        let view = BoardView {
+            board: &board,
+            legal: &[],
+            selected: None,
+            focus: None,
+            last_move: None,
+            drag: None,
+            animation: None,
+            drag_lift: 0.,
+            checked: None,
+            selected_response: MaterialResponse::default(),
+            pressed_response: None,
+        };
+        for material in BoardMaterial::ALL {
+            for (w, h, touch) in [(374, 396, true), (638, 677, false), (1292, 1370, false)] {
+                let scale = (w as f32 / 760.).clamp(0.5, 1.5);
+                let margin = 10. * scale;
+                let tray_h = 60. * scale;
+                let geo = BoardGeometry::fit_for_touch(
+                    Rect {
+                        x: margin,
+                        y: margin,
+                        width: w as f32 - 2. * margin,
+                        height: h as f32 - tray_h - 3. * margin,
+                    },
+                    Orientation::RedBelow,
+                    touch,
+                )
+                .unwrap();
+                let mut painter = BoardPainter::default();
+                painter.set_materials(MaterialPair {
+                    board: material,
+                    piece: PieceMaterial::Porcelain,
+                });
+                let mut old = Canvas::new(w, h).unwrap();
+                let mut static_only = Canvas::new(w, h).unwrap();
+                painter.paint_frame(&mut old, geo, &view);
+                assert!(painter.paint_material_frame(&mut static_only, geo));
+                assert!(old.rgba() == static_only.rgba(), "{material:?} {w}x{h}");
+            }
+        }
+    }
     #[test]
     fn engraved_glyphs_leave_clearance_inside_rim() {
         // Both pixel parities, compact mobile boards and high-DPI desktop.

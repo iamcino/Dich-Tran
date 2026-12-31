@@ -9,13 +9,15 @@
 //!
 //! Mỗi bên là `-`, `random`, `greedy`, hoặc các số cần đổi như `blur=1,dark=100`. Thêm
 //! `nodes=300` để riêng bên đó nghĩ chừng ấy nút, `step=400` để đánh ở nấc sức 4 của máy, `cunning=1` để
-//! gài bẫy, `rush=20` để 20% số nước chỉ nhìn một hai lượt. Mỗi cặp đánh hai ván đổi màu với cùng thứ tự bốc
+//! gài bẫy, `net=<tệp>` để chấm bằng mạng khác, `net=-` để chỉ chấm bằng giá quân, `outside=<tệp>` để ngồi sau một engine ngoài nói UCI, `rush=20` để 20% số nước chỉ nhìn một hai lượt. Mỗi cặp đánh hai ván đổi màu với cùng thứ tự bốc
 //! quân, nên vận may chia đều.
 
 use std::{
-    process::ExitCode,
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, Command, ExitCode, Stdio},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     thread,
@@ -24,7 +26,7 @@ use std::{
 
 use dt_engine::{
     CancelToken, Level, Limits,
-    co_up::{Player, Searcher, View, arena, change},
+    co_up::{Player, Searcher, View, arena, change, net},
     gentle::{Manner, Scale},
     learn::random,
 };
@@ -36,8 +38,99 @@ enum Seat {
     Random(Box<dyn FnMut(usize) -> usize>),
     /// Chỉ nhìn một lượt.
     Greedy(Box<Searcher>),
+    Outside(Outside),
     /// Kèm giới hạn riêng, nếu có.
     Engine(Box<Player>, Option<Limits>, Style),
+}
+
+/// Một engine ngoài chạy riêng, chỉ dùng để đo. Nó được báo đúng những gì bên nó được biết.
+struct Outside {
+    path: String,
+    child: Child,
+    lines: Box<dyn Iterator<Item = String> + Send>,
+}
+
+impl Outside {
+    fn start(name: &str) -> Result<Self, String> {
+        let path = Path::new(name).canonicalize();
+        let path = path.map_err(|e| format!("engine ngoài: {e}"))?;
+        let mut child = Command::new(&path)
+            .current_dir(path.parent().expect("tệp nằm trong thư mục"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("engine ngoài: {e}"))?;
+        let output = child.stdout.take().expect("vừa mở");
+        let lines = BufReader::new(output).lines().map_while(Result::ok);
+        let mut outside = Self {
+            path: name.to_owned(),
+            child,
+            lines: Box::new(lines),
+        };
+        let hash = HASH >> 20;
+        outside.say(&format!("uci\nsetoption name Hash value {hash}\nisready"));
+        outside
+            .wait("readyok")
+            .ok_or("engine ngoài không trả lời")?;
+        Ok(outside)
+    }
+
+    fn say(&mut self, text: &str) {
+        let input = self.child.stdin.as_mut().expect("vừa mở");
+        // Nó đã dừng thì lúc đợi trả lời sẽ biết.
+        let _ = writeln!(input, "{text}");
+    }
+
+    fn wait(&mut self, word: &str) -> Option<String> {
+        self.lines.by_ref().find(|line| line.starts_with(word))
+    }
+
+    /// Nước đi viết kèm quân vừa lật, rồi tới quân úp bị ăn nếu bên này biết.
+    fn think(&mut self, view: &View, limits: Limits) -> Option<Move> {
+        let letter = |piece: i8| {
+            let letter = b"?kabnrcp"[usize::from(piece.unsigned_abs())] as char;
+            if piece > 0 {
+                letter.to_ascii_uppercase()
+            } else {
+                letter
+            }
+        };
+        let mut line = String::from("position startpos moves");
+        for (mv, shown, taken) in view.story() {
+            line += &format!(" {mv}");
+            line.extend([shown, taken].into_iter().flatten().map(letter));
+        }
+        let limit = match limits.time {
+            Some(time) => format!("movetime {}", time.as_millis()),
+            None => format!("nodes {}", limits.nodes),
+        };
+        let mut best = None;
+        // Nó tự hỏng giữa chừng thì mở lại và hỏi lần nữa, để ván vẫn đánh tiếp.
+        for _ in 0..3 {
+            self.say(&format!("{line}\ngo {limit}"));
+            best = self.wait("bestmove");
+            if best.is_some() {
+                break;
+            }
+            eprintln!("engine ngoài hỏng, mở lại");
+            *self = Self::start(&self.path.clone()).ok()?;
+        }
+        let best = best?;
+        let mv = best.split_whitespace().nth(1)?.parse().ok()?;
+        let legal = view.legal_moves().contains(&mv);
+        if !legal {
+            eprintln!("nước không hợp lệ: {best} sau {line}");
+        }
+        legal.then_some(mv)
+    }
+}
+
+impl Drop for Outside {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 /// Cách ngồi đánh của một bên.
@@ -49,6 +142,8 @@ struct Style {
     rush: u64,
     /// Số riêng của ván.
     game: u64,
+    /// Số nhân bên này được dùng thêm.
+    more: usize,
 }
 
 impl Style {
@@ -62,12 +157,16 @@ impl Style {
 fn seat(side: &str, seed: u64) -> Result<Seat, String> {
     let mut style = Style {
         game: seed,
+        more: 0,
         ..Style::default()
     };
     match side {
         "random" => return Ok(Seat::Random(Box::new(random(seed)))),
         "greedy" => return Ok(Seat::Greedy(Box::new(Searcher::new(HASH)))),
         _ => {}
+    }
+    if let Some(path) = side.strip_prefix("outside=") {
+        return Outside::start(path).map(Seat::Outside);
     }
     let mut player = Box::new(Player::new(HASH));
     if side == "-" {
@@ -77,6 +176,16 @@ fn seat(side: &str, seed: u64) -> Result<Seat, String> {
     for word in side.split(',') {
         if let Some(nodes) = word.strip_prefix("nodes=") {
             own = Some(limits(nodes)?);
+            continue;
+        }
+        if word == "net=-" {
+            player.use_net(None);
+            continue;
+        }
+        if let Some(path) = word.strip_prefix("net=") {
+            let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+            let net = net::Net::from_bytes(&bytes).ok_or(format!("{path}: không phải mạng"))?;
+            player.use_net(Some(Arc::new(net)));
             continue;
         }
         let (name, value) = word
@@ -89,9 +198,10 @@ fn seat(side: &str, seed: u64) -> Result<Seat, String> {
             "step" => style.manner = Some(Manner::at(value as u32)),
             "cunning" => style.cunning = value != 0,
             "rush" => style.rush = value as u64,
+            "threads" => style.more = value as usize - 1,
             _ => {}
         }
-        if matches!(name, "step" | "cunning" | "rush") {
+        if matches!(name, "step" | "cunning" | "rush" | "threads") {
             continue;
         }
         let searcher = &mut player.searcher;
@@ -110,6 +220,7 @@ impl Seat {
                 let moves = view.legal_moves();
                 Some(moves[below(moves.len())])
             }
+            Seat::Outside(engine) => engine.think(view, limits),
             Seat::Greedy(searcher) => {
                 let limits = Limits {
                     depth: 1,
@@ -120,7 +231,8 @@ impl Seat {
                     .map(|best| best.mv)
             }
             Seat::Engine(player, own, style) => {
-                let limits = own.unwrap_or(limits);
+                let mut limits = own.unwrap_or(limits);
+                limits.threads += style.more;
                 let luck = style.luck(view);
                 let best = match style.manner {
                     Some(manner) => player.gentle(view, manner, limits, luck, &cancel, |_| {}),
@@ -140,6 +252,12 @@ impl Seat {
             }
         }
     }
+}
+
+/// `CINO_JOBS` đặt số ván đánh cùng lúc.
+fn threads() -> usize {
+    let asked = std::env::var("CINO_JOBS").ok().and_then(|n| n.parse().ok());
+    asked.unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from))
 }
 
 fn limits(text: &str) -> Result<Limits, String> {
@@ -170,7 +288,7 @@ fn compare(a: &str, b: &str, limit: &str, pairs: &str, round: &str) -> Result<()
     let games = Mutex::new(Vec::new());
     // Thắng, hòa, thua của bên A.
     let ends = [const { AtomicU64::new(0) }; 3];
-    let threads = thread::available_parallelism().map_or(1, usize::from);
+    let threads = threads();
     thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
@@ -243,7 +361,7 @@ fn climb(level: &str, games: &str, copies: &str, players: &[&str]) -> Result<(),
         seat(player, 0)?;
         let next = AtomicU64::new(0);
         let runs = Mutex::new(Vec::<(Vec<u8>, usize, i32)>::new());
-        let threads = thread::available_parallelism().map_or(1, usize::from);
+        let threads = threads();
         thread::scope(|scope| {
             for _ in 0..threads {
                 scope.spawn(|| {
@@ -264,6 +382,7 @@ fn climb(level: &str, games: &str, copies: &str, players: &[&str]) -> Result<(),
                                 cunning: true,
                                 rush: 0,
                                 game: seed,
+                                more: 0,
                             };
                             let mut us = Seat::Engine(Box::new(Player::new(4 << 20)), None, style);
                             let ours = [Color::Red, Color::Black][(game % 2) as usize];

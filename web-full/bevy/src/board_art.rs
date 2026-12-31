@@ -136,7 +136,20 @@ pub fn board_maps(finish: Finish, font: &fontdue::Font) -> Maps {
                 }
             }
             let d = grid_distance(f, r);
-            if d < 0.065 {
+            if finish == Finish::HoneyWood {
+                // Original make_base's 0.023-unit groove, .018 upper-left
+                // light-catching lip and half-offset lower lip. Do not
+                // double the visual width with a deep normal-map trench.
+                let aa = 0.008;
+                let light = mat::stroke(grid_distance(f + 0.018, r + 0.018), 0.023, aa);
+                let shade = mat::stroke(grid_distance(f - 0.009, r - 0.009), 0.023 * 1.15, aa);
+                let center = mat::stroke(d, 0.023, aa);
+                c = mat::mix(c, [248, 207, 137], light * 180. / 255.);
+                c = mat::mix(c, [111, 65, 33], shade * 180. / 255.);
+                c = mat::mix(c, [92, 53, 27], center);
+                ht -= 0.18 * center;
+                rough = rough * (1. - center) + 0.62 * center;
+            } else if d < 0.065 {
                 let cov = mat::stroke(d, 0.047, 0.012);
                 c = mat::mix(c, ink, cov);
                 if finish != Finish::InkPaper {
@@ -247,10 +260,11 @@ pub fn apron_texture(finish: Finish) -> Vec<u8> {
     }
     out
 }
-fn rounded_outline(inset: f32) -> Vec<[f32; 2]> {
-    let a = HALF_W - inset;
-    let b = HALF_H - inset;
-    let r = (RADIUS - inset).max(0.04);
+fn rounded_outline(inset: f32, pitch: f32) -> Vec<[f32; 2]> {
+    let edge = 2. / pitch;
+    let a = HALF_W - edge - inset;
+    let b = HALF_H - edge - inset;
+    let r = (RADIUS.max(edge) - inset).max(0.04);
     let mut points = Vec::new();
     // Front-right, rear-right, rear-left, front-left counter-clockwise viewed from above.
     for (cx, cz, start) in [
@@ -277,8 +291,8 @@ fn uv(p: [f32; 2]) -> [f32; 2] {
 }
 /// Radial tessellation of the rounded face keeps warp interpolation accurate
 /// between every canonical intersection, without a sharp rectangular backing.
-pub fn top_mesh(touch: bool) -> Mesh {
-    let outline = rounded_outline(0.);
+pub fn top_mesh(touch: bool, pitch: f32) -> Mesh {
+    let outline = rounded_outline(0., pitch);
     let count = outline.len();
     let rings = 32;
     let mut p = vec![[0., 0., 0.]];
@@ -317,7 +331,7 @@ pub fn top_mesh(touch: bool) -> Mesh {
     m.generate_tangents().expect("rounded board tangent frame");
     m
 }
-pub fn wall_mesh(touch: bool, depth: f32) -> Mesh {
+pub fn wall_mesh(touch: bool, depth: f32, pitch: f32) -> Mesh {
     // Stacked turned apron profile, fixed top outline and total depth.
     // Paper is a thin mounted edge, never a layered hardwood slab.
     let rings: Vec<(f32, f32)> = if depth < 0.13 {
@@ -347,7 +361,7 @@ pub fn wall_mesh(touch: bool, depth: f32) -> Mesh {
     let mut n = Vec::new();
     let mut u = Vec::new();
     let mut idx = Vec::new();
-    let outline = rounded_outline(0.);
+    let outline = rounded_outline(0., pitch);
     let count = outline.len();
     let mut length = vec![0_f32; count + 1];
     for i in 0..count {
@@ -356,7 +370,7 @@ pub fn wall_mesh(touch: bool, depth: f32) -> Mesh {
         length[i + 1] = length[i] + (a[0] - b[0]).hypot(a[1] - b[1]);
     }
     for (j, (inset, y)) in rings.iter().copied().enumerate() {
-        let pts = rounded_outline(inset);
+        let pts = rounded_outline(inset, pitch);
         for (i, pt) in pts.iter().copied().enumerate() {
             let a = pts[(i + count - 1) % count];
             let b = pts[(i + 1) % count];

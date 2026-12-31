@@ -8,11 +8,12 @@ Engine Cờ tướng của Dịch Trận, do đội B phụ trách. Viết bằn
 
 - Máy chỉ nhận `CoUpSnapshot` đã lọc cho ghế của nó, đúng những gì một người ngồi chỗ đó được thấy. Nó không biết quân úp nào là quân gì, và không biết quân úp nào của mình đã bị ăn.
 - Nước lật quân có nhiều kết quả. Điểm của nó là trung bình theo xác suất từng quân còn trong túi. Mỗi nước lật thử trước với một quân "giá trung bình", nước nào có vẻ hơn mới xét từng khả năng.
-- Chấm điểm bằng tay: giá quân, chỗ đứng, và quân úp tính 60% giá trung bình của túi. Tính cao hơn thì máy ngại lật quân. Chưa có mạng học.
-- Năm mức chơi như cờ thường, cùng tỉ lệ thắng nhắm tới, xem [Mức chơi](#mức-chơi). Điểm luyện tập tính riêng, vì giỏi cờ thường chưa chắc giỏi cờ úp. Người mới bắt đầu ở 400 điểm. Đều một luồng. Ván tạo trước khi có cách này vẫn là 300 nút, 10.000 nút và 5 giây.
+- Chấm điểm bằng giá quân, chỗ đứng, quân úp tính 60% giá trung bình của túi, rồi cộng phần chênh của một mạng nhỏ (`src/co_up/net.rs`, 256 nút ẩn, `models/co-up.net`, 0,9 MB). Mạng thấy quân đứng ở ô nào, quân nào còn úp và mỗi bên còn những quân gì chưa rõ, tức đúng những gì ghế đó được thấy. Nó chỉ học từ ván cờ úp tự đấu của engine này, không có thầy ngoài.
+- Năm mức chơi như cờ thường, cùng tỉ lệ thắng nhắm tới, xem [Mức chơi](#mức-chơi). Điểm luyện tập tính riêng, vì giỏi cờ thường chưa chắc giỏi cờ úp. Người mới bắt đầu ở 400 điểm. Các mức nương tay luôn một luồng; dùng hết sức thì được nhiều luồng như cờ thường. Ván tạo trước khi có cách này vẫn là 300 nút, 10.000 nút và 5 giây.
 - Kỳ Tiên biết gài (`src/co_up/play.rs`), nhưng chỉ khi đối thủ trong ván này đã mất trung bình từ 20 điểm mỗi nước, không tính lượt có quân vừa lật. Không gài bằng nước lật quân. Số đo ở `tools/teach/TIEN-DO.md`.
-- Các ngân sách cũ cách nhau rõ: 300 nút thắng cả 80 ván trước máy đi bừa và được 66,7 ± 6,9% trước máy chỉ nhìn một lượt; 10.000 nút được 90,8 ± 4,9% trước 300 nút (120 ván); 60.000 nút được 82,5 ± 8,4% trước 10.000 nút (60 ván). Chưa đo với người chơi hay engine cờ úp khác.
-- `cino-co-up match <A> <B> <nút hoặc 100ms> <số cặp> <đợt>` cho hai bộ số đấu nhau. Mỗi cặp đánh hai ván đổi màu với cùng thứ tự bốc quân.
+- Các ngân sách cũ cách nhau rõ: 300 nút thắng cả 80 ván trước máy đi bừa và được 66,7 ± 6,9% trước máy chỉ nhìn một lượt; 10.000 nút được 90,8 ± 4,9% trước 300 nút (120 ván); 60.000 nút được 82,5 ± 8,4% trước 10.000 nút (60 ván). Các số này đo trước khi có mạng.
+- Bản có mạng gặp bản chỉ tính giá quân, 0,1 giây mỗi nước, 200 ván: thắng 144, hòa 6, thua 50. Gặp một engine cờ úp ngoài chạy bằng cách chấm viết tay: thắng 124, hòa 6, thua 70; bản cũ thắng 78, hòa 6, thua 116. Chưa đo với người chơi.
+- `cino-co-up match <A> <B> <nút hoặc 100ms> <số cặp> <đợt>` cho hai bộ số đấu nhau. Mỗi cặp đánh hai ván đổi màu với cùng thứ tự bốc quân. Một bên có thể là engine ngoài nói UCI, `outside=<tệp>`; nó chỉ được báo những gì ghế của nó được biết.
 
 ## Dùng từ desktop
 

@@ -199,7 +199,7 @@ impl Net {
 ///
 /// Trọng số lớn nhất mà tệp mạng được phép có đủ làm tràn số 32 bit khi cộng cả hàng, nên cộng
 /// từng 256 nút, phần này luôn vừa.
-fn dot(sums: &[i16; HIDDEN], weights: &[i16]) -> i64 {
+fn dot<const N: usize>(sums: &[i16; N], weights: &[i16]) -> i64 {
     const PART: usize = 256;
     const _: () = assert!(PART as i64 * (QA * QA * OUTPUT_MOST as i32) as i64 <= i32::MAX as i64);
     let part = |(sums, weights): (&[i16], &[i16])| -> i64 {
@@ -214,8 +214,8 @@ fn dot(sums: &[i16; HIDDEN], weights: &[i16]) -> i64 {
 
 /// Như [`dot`], bằng lệnh AVX2 khi máy có. Hai đường luôn ra cùng một số.
 #[allow(unsafe_code)]
-fn output(sums: &[i16; HIDDEN], weights: &[i16]) -> i64 {
-    let weights: &[i16; HIDDEN] = weights.try_into().expect("đúng một hàng");
+pub(crate) fn output<const N: usize>(sums: &[i16; N], weights: &[i16]) -> i64 {
+    let weights: &[i16; N] = weights.try_into().expect("đúng một hàng");
     #[cfg(target_arch = "x86_64")]
     if is_x86_feature_detected!("avx2") {
         // SAFETY: vừa kiểm tra máy có AVX2.
@@ -266,7 +266,8 @@ mod wide {
     );
 
     #[target_feature(enable = "avx2")]
-    pub fn dot(sums: &[i16; HIDDEN], weights: &[i16; HIDDEN]) -> i64 {
+    pub fn dot<const N: usize>(sums: &[i16; N], weights: &[i16; N]) -> i64 {
+        const { assert!(N <= HIDDEN) };
         let (zero, most) = (_mm256_setzero_si256(), _mm256_set1_epi16(QA as i16));
         let mut total = zero;
         let (sums, weights) = (sums.as_chunks::<16>().0, weights.as_chunks::<16>().0);

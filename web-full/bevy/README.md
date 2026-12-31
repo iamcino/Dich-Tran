@@ -5,12 +5,36 @@ Rust Rules, Host, engine trên thiết bị hay thẩm quyền xử lý lệnh. 
 đã xác thực chứa 90 ô, đích hợp lệ, khay quân công khai, vật liệu và góc nhìn.
 Quân úp trước khi lật luôn trung tính. Không truyền bí mật người chơi.
 Máy quay cố định, tọa độ khớp dt_hit; màn chỉnh thế/xem lại dùng renderer nhẹ.
+Hình chiếu 2.5D theo giao ước raster gốc: tâm giao điểm, ellipse mặt quân
+với tỷ lệ 0,78 độc lập độ nghiêng bàn, độ nâng mặt 0,112 đơn vị theo hàng,
+độ dày thành theo vật liệu, khay quân ăn theo đúng hình chữ nhật và ô thích
+ứng. Chỉ hình học trình bày được hiệu chỉnh, không đổi điểm nhận bấm quân.
+Độ nổi nét chữ riêng với độ dày thành quân, giữ hình học nổi thật.
 
 Mặc định dùng renderer nhẹ. Trong ván, chọn Hình thức → Hiển thị →
 Bevy 2.5D thử nghiệm để tải một gói GPU. WebGPU khi có adapter tương thích,
 WebGL2 là phương án phụ. Nếu mất thiết bị, sai tài nguyên, không khớp hình
 chiếu hoặc tốc độ thấp, tự trở về renderer nhẹ, giữ nguyên ván. Không có
 tải GPU ở menu; không xem SwiftShader là bằng chứng tốc độ GPU thật.
+
+## Bảo toàn mỹ thuật gốc trên Web
+
+Web dùng hai lớp trình bày cùng kích thước pixel. Lớp nền tĩnh gọi thẳng
+`BoardPainter::paint_material_frame` và `paint_capture_drawer` từ raster đã
+nghiệm thu, qua giao ước `dt_material_frame(w,h,compact,material)`. Nền chứa
+mặt bàn, vân, nét rãnh, thành bàn, chân/bóng bàn và **khay rỗng**. Không có
+quân, lịch sử, dấu chọn, danh tính, lệnh hoặc dữ liệu phiên chơi trong API.
+Nền là Canvas 2D xác định theo cùng kích thước với raster; giữ đúng đường
+hiển thị `Canvas::rgba`/`putImageData` của bản Web gốc, không giải mã alpha
+hay sRGB lần nữa vào texture GPU. Nền được giữ trong cache một kích thước và
+vật liệu, không dựng lại theo lượt đi hoặc khi đứng yên. Sai phiên bản API,
+không có nền hoặc sai backing thì bộ dựng GPU không được hiện. Bản raster
+mặc định không gọi export mới.
+
+Lớp Bevy trong suốt dựng quân bằng mesh, chiều sâu, nét chữ nổi, dấu tương
+tác, bóng tiếp xúc và chuyển động; chỉ nền bàn và khay rỗng dùng lại mỹ thuật
+2.5D gốc. Không chụp/copy hình bàn đang chơi để giả khung hình GPU. Native
+prototype vẫn có mesh bàn riêng, chưa nghiệm thu thị giác hoặc GPU thật.
 
 ## Build và kiểm thử
 
@@ -58,13 +82,21 @@ dùng bản gốc tại git commit nguồn đã ghi. Không thay giấy phép c�
 - `src/materials.rs`: Finish/Profile (sắc tố, độ nhám, metallic, độ dày
   theo đơn vị cảnh), Motion (thời gian, độ nâng, độ lún khi tiếp xúc),
   Lighting (nguồn sáng và ánh sáng môi trường). Vân dùng seed xác định,
-  không trộn hướng sáng vào màu vật liệu.
+  không trộn hướng sáng vào màu PBR. Men sứ Web dùng phong cách ánh sáng
+  đã vẽ của nguồn gốc như mô tả bên dưới.
 - Maps tách albedo sRGB, normal tuyến tính và roughness/metallic tuyến tính.
   Mipmap albedo được tính trong không gian ánh sáng; normal được chuẩn hóa
   lại, các kênh khác lọc tuyến tính. Các bản đồ vật liệu và mười bốn hình
   học chữ công khai được dùng chung, không nhân bản ảnh trên từng quân.
   Mực khắc nổi là mặt hình học có sắc tố đặc, không phải texture chữ
-  phát sáng. Không tải thêm texture từ mạng.
+  phát sáng. Men sứ dùng `src/heritage_porcelain.rs` với vật liệu đã bao hàm
+  ánh sáng studio của Cino UI 0.20.4 (`cc66ceff`) và `paint_ceramic_wall` /
+  `piece_sprite` gốc. Đây là màu mỹ thuật phụ thuộc góc nhìn cố định, không
+  phải albedo PBR. Đảo biến đổi màu Bevy hiện hành theo từng texel để không
+  chiếu sáng hai lần; không đổi exposure toàn cảnh. `build.rs` tạo bốn
+  bảng mip sRGB 192→1 xác định: gộp màu đã vẽ rồi mới đảo tone-map, nhúng
+  vào bundle WASM. Không tải thêm texture từ mạng hay tính bake khi mở ván.
+  Các texture sứ đặc 100%; biên do MSAA mesh, không giải mã alpha hai lần.
 - `src/board_art.rs`, `src/piece_art.rs`, `src/glyph_geometry.rs`:
   hình học bàn cố định, vật liệu, đường viền và chữ Hán riêng Dịch Trận.
   Mặt quân úp trung tính, không dùng dữ liệu bí mật hay tự phát lệnh.
@@ -76,10 +108,11 @@ Mộc có vân và phản hồi nhẹ; Thổ giữ mặt sứ/ngọc cứng, d�
 Ánh sáng studio: nguồn cầu trung tính bán kính 8,5 đơn vị cảnh xấp xỉ
 nguồn sáng diện rộng; ánh sáng môi trường dịu và ánh sáng phản xạ,
 nén vùng sáng bằng biến đổi màu không cần LUT. Không giả đây là đèn
-hộp chữ nhật LTC. Ngày/đêm thay năng lượng ánh sáng và độ lấp, không
-đổi căn tính vật liệu. Bóng tiếp xúc phân tích nhẹ, mềm, tập trung
-dưới từng quân thay cho bản đồ bóng đổ cứng/nhiễu. Bóng toàn bàn nhỏ,
-mép bàn có các lớp tạp dề thuôn, giữ nguyên kích thước mặt chơi.
+hộp chữ nhật LTC. Ngày/đêm thay năng lượng ánh sáng và độ lấp cho hình học PBR, không
+đổi căn tính vật liệu; men sứ và nền đã vẽ giữ mỹ thuật gốc dưới đèn
+định hướng cố định như raster. Bóng tiếp xúc phân tích nhẹ, mềm, tập trung
+dưới từng quân thay cho bản đồ bóng đổ cứng/nhiễu. Bóng toàn bàn, mép và tạp dề Web lấy đúng từ painter gốc, giữ nguyên
+kích thước mặt chơi.
 
 Chữ Hán khắc nổi là hình học thật từ đường bao của font OFL đã ghim,
 đọc bởi ttf-parser đã có trong lock. Phép chia dải theo nonzero winding
@@ -94,8 +127,8 @@ như kim loại. Vật liệu khác giữ đặc tính riêng.
 Hướng tái sử dụng kế tiếp: chuẩn hóa Profile + bộ sinh Maps/Mip +
 Motion + Lighting thành `cino-material-profile-v1`. Adapter Bevy,
 raster và ứng dụng khác có thể cùng đọc dữ liệu thuần đã chuẩn hóa;
-hệ đơn vị, camera, chữ/hoa văn vẫn thuộc ứng dụng. Hiện chưa có thư
-viện chung cho hai bộ dựng, không sửa Cino UI runtime và không chia sẻ
+hệ đơn vị, camera, chữ/hoa văn vẫn thuộc ứng dụng. Nền vật liệu đã có API thuần dùng lại `dt-render`; các profile PBR chưa
+thành thư viện chung. Không sửa Cino UI runtime và không chia sẻ
 thẩm quyền lệnh, luật, ghi ván, Host hay engine.
 
 ## Dựng theo yêu cầu và bảo vệ trải nghiệm
@@ -107,10 +140,18 @@ Hình chiếu raster chính xác vẫn hiện trong lúc chờ; không dùng ả
 cũ cho trạng thái mới.
 
 WebGL2 yếu hoặc chưa biết khả năng (kể cả software adapter) dùng bộ
-dựng nhẹ trong chuyển động và lúc engine cục bộ tìm nước, sau khoảng
-lặng 150 ms mới gửi cảnh tĩnh đúng epoch. WebGL2 giữ MSAA tắt, dùng FXAA
-và mipmap; WebGPU giữ MSAA 4x. Không tăng độ phân giải ngầm trên thiết bị
-yếu. Bộ dựng có khả năng chuyển động GPU xác nhận mỗi epoch trong 100 ms
+dựng nhẹ từ lúc chọn quân, trong chuyển động và lúc engine cục bộ tìm nước,
+sau khoảng lặng 150 ms (300 ms khi backing vượt 350.000 pixel) mới gửi cảnh
+tĩnh không còn quân được chọn đúng epoch. Cả WebGL2 và WebGPU dùng MSAA 4x để giữ biên hình học chữ và viền.
+Độ phân giải backing GPU và nền vật liệu khớp tuyệt đối backing raster được gói hình chiếu
+cấp (DPR giới hạn 1,7 và tối đa 1440 × 1440). Lớp GPU độc lập bố cục nhận
+kích thước content box theo số pixel thực mà Winit quan sát, rồi khớp kích
+thước nhìn thấy bằng transform; không thay đổi canvas nhận bấm hay tọa độ
+chuột/chạm. Khi đổi kích thước hoặc DPR, chỉ hiện raster đúng trạng thái
+trong lúc chờ xác nhận backing mới; có hạn riêng 2 giây cho việc cấp lại
+surface, không nới thời hạn chuyển động. Khi DPR đổi mà trình duyệt không
+phát sự kiện, lần kiểm tra thiết bị đứng yên kế tiếp phát hiện và xin lại
+epoch; không dựng liên tục khi không đổi. Bộ dựng có khả năng chuyển động GPU xác nhận mỗi epoch trong 100 ms
 và kiểm nhịp chuyển động mục tiêu 30 khung/giây; cảnh mới đã khởi động
 có hạn 500 ms, lần đầu 30 giây. Sai epoch, quá hạn, thiết bị lỗi hay
 tài nguyên sai thì tự quay về bộ dựng nhẹ. Khi ẩn rồi hiện trang, phải
@@ -119,7 +160,7 @@ xin epoch mới. Kiểm tra thiết bị khi đứng yên không gửi cảnh m�
 Số xung cleanup, thời gian xác nhận epoch và nhịp callback JavaScript
 không phải FPS màn hình hoặc GPU thật. Kiểm thử phần mềm chỉ chứng
 minh khung hình, hình chiếu, giao tác và đường quay về raster; chưa
-nghiệm thu WebGPU runtime, GPU thật trên Windows/điện thoại, mỹ thuật
-hay độ mượt chuyển động phần cứng. Giữ bộ dựng nhẹ mặc định và cho
-người dùng tự bật thử Bevy, không coi đây là bản thay thế đã đạt chuẩn
-mỹ thuật.
+nghiệm thu WebGPU runtime, GPU thật trên Windows/điện thoại hay độ mượt
+chuyển động phần cứng. Nền mỹ thuật Web dùng đúng raster cũ; quân mesh
+có độ nổi thật và vẫn phải được người dùng đánh giá riêng. Giữ bộ dựng
+nhẹ mặc định và cho người dùng tự bật thử Bevy.

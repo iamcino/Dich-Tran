@@ -29,12 +29,15 @@ use std::{
 };
 mod board_art;
 mod glyph_geometry;
+#[allow(dead_code)]
+mod heritage_porcelain;
 mod materials;
 mod piece_art;
+mod visual_contract;
 use materials::Finish;
+use visual_contract as visual;
 const RED: [char; 7] = ['帥', '仕', '相', '傌', '俥', '炮', '兵'];
 const BLACK: [char; 7] = ['將', '士', '象', '馬', '車', '砲', '卒'];
-const ROOT_Y: f32 = 0.125;
 const HEADER: usize = 18;
 const PACK_LEN: usize = HEADER + 90 + 90 + 32;
 static PRESENTED: AtomicU32 = AtomicU32::new(0);
@@ -185,6 +188,12 @@ pub fn dt_bevy_ack_ms() -> u32 {
     ACK_MS.load(Ordering::Relaxed)
 }
 
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn dt_bevy_material_layer_version() -> u32 {
+    1
+}
+
 #[derive(Clone, Copy)]
 struct Geo {
     pitch: f32,
@@ -231,7 +240,7 @@ impl Geo {
         let r = (j / 9) as f32;
         Vec3::new(
             (j % 9) as f32 * self.row_scale(r) - 4. * self.row_scale(r),
-            ROOT_Y,
+            0.,
             r - 4.5,
         )
     }
@@ -245,17 +254,16 @@ impl Geo {
             (self.origin[1] + r * self.pitch * self.vertical) / self.h,
         )
     }
-    fn tray_width(self) -> f32 {
-        ((self.w / self.pitch - 0.42) / 2.).clamp(4.5, 5.6)
+    fn from_screen(self, p: [f32; 2]) -> Vec3 {
+        let center = self.origin[1] + 4.5 * self.pitch * self.vertical;
+        Vec3::new(
+            (p[0] - self.w / 2.) / self.pitch,
+            0.,
+            (p[1] - center) / (self.pitch * self.vertical),
+        )
     }
-    fn tray_center(self, side: usize) -> f32 {
-        (if side == 0 { -1. } else { 1. }) * (self.tray_width() + 0.18) / 2.
-    }
-    fn tray_z(self) -> f32 {
-        // Same lower region reserved for captured pieces as the old renderer.
-        let board_center = self.origin[1] + 4.5 * self.pitch * self.vertical;
-        let scale = (self.w / 760.).clamp(0.5, 1.5);
-        (self.h - 35. * scale - board_center) / (self.pitch * self.vertical)
+    fn tray(self, side: usize) -> visual::TrayRect {
+        visual::tray_rect(self.w, self.h, side)
     }
 }
 fn row_scale(touch: bool, r: f32) -> f32 {
@@ -310,14 +318,15 @@ struct Palette {
     board: Vec<Handle<StandardMaterial>>,
     rim: Vec<Handle<StandardMaterial>>,
     trays: Vec<Handle<StandardMaterial>>,
+    shadows: [Handle<StandardMaterial>; 4],
+    heritage_shadows: [Handle<StandardMaterial>; 4],
+    discs: [Handle<Mesh>; 2],
     body: Vec<[Handle<StandardMaterial>; 2]>,
     faces: Vec<Vec<Handle<StandardMaterial>>>,
     inks: Vec<Vec<Handle<StandardMaterial>>>,
     edges: Vec<Vec<Handle<StandardMaterial>>>,
     glyph_caps: Vec<Handle<Mesh>>,
     glyph_edges: Vec<Handle<Mesh>>,
-    top: [Handle<Mesh>; 2],
-    wall: [[Handle<Mesh>; 2]; 4],
     dot: Handle<Mesh>,
     ring: Handle<Mesh>,
     marks: [Handle<StandardMaterial>; 5],
@@ -442,6 +451,13 @@ fn verify_projection(
         return;
     }
     let Ok((c, t)) = cam.single() else { return };
+    // The authoritative raster pixel budget is also the GPU surface
+    // budget. Normalized grid alignment alone would accept a blurry,
+    // undersized DPR backing. A mismatched surface cannot acknowledge.
+    if c.physical_viewport_size() != Some(UVec2::new(s.w as u32, s.h as u32)) {
+        ack.aligned = false;
+        return;
+    }
     let Some(size) = c.logical_viewport_size() else {
         return;
     };
@@ -520,26 +536,15 @@ fn setup(
     commands.spawn((
         Camera3d::default(),
         Tonemapping::SomewhatBoringDisplayTransform,
+        // The original raster face uses analytic coverage. For true mesh
+        // glyph edges, sample coverage rather than blur the Han strokes.
+        // Weak GL remains retained/settled-only; no continuous render loop.
         Fxaa {
-            enabled: cfg!(all(
-                target_arch = "wasm32",
-                feature = "webgl2",
-                not(feature = "webgpu")
-            )),
+            enabled: false,
             edge_threshold: Sensitivity::Low,
             edge_threshold_min: Sensitivity::Low,
         },
-        // Portable GL tier preserves the prior no-MSAA budget. The WebGPU
-        // quality tier keeps 4x edge sampling; both provide trilinear mips.
-        if cfg!(all(
-            target_arch = "wasm32",
-            feature = "webgl2",
-            not(feature = "webgpu")
-        )) {
-            Msaa::Off
-        } else {
-            Msaa::Sample4
-        },
+        Msaa::Sample4,
         Camera {
             is_active: true,
             ..default()
@@ -581,14 +586,12 @@ fn setup(
     let outline_font = ttf_parser::Face::parse(font_bytes, 0).expect("pinned contour face");
     let face = meshes.add(piece_art::face_mesh());
     let zero = vec![0.; piece_art::FACE * piece_art::FACE];
-    let face_normals = [Finish::CarvedWood, Finish::Porcelain].map(|finish| {
-        tex_normal(
-            &mut images,
-            piece_art::FACE as u32,
-            piece_art::FACE as u32,
-            piece_art::face_normal(finish, &zero),
-        )
-    });
+    let face_normal = tex_normal(
+        &mut images,
+        piece_art::FACE as u32,
+        piece_art::FACE as u32,
+        piece_art::face_normal(Finish::CarvedWood, &zero),
+    );
     let seal_mask = piece_art::fitted_mask(&font, None);
     let seal_tex = tex_engraved(
         &mut images,
@@ -624,71 +627,86 @@ fn setup(
     for k in 0..4 {
         let finish = Finish::TABLE[k];
         let p = finish.profile(true);
-        let maps = board_art::board_maps(finish, &font);
-        let t = tex(
-            &mut images,
-            board_art::BOARD_W as u32,
-            board_art::BOARD_H as u32,
-            maps.albedo,
-        );
-        let nm = tex_normal(
-            &mut images,
-            board_art::BOARD_W as u32,
-            board_art::BOARD_H as u32,
-            maps.normal,
-        );
-        // Roughness varies more slowly than the engraved normal/albedo.
-        // Half-resolution map cuts VRAM and texture upload without reducing
-        // canonical line/detail texture resolution.
-        let (rough_mips, _) = materials::mip_chain(
-            board_art::BOARD_W,
-            board_art::BOARD_H,
-            maps.roughness,
-            materials::MapFilter::Linear,
-        );
-        let skip = board_art::BOARD_W * board_art::BOARD_H * 4;
-        let rw = board_art::BOARD_W / 2;
-        let rh = board_art::BOARD_H / 2;
-        let mr = tex_linear(
-            &mut images,
-            rw as u32,
-            rh as u32,
-            rough_mips[skip..skip + rw * rh * 4].to_vec(),
-        );
-        board.push(mats.add(StandardMaterial {
-            base_color_texture: Some(t),
-            normal_map_texture: Some(nm),
-            metallic_roughness_texture: Some(mr),
-            perceptual_roughness: 1.,
-            metallic: 1.,
-            ..default()
-        }));
-        let apron = tex(&mut images, 512, 96, board_art::apron_texture(finish));
-        rim.push(mats.add(StandardMaterial {
-            base_color_texture: Some(apron),
-            perceptual_roughness: p.roughness,
-            ..default()
-        }));
-        let tray_t = tex(&mut images, 384, 80, tray_texture(finish));
-        trays.push(mats.add(StandardMaterial {
-            base_color_texture: Some(tray_t),
-            perceptual_roughness: 0.86,
-            ..default()
-        }));
+        if cfg!(target_arch = "wasm32") {
+            // The browser presents the exact original stationary BoardPainter
+            // layer beneath a transparent Bevy piece/contact surface.
+            let blank = mats.add(StandardMaterial::default());
+            board.push(blank.clone());
+            rim.push(blank.clone());
+            trays.push(blank);
+        } else {
+            let maps = board_art::board_maps(finish, &font);
+            let t = tex(
+                &mut images,
+                board_art::BOARD_W as u32,
+                board_art::BOARD_H as u32,
+                maps.albedo,
+            );
+            let nm = tex_normal(
+                &mut images,
+                board_art::BOARD_W as u32,
+                board_art::BOARD_H as u32,
+                maps.normal,
+            );
+            // Roughness varies more slowly than the engraved normal/albedo.
+            // Half-resolution map cuts VRAM and texture upload without reducing
+            // canonical line/detail texture resolution.
+            let (rough_mips, _) = materials::mip_chain(
+                board_art::BOARD_W,
+                board_art::BOARD_H,
+                maps.roughness,
+                materials::MapFilter::Linear,
+            );
+            let skip = board_art::BOARD_W * board_art::BOARD_H * 4;
+            let rw = board_art::BOARD_W / 2;
+            let rh = board_art::BOARD_H / 2;
+            let mr = tex_linear(
+                &mut images,
+                rw as u32,
+                rh as u32,
+                rough_mips[skip..skip + rw * rh * 4].to_vec(),
+            );
+            board.push(mats.add(StandardMaterial {
+                base_color_texture: Some(t),
+                normal_map_texture: Some(nm),
+                metallic_roughness_texture: Some(mr),
+                perceptual_roughness: 1.,
+                metallic: 1.,
+                ..default()
+            }));
+            let apron = tex(&mut images, 512, 96, board_art::apron_texture(finish));
+            rim.push(mats.add(StandardMaterial {
+                base_color_texture: Some(apron),
+                perceptual_roughness: p.roughness,
+                ..default()
+            }));
+            let tray_t = tex(&mut images, 384, 80, tray_texture(finish));
+            trays.push(mats.add(StandardMaterial {
+                base_color_texture: Some(tray_t),
+                perceptual_roughness: 0.86,
+                ..default()
+            }));
+        }
         let piece = Finish::PIECE[k];
         body.push([true, false].map(|red| {
             let p = piece.profile(red);
             let glaze = if piece == Finish::Porcelain {
-                Some(tex(&mut images, 4, 64, piece_art::ceramic_body(red)))
+                Some(tex_heritage(&mut images, red, true))
             } else {
                 None
             };
             mats.add(StandardMaterial {
                 base_color: if glaze.is_some() {
-                    Color::WHITE
+                    Color::linear_rgba(
+                        heritage_porcelain::HDR_SCALE,
+                        heritage_porcelain::HDR_SCALE,
+                        heritage_porcelain::HDR_SCALE,
+                        1.,
+                    )
                 } else {
                     rgb(p.base)
                 },
+                unlit: glaze.is_some(),
                 base_color_texture: glaze,
                 perceptual_roughness: if piece == Finish::Porcelain {
                     0.42
@@ -703,29 +721,41 @@ fn setup(
         // bounded contour geometry. No duplicated per-glyph diffuse/roughness
         // textures or lit transparent face overlays.
         let side_faces = [true, false].map(|red| {
-            let maps = piece_art::face_maps(piece, red, &zero);
-            let t = tex(
-                &mut images,
-                piece_art::FACE as u32,
-                piece_art::FACE as u32,
-                maps.albedo,
-            );
-            let mr = tex_linear(
-                &mut images,
-                piece_art::FACE as u32,
-                piece_art::FACE as u32,
-                maps.roughness,
-            );
-            mats.add(StandardMaterial {
-                base_color_texture: Some(t),
-                normal_map_texture: Some(
-                    face_normals[usize::from(piece == Finish::Porcelain)].clone(),
-                ),
-                metallic_roughness_texture: Some(mr),
-                perceptual_roughness: 1.,
-                metallic: 1.,
-                ..default()
-            })
+            if piece == Finish::Porcelain {
+                mats.add(StandardMaterial {
+                    base_color: Color::linear_rgba(
+                        heritage_porcelain::HDR_SCALE,
+                        heritage_porcelain::HDR_SCALE,
+                        heritage_porcelain::HDR_SCALE,
+                        1.,
+                    ),
+                    base_color_texture: Some(tex_heritage(&mut images, red, false)),
+                    unlit: true,
+                    ..default()
+                })
+            } else {
+                let maps = piece_art::face_maps(piece, red, &zero);
+                let t = tex(
+                    &mut images,
+                    piece_art::FACE as u32,
+                    piece_art::FACE as u32,
+                    maps.albedo,
+                );
+                let mr = tex_linear(
+                    &mut images,
+                    piece_art::FACE as u32,
+                    piece_art::FACE as u32,
+                    maps.roughness,
+                );
+                mats.add(StandardMaterial {
+                    base_color_texture: Some(t),
+                    normal_map_texture: Some(face_normal.clone()),
+                    metallic_roughness_texture: Some(mr),
+                    perceptual_roughness: 1.,
+                    metallic: 1.,
+                    ..default()
+                })
+            }
         });
         let side_caps = [true, false].map(|red| {
             mats.add(StandardMaterial {
@@ -787,22 +817,12 @@ fn setup(
                 .collect(),
         );
     }
-    let top = [
-        meshes.add(board_art::top_mesh(false)),
-        meshes.add(board_art::top_mesh(true)),
-    ];
-    let walls = std::array::from_fn(|k| {
-        [
-            meshes.add(board_art::wall_mesh(
-                false,
-                Finish::TABLE[k].profile(true).thickness / (1_f32 - 0.79_f32.powi(2)).sqrt(),
-            )),
-            meshes.add(board_art::wall_mesh(
-                true,
-                Finish::TABLE[k].profile(true).thickness / (1_f32 - 0.91_f32.powi(2)).sqrt(),
-            )),
-        ]
-    });
+    let top = meshes.add(board_art::top_mesh(false, 40.));
+    let wall = meshes.add(board_art::wall_mesh(
+        false,
+        Finish::TABLE[0].profile(true).thickness / (1_f32 - 0.79_f32.powi(2)).sqrt(),
+        40.,
+    ));
     // A soft analytical table contact shadow (same light direction), with no
     // opaque ground card: room material remains visible through the canvas.
     let table_tex = tex(&mut images, 96, 96, table_shadow_texture());
@@ -817,19 +837,34 @@ fn setup(
         Mesh3d(meshes.add(Plane3d::default().mesh().size(10.5, 11.4))),
         MeshMaterial3d(table_mat),
         Transform::from_xyz(0.08, -0.45, 0.08),
+        if cfg!(target_arch = "wasm32") {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        },
         NotShadowCaster,
     ));
     commands.spawn((
         BoardTop,
-        Mesh3d(top[0].clone()),
+        Mesh3d(top),
         MeshMaterial3d(board[0].clone()),
         Transform::default(),
+        if cfg!(target_arch = "wasm32") {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        },
     ));
     commands.spawn((
         FrameWall,
-        Mesh3d(walls[0][0].clone()),
+        Mesh3d(wall),
         MeshMaterial3d(rim[0].clone()),
         Transform::default(),
+        if cfg!(target_arch = "wasm32") {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        },
     ));
     // Short carved hardwood feet only for the traditional inlaid case.
     let foot = meshes.add(board_art::foot_mesh());
@@ -854,22 +889,38 @@ fn setup(
             Mesh3d(tray.clone()),
             MeshMaterial3d(trays[0].clone()),
             Transform::default(),
+            if cfg!(target_arch = "wasm32") {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            },
         ));
     }
-    let shadow = tex(&mut images, 64, 64, shadow_texture());
-    let shadow_mat = mats.add(StandardMaterial {
-        base_color_texture: Some(shadow),
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        ..default()
+    let shadow_mats = Finish::TABLE.map(|finish| {
+        let shadow = tex(&mut images, 128, 128, shadow_texture(finish, false));
+        mats.add(StandardMaterial {
+            base_color_texture: Some(shadow),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        })
+    });
+    let heritage_shadows = Finish::TABLE.map(|finish| {
+        let shadow = tex(&mut images, 128, 128, shadow_texture(finish, true));
+        mats.add(StandardMaterial {
+            base_color_texture: Some(shadow),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        })
     });
     let shadow_mesh = meshes.add(Plane3d::default().mesh().size(1.14, 1.14));
-    let disk = meshes.add(disc());
+    let discs = [meshes.add(disc(true)), meshes.add(disc(false))];
     for i in 0..32 {
         commands.spawn((
             Footprint(i),
             Mesh3d(shadow_mesh.clone()),
-            MeshMaterial3d(shadow_mat.clone()),
+            MeshMaterial3d(shadow_mats[0].clone()),
             Transform::default(),
             Visibility::Hidden,
             NotShadowCaster,
@@ -879,7 +930,7 @@ fn setup(
             .with_children(|p| {
                 p.spawn((
                     Body(i),
-                    Mesh3d(disk.clone()),
+                    Mesh3d(discs[0].clone()),
                     MeshMaterial3d(body[0][0].clone()),
                     Transform::default(),
                 ));
@@ -936,14 +987,15 @@ fn setup(
         board,
         rim,
         trays,
+        shadows: shadow_mats,
+        heritage_shadows,
+        discs,
         body,
         faces,
         inks,
         edges,
         glyph_caps,
         glyph_edges,
-        top,
-        wall: walls,
         dot,
         ring,
         marks,
@@ -957,6 +1009,10 @@ struct Pose {
     scale: Vec3,
     rotation: Quat,
     tray: bool,
+    face_scale: f32,
+    detail_y: f32,
+    anchor: Vec3,
+    lift: f32,
 }
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
@@ -965,74 +1021,100 @@ fn smooth(t: f32) -> f32 {
 fn display(s: &Scene, g: Geo) -> Vec<Pose> {
     let mut poses = Vec::new();
     let motion = Finish::PIECE[s.piece].motion();
+    let hp = (1. - g.vertical * g.vertical).sqrt();
     for (i, &c) in s.cells.iter().enumerate() {
         if c == 0 {
             continue;
         }
-        let mut p = g.pos(i, s.flip);
+        let mut anchor = g.pos(i, s.flip);
         let row = if s.flip { (89 - i) / 9 } else { i / 9 };
-        let mut scale = Vec3::new(g.row_scale(row as f32), 1., 1.);
+        let mut unit = g.row_scale(row as f32);
         let mut code = c;
         let mut rot = Quat::IDENTITY;
+        let mut lift = 0.;
+        let mut compression = 1.;
         if s.motion >= 0 && s.to == i as i32 && s.from >= 0 {
-            let (lift, travel, settle, height) =
+            let (l, travel, settle, height) =
                 (motion.lift, motion.travel, motion.settle, motion.height);
             let ms = s.motion as f32;
-            let (u, h) = if ms < lift {
-                (0., height * smooth(ms / lift))
-            } else if ms < lift + travel {
-                (smooth((ms - lift) / travel), height)
+            let (u, h) = if ms < l {
+                (0., height * smooth(ms / l))
+            } else if ms < l + travel {
+                (smooth((ms - l) / travel), height)
             } else {
-                (1., height * (1. - smooth((ms - lift - travel) / settle)))
+                (1., height * (1. - smooth((ms - l - travel) / settle)))
             };
-            p = g.pos(s.from as usize, s.flip).lerp(p, u);
-            p.y += h;
-            if ms >= lift + travel && ms < lift + travel + settle {
-                let t = ((ms - lift - travel) / settle).clamp(0., 1.);
-                scale.y = 1. - motion.compression * (PI * t).sin();
+            anchor = g.pos(s.from as usize, s.flip).lerp(anchor, u);
+            let origin_row = if s.flip {
+                (89 - s.from as usize) / 9
+            } else {
+                s.from as usize / 9
+            };
+            unit = g.row_scale(origin_row as f32) * (1. - u) + unit * u;
+            lift = h;
+            if ms >= l + travel && ms < l + travel + settle {
+                let t = ((ms - l - travel) / settle).clamp(0., 1.);
+                compression = 1. - motion.compression * (PI * t).sin();
             }
             if s.reveal {
-                let t = (ms / (lift + travel + settle)).clamp(0., 1.);
+                let t = (ms / (l + travel + settle)).clamp(0., 1.);
                 if t < 0.5 {
                     code = 8 * c.signum();
                     rot = Quat::from_rotation_x(PI * smooth(t));
                 } else {
                     rot = Quat::from_rotation_x(-PI * (1. - smooth(t)));
                 }
-                p.y += 0.44 * rot.to_euler(EulerRot::XYZ).0.sin().abs();
             }
-            let origin_row = if s.flip {
-                (89 - s.from as usize) / 9
-            } else {
-                s.from as usize / 9
-            };
-            scale.x = g.row_scale(origin_row as f32) * (1. - u) + scale.x * u;
-        } else if s.selected == i as i32 {
-            p.y += motion.height * 0.23;
+        }
+        // The golden raster ellipse, side depth and face centre are three
+        // independent screen-space constraints, not the camera tilt alone.
+        let visual = visual::board_piece(g.pitch, g.vertical, unit, s.piece);
+        let mut pos = anchor + Vec3::new(0., visual.y + lift * unit / hp, visual.dz);
+        let scale = Vec3::new(visual.sx, visual.sy * compression, visual.sz);
+        if rot != Quat::IDENTITY {
+            // Real public flip geometry, not a hidden identity. Clearance
+            // during the short flip is measured against the tilted disc.
+            pos.y += visual::BODY_RADIUS * scale.z * rot.to_euler(EulerRot::XYZ).0.sin().abs();
         }
         poses.push(Pose {
             code,
-            pos: p,
+            pos,
             scale,
             rotation: rot,
             tray: false,
+            face_scale: visual.face_scale,
+            detail_y: unit * if s.piece == 0 { 0.72 } else { 1. },
+            anchor,
+            lift,
         });
     }
     for (side, count) in [s.red_count, s.black_count].into_iter().enumerate() {
+        let tray = g.tray(side);
         for j in 0..count {
+            let Some((point, slot)) = tray.capture_slot(count, j) else {
+                continue;
+            };
             let code = s.captures[side * 16 + j];
-            let x = g.tray_center(side);
-            let p = Vec3::new(
-                x + ((j % 8) as f32 + 0.5 - 4.) * g.tray_width() / 8.,
-                -0.008,
-                g.tray_z() + (j / 8) as f32 * 0.40 - 0.20,
-            );
+            let anchor = g.from_screen(point);
+            // Original capture tokens use the face sprite centred in an
+            // adaptive slot, not full-size board pieces or fixed 8 columns.
+            let unit = slot / g.pitch;
+            let sx = 0.392 * unit / visual::FACE_RADIUS;
+            let sz = 0.298 * unit / (visual::FACE_RADIUS * g.vertical);
+            let sy = 0.035 * unit / (2. * visual::BODY_HALF_HEIGHT * hp);
+            let y = visual::BODY_HALF_HEIGHT * sy - 0.005;
+            let dz = (y + visual::FACE_PLANE_Y * sy) * hp / g.vertical;
+            let pos = anchor + Vec3::new(0., y, dz);
             poses.push(Pose {
                 code,
-                pos: p,
-                scale: Vec3::splat(0.43),
+                pos,
+                scale: Vec3::new(sx, sy, sz),
                 rotation: Quat::IDENTITY,
                 tray: true,
+                face_scale: 1.,
+                detail_y: unit * 0.35,
+                anchor,
+                lift: 0.,
             });
         }
     }
@@ -1041,6 +1123,7 @@ fn display(s: &Scene, g: Geo) -> Vec<Pose> {
 fn update_scene(
     mut current: ResMut<Current>,
     pal: Option<Res<Palette>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut amb: ResMut<GlobalAmbientLight>,
     mut key_light: Query<&mut PointLight, With<KeyLight>>,
 
@@ -1059,10 +1142,16 @@ fn update_scene(
                 &mut Mesh3d,
                 &mut Visibility,
                 &mut MeshMaterial3d<StandardMaterial>,
+                &mut Transform,
             ),
             Or<(With<Body>, With<Face>, With<Ink>, With<GlyphEdge>)>,
         >,
-        Query<(&Footprint, &mut Transform, &mut Visibility)>,
+        Query<(
+            &Footprint,
+            &mut Transform,
+            &mut Visibility,
+            &mut MeshMaterial3d<StandardMaterial>,
+        )>,
         Query<(
             &Marker,
             &mut Transform,
@@ -1115,22 +1204,26 @@ fn update_scene(
     }
     if old
         .as_ref()
-        .is_none_or(|o| o.board != s.board || o.touch != s.touch)
+        .is_none_or(|o| o.board != s.board || o.touch != s.touch || o.w != s.w || o.h != s.h)
     {
         if let Ok((mut mesh, mut mat)) = q.p1().single_mut() {
-            mesh.0 = pal.top[s.touch as usize].clone();
+            mesh.0 = meshes.add(board_art::top_mesh(s.touch, g.pitch));
             mat.0 = pal.board[s.board].clone();
         }
         if let Ok((mut mesh, mut mat)) = q.p2().single_mut() {
-            mesh.0 = pal.wall[s.board][s.touch as usize].clone();
+            let depth = Finish::TABLE[s.board].profile(true).thickness
+                / (1. - g.vertical * g.vertical).sqrt();
+            mesh.0 = meshes.add(board_art::wall_mesh(s.touch, depth, g.pitch));
             mat.0 = pal.rim[s.board].clone();
         }
     }
     for (tray, mut t, mut m) in &mut q.p3() {
-        *t = Transform::from_xyz(g.tray_center(tray.0), -0.04, g.tray_z()).with_scale(Vec3::new(
-            g.tray_width(),
+        let r = g.tray(tray.0);
+        let center = g.from_screen(r.center());
+        *t = Transform::from_xyz(center.x, -0.04, center.z).with_scale(Vec3::new(
+            r.w / g.pitch,
             1.,
-            0.92,
+            r.h / (g.pitch * g.vertical),
         ));
         if m.0 != pal.trays[s.board] {
             m.0 = pal.trays[s.board].clone();
@@ -1147,10 +1240,26 @@ fn update_scene(
             *v = Visibility::Hidden;
         }
     }
-    for (body, face, ink, edge, mut mesh, mut vis, mut m) in &mut q.p5() {
+    for (body, face, ink, edge, mut mesh, mut vis, mut m, mut child) in &mut q.p5() {
+        if let Some(i) = face
+            .map(|x| x.0)
+            .or_else(|| ink.map(|x| x.0))
+            .or_else(|| edge.map(|x| x.0))
+        {
+            if let Some(p) = poses.get(i) {
+                // Keep the true raised cap and face dome in a modest
+                // row-scaled height. The calibrated deep body no longer
+                // multiplies the bevel height on compact touch views.
+                child.scale = Vec3::new(p.face_scale, p.detail_y / p.scale.y, p.face_scale);
+            }
+        }
         if let Some(body) = body {
             if let Some(p) = poses.get(body.0) {
                 let mat = &pal.body[s.piece][if p.code > 0 { 0 } else { 1 }];
+                let disk = &pal.discs[usize::from(s.piece != 0)];
+                if mesh.0 != *disk {
+                    mesh.0 = disk.clone();
+                }
                 if m.0 != *mat {
                     m.0 = mat.clone();
                 }
@@ -1193,16 +1302,28 @@ fn update_scene(
             }
         }
     }
-    for (sh, mut t, mut v) in &mut q.p6() {
+    for (sh, mut t, mut v, mut mat) in &mut q.p6() {
+        mat.0 = if s.piece == 0 {
+            pal.heritage_shadows[s.board].clone()
+        } else {
+            pal.shadows[s.board].clone()
+        };
         if let Some(p) = poses.get(sh.0) {
             *v = Visibility::Visible;
-            let spread = 1. + (p.pos.y - ROOT_Y).max(0.) * 0.23;
+            let spread = 1. + p.lift * 0.75;
+            // Same source anchor and directional offset, independent of
+            // the visual-only sidewall shift. Never move the hit junction.
+            let unit = p.scale.x;
             *t = Transform::from_xyz(
-                p.pos.x + 0.045,
+                p.anchor.x + unit * (0.07 + p.lift * 0.57),
                 if p.tray { -0.055 } else { 0.006 },
-                p.pos.z + 0.037,
+                p.anchor.z + unit * (0.095 + p.lift * 0.31) / g.vertical,
             )
-            .with_scale(Vec3::new(p.scale.x * spread, 1., p.scale.z * spread));
+            .with_scale(Vec3::new(
+                p.scale.x * spread * 0.87,
+                1.,
+                p.scale.z * spread * 0.87,
+            ));
         } else {
             *v = Visibility::Hidden;
         }
@@ -1277,7 +1398,7 @@ fn update_table_footprint(
             );
         }
         for (foot, mut t, mut vis) in &mut feet {
-            *vis = if s.board == 3 {
+            *vis = if s.board == 3 && !cfg!(target_arch = "wasm32") {
                 Visibility::Visible
             } else {
                 Visibility::Hidden

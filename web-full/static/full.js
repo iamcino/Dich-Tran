@@ -49,7 +49,17 @@ try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-full-prefs")||"{}")}}
 const save=()=>{try{localStorage.setItem("dt-full-prefs",JSON.stringify(prefs))}catch{}};
 let bevyMotion=-1,boardGeoKey=null;
 function boardMotion(ms){bevyMotion=ms;e.dt_motion_ms(ms)}
-const bevyBoard=new BevyBoard({wrap,board,status:$("rendererStatus"),onChange:()=>paintBoard(),onFailure:()=>{prefs.renderer="light";save();$("rendererChoice").value="light";}});
+function paintMaterialSurface(canvas,w,h,compact,material){
+ if(!e||typeof e.dt_material_frame!=="function")return false;
+ const p=e.dt_material_frame(w,h,compact,material);if(!p)return false;
+ if(canvas.width!==w)canvas.width=w;if(canvas.height!==h)canvas.height=h;
+ // Exactly the legacy Canvas::rgba/putImageData boundary: this is a retained
+ // DOM background canvas, NOT a second sRGB/premultiply decode into GPU.
+ // No pieces, game state or identities are accepted by this export.
+ canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer,p,w*h*4),w,h),0,0);
+ return true;
+}
+const bevyBoard=new BevyBoard({wrap,board,paintMaterialSurface,status:$("rendererStatus"),onChange:()=>paintBoard(),onFailure:()=>{prefs.renderer="light";save();$("rendererChoice").value="light";}});
 $("rendererBox").hidden=!bevyBoard.available;$("rendererStatus").hidden=!bevyBoard.available;
 $("rendererChoice").value=prefs.renderer==="bevy"&&bevyBoard.available?"bevy":"light";
 $("rendererChoice").addEventListener("change",()=>{prefs.renderer=$("rendererChoice").value==="bevy"?"bevy":"light";save();if(prefs.renderer==="light")bevyBoard.disable();else if(screen==="game")bevyBoard.request(true);paintBoard()});
@@ -708,6 +718,20 @@ $("reviewForward").addEventListener("click",()=>setReview(Math.min(snap().ply,(r
 $("reviewLive").addEventListener("click",()=>setReview(-1));
 // Resize is paint-only; do not rebuild the whole UI or journal.
 new ResizeObserver(()=>paintBoard()).observe(wrap);
+// DPR can change when moving a window between displays or changing zoom,
+// even when the CSS layout box is unchanged. Re-arm the media query.
+let dprQuery;
+function watchDpr(){
+ dprQuery?.removeEventListener?.('change',dprChanged);
+ dprQuery=matchMedia(`(resolution: ${devicePixelRatio||1}dppx)`);
+ dprQuery?.addEventListener?.('change',dprChanged,{once:true});
+}
+function dprChanged(){watchDpr();paintBoard();}
+watchDpr();
+let observedDpr=devicePixelRatio||1;
+globalThis.addEventListener?.('resize',()=>{
+ const dpr=devicePixelRatio||1;if(dpr!==observedDpr){observedDpr=dpr;dprChanged();}
+});
 async function initialise(){
  if(initialised)return;
  e=await openEngine();sound=new SoundDesk(e,prefs,save,$("voiceStatus"),$("musicStatus"));applySetup(prefs);$("boardMaterial").value=prefs.board;$("pieceMaterial").value=prefs.piece;e.dt_materials(prefs.board,prefs.piece);theme();

@@ -87,9 +87,9 @@ pub fn face_maps(finish: Finish, red: bool, mask: &[f32]) -> Maps {
     let p = finish.profile(red);
     let base = if finish == Finish::Porcelain {
         if red {
-            [255, 254, 248]
+            [255, 255, 254]
         } else {
-            [251, 255, 255]
+            [253, 255, 255]
         }
     } else {
         p.base
@@ -106,17 +106,23 @@ pub fn face_maps(finish: Finish, red: bool, mask: &[f32]) -> Maps {
             let (mut c, _) = mat::pigment(finish, base, u, v);
             let mut rough = p.roughness;
             let mut metal = p.metallic;
-            // One thin, dark fired-ink ring, followed by a wide satin
-            // shoulder. Broad colour transitions and smooth normals survive
-            // mobile minification; porcelain has no metallic accent stripe.
+            // Restore the source's fired accent: saturated dark outline
+            // at .95 radius with .10 radius stroke, narrow warm inlay at
+            // .92, and quiet inner ring at .865. No metal or emission.
             if finish == Finish::Porcelain {
-                let pigment = if red { [143, 36, 24] } else { [30, 71, 117] };
-                let ring = mat::stroke((r - 0.873).abs(), 0.022, 0.017);
-                let shoulder = mat::smooth((r - 0.898) / 0.095);
-                c = mat::mix(c, pigment, 0.92 * ring);
-                c = mat::mix(c, rim, 0.44 * shoulder);
-                rough = rough * (1. - shoulder) + 0.43 * shoulder;
-                rough = rough * (1. - ring) + 0.49 * ring;
+                let outline = if red { [127, 32, 21] } else { [36, 55, 82] };
+                let ring = mat::stroke((r - 0.95).abs(), 0.10, 0.010);
+                let shifted = (x as f32 - center + center * 0.012)
+                    .hypot(y as f32 - center + center * 0.018)
+                    / center;
+                let inlay = mat::stroke((shifted - 0.92).abs(), 0.028, 0.007);
+                let inner = mat::stroke((r - 0.865).abs(), 0.022, 0.008);
+                c = mat::mix(c, outline, ring);
+                c = mat::mix(c, [248, 223, 179], inlay * 0.72);
+                c = mat::mix(c, [120, 80, 49], inner * 155. / 255.);
+                rough = rough * (1. - ring) + 0.39 * ring;
+                rough = rough * (1. - inlay) + 0.34 * inlay;
+                rough = rough * (1. - inner) + 0.46 * inner;
                 metal = 0.;
             } else {
                 let band = mat::smooth((r - 0.900) / 0.055);
@@ -151,27 +157,6 @@ pub fn face_maps(finish: Finish, red: bool, mask: &[f32]) -> Maps {
         roughness,
     }
 }
-pub fn ceramic_body(red: bool) -> Vec<u8> {
-    let enamel = if red { [171, 55, 39] } else { [61, 123, 184] };
-    let stoneware = if red {
-        [244, 234, 215]
-    } else {
-        [219, 235, 243]
-    };
-    let mut out = vec![255u8; 4 * 64 * 4];
-    for y in 0..64 {
-        let v = y as f32 / 63.;
-        // The rounded underside retains its material colour. No thin white
-        // lip, metallic sparkle or painted alternation around the side.
-        let shoulder = mat::smooth((v - 0.55) / 0.45);
-        let foot = 1. - mat::smooth(v / 0.38);
-        let c = mat::mix(stoneware, enamel, 0.39 * shoulder + 0.14 * foot);
-        for x in 0..4 {
-            mat::put_pixel(&mut out, y * 4 + x, c);
-        }
-    }
-    out
-}
 /// Straight alpha coverage, shared across all finishes. No emission or
 /// light source: the ink is an opaque readable pigment registration layer.
 pub fn ink_mask(mask: &[f32]) -> Vec<u8> {
@@ -180,12 +165,13 @@ pub fn ink_mask(mask: &[f32]) -> Vec<u8> {
         .collect()
 }
 pub fn ink_color(finish: Finish, red: bool) -> [u8; 3] {
-    if red {
+    if finish == Finish::Porcelain {
+        // Original pigment on the actual raised opaque cap.
+        if red { [132, 20, 12] } else { [14, 29, 49] }
+    } else if red {
         [102, 10, 5]
     } else if finish == Finish::CarvedWood {
         [255, 242, 208]
-    } else if finish == Finish::Porcelain {
-        [5, 32, 56]
     } else {
         [8, 26, 31]
     }

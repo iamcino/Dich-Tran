@@ -6,12 +6,13 @@ globalThis.document={hidden:false,addEventListener:(e,f)=>{handlers[e]=f;}};
 globalThis.requestAnimationFrame=fn=>{events.push(fn);return 1;};
 globalThis.setTimeout=(fn,ms)=>({fn,ms});
 globalThis.clearTimeout=()=>{};
-const {BevyBoard}=await import('./static/bevy-board.mjs');
-const datum=(moving=-1)=>{const d=new Int32Array(230);d[1]=390;d[2]=396;d[13]=moving;d[17]=1;return d;};
+const {BevyBoard,measuredPixelScale,surfacePlan}=await import('./static/bevy-board.mjs');
+globalThis.devicePixelRatio=1;
+const datum=(moving=-1)=>{const d=new Int32Array(230);d[1]=390;d[2]=396;d[8]=-1;d[13]=moving;d[17]=1;return d;};
 function make(settledOnly=true){
  const state={ack:0,ms:0,failed:0,sent:[],failures:[]};
  const board=new BevyBoard({wrap:{dataset:{}},board:{style:{}},status:{textContent:''},onFailure:r=>state.failures.push(r),onChange:()=>{}});
- board.desired=true;board.available=true;board.backend='webgl2';board.settledOnly=settledOnly;board.canvas={style:{}};
+ board.desired=true;board.available=true;board.backend='webgl2';board.settledOnly=settledOnly;board.canvas={style:{},width:390,height:396};
  board.api={dt_bevy_submit:d=>{state.sent.push(Array.from(d));return true;},dt_bevy_presented:()=>state.ack,dt_bevy_ack_ms:()=>state.ms,dt_bevy_failed:()=>state.failed,dt_bevy_pulse:()=>0};
  return {board,state,ack:(ms=clock)=>{state.ack=board.pending.epoch;state.ms=ms;board.watch();}};
 }
@@ -50,5 +51,71 @@ const tests=[];
 }
 {
  const {board:b,state:s}=make();b.sync(datum());clock+=10;s.ack=b.pending.epoch+1;s.ms=clock;b.watch();assert(b.dead&&!b.active);tests.push('future/unmatched acknowledgement fails closed');
+}
+{
+ const entry=(w,h,pw,ph)=>({contentRect:{width:w,height:h},devicePixelContentBoxSize:[{inlineSize:pw,blockSize:ph}]});
+ assert.equal(measuredPixelScale(entry(760,806,1292,1370),1.7),1.7);
+ assert.equal(measuredPixelScale(entry(760,806,760,806),1.7),1);
+ assert.equal(measuredPixelScale({contentRect:{width:760,height:806}},3),3);
+ const cap=surfacePlan(1292,1370,{width:760,height:806},3);
+ assert.equal(cap.width*3,1292);assert.equal(cap.height*3,1370);
+ assert.equal(cap.width*cap.sx,760);assert.equal(cap.height*cap.sy,806);
+ tests.push('device-pixel content measurement, emulated DPR and cap transform preserve CSS geometry');
+}
+{
+ const {board:b,state:s,ack}=make();b.layer={style:{}};b.wrap.getBoundingClientRect=()=>({width:390,height:396});b.pixelScale=1;
+ b.sync(datum());clock+=50;ack();assert(b.active);
+ const next=datum();next[1]=663;next[2]=673;
+ b.sync(next);assert(!b.active);assert.equal(s.sent.at(-1)[17],0);
+ assert.equal(b.layer.style.width,'663px');
+ clock+=310;b.watch();assert.equal(b.pending.w,663);assert.equal(b.pending.limit,2000);
+ b.canvas.width=663;b.canvas.height=673;clock+=900;ack();assert(b.active);
+ assert.equal(b.layer.style.height,'673px');
+ tests.push('resize parks prior frame, bounded exact new backing before swap');
+}
+{
+ const {board:b,state:s,ack}=make();b.sync(datum());b.canvas.width=200;clock+=40;ack();assert(b.dead&&!b.active&&s.failures.length===1);
+ tests.push('mismatched physical canvas cannot display even with successful epoch ack');
+}
+{
+ const {board:b,state:s,ack}=make();let changes=0;b.onChange=()=>{changes++;};
+ b.sync(datum());clock+=50;ack();assert(b.active);const count=s.sent.length;
+ globalThis.devicePixelRatio=2;clock+=1000;b.watch();
+ assert(!b.active&&changes>0);assert.equal(s.sent.length,count);
+ globalThis.devicePixelRatio=1;
+ tests.push('idle heartbeat detects DPR-only changes without continuous submissions');
+}
+{
+ const {board:b,state:s,ack}=make();b.layer={style:{}};b.wrap.getBoundingClientRect=()=>({width:390,height:396});b.pixelScale=1;
+ b.sync(datum());clock+=20;ack();assert(b.active);
+ b.canvas.width=389;clock+=1000;b.watch();assert(b.dead&&!b.active&&s.failures.length===1);
+ tests.push('unexpected backing change after a valid settled epoch fails closed');
+}
+{
+ const {board:b,state:s,ack}=make();b.sync(datum());clock+=20;ack();assert(b.active);
+ const sel=datum();sel[8]=70;b.sync(sel);assert(!b.active);assert.equal(s.sent.at(-1)[17],0);
+ const count=s.sent.length;clock+=500;b.sync(sel);b.watch();assert.equal(s.sent.length,count);
+ b.sync(datum());clock+=160;b.watch();assert.equal(s.sent.length,count+1);ack();assert(b.active);
+ tests.push('weak GPU parks throughout selection and resumes only settled unselected scene');
+}
+{
+ const {board:b,state:s,ack}=make();let renders=0;
+ b.background={style:{},width:390,height:396};
+ b.paintMaterialSurface=(c,w,h,compact,material)=>{renders++;c.width=w;c.height=h;return material!==3;};
+ b.sync(datum());clock+=30;ack();assert(b.active&&b.background.style.opacity==='1');assert.equal(renders,1);
+ const next=datum();next[18]=1;b.sync(next);clock+=200;b.watch();clock+=30;ack();assert(b.active);assert.equal(renders,1);
+ const material=next.slice();material[6]=1;b.sync(material);assert(!b.active&&b.background.style.opacity==='0');assert.equal(renders,1);
+ clock+=200;b.watch();assert.equal(renders,2);clock+=30;ack();assert(b.active);
+ const bad=material.slice();bad[6]=3;b.sync(bad);assert(!b.active&&!b.dead);clock+=200;b.watch();assert(b.dead&&!b.active&&s.failures.length===1);
+ tests.push('pure material layer cached by geometry and appearance, never stale; absent export fails closed');
+}
+{
+ const {board:b,state:s,ack}=make();let renders=0;b.background={style:{},width:390,height:396};b.layer={style:{}};b.wrap.getBoundingClientRect=()=>({width:390,height:396});b.pixelScale=1;
+ b.paintMaterialSurface=(c,w,h)=>{renders++;clock+=1200;c.width=w;c.height=h;return true;};
+ b.sync(datum());assert.equal(b.pending.sent,clock);clock+=30;ack();assert(b.active);
+ const first=datum();first[1]=394;b.sync(first);
+ const last=datum();last[1]=396;b.sync(last);assert.equal(renders,1);
+ b.canvas.width=396;clock+=400;b.watch();assert.equal(renders,2);assert.equal(b.pending.sent,clock);clock+=30;ack();assert(b.active&&!b.dead);
+ tests.push('source painter runs only latest due geometry; GPU deadline starts at real submit, never charges source bake');
 }
 console.log(JSON.stringify({tests,passed:tests.length},null,2));

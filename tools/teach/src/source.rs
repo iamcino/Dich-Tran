@@ -229,7 +229,7 @@ pub fn commit(path: &Path) -> String {
 }
 
 /// Ngày UTC, dạng 2026-12-31.
-fn today() -> String {
+pub fn today() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |t| t.as_secs());

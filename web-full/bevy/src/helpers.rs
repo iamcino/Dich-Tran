@@ -38,6 +38,20 @@ fn tex(images: &mut Assets<Image>, w: u32, h: u32, data: Vec<u8>) -> Handle<Imag
         materials::MapFilter::Color,
     )
 }
+fn tex_heritage(images:&mut Assets<Image>, red: bool, wall:bool) -> Handle<Image> {
+    let bytes: &[u8] = match (red,wall) {
+        (true,false)=>include_bytes!(concat!(env!("OUT_DIR"),"/porcelain-face-red.rgba")),
+        (false,false)=>include_bytes!(concat!(env!("OUT_DIR"),"/porcelain-face-blue.rgba")),
+        (true,true)=>include_bytes!(concat!(env!("OUT_DIR"),"/porcelain-wall-red.rgba")),
+        (false,true)=>include_bytes!(concat!(env!("OUT_DIR"),"/porcelain-wall-blue.rgba")),
+    };
+    let side=heritage_porcelain::SIDE as u32;
+    let mut image=Image::new(Extent3d{width:side,height:side,depth_or_array_layers:1},TextureDimension::D2,bytes[..side as usize*side as usize*4].to_vec(),TextureFormat::Rgba8UnormSrgb,RenderAssetUsages::RENDER_WORLD);
+    image.texture_descriptor.mip_level_count=side.ilog2()+1;
+    image.data=Some(bytes.to_vec());
+    image.sampler=bevy::image::ImageSampler::linear();
+    images.add(image)
+}
 fn tex_engraved(images: &mut Assets<Image>, w: u32, h: u32, data: Vec<u8>) -> Handle<Image> {
     tex_format(
         images,
@@ -112,23 +126,44 @@ fn tray_texture(finish: materials::Finish) -> Vec<u8> {
     }
     out
 }
-fn shadow_texture() -> Vec<u8> {
-    let n = 64usize;
-    let mut rgba = vec![0; n * n * 4];
+/// Original raster contact at rest, in its own screen-space unit system.
+/// Compress the source's seven soft ellipses, contact core and board bounce
+/// into one alpha texture. This does not bake illumination into the object.
+fn shadow_texture(finish: materials::Finish, heritage: bool) -> Vec<u8> {
+    let n=128usize;
+    let mut rgba=vec![0; n*n*4];
+    let reflect=match finish {
+        materials::Finish::HoneyWood=>0.55,
+        materials::Finish::Lacquer=>1.,
+        materials::Finish::InkPaper=>0.12,
+        _=>0.86,
+    };
+    let bounce=if finish==materials::Finish::NacreWood {[209,232,222]}else{[251,211,145]};
     for y in 0..n {
         for x in 0..n {
-            let a = (x as f32 - 31.5) / 31.5;
-            let b = (y as f32 - 31.5) / 31.5;
-            let r = (a * a + b * b).sqrt();
-            let p = (y * n + x) * 4;
-            rgba[p] = 28;
-            rgba[p + 1] = 15;
-            rgba[p + 2] = 8;
-            // Rounded contact: darkest within the support footprint, then
-            // soft monotonic penumbra close to the physical perimeter.
-            let core = 1. - materials::smooth((r - 0.58) / 0.42);
-            let falloff = (1. - r).max(0.);
-            rgba[p + 3] = ((0.72 * core + 0.28 * falloff) * 144.) as u8;
+            let px=(2.*(x as f32+0.5)/n as f32-1.)*0.57*0.87+0.07;
+            let py=(2.*(y as f32+0.5)/n as f32-1.)*0.57*0.87*0.78+0.095;
+            let mut premul=[0_f32;3];
+            let mut alpha=0_f32;
+            let mut layer=|cx:f32,cy:f32,rx:f32,ry:f32,c:[u8;3],a:f32|{
+                let d=((px-cx)/rx).hypot((py-cy)/ry);
+                let coverage=1.-materials::smooth((d-0.985)/0.03);
+                let a=a/255.*coverage;
+                // Original Canvas overlays in display RGB; the GPU blends in
+                // linear space. Match dark source opacity, not the bounce.
+                let a=if heritage && c[0]<50 {1.-(1.-a).powf(2.2)}else{a};
+                for k in 0..3 {premul[k]=c[k] as f32*a+premul[k]*(1.-a);}
+                alpha=a+alpha*(1.-a);
+            };
+            for i in (0..7).rev(){
+                let spread=i as f32*0.012;
+                layer(0.07,0.095,0.44*0.97+spread,0.44*0.78*0.91+spread,[27,14,7],21.*(1.-i as f32/9.));
+            }
+            layer(0.014,0.037,0.44*0.91,0.44*0.78*0.69,[23,11,5],105.);
+            layer(-0.065,-0.01,0.44*0.99,0.44*0.78*0.76,bounce,22.*reflect);
+            let i=(y*n+x)*4;
+            if alpha>0. {for k in 0..3 {rgba[i+k]=(premul[k]/alpha).round().clamp(0.,255.) as u8;}}
+            rgba[i+3]=(alpha*255.).round() as u8;
         }
     }
     rgba
@@ -219,10 +254,10 @@ fn tray_mesh() -> Mesh {
 }
 // Rotationally symmetric porcelain/stone/wood shoulder. Larger actual
 // planar face accommodates the old approved ring and glyph proportions.
-fn disc() -> Mesh {
+fn disc(heritage: bool) -> Mesh {
     // Turned rounded underside, shallow foot and stepped glazed shoulder.
     // The existing radius/height envelope and playable geometry stay exact.
-    let profile = [
+    let old = [
         (0.350, -0.120),
         (0.378, -0.119),
         (0.399, -0.111),
@@ -233,9 +268,15 @@ fn disc() -> Mesh {
         (0.439, 0.045),
         (0.433, 0.072),
         (0.431, 0.090),
-        (0.426, 0.106),
-        (0.416, 0.120),
+        (0.434, 0.106),
+        (0.432, 0.120),
     ];
+    // The source wall is an 11-layer rounded cylinder, with .418-unit
+    // radius at the foot; keep the exact old maximum .44. Other finishes
+    // retain their existing sculpted body.
+    let profile = if heritage {
+        (0..=20).rev().map(|i| { let t=i as f32/20.; let round=if t<0.22 {0.96+t*0.18}else{1.-(t-0.22)*0.065}; (0.44*round,0.12-0.24*t) }).collect::<Vec<_>>()
+    } else { old.to_vec() };
     let seg = 96;
     let mut pos = Vec::new();
     let mut norm = Vec::new();
@@ -250,7 +291,7 @@ fn disc() -> Mesh {
             let (s, c) = t.sin_cos();
             pos.push([r * c, y, r * s]);
             norm.push([nr.x * c, nr.y, nr.x * s]);
-            uv.push([i as f32 / seg as f32, (y + 0.12) / 0.24]);
+            uv.push(heritage_porcelain::wall_uv(r*c,y,r*s));
             if k + 1 < profile.len() && i < seg {
                 let a = (k * (seg + 1) + i) as u32;
                 let b = a + (seg + 1) as u32;

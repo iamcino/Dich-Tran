@@ -6,6 +6,7 @@
 pub mod arena;
 mod eval;
 mod job;
+pub mod net;
 mod play;
 mod search;
 mod view;

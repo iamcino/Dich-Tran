@@ -76,6 +76,21 @@ a8dc8a2e4a37720088f49f66fbbfb0a21298c3f5b86adf9aebff5bcbffc8350d  own-7000000000
 33d3754b8b73753ee5fed1507f3715720f0a239025eb8d5ee17b745c5a2ab315  own-7000000000-3
 ```
 
+## Mạng cờ úp
+
+Mạng cờ úp kèm ứng dụng là `co-up-1e9a2190c556d4a7`, tệp `crates/engine/models/co-up.net`. Nó chỉ học từ ván cờ úp do chính engine này tự đấu; bước đầu tiên chấm bằng giá quân, không có mạng hay thầy ngoài nào. Bản kê từng tệp và từng mạng ở `nguon/co-up/`.
+
+| Bước | Tệp | Mã |
+|---|---|---|
+| Ván của bản tính giá quân, 1.807.708 thế | `a1` tới `a4` | bản kê |
+| Mạng đầu | `t1.net` | `01c6d2f33907c2fd4762631c740f1235b3427ec299f0af54250504e098ebb6da` |
+| Ván của mạng đầu, 4.173.675 thế | `b1` tới `b10` | bản kê |
+| Mạng hai | `n2b.net` | `a042200a836f63a4e40cd231fe05e70f15f6b1e6d5967e4d018cef45f39d12ae` |
+| Ván của mạng hai, 3.381.905 thế | `c1` tới `c8` | bản kê |
+| Mạng kèm ứng dụng | `n3.net` | `1e9a2190c556d4a7088d7fc68cfa489130da7a655b6d714e990fbb709a98e3b7` |
+
+`dt-teach covered fit` từ chối tệp không có bản kê, không khớp mã hay không phải ván cờ úp của mình. Các tệp tới `c2` làm bằng bản nháp của công cụ, thứ tự ván theo luồng nên chạy lại ra cùng loại thế mà không cùng mã; từ `c3` chạy lại ra đúng tệp.
+
 ## Chưa chứng minh
 
 - **12 tệp thế của thầy do đúng mạng thầy ở bảng chấm.** Đây là lời ghi của lần luyện trước: engine `9d543b42`, 60 tới 200 nút mỗi nước. Chạy lại cùng hạt giống thì thế mở đầu khớp, nhưng nước đi và điểm không lặp lại được, vì engine thầy giữ bộ nhớ từ ván trước. Từ nay bản kê được ghi ngay lúc tạo dữ liệu nên không còn chỗ hở này.
