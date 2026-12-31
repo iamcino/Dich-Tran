@@ -7,7 +7,7 @@ const NATURAL=new Set(['checkmate','no_moves','repetition','no_capture','perpetu
 const COORD=/^[a-i][0-9][a-i][0-9]$/;
 export function eligibleContribution(state,{covered=false,puzzle=false}={}){
  const s=state?.snapshot,setup=state?.setup,rules=state?.rules,engine=state?.engine;
- return !!(!covered&&!puzzle&&s?.status==='finished'&&NATURAL.has(s.reason)&&
+ return !!(state?.source!=='local_device_unverified'&&state?.verified_by_host!==false&&!covered&&!puzzle&&s?.status==='finished'&&NATURAL.has(s.reason)&&
   RULES.has(s.ruleset)&&s.ruleset===setup?.ruleset&&rules?.pace==='standard'&&Number.isInteger(rules.rule_edition)&&
   setup.initial_board==null&&setup.initial_turn==null&&s.initial_board==null&&s.initial_turn==null&&
   Array.isArray(s.history)&&s.history.length===s.ply&&s.ply>0&&s.ply<=512&&s.history.every(m=>COORD.test(m))&&

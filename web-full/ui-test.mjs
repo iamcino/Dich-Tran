@@ -49,11 +49,13 @@ class Element{
  getBoundingClientRect(){return {width:390,height:420,left:0,top:0}}
  getContext(){return {putImageData(){}}}
  setAttribute(){}
+ querySelector(){return {disabled:false}}
  scrollIntoView(){}
  focus(){globalThis.document.activeElement=this}
 }
 const elements=new Map(),el=id=>elements.get(id)||elements.set(id,new Element()).get(id);
 el("mode").value="machine";el("coveredOpponent").value="local";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";el("pauseRestriction").hidden=true;
+globalThis.addEventListener=()=>{};
 globalThis.document={getElementById:el,createElement:()=>new Element(),documentElement:{dataset:{}}};
 const storage=new Map();
 globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v))};
@@ -82,7 +84,7 @@ function at(sq){
  key("Enter")
 }
 async function start(mode,side='red',rule='0',control='none',opponent='local',level='0'){
- el('mode').value=mode;el('coveredOpponent').value=opponent;el('side').value=side;el('rule').value=rule;el('level').value=level;el('control').value=control;
+ el('mode').value=mode;el('execution').value='host';el('coveredOpponent').value=opponent;el('side').value=side;el('rule').value=rule;el('level').value=level;el('control').value=control;
  click('new');flipped=(mode==='machine'||mode==='covered'&&opponent==='machine')&&side==='black';focus=flipped?4:85;
  await wait(()=>!el('new').disabled&&history().length===(flipped?1:0));
 }
@@ -92,15 +94,15 @@ try{
  // Trình duyệt không có SIMD chỉ thấy câu nhắc cập nhật, không có nút thử lại và chưa gọi máy chủ.
  assert.match(el('connectionStatus').textContent,/quá cũ/);assert.equal(el('connectionRetry').hidden,true);assert.equal(sessionRequests,0);
  outdated=false;click('connectionRetry');await wait(()=>!el('connectionRetry').disabled&&sessionRequests===1);
- assert.equal(el('mainMenu').hidden,false);assert.equal(el('connectionNotice').hidden,false);assert.ok(el('menuQuick').disabled);
+ assert.equal(el('mainMenu').hidden,false);assert.equal(el('connectionNotice').hidden,false);assert.equal(el('menuQuick').disabled,false,'renderer ready even when Host unavailable');
  assert.match(el('connectionStatus').textContent,/quá nhiều yêu cầu/);assert.equal(el('connectionRetry').hidden,false);
- click('connectionRetry');await wait(()=>/đang bận/.test(el('connectionStatus').textContent)&&!el('connectionRetry').disabled);assert.ok(el('menuQuick').disabled);
- click('connectionRetry');await wait(()=>!el('menuQuick').disabled);assert.equal(sessionRequests,3);assert.ok(el('connectionNotice').hidden);
- // Guest session exists, but the first Host worker request can still be refused.
- click('menuQuick');await wait(()=>/đang bận/.test(el('connectionStatus').textContent));
- assert.ok(el('menuQuick').disabled);assert.equal(createRequests,1);assert.equal(creates.at(-1).engine.level,'easy');assert.equal(storage.has('dt-full-prefs'),false);
- click('connectionRetry');await wait(()=>!el('menuQuick').disabled);
- assert.equal(sessionRequests,3);assert.equal(createRequests,1);assert.match(el('connectionStatus').textContent,/Đã kết nối lại/);
+ click('connectionRetry');await wait(()=>/đang bận/.test(el('connectionStatus').textContent)&&!el('connectionRetry').disabled);assert.equal(el('menuQuick').disabled,false);
+ click('connectionRetry');await wait(()=>sessionRequests===3&&el('connectionNotice').hidden&&!el('connectionRetry').disabled);assert.equal(el('menuQuick').disabled,false);
+ // Guest session exists, but the first explicit Host worker request can still be refused.
+ click('menuMachine');el('execution').value='host';el('control').value='600+5';click('new');await wait(()=>/đang bận/.test(el('connectionStatus').textContent)&&!el('new').disabled);
+ assert.equal(createRequests,1);assert.equal(creates.at(-1).engine.level,'easy');assert.equal(storage.has('dt-full-prefs'),false);
+ click('connectionRetry');await wait(()=>!el('connectionRetry').disabled&&/Đã kết nối lại/.test(el('connectionStatus').textContent));
+ assert.equal(sessionRequests,3);assert.equal(createRequests,1);click('brandHome');await wait(()=>!el('mainMenu').hidden&&!el('menuQuick').disabled);
  assert.ok(el('loading').hidden);
  assert.equal(el('mainMenu').hidden,false);assert.equal(el('gameShell').hidden,true);assert.equal(document.activeElement,el('menuTitle'));
  click('menuLocal');assert.equal(el('gameShell').dataset.screen,'setup');assert.equal(el('mode').value,'local');assert.equal(document.activeElement,el('setupHeading'));
@@ -148,7 +150,7 @@ try{
  const createsBefore=createRequests;click('brandHome');await sleep(100);
  assert.equal(createRequests,createsBefore);assert.equal(el('blackName').textContent,'Người chơi');
  releaseState();await wait(()=>!el('mainMenu').hidden&&!el('menuQuick').disabled);
- click('menuQuick');await wait(()=>el('blackName').textContent==='Máy'&&!el('new').disabled);
+ click('menuMachine');await start('machine','red','0','600+5');await wait(()=>el('blackName').textContent==='Máy'&&!el('new').disabled);
  assert.equal(createRequests,createsBefore+1);
  const firstQuick=await raw({op:'get_state',match_id:creates.at(-1).match_id});
  assert.equal(firstQuick.engine.side,'black');assert.equal(firstQuick.engine.level,'easy');
@@ -200,7 +202,7 @@ try{
  assert.equal(el('redName').textContent,'Máy');assert.equal(el('blackName').textContent,'Bạn');assert.equal(el('status').textContent.startsWith('Xanh'),true);
  assert.equal(el('privateCaptures').hidden,true);assert.deepEqual(savedMachine(),regularPrefs);
  const currentCu=coCreates.at(-1).match_id;
- click('homeOpen');await wait(()=>!el('mainMenu').hidden);click('menuSaved');await wait(()=>el('savedList').children.some(x=>x.textContent.includes('Cờ úp · Đấu máy')));
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);click('menuSaved');await wait(()=>!el('new').disabled);click('refreshHostSaved');await wait(()=>el('savedList').children.some(x=>x.textContent.includes('Cờ úp · Đấu máy')));
  // Saved rows have distinct labels; reopening the current match must retain
  // its machine side and filtered view without a new creation.
  const row=el('savedList').children.find(x=>x.textContent.includes('Cờ úp · Đấu máy')&&x.textContent.includes('1 nước'));
@@ -265,7 +267,7 @@ try{
  assert.equal(remembered.engine.level,'medium');assert.equal(remembered.engine.side,'red');assert.equal(remembered.snapshot.ruleset,'wxf-2018');assert.deepEqual(creates.at(-1).setup.control,{base_s:300,increment_s:3});
  assert.deepEqual(savedMachine(),lastConfig);
  click('resign');await wait(()=>!el('gameAnalysis').hidden&&!el('new').disabled);
- click('refreshSaved');await wait(()=>el('savedList').children.length>=4&&!el('new').disabled);
+ click('refreshHostSaved');await wait(()=>el('savedList').children.length>=4&&!el('new').disabled);
  click('refreshProfile');await wait(()=>el('profileData').children.length>=1&&!el('new').disabled);
  assert.match(el('profileData').children[0].textContent,/Đang làm quen/);
  // Menu returns to a separate destination, pauses the active game first.

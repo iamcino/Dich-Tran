@@ -132,7 +132,7 @@ export async function createGateway({exe,dataRoot,dist,origin,port=0,maxWorkers=
    if(!file.startsWith(root+sep))throw asError(403,'path_denied');
    const actual=await realpath(file).catch(()=>null);if(!actual||!actual.startsWith(root+sep))throw asError(404,'not_found');
    const info=await stat(actual).catch(()=>null);if(!info?.isFile())throw asError(404,'not_found');
-   res.writeHead(200,{'Content-Type':MIME[extname(file)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cache-Control':'no-cache','Permissions-Policy':'camera=(), microphone=(), geolocation=()',
+   res.writeHead(200,{'Content-Type':MIME[extname(file)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cache-Control':/^\/local-engine\/local-engine-(simd|scalar)-[a-f0-9]{64}\.wasm$/.test(path)?'public, max-age=31536000, immutable':'no-cache','Permissions-Policy':'camera=(), microphone=(), geolocation=()',
     'Content-Security-Policy':"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"+(validatedOrigin.startsWith('https:')?"; frame-ancestors 'none'":"")});
    if(req.method==='HEAD')return res.end();
    createReadStream(actual).on('error',()=>res.destroy()).pipe(res);

@@ -5,6 +5,7 @@ on:
       - 'web-full/**'
       - 'deploy/web-public/**'
       - 'web-qa/**'
+      - 'web-local-engine/**'
       - 'crates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -15,6 +16,7 @@ on:
       - 'web-full/**'
       - 'deploy/web-public/**'
       - 'web-qa/**'
+      - 'web-local-engine/**'
       - 'crates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -41,6 +43,18 @@ jobs:
       - run: node web-qa/music-test.mjs
       - run: node web-full/gateway-test.mjs target/debug/cino-host
       - run: node web-full/ui-test.mjs target/debug/cino-host
+      - name: Local-first actual browser and saturated Host gate
+        working-directory: web-full
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          CHROME=$(command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then
+            npx playwright install chromium
+            CHROME=$(node -p "require('playwright').chromium.executablePath()")
+          fi
+          export CHROME
+          node local-first-browser-test.mjs
+          node local-first-capacity-test.mjs ../target/debug/cino-host
       - run: node web-full/load-test.mjs target/debug/cino-host
       - run: cargo +1.95.0 build --locked --release -p dt-host --bin cino-host
       - run: cargo +1.95.0 build --locked --release --manifest-path deploy/web-public/Cargo.toml

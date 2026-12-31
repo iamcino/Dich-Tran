@@ -1,12 +1,21 @@
 import {openEngine} from "./wasi.js";
+import {LocalGame,canPlayLocal} from "./local-game.mjs";
 import {SoundDesk} from "./audio.js";
 import {createResultSeal,resultInfo} from "./result.mjs";
-import {formatJournal} from "./journal.mjs";
+import {formatJournal,formatLocalJournal} from "./journal.mjs";
 import {HostTransportError,NativeHostClient,projectSnapshot,coordinate} from "./client.mjs";
 import {eligibleContribution,contributionPayload} from "./contribution.mjs";
 import {contributionResult,declaredActors,withConsentV2} from "./consent.mjs";
 const $=id=>document.getElementById(id),board=$("board"),wrap=$("boardWrap"),ctx=board.getContext("2d",{alpha:true});
-const host=new NativeHostClient();
+const host=new NativeHostClient(),localGame=new LocalGame();
+let latestLocal=null,localThinking=false,localInterrupted=false,hostConnectTask=null;
+const isLocal=()=>match?.source==="local_device_unverified";
+const nativeRequest=host.request.bind(host);
+// Static shell and local games never open a server session; only explicit Host actions do.
+async function ensureHost(){if(host.connected)return;hostConnectTask??=host.connect().then(c=>{publicIntake=c.public_intake===true;}).finally(()=>{hostConnectTask=null});await hostConnectTask;}
+host.request=async value=>{if(String(value?.match_id||"").startsWith("local-"))throw Error("Không gửi ván trên thiết bị lên Host.");await ensureHost();return nativeRequest(value)};
+// No local match identifier may ever enter the server transport from this client.
+const nativePost=host.post.bind(host);host.post=async(path,payload)=>{if(path==="/api/host"&&String(payload?.match_id||"").startsWith("local-"))throw Error("Không gửi ván trên thiết bị lên Host.");return nativePost(path,payload)};
 const resultSeal=createResultSeal($);let freshResultKey=null;
 function setHint(text){$("hint").textContent=text;$("hint").hidden=!text}
 const RULES=["casual-v1","wxf-2018","cxa-2020"],LEVELS=["easy","medium","hard","master"];
@@ -28,13 +37,13 @@ function connectionMessage(err){
  return "Mất kết nối với kỳ đài. Thử kết nối lại để kiểm tra trạng thái ván; không tự gửi lại nước vừa đi.";
 }
 function connectionFailure(err){
- ready=false;pointer=null;
+ ready=!!(initialised&&(!match||isLocal()));pointer=null;
  showNotice(connectionMessage(err),!err.outdated,err instanceof HostTransportError&&err.status===401);
  $("menuStatus").textContent=err.outdated?"Trình duyệt quá cũ.":"Chưa kết nối được kỳ đài.";
 }
 
 const contributions=new Map();let contributionKey=null;
-let prefs={side:"red",level:"0",rule:"0",control:"600+5",board:0,piece:0,day:false,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35};
+let prefs={side:"red",level:"0",rule:"0",control:"none",execution:"device",board:0,piece:0,day:false,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-full-prefs")||"{}")}}catch{}
 const save=()=>{try{localStorage.setItem("dt-full-prefs",JSON.stringify(prefs))}catch{}};
 const snap=()=>match?.snapshot;
@@ -55,6 +64,9 @@ function rulesUI(){
  $("ruleHelp").href="./rules.html#"+(cov?"co-up-v1":RULES[Number($("rule").value)]||"casual-v1");
  $("levelNote").hidden=!vsMachine||$("level").value!=="3";
  $("fenLabel").hidden=cov||$("startType").value!=="fen";
+ const eligible=canPlayLocal({mode,rule:$("rule").value,control:$("control").value,execution:$("execution").value,startType:$("startType").value,level:$("level").value,side:$("side").value});
+ const ex=$("execution");if(!eligible){ex.value="host";ex.dataset.forced="true";}else if(ex.dataset.forced==="true"){ex.value=prefs.execution==="host"?"host":"device";delete ex.dataset.forced;}
+ ex.querySelector('option[value="device"]').disabled=!eligible;ex.disabled=!eligible;$("executionNote").textContent=eligible&&ex.value==="device"?"Máy tìm nước ngay trên thiết bị. Không giờ, không xếp hạng hay đóng góp kỳ phổ.":"Ván này dùng Host. Chỉ Phổ thông khai cuộc chuẩn, không giờ, mức cố định hỗ trợ trên thiết bị.";
  $("setupSummary").textContent=cov?"Cờ úp · "+(vsMachine?"Đấu máy":"Đấu tại chỗ"):vsMachine?"Đấu máy":"Đấu tại chỗ";
 }
 function paintBoard(){
@@ -75,15 +87,18 @@ function render(paint=true){
  $("mainMenu").hidden=screen!=="menu";$("gameShell").hidden=screen==="menu";$("gameShell").dataset.screen=screen;$("gameShell").dataset.editing=String(!!editing);
  $("homeOpen").hidden=screen==="menu";enable("materialsOpen",!busy);$("audioOpen").hidden=screen!=="game";
  for(const id of ["menuQuick","menuMachine","menuLocal","menuCovered","menuPuzzles","menuSaved","menuProfile"])enable(id,ready&&!busy);
- $("menuContinue").hidden=!snap();enable("menuContinue",ready&&!busy&&!!snap());
- $("menuContinue").textContent=attempt?(attempt.mode==="self_solve"&&attempt.phase==="active"?"Tiếp tục giải thế":"Xem lượt giải"):snap()?.status==="finished"?"Xem ván vừa chơi":"Tiếp tục ván đang chơi";
- if(screen==="menu")$("menuStatus").textContent=ready?"":notice?"Chưa kết nối được kỳ đài.":"Đang mở kỳ đài…";
+ $("menuContinue").hidden=!snap()&&!latestLocal;enable("menuContinue",ready&&!busy&&!!(snap()||latestLocal));
+ $("menuContinue").textContent=!snap()&&latestLocal?"Mở ván trên thiết bị":attempt?(attempt.mode==="self_solve"&&attempt.phase==="active"?"Tiếp tục giải thế":"Xem lượt giải"):snap()?.status==="finished"?"Xem ván vừa chơi":"Tiếp tục ván đang chơi";
+ if(screen==="menu")$("menuStatus").textContent=ready?"Chơi nhanh ưu tiên máy trên thiết bị.":notice?"Chưa kết nối được kỳ đài.":"Đang mở kỳ đài…";
  if(paint)paintBoard();
  const s=snap(),active=s?.status==="active",paused=s?.status==="paused",inplay=active||paused;
  const resultLive=screen==="game"&&!editing&&review===null&&studyLine===null&&s?.status==="finished";
  const outcome=resultLive?resultInfo(s.winner,s.reason,attempt?null:machine()?.side):null;
  const resultKey=outcome?s.match_id+":"+s.rev:null;
  $("status").textContent=outcome?.title||statusText();
+ $("localBadge").hidden=screen!=="game"||!isLocal();$("localBadge").textContent=match?.local_read_only?"Trên thiết bị · Bản máy cũ, chỉ xem và xuất":"Trên thiết bị · Không xếp hạng · Không gửi kỳ phổ";
+ $("localEngineStop").hidden=!isLocal()||!localThinking;enable("localEngineStop",localThinking);
+ $("localEngineRetry").hidden=!isLocal()||!localInterrupted||!machineTurn();enable("localEngineRetry",!busy&&localInterrupted&&machineTurn());
  resultSeal.update(outcome,resultKey,{show:!busy,animate:freshResultKey===resultKey});
  if(outcome&&!busy)freshResultKey=null;
  $("redClock").textContent=clock(match?.clock?.red_ms);$("blackClock").textContent=clock(match?.clock?.black_ms);
@@ -92,17 +107,17 @@ function render(paint=true){
  $("blackName").textContent=machine()?.side==="black"?"Máy":machine()?"Bạn":"Người chơi";
  $("redCaptured").textContent="Đỏ ăn: "+(editing?0:e.dt_capture_count(0));$("blackCaptured").textContent="Xanh ăn: "+(editing?0:e.dt_capture_count(1));
  $("plyLabel").textContent=(s?.ply||0)+" nước";
- let hint=!ready&&notice?.retry?"Tạm dừng thao tác, thử kết nối lại để đồng bộ ván.":studyLine!==null?"Biến học riêng. Không đổi nước đi, điểm hay đồng hồ của lượt giải.":editing==="piece_odds"?"Chạm trực tiếp quân của bên chấp để bỏ hoặc đặt lại.":editing==="move_odds"?"Chọn 2–3 nước Đỏ, khác quân, không bắt quân, không qua sông.":review!==null?"Chỉ xem lịch sử. Đồng hồ là thời gian ván thật.":!s?"Bắt đầu ván hoặc mở lại ván đã lưu.":paused?"Tiếp tục để chơi.":busy?"Đang xử lý trên Host…":machineTurn()?"Máy đang tìm nước hợp lệ.":"";
+ let hint=!ready&&notice?.retry?"Tạm dừng thao tác, thử kết nối lại để đồng bộ ván.":studyLine!==null?"Biến học riêng. Không đổi nước đi, điểm hay đồng hồ của lượt giải.":editing==="piece_odds"?"Chạm trực tiếp quân của bên chấp để bỏ hoặc đặt lại.":editing==="move_odds"?"Chọn 2–3 nước Đỏ, khác quân, không bắt quân, không qua sông.":review!==null?"Chỉ xem lịch sử. Đồng hồ là thời gian ván thật.":!s?"Bắt đầu ván hoặc mở lại ván đã lưu.":paused?"Tiếp tục để chơi.":busy?(isLocal()?"Đang xử lý trên thiết bị…":"Đang xử lý trên Host…"):machineTurn()?"Máy đang tìm nước hợp lệ.":"";
  setHint(hint);
  const available=ready&&!busy;enable("homeOpen",available);
- const reviewable=!!s&&s.status==="finished"&&!covered&&!attempt;
+ const reviewable=!!s&&s.status==="finished"&&!covered&&!attempt&&!isLocal();
  renderContribution(available);
  $("gameAnalysis").hidden=!reviewable;enable("gameReport",available&&reviewable);
  if(machine()){$("analysisSide").value=machine().side==="red"?"black":"red";enable("analysisSide",false)}else enable("analysisSide",available);
 
- const exportable=screen==="game"&&s?.status==="finished"&&!attempt&&review===null&&studyLine===null;
- $("exportJournal").hidden=!exportable;$("undo").hidden=exportable;enable("exportJournal",available&&exportable);
- const gameplay=available&&!editing&&review===null&&studyLine===null&&(!attempt||attempt.mode==="self_solve"&&attempt.phase==="active");
+ const exportable=screen==="game"&&(s?.status==="finished"||isLocal()&&match?.local_read_only)&&!attempt&&review===null&&studyLine===null;
+ $("exportJournal").hidden=!exportable;$("exportJournal").textContent=isLocal()&&match?.local_read_only&&s?.status!=="finished"?"Xuất kỳ phổ bản cũ":"Xuất kỳ phổ";$("undo").hidden=exportable;enable("exportJournal",available&&exportable);
+ const gameplay=available&&!match?.local_read_only&&!editing&&review===null&&studyLine===null&&(!attempt||attempt.mode==="self_solve"&&attempt.phase==="active");
  $("actionRail").hidden=review!==null||studyLine!==null;
  $("reviewRail").hidden=review===null||studyLine!==null;
  $("studyControls").hidden=studyLine===null;enable("studyBack",available&&studyLine!==null&&studyPly>0);enable("studyNext",available&&studyLine!==null&&studyPly<study.view.lines[studyLine].moves.length);enable("studyClose",available&&studyLine!==null);
@@ -114,7 +129,7 @@ function render(paint=true){
  enable("flip",ready);enable("undo",gameplay&&active&&!covered&&!machineTurn()&&match.setup.allow_undo&&s.ply>(machine()?.side==="red"?1:0));
  enable("pause",gameplay&&inplay&&!pauseBlocked());$("pause").textContent=paused?"Tiếp tục":"Tạm dừng";
  $("pauseRestriction").hidden=!pauseBlocked();
- enable("offer",gameplay&&active&&!attempt&&!covered&&!match?.draw_offer&&!machineTurn());
+ enable("offer",gameplay&&active&&!attempt&&!covered&&!match?.draw_offer&&!machineTurn()&&!isLocal());$("offer").hidden=isLocal();
  enable("resign",gameplay&&active&&!attempt&&!machineTurn());
  enable("requestHint",gameplay&&active&&!covered&&!machineTurn());
  const offer=!attempt&&!!match?.draw_offer;for(const id of ["accept","decline"]){$(id).hidden=!offer;enable(id,gameplay&&active&&!machineTurn())}
@@ -161,7 +176,7 @@ function render(paint=true){
 }
 function contributorActors(){return declaredActors(machine()?"machine":"local",machine()?(machine().side==="red"?"black":"red"):null,$("contributionRedActor").value,$("contributionBlackActor").value)}
 function renderContribution(available){
- const s=snap(),eligible=publicIntake&&screen==="game"&&!editing&&studyLine===null&&eligibleContribution(match,{covered,puzzle:!!attempt});
+ const s=snap(),eligible=!isLocal()&&publicIntake&&screen==="game"&&!editing&&studyLine===null&&eligibleContribution(match,{covered,puzzle:!!attempt});
  $("contributionPanel").hidden=!eligible;
  if(!eligible)return;
  const key=s.match_id+":"+s.rev;
@@ -185,7 +200,7 @@ function renderContribution(available){
 }
 for(const id of ["contributionToggle","contributionRed","contributionBlack","contributionRedActor","contributionBlackActor"])$(id).addEventListener("change",()=>renderContribution(ready&&!busy));
 $("contributionPrepare").addEventListener("click",()=>void run(async()=>{
- if(!publicIntake||!eligibleContribution(match,{covered,puzzle:!!attempt}))return;
+ if(isLocal()||!publicIntake||!eligibleContribution(match,{covered,puzzle:!!attempt}))return;
  const state=match, key=contributionKey;
  try{
   const events=await host.request({op:"history",match_id:state.snapshot.match_id});
@@ -201,7 +216,7 @@ $("contributionDecline").addEventListener("click",()=>{
 });
 $("contributionSend").addEventListener("click",()=>void run(async()=>{
  const key=contributionKey,rec=contributions.get(key);
- if(!publicIntake||!eligibleContribution(match,{covered,puzzle:!!attempt})||key!==snap().match_id+":"+snap().rev||!rec?.payload||rec.done||!(rec.final||contributorActors())||
+ if(isLocal()||!publicIntake||!eligibleContribution(match,{covered,puzzle:!!attempt})||key!==snap().match_id+":"+snap().rev||!rec?.payload||rec.done||!(rec.final||contributorActors())||
   !$("contributionToggle").checked||(!machine()&&(!$("contributionRed").checked||!$("contributionBlack").checked)))return;
  rec.final??=withConsentV2(rec.payload,contributorActors());
  rec.receipt??=[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join("");
@@ -213,6 +228,8 @@ $("contributionSend").addEventListener("click",()=>void run(async()=>{
  }catch{rec.message="Chưa xác nhận được kết quả gửi. Thử lại cùng mã nếu ván đã được lưu.";}
 }));
 function setMatch(next,cov=covered,before=null,clockOnly=false){
+ if(isLocal()){localGame.invalidate();localInterrupted=false;}
+ if(next?.source==="local_device_unverified")throw Error("Ván cục bộ không phải trả lời Host.");
  if(!next?.snapshot)throw new Error("Host chưa trả trạng thái ván");
  let viewer="public";
  if(cov){
@@ -238,7 +255,16 @@ function setMatch(next,cov=covered,before=null,clockOnly=false){
  if(changed&&canAnimate(before,s))e.dt_motion_ms(0);
  render(!clockOnly||changed);
 }
+function setLocalMatch(next,before=null){
+ // WASM rules supplied the local projection; no server receipt is synthesized.
+ if(next?.source!=="local_device_unverified"||next.verified_by_host!==false||!next.snapshot.match_id.startsWith("local-"))throw Error("Ván trên thiết bị không hợp lệ.");
+ const old=snap(),s=next.snapshot;
+ if(old?.match_id===s.match_id&&old.status!=="finished"&&s.status==="finished")freshResultKey=s.match_id+":"+s.rev;
+ projectSnapshot(e,s);match=next;covered=false;review=null;latestLocal=localGame.record;
+ if(canAnimate(before,s))e.dt_motion_ms(0);render();
+}
 async function loadState(before=null,clockOnly=false){
+ if(isLocal()){setLocalMatch(await localGame.load(snap().match_id),before);return;}
  if(attempt){const fresh=await host.request({op:"attempt",attempt_id:attempt.attempt_id});if(fresh.attempt_rev<attempt.attempt_rev)throw new Error("Lượt giải cũ");attempt=fresh;}
  if(snap())setMatch(await host.state(snap().match_id,covered),covered,before,clockOnly);
 }
@@ -247,7 +273,7 @@ async function loadState(before=null,clockOnly=false){
 // Queue the action, not a second Host request; a late snapshot cannot overwrite
 // a newer mutation or newly opened game.
 function pollState(){
- if(pollTask||busy||!ready||document.hidden||snap()?.status!=="active"||!match.clock)return;
+ if(isLocal()||pollTask||busy||!ready||document.hidden||snap()?.status!=="active"||!match.clock)return;
  pollTask=(async()=>{
   try{await loadState(null,true);pollFailures=0;}
   catch(err){
@@ -321,13 +347,23 @@ const previous=()=>({match_id:snap()?.match_id,ply:snap()?.ply,captures:e.dt_cap
 function requireReceipt(value){if(value?.error)throw new Error(value.error);if(value?.ok===false)throw new Error("Lệnh không được chấp nhận");}
 async function playMachine(){
  if(!machineTurn())return;
+ if(isLocal()){
+  const before=previous();localThinking=true;localInterrupted=false;render(false);let selected;
+  try{selected=await localGame.search();}
+  catch(err){localInterrupted=true;if(!localGame.cancelled)showNotice("Máy trên thiết bị chưa đi được. Chọn thử lại hoặc tạo ván Host mới; ván hiện tại vẫn giữ nguyên. "+err.message);return;}
+  finally{localThinking=false;render(false);}
+  if(localGame.cancelled||snap()?.match_id!==before.match_id)return;
+  try{setLocalMatch(await localGame.move(selected,"machine"),before);await motion(before);commitCue(before);}catch(err){localInterrupted=true;throw err;}return;
+ }
  const before=previous(),r=await host.request({op:covered?"co_up_engine_move":"engine_move",match_id:snap().match_id,...(covered?{expected_rev:snap().rev}:{})});if(!r.receipt)throw new Error("Máy chưa có nước được xác nhận");
  requireReceipt(r.receipt);await loadState(before);await motion(before);commitCue(before);
 }
 async function userMove(from,to){
  await run(async()=>{
   if(!snap()||snap().status!=="active"||machineTurn())return;
-  const before=previous(),r=await host.command(snap(),"move",{move:coordinate(from)+coordinate(to)});
+  const before=previous();
+  if(isLocal()){setLocalMatch(await localGame.move(coordinate(from)+coordinate(to),"human"),before);await motion(before);commitCue(before);await playMachine();return;}
+  const r=await host.command(snap(),"move",{move:coordinate(from)+coordinate(to)});
   requireReceipt(r);await loadState(before);await motion(before);commitCue(before);await playMachine();
  },{refresh:true});
 }
@@ -353,20 +389,30 @@ function startSpec() {
  if(editing==="piece_odds"){const first=$("oddsFirst").value;return {kind:"piece_odds",giver:$("oddsGiver").value,remove:Array.from({length:e.dt_setup_count()},(_,i)=>coordinate(e.dt_setup_entry(i))),...(first&&first!=="giver"?{first}:{})};}
  if(editing==="move_odds")return {kind:"move_odds",moves:Array.from({length:e.dt_setup_count()},(_,i)=>{const m=e.dt_setup_entry(i);return coordinate(Math.floor(m/128))+coordinate(m%128)})};
 }
-function config(){return {start:startSpec(),mode:$("mode").value,coveredOpponent:$("coveredOpponent").value,side:$("side").value,level:$("level").value,rule:$("rule").value,control:$("control").value,startType:$("startType").value,fen:$("fen").value.trim()}}
-function applySetup(p){for(const k of ["side","level","rule","control"])$(k).value=String(p[k]);rulesUI()}
+function config(){return {start:startSpec(),mode:$("mode").value,coveredOpponent:$("coveredOpponent").value,side:$("side").value,level:$("level").value,rule:$("rule").value,control:$("control").value,execution:$("execution").value,startType:$("startType").value,fen:$("fen").value.trim()}}
+function applySetup(p){for(const k of ["side","level","rule","control"])$(k).value=String(p[k]);$("execution").value=p.execution==="host"?"host":"device";rulesUI()}
 // A guest may keep several saved matches, but only the displayed game
 // should keep its clock running. Park first; never discard the old snapshot
 // on a rejected or ambiguous create.
 async function parkCurrentMatch(){
  if(snap()?.status!=="active")return;
+ if(isLocal()){setLocalMatch(await localGame.command("pause"));return;}
  if(pauseBlocked())throw new Error(tournamentPauseNote);
  const r=await host.command(snap(),"pause");
  if(r?.error==="forbidden")throw new Error("Host không cho tạm dừng ván này. Hãy kết thúc ván trước khi chuyển.");
  requireReceipt(r);await loadState();
  if(snap()?.status==="active")throw new Error("Chưa tạm dừng được ván hiện tại.");
 }
+function installLocal(next){
+ sound?.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;flipped=next.engine.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);match=null;localInterrupted=false;setLocalMatch(next);$("setupPanel").open=false;$("savedPanel").open=false;wrap.scrollIntoView?.({block:"center"});
+}
+async function openLocal(id){if(snap()?.match_id!==id)await parkCurrentMatch();const next=await localGame.load(id);installLocal(next);if(next.local_read_only){showNotice("Ván dùng bản máy cũ. Có thể xem và xuất kỳ phổ; để chơi với bản máy mới, tạo ván mới.");return;}if(snap().status==="paused")setLocalMatch(await localGame.command("resume"));await playMachine();}
 async function newMatch(c){
+ if(c.execution!=="host"&&canPlayLocal(c)){
+  await parkCurrentMatch();const next=await localGame.newGame(c);installLocal(next);
+  Object.assign(prefs,{side:c.side,level:c.level,rule:c.rule,control:c.control,execution:"device"});save();await playMachine();return;
+ }
+ if(c.execution!=="host"&&c.mode==="machine"&&canPlayLocal(c)===false)throw Error("Chọn Host rõ ràng cho cấu hình này.");
  let control;if(c.control!=="none"){const [base_s,increment_s]=c.control.split("+").map(Number);control={base_s,increment_s}}
  const id="web-"+crypto.randomUUID(),cov=c.mode==="covered",vsMachine=c.mode==="machine"||cov&&c.coveredOpponent==="machine",setup={ruleset:cov?"co-up-v1":RULES[+c.rule],...(control?{control}:{}),allow_undo:!cov&&c.rule==="0"};
  const level=c.level==="auto"?"auto":LEVELS[+c.level];
@@ -374,9 +420,9 @@ async function newMatch(c){
  const engine=vsMachine?{side:c.side==="red"?"black":"red",level}:undefined;
  await parkCurrentMatch();
  const state=await host.request({op:cov?"create_co_up":"create",match_id:id,setup,...(engine?{engine}:{}),...(start?{start}:{})});
- if(!state.snapshot)throw new Error("Host chưa tạo ván");
+ if(!state.snapshot)throw new Error("Host chưa tạo ván");localGame.invalidate();localInterrupted=false;
  sound?.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;flipped=engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);match=null;setMatch(state,cov);
- if(c.mode==="machine"){Object.assign(prefs,{side:c.side,level:c.level,rule:c.rule,control:c.control});save()}
+ if(c.mode==="machine"){Object.assign(prefs,{side:c.side,level:c.level,rule:c.rule,control:c.control,execution:"host"});save()}
  $("setupPanel").open=false;wrap.scrollIntoView?.({block:"center"});await playMachine();
 }
 function start(c){sound?.unlock();void run(()=>newMatch(c))}
@@ -391,19 +437,21 @@ function syncOdds(reset=false){
  render();
 }
 $("new").addEventListener("click",()=>start(config()));
-for(const id of ["mode","coveredOpponent","startType","side","level","rule","control"])$(id).addEventListener("change",()=>{rulesUI();syncOdds()});
+for(const id of ["mode","coveredOpponent","startType","side","level","rule","control","execution"])$(id).addEventListener("change",()=>{rulesUI();syncOdds()});
  $("oddsGiver").addEventListener("change",()=>syncOdds(true));
  $("oddsReset").addEventListener("click",()=>syncOdds(true));
 $("flip").addEventListener("click",()=>{if(!e)return;flipped=!flipped;e.dt_flip(+flipped);render()});
 function command(op,extra={}){
  if(review!==null||editing||studyLine!==null||attempt&&(attempt.mode!=="self_solve"||attempt.phase!=="active"))return;
- closeMatchForBoard();sound?.unlock();void run(async()=>{const r=await host.command(snap(),op,extra);requireReceipt(r);await loadState();if(op==="undo")sound?.sfx(6);else if(op==="answer_draw"&&extra.accept&&snap()?.status==="finished")sound?.sfx(10);if(op==="resume")await playMachine()},{refresh:true});
+ closeMatchForBoard();sound?.unlock();void run(async()=>{if(isLocal()){
+  const next=await localGame.command(op);setLocalMatch(next);if(op==="undo")sound?.sfx(6);if(op==="resume")await playMachine();return;
+ }const r=await host.command(snap(),op,extra);requireReceipt(r);await loadState();if(op==="undo")sound?.sfx(6);else if(op==="answer_draw"&&extra.accept&&snap()?.status==="finished")sound?.sfx(10);if(op==="resume")await playMachine()},{refresh:true});
 }
 $("pause").addEventListener("click",()=>command(snap()?.status==="paused"?"resume":"pause"));
 $("undo").addEventListener("click",()=>command("undo"));
 $("exportJournal").addEventListener("click",()=>{
  if(busy||!ready||attempt||review!==null||studyLine!==null)return;
- const text=formatJournal(snap(),covered);
+ const text=isLocal()?formatLocalJournal(match):formatJournal(snap(),covered);
  if(!text)return;
  const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
  const link=document.createElement("a");
@@ -416,6 +464,7 @@ $("accept").addEventListener("click",()=>command("answer_draw",{accept:true}));
 $("decline").addEventListener("click",()=>command("answer_draw",{accept:false}));
 $("resign").addEventListener("click",()=>{if(confirm("Anh/chị chắc chắn muốn xin thua ván này?"))command("resign")});
 $("requestHint").addEventListener("click",async()=>{if(review!==null||editing||studyLine!==null||attempt&&(attempt.mode!=="self_solve"||attempt.phase!=="active"))return;closeMatchForBoard();let text;await run(async()=>{let reply;
+ if(isLocal()){text=await localGame.search({hint:true});return;}
  if(attempt){
   const marked=await host.attemptCommand(attempt,{op:"hint",level:"move"});requireReceipt(marked.receipt);attempt=marked.attempt;
   reply=await host.request({op:"attempt_hint",attempt_id:attempt.attempt_id});
@@ -431,12 +480,23 @@ $("musicVolume").addEventListener("input",()=>{prefs.musicVolume=+$("musicVolume
 $("musicNext").addEventListener("click",()=>{sound?.music.unlock();sound?.music.next()});
 $("voiceEnabled").addEventListener("change",()=>{sound?.unlock();prefs.voiceEnabled=$("voiceEnabled").checked;if(!prefs.voiceEnabled)sound?.reset();save()});
 function makeButton(text,handler){const b=document.createElement("button");b.type="button";b.textContent=text;b.addEventListener("click",handler);return b}
-const refreshSaved=()=>void run(async()=>{
+async function showLocalSaved(){
+ const saved=await localGame.list();latestLocal=saved[0]||null;
+ $("savedList").replaceChildren(...saved.map(r=>{
+  const row=document.createElement("div");row.className="pair";row.dataset.localId=r.id;
+  const title="Trên thiết bị · "+(labels[r.level]||r.level)+" · "+r.moves.length+" nước";
+  const remove=makeButton("Xóa",()=>{if(!confirm("Xóa riêng ván đã lưu này khỏi thiết bị? Không thể hoàn tác; nếu tab khác đang mở ván thì không thể tiếp tục."))return;void run(async()=>{await localGame.remove(r.id,r.rev);if(isLocal()&&snap()?.match_id===r.id){match=null;review=null;localInterrupted=false;}await showLocalSaved();});});remove.className="quiet-key";remove.setAttribute("aria-label","Xóa ván: "+title);
+  row.append(makeButton(title,()=>void run(()=>openLocal(r.id))));row.append(remove);return row;
+ }));
+ if(!saved.length)$("savedList").textContent="Chưa có ván lưu trên thiết bị";
+}
+const refreshSaved=()=>void run(showLocalSaved);
+const refreshHostSaved=()=>void run(async()=>{
  const all=await host.request({op:"list"}),co=await host.request({op:"list_co_up"}),puzzles=await host.request({op:"attempts"});
  const ids=new Set(puzzles.map(p=>p.match_id));const rows=all.filter(x=>!ids.has(x.match_id));
- $("savedList").replaceChildren(...[...rows.map(x=>[x,false]),...co.map(x=>[x,true])].map(([x,cov])=>makeButton((cov?"Cờ úp"+(x.engine?" · Đấu máy "+(labels[x.engine.level]||""):" · Tại chỗ"):x.setup.ruleset)+" · "+x.ply+" nước · "+(labels[x.status]||x.status),()=>void run(async()=>{if(snap()?.match_id!==x.match_id)await parkCurrentMatch();const next=await host.state(x.match_id,cov);sound.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;match=null;flipped=next.engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);setMatch(next,cov);$("savedPanel").open=false;await playMachine()}))));
+ $("savedList").replaceChildren(...[...rows.map(x=>[x,false]),...co.map(x=>[x,true])].map(([x,cov])=>makeButton((cov?"Cờ úp"+(x.engine?" · Đấu máy "+(labels[x.engine.level]||""):" · Tại chỗ"):x.setup.ruleset)+" · "+x.ply+" nước · "+(labels[x.status]||x.status),()=>void run(async()=>{if(snap()?.match_id!==x.match_id)await parkCurrentMatch();const next=await host.state(x.match_id,cov);localGame.invalidate();sound.reset();attempt=null;clearStudy();screen="game";lastFocusedScreen=null;editing=null;e.dt_setup_clear();$("startType").value="normal";$("oddsPanel").hidden=true;match=null;flipped=next.engine?.side==="red";focus=flipped?4:85;e.dt_flip(+flipped);setMatch(next,cov);$("savedPanel").open=false;await playMachine()}))));
  if(!rows.length&&!co.length)$("savedList").textContent="Chưa có ván lưu";
-});$("refreshSaved").addEventListener("click",refreshSaved);
+});$("refreshSaved").addEventListener("click",refreshSaved);$("refreshHostSaved").addEventListener("click",refreshHostSaved);
 const para=text=>{const p=document.createElement("p");p.textContent=text;return p;};
 const refreshProfile=()=>void run(async()=>{
  profile=await host.request({op:"profile"});const band=profile.estimate?.band,items=[para((labels[band]||"Đang làm quen")+" · "+profile.games_assessed+" ván đã chấm · "+profile.challenge_points+" điểm cờ thế")];
@@ -456,8 +516,11 @@ function openSetup(mode){
 $("menuMachine").addEventListener("click",()=>openSetup("machine"));
 $("menuLocal").addEventListener("click",()=>openSetup("local"));
 $("menuCovered").addEventListener("click",()=>openSetup("covered"));
-$("menuQuick").addEventListener("click",()=>start({mode:"machine",side:prefs.side,level:prefs.level,rule:prefs.rule,control:prefs.control,startType:"normal"}));
-$("menuContinue").addEventListener("click",()=>{if(busy||!snap())return;if(snap().status==="paused"&&(!attempt||attempt.phase==="active"&&attempt.mode==="self_solve")){
+$("menuQuick").addEventListener("click",()=>{const c={mode:"machine",side:prefs.side,level:prefs.level,rule:prefs.rule,control:prefs.control,startType:"normal"};c.execution=canPlayLocal(c)&&prefs.execution!=="host"?"device":"host";start(c)});
+$("localEngineStop").addEventListener("click",()=>{if(localThinking&&isLocal()){localGame.cancel();localInterrupted=true;}});
+$("localEngineRetry").addEventListener("click",()=>void run(()=>playMachine()));
+addEventListener("pagehide",()=>localGame.cancel());
+$("menuContinue").addEventListener("click",()=>{if(busy)return;if(!snap()&&latestLocal){void run(()=>openLocal(latestLocal.id));return;}if(!snap())return;if(isLocal()){void run(()=>openLocal(snap().match_id));return;}if(snap().status==="paused"&&(!attempt||attempt.phase==="active"&&attempt.mode==="self_solve")){
   void run(async()=>{const r=await host.command(snap(),"resume");requireReceipt(r);screen="game";await loadState();await playMachine();},{refresh:true});
  }else{screen="game";render();}
 });
@@ -465,6 +528,7 @@ function goHome(){
  if(!ready||busy||screen==="menu")return;
  void run(async()=>{
   if(screen==="game")await parkCurrentMatch();
+  if(isLocal())localGame.cancel();
   editing=null;e.dt_setup_clear();clearStudy();review=null;e.dt_remote_review(-1);screen="menu";
  },{refresh:true});
 }
@@ -520,7 +584,7 @@ for(const id of ["puzzleSearch","puzzleDifficulty"])$(id).addEventListener(id===
 $("morePuzzles").addEventListener("click",()=>{catalogLimit+=48;renderCatalog();});
 async function installAttempt(next){
  if(!next?.attempt_id||!next?.state)throw new Error("Host chưa có lượt giải");
- attempt=next;editing=null;clearStudy();review=null;covered=false;e.dt_setup_clear();sound.reset();
+ localGame.invalidate();attempt=next;editing=null;clearStudy();review=null;covered=false;e.dt_setup_clear();sound.reset();
  $("puzzleResult").replaceChildren();$("studyResult").replaceChildren();
  screen="game";lastFocusedScreen=null;flipped=false;focus=85;e.dt_flip(0);match=null;
  setMatch(await host.state(next.state.match_id,false),false);
@@ -558,7 +622,7 @@ function moveReport(report){
  }return items;
 }
 async function fetchGameReport(){
- const s=snap(),subject=$("analysisSide").value;if(!s||s.status!=="finished"||covered||attempt||machine()?.side===subject)return;
+ const s=snap(),subject=$("analysisSide").value;if(isLocal()||!s||s.status!=="finished"||covered||attempt||machine()?.side===subject)return;
  const request={match_id:s.match_id,subject};
  let report=await host.request({op:"game_report",...request});
  if(!report){$("gameResult").textContent="Đang đánh giá bằng engine thật…";report=await host.request({op:"review_game",...request});}
@@ -632,12 +696,13 @@ async function initialise(){
  if(initialised)return;
  e=await openEngine();sound=new SoundDesk(e,prefs,save,$("voiceStatus"),$("musicStatus"));applySetup(prefs);$("boardMaterial").value=prefs.board;$("pieceMaterial").value=prefs.piece;e.dt_materials(prefs.board,prefs.piece);theme();
  $("cueVolume").value=prefs.cueVolume;$("cueLevel").textContent=prefs.cueVolume+"%";$("voiceVolume").value=prefs.voiceVolume;$("voiceLevel").textContent=prefs.voiceVolume+"%";$("voiceEnabled").checked=prefs.voiceEnabled;$("musicEnabled").checked=prefs.musicEnabled;$("musicVolume").value=String(prefs.musicVolume);$("musicLevel").textContent=prefs.musicVolume+"%";
+ try{latestLocal=(await localGame.list())[0]||null;}catch{/* local persistence will fail closed if chosen */}
  initialised=true;
 }
-async function connectOrRecover(){
- if(connecting||busy||ready)return;
+async function connectOrRecover(retryHost=false){
+ if(connecting||busy||ready&&!retryHost)return;
  connecting=true;busy=true;showNotice(null);$("menuStatus").textContent="Đang mở kỳ đài…";render();
- const reconnect=host.connected;
+ const reconnect=retryHost&&host.connected;
  try{
   await initialise();
   if(reconnect){
@@ -646,8 +711,8 @@ async function connectOrRecover(){
    await host.request({op:"capabilities"});
    await loadState();
    if(snap()?.status==="active"&&machineTurn())await playMachine();
-  }else{
-   const connection=await host.connect();publicIntake=connection.public_intake===true;
+  }else if(retryHost){
+   await ensureHost();
   }
   ready=true;pollFailures=0;$("loading").hidden=true;
   if(reconnect)showNotice("Đã kết nối lại. Kiểm tra ván hiện tại hoặc Ván đã lưu trước khi thực hiện lại thao tác.");
@@ -661,6 +726,6 @@ async function connectOrRecover(){
 }
 $("connectionRetry").addEventListener("click",()=>{
  if(notice?.expired){location.reload();return;}
- void connectOrRecover();
+ void connectOrRecover(true);
 });
 await connectOrRecover();

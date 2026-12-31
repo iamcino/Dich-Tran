@@ -33,3 +33,14 @@ export function formatJournal(snapshot,covered=false){
  lines.push("Tọa độ nước đi, theo thứ tự (không phải PGN hay tệp khôi phục ván):",...moves.map((m,i)=>(i+1)+". "+m));
  return lines.join("\n")+"\n";
 }
+
+// Local export is a small human-readable journal, not a Host receipt or restore file.
+export function formatLocalJournal(match){
+ if(match?.source!=="local_device_unverified"||match.verified_by_host!==false)return null;
+ const s=match.snapshot,model=match.engine?.model;
+ if(s?.ruleset!=="casual-v1"||typeof model!=="string"||!(/^net-[a-z0-9-]{1,80}$/).test(model))return null;
+ const provenance="Nguồn: Trên thiết bị, chưa được Host xác minh. Không xếp hạng hoặc đóng góp.\nModel: "+model+"\n";
+ if(s.status==="finished"){const text=formatJournal(s,false);return text?text.replace("DỊCH TRẬN · KỲ PHỔ\n","DỊCH TRẬN · KỲ PHỔ\n"+provenance):null;}
+ if(match.local_read_only!==true||s.status!=="paused"||!Array.isArray(s.history)||s.history.length!==s.ply||s.history.some(m=>typeof m!=="string"||!(/^[a-i][0-9][a-i][0-9]$/).test(m)))return null;
+ return "DỊCH TRẬN · KỲ PHỔ BẢN CŨ\n"+provenance+"Ván chưa kết thúc, bản máy cũ chỉ xem và xuất.\nLuật: Phổ thông\nThế bắt đầu: khai cuộc chuẩn.\nSố nước: "+s.ply+"\n"+s.history.map((m,i)=>(i+1)+". "+m).join("\n")+"\n";
+}
