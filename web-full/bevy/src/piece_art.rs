@@ -153,7 +153,11 @@ pub fn face_maps(finish: Finish, red: bool, mask: &[f32]) -> Maps {
 }
 pub fn ceramic_body(red: bool) -> Vec<u8> {
     let enamel = if red { [171, 55, 39] } else { [61, 123, 184] };
-    let stoneware = if red { [244, 234, 215] } else { [219, 235, 243] };
+    let stoneware = if red {
+        [244, 234, 215]
+    } else {
+        [219, 235, 243]
+    };
     let mut out = vec![255u8; 4 * 64 * 4];
     for y in 0..64 {
         let v = y as f32 / 63.;

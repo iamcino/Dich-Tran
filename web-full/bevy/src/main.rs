@@ -690,7 +690,11 @@ fn setup(
                     rgb(p.base)
                 },
                 base_color_texture: glaze,
-                perceptual_roughness: if piece == Finish::Porcelain { 0.42 } else { p.roughness },
+                perceptual_roughness: if piece == Finish::Porcelain {
+                    0.42
+                } else {
+                    p.roughness
+                },
                 metallic: p.metallic,
                 ..default()
             })
@@ -714,7 +718,9 @@ fn setup(
             );
             mats.add(StandardMaterial {
                 base_color_texture: Some(t),
-                normal_map_texture: Some(face_normals[usize::from(piece == Finish::Porcelain)].clone()),
+                normal_map_texture: Some(
+                    face_normals[usize::from(piece == Finish::Porcelain)].clone(),
+                ),
                 metallic_roughness_texture: Some(mr),
                 perceptual_roughness: 1.,
                 metallic: 1.,
