@@ -2,12 +2,20 @@
 //! từng quân có thể lật ra. Xét đủ mọi khả năng thì đắt, nên trước hết thử với một quân "giá trung
 //! bình", chỉ nước nào có vẻ hơn mới xét từng khả năng.
 
-use std::time::Instant;
+use std::{
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Instant,
+};
 
 use dt_rules::Move;
 
 use super::{
     eval::{WEIGHTS, Weights},
+    net::{Eye, Net},
     view::{BLUR, Cycle, DARK, View, code},
 };
 use crate::{
@@ -22,6 +30,9 @@ const INFINITY: i32 = 30_000;
 /// Khi lấy trung bình, thắng chắc cũng chỉ tính bằng chừng này, để một khả năng hiếm không át hết.
 const MOST: i32 = 3_000;
 const DEEPEST: usize = 64;
+/// Logarit tự nhiên nhân 100.
+static LOG: LazyLock<[i32; DEEPEST]> =
+    LazyLock::new(|| std::array::from_fn(|i| ((i.max(1) as f64).ln() * 100.0) as i32));
 const CLOCK_PERIOD: u64 = 1_024;
 
 /// Các con số của cách tìm, để đo từng thứ bằng ván đấu.
@@ -39,6 +50,15 @@ pub struct Knobs {
     pub pass_less: i32,
     /// Khả năng lật có xác suất dưới một phần này thì tìm nông thêm một lượt. 0 là tắt.
     pub rare: i32,
+    /// Ở nút hẹp còn nông, chỉ xét chừng này nước yên tĩnh, cộng thêm bình phương độ sâu. 0 là tắt.
+    pub late: i32,
+    /// Ở nút hẹp còn nông, bỏ nước yên tĩnh khi điểm tĩnh cộng chừng này mỗi độ sâu vẫn chưa tới
+    /// cửa sổ. 0 là tắt.
+    pub futile: i32,
+    /// Bớt độ sâu của nước xét sau theo tích hai logarit, tính bằng phần trăm. 0 là bậc thang cũ.
+    pub slope: i32,
+    /// Chưa có nước gợi ý thì tìm nông hơn một lượt, từ độ sâu này. 0 là tắt.
+    pub hintless: i32,
 }
 
 impl Default for Knobs {
@@ -51,6 +71,10 @@ impl Default for Knobs {
             margin: 90,
             pass_less: 3,
             rare: 0,
+            late: 0,
+            futile: 0,
+            slope: 0,
+            hintless: 0,
         }
     }
 }
@@ -65,6 +89,10 @@ pub fn change(knobs: &mut Knobs, weights: &mut Weights, name: &str, value: i32) 
         "margin" => knobs.margin = value,
         "pass_less" => knobs.pass_less = value,
         "rare" => knobs.rare = value,
+        "late" => knobs.late = value,
+        "futile" => knobs.futile = value,
+        "slope" => knobs.slope = value,
+        "hintless" => knobs.hintless = value,
         "advisor" => weights.advisor = value,
         "elephant" => weights.elephant = value,
         "dark" => weights.dark = value,
@@ -91,6 +119,8 @@ pub struct Searcher {
     table: Table,
     pub knobs: Knobs,
     pub weights: Weights,
+    /// Thiếu mạng thì chấm bằng giá quân.
+    pub net: Option<Arc<Net>>,
 }
 
 impl Searcher {
@@ -100,6 +130,7 @@ impl Searcher {
             table: Table::new(hash),
             knobs: Knobs::default(),
             weights: WEIGHTS,
+            net: None,
         }
     }
 
@@ -139,13 +170,19 @@ impl Searcher {
             None => view.legal_moves(),
         };
         let &first = moves.first()?;
-        let mut run = Run {
+        let forced = moves.len() == 1 && only.is_none();
+        let done = AtomicBool::new(false);
+        let (table, started) = (&self.table, Instant::now());
+        let begin = || Run {
             view: view.weighed(self.weights),
-            table: &mut self.table,
+            eye: Eye::new(view),
+            net: self.net.as_deref(),
+            table,
             knobs: self.knobs,
             limits,
             cancel,
-            started: Instant::now(),
+            done: &done,
+            started,
             nodes: 0,
             stopped: false,
             only,
@@ -154,44 +191,43 @@ impl Searcher {
             history: vec![0; super::view::CODES * 90],
             buffers: vec![Vec::new(); DEEPEST + 2],
         };
-        let mut best = Best {
-            mv: first,
-            value: 0,
-            depth: 0,
-            nodes: 0,
-        };
-        for depth in 1..=limits.depth.min(DEEPEST as u32 / 2) {
-            let value = run.widen(depth as i32, best.value);
-            // Vòng dở luôn thử nước tốt nhất của vòng trước đầu tiên.
-            if let Some((value, mv)) = run.root.filter(|r| r.0 > -INFINITY) {
-                best.mv = mv;
-                best.value = value;
+        let best = thread::scope(|scope| {
+            // Cả khi luồng chính lỗi, luồng phụ vẫn phải dừng.
+            let _done = Done(&done);
+            for index in 1..limits.threads {
+                let begin = &begin;
+                // Luồng phụ chỉ giúp qua bảng nhớ chung. Nơi không mở được luồng thì luồng chính tìm
+                // một mình.
+                let _ = thread::Builder::new()
+                    .name("cino-co-up-phu".into())
+                    .spawn_scoped(scope, move || {
+                        begin().deepen(1 + index as i32 % 2, forced, |_| {});
+                    });
             }
-            best.nodes = run.nodes;
-            if run.stopped {
-                break;
-            }
-            best.value = value;
-            best.depth = depth;
-            on_depth(&best);
-            let late = limits
-                .time
-                .is_some_and(|t| run.started.elapsed() > t * 3 / 5);
-            let forced = moves.len() == 1 && only.is_none();
-            if forced || value.abs() >= WIN_BOUND || late {
-                break;
-            }
-        }
+            begin().deepen(1, forced, &mut on_depth)
+        });
         (!cancel.is_cancelled()).then_some(best)
+    }
+}
+
+/// Báo cho luồng phụ dừng khi luồng chính xong.
+struct Done<'a>(&'a AtomicBool);
+
+impl Drop for Done<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
 struct Run<'a> {
     view: View,
-    table: &'a mut Table,
+    eye: Eye,
+    net: Option<&'a Net>,
+    table: &'a Table,
     knobs: Knobs,
     limits: Limits,
     cancel: &'a CancelToken,
+    done: &'a AtomicBool,
     started: Instant,
     nodes: u64,
     stopped: bool,
@@ -205,6 +241,39 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
+    /// Tìm sâu dần từ độ sâu `from`. `forced` là chỉ có một nước để đi.
+    fn deepen(mut self, from: i32, forced: bool, mut on_depth: impl FnMut(&Best)) -> Best {
+        let mut best = Best {
+            mv: self.root.expect("mới dựng").1,
+            value: 0,
+            depth: 0,
+            nodes: 0,
+        };
+        for depth in from..=(self.limits.depth.min(DEEPEST as u32 / 2) as i32).max(from) {
+            let value = self.widen(depth, best.value);
+            // Vòng dở luôn thử nước tốt nhất của vòng trước đầu tiên.
+            if let Some((value, mv)) = self.root.filter(|r| r.0 > -INFINITY) {
+                best.mv = mv;
+                best.value = value;
+            }
+            best.nodes = self.nodes;
+            if self.stopped {
+                break;
+            }
+            best.value = value;
+            best.depth = depth as u32;
+            on_depth(&best);
+            let late = self
+                .limits
+                .time
+                .is_some_and(|t| self.started.elapsed() > t * 3 / 5);
+            if forced || value.abs() >= WIN_BOUND || late {
+                break;
+            }
+        }
+        best
+    }
+
     fn widen(&mut self, depth: i32, last: i32) -> i32 {
         let mut width = 40;
         let (mut alpha, mut beta) = if depth >= 4 && last.abs() < WIN_BOUND {
@@ -245,6 +314,7 @@ impl Run<'_> {
         self.stopped = self.nodes >= self.limits.nodes
             || look
                 && (self.cancel.is_cancelled()
+                    || self.done.load(Ordering::Relaxed)
                     || self
                         .limits
                         .time
@@ -292,7 +362,9 @@ impl Run<'_> {
             }
         }
         let hint = known.and_then(|e| e.mv());
-        let guess = self.view.evaluate();
+        let guess = self.evaluate();
+        let hopeless = hint.is_none() && self.knobs.hintless > 0 && depth >= self.knobs.hintless;
+        let depth = depth - i32::from(hopeless);
         if narrow && !check && ply > 0 && beta.abs() < WIN_BOUND {
             if self.knobs.margin > 0 && depth <= 5 && guess - self.knobs.margin * depth >= beta {
                 return guess;
@@ -328,6 +400,13 @@ impl Run<'_> {
             let (_, mv) = moves[index];
             let flips = self.view.flips(mv);
             let quiet = self.view.board[usize::from(mv.to())] == 0;
+            if narrow && quiet && !check && ply > 0 && best > -WIN_BOUND && depth <= 6 {
+                let many = self.knobs.late > 0 && tried >= self.knobs.late + depth * depth;
+                let poor = self.knobs.futile > 0 && guess + self.knobs.futile * depth <= alpha;
+                if many || poor {
+                    continue;
+                }
+            }
             let blur = BLUR * self.view.turn.sign();
             self.view.make(mv, if flips { blur } else { 0 });
             if self.view.exposed() {
@@ -339,8 +418,12 @@ impl Run<'_> {
             let next = depth - 1;
             let mut less = 0;
             if self.knobs.reductions && depth >= 3 && tried > 3 && quiet && !check && !checks {
-                less = 1 + i32::from(tried > 8) + i32::from(tried > 20 && depth >= 6)
-                    - i32::from(!narrow);
+                less = match self.knobs.slope {
+                    0 => 1 + i32::from(tried > 8) + i32::from(tried > 20 && depth >= 6),
+                    slope => {
+                        slope * LOG[depth as usize] * LOG[(tried as usize).min(63)] / 1_000_000
+                    }
+                } - i32::from(!narrow);
                 less = less.clamp(0, next - 1);
             }
             let mut value;
@@ -465,7 +548,7 @@ impl Run<'_> {
         let check = self.view.in_check();
         let mut best = -INFINITY;
         if !check || run > 6 {
-            best = self.view.evaluate();
+            best = self.evaluate();
             if best >= beta || ply > DEEPEST || run > 8 {
                 return best;
             }
@@ -516,6 +599,14 @@ impl Run<'_> {
             return ply as i32 - WIN;
         }
         best
+    }
+
+    fn evaluate(&mut self) -> i32 {
+        let plain = self.view.evaluate();
+        match self.net {
+            Some(net) => plain + self.eye.correction(net, &self.view),
+            None => plain,
+        }
     }
 
     /// Giá để xếp thứ tự bắt quân.

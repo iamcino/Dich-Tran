@@ -3,9 +3,15 @@
 //! Mọi thứ ở đây chỉ dùng [`View`], tức đúng những gì ghế của máy được thấy. Quân chưa lật là gì thì
 //! máy không biết, nên không gài bằng nước lật quân: kết quả của nước đó còn tùy may rủi.
 
+use std::sync::Arc;
+
 use dt_rules::Move;
 
-use super::{Best, Searcher, View, search::WIN_BOUND};
+use super::{
+    Best, Searcher, View,
+    net::{Net, bundled},
+    search::WIN_BOUND,
+};
 use crate::{CancelToken, Limits, gentle::Manner};
 
 /// Nước gài được kém nước hay nhất nhiều nhất chừng này khi đối phương trả lời đúng.
@@ -63,11 +69,19 @@ pub struct Player {
 impl Player {
     /// `hash` là số byte của bảng nhớ.
     pub fn new(hash: usize) -> Self {
-        Self {
+        let mut player = Self {
             searcher: Searcher::new(hash),
             glancer: Searcher::new(1 << 20),
             foe: Foe::default(),
-        }
+        };
+        player.use_net(Some(bundled()));
+        player
+    }
+
+    /// Đổi mạng chấm thế, `None` là chấm bằng giá quân.
+    pub fn use_net(&mut self, net: Option<Arc<Net>>) {
+        self.searcher.net.clone_from(&net);
+        self.glancer.net = net;
     }
 
     /// Nước vừa sức, theo `manner`. `luck` quyết định có lơ là hay không, nên đi lại thì vẫn ra
@@ -149,7 +163,8 @@ impl Player {
             time: limits
                 .time
                 .map(|time| time * SHARE as u32 / 300 / checks as u32),
-            ..limits
+            // Lần tìm quá ngắn thì mở thêm luồng chỉ tốn giờ.
+            threads: 1,
         };
         // Tìm nông thì điểm khác tìm sâu, nên chỉ so với nước hay nhất khi nhìn cùng ngân sách này.
         let base = self

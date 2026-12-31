@@ -24,6 +24,7 @@ use dt_rules::{Color, Move, Pace, Position, Ruleset, Terms, Winner};
 
 mod arena;
 mod breaks;
+mod covered;
 mod deepen;
 mod exam;
 mod glance;
@@ -141,6 +142,7 @@ fn main() -> ExitCode {
         ["deepen", side, nodes, seconds, seed, dir, ref files @ ..] if !files.is_empty() => {
             deepen::run(side, nodes, seconds, seed, dir, files)
         }
+        ["covered", ref rest @ ..] => covered::run(rest),
         ["glance", engine, seed, dir, ref files @ ..] if !files.is_empty() => {
             glance::run(engine, seed, dir, files)
         }
