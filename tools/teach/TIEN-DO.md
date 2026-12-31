@@ -782,6 +782,8 @@ Soi bằng `perf` (đồng hồ CPU, không cần quyền gì) thấy ba chỗ p
 48 thế, 400.000 nút, máy yên: CPU 31,5 giây còn 25,3 giây, **nhanh hơn 1,245 lần, nước, điểm, độ sâu và số nút y hệt ở cả 48 thế**. So bằng
 `nhanh.py`: hai bản xen kẽ, đo thời gian CPU chứ không đo đồng hồ.
 
+Đấu thật ở 0,1 giây với bản trong ứng dụng, cùng mạng, 100 khai cuộc đổi màu, một nhân: luật thường **35-145-20**, luật thi đấu **52-123-25**.
+
 Chưa hơn: `quiet_late=1` (1%, mà đổi cả nước đi), bảng hướng tính sẵn cho `cheapest` (1%).
 
 ### Mạng của đợt này
