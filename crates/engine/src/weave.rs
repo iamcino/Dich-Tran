@@ -123,6 +123,9 @@ pub(crate) struct Mood {
     /// Điểm của mình ở lượt trước.
     value: i32,
     guess: i32,
+    /// Đã xem đối phương đi mấy nước, và sau mấy nước thì thôi đoán theo `guess`. 0 là đoán mãi.
+    watched: i32,
+    doubt: i32,
     /// Chắc tới đâu rằng ô này là chỗ yếu của đối phương.
     weak: [i32; 90],
     /// Những ai đã thấy chỗ yếu đó.
@@ -150,6 +153,8 @@ impl Default for Mood {
             heat: 0,
             value: 0,
             guess: 0,
+            watched: 0,
+            doubt: 0,
             weak: [0; 90],
             seen_by: [0; 90],
             checked: false,
@@ -175,6 +180,7 @@ impl Mood {
             self.voted[index] += 1;
             self.right[index] += i32::from(value >= before - NOISE / 2);
         }
+        self.watched += 1;
         // Nước gần đây nặng hơn, để đối phương đổi sức giữa ván là thấy ngay.
         for number in self.asked.iter_mut().chain(&mut self.lost) {
             *number -= *number / 12;
@@ -192,7 +198,13 @@ impl Mood {
             self.asked.iter().sum::<i32>(),
             self.lost.iter().sum::<i32>(),
         );
-        let shown = (lost / CARELESS * 1024 + 8 * UNIT * self.guess) / (asked + 8 * UNIT);
+        // Lời đoán ban đầu nhạt dần, nếu không thì người không sai nước nào vẫn bị coi là hay sai.
+        let prior = if self.doubt > 0 {
+            8 * UNIT * (self.doubt - self.watched).max(0) / self.doubt
+        } else {
+            8 * UNIT
+        };
+        let shown = (lost / CARELESS * 1024 + prior * self.guess) / (asked + prior).max(1);
         let shown = shown.min(1024);
         // Sai những chỗ rẻ mà cứ né được bẫy thì có khi là giả heo ăn thịt hổ, đừng liều theo.
         (shown * (8 * self.bitten + 8) / (self.baits + 8)).min(1024)
@@ -220,7 +232,15 @@ impl Mood {
     /// hơn thì mới ghét hòa, đang kém thì hòa là tốt.
     pub(crate) fn tuned(&self, mut options: Options, ripe: bool) -> Options {
         let tune = &mut options.tune;
-        tune.trap = self.scaled(tune.trap).max(2);
+        if self.doubt > 0 {
+            // Người không sai thì gài chỉ tốn thời gian: trả gần hết lại cho cách tìm chính.
+            let careless = self.careless();
+            tune.trap = tune.trap * (64 + careless * 15 / 16) / 1024;
+            tune.strike = tune.strike * (512 + careless / 2) / 1024;
+        } else {
+            tune.trap = self.scaled(tune.trap);
+        }
+        tune.trap = tune.trap.max(2);
         tune.strike = if ripe { tune.strike } else { 0 };
         tune.dislike_draw = match self.value {
             ..=-50 => 0,
@@ -349,6 +369,7 @@ impl Run<'_> {
         let foe = foe.get_or_insert_with(|| Box::new(Foe::new()));
         foe.watch(self.position(), self.terms(), value, tune.trap_gain);
         foe.mood.guess = tune.guess;
+        foe.mood.doubt = tune.doubt;
         if value.abs() >= MATE_BOUND || depth < 8 {
             return;
         }

@@ -50,7 +50,7 @@ tune! {
     /// Bỏ nước yên tĩnh để mất hơn chừng này, nhân bình phương độ sâu.
     swap_quiet = 19, 0, 120;
     /// Bảng chưa có nước thì tìm nông hơn một lượt, từ độ sâu này.
-    no_hint = 0, 0, 10;
+    no_hint = 6, 0, 10;
     /// Kéo dài nước hay hơn hẳn các nước khác, từ độ sâu này.
     single = 0, 0, 12;
     /// Cách điểm trong bảng chừng này mỗi độ sâu, phần 16.
@@ -110,7 +110,7 @@ tune! {
     /// Cắt theo độ sâu đã giảm thay vì độ sâu của nút.
     prune_reduced = 0, 0, 1;
     /// Chỉ ghi nước hay vào bảng khi nó thật sự vượt cửa sổ.
-    hint_low = 0, 0, 1;
+    hint_low = 1, 0, 1;
     /// Thưởng nước trong bảng khi nó gây cắt ngay, phần 1024.
     praise_known = 0, 0, 1024;
     /// Giảm độ sâu ngay từ nước thứ hai và độ sâu 2.
@@ -140,7 +140,19 @@ tune! {
     /// Chỉ xếp hạng nước yên tĩnh khi đã thử hết nước bắt quân có lời.
     quiet_late = 0, 0, 1;
     /// Tìm lại sâu hơn một lượt khi nước giảm hóa ra hơn hẳn.
-    deeper = 0, 0, 150;
+    deeper = 40, 0, 150;
+    /// Bảng có cận dưới hơn cửa sổ chừng này, nông hơn nhiều nhất bốn lượt, thì cắt luôn.
+    near_sure = 0, 0, 600;
+    /// Nút bị tìm nông đi từ chừng này lượt mà đối phương không khá lên thì tìm sâu lại một lượt.
+    back_deep = 3, 0, 5;
+    /// Nút bị tìm nông mà nước trước làm đối phương kém đi quá chừng này thì bớt thêm một lượt.
+    back_less = 0, 0, 500;
+    /// Bỏ nước bắt quân khi cộng cả quân bắt được vẫn kém cửa sổ hơn chừng này mỗi độ sâu.
+    take_gap = 0, 0, 300;
+    /// Bớt giảm độ sâu khi điểm tĩnh ở đây hay sai, phần 1024 của một lượt cho mỗi 64 điểm bù.
+    late_unsure = 0, 0, 2048;
+    /// Ở nhánh chính, có nước vượt cửa sổ rồi thì các nước sau tìm nông đi chừng này.
+    raise_less = 0, 0, 3;
     /// Gài: phần trăm thời gian dành để tìm nước gài, sau khi đã tìm xong nước hay nhất. 0 là không
     /// gài. Xem `trap.rs`.
     trap = 0, 0, 40;
@@ -199,6 +211,9 @@ tune! {
     shape_heavy = 4, 0, 12;
     /// Chưa thấy gì về đối phương thì đoán họ hay sai tới đâu, từ 0 là chắc tay tới 1024.
     guess = 0, 0, 1024;
+    /// Sau chừng này nước của đối phương thì chỉ tin những gì họ đã đi, thôi đoán theo `guess`. 0 là
+    /// đoán mãi.
+    doubt = 0, 0, 40;
     /// Nước yên tĩnh lùi về phía mình thì giảm độ sâu ít hơn, tính bằng phần 1024 của một lượt.
     retreat = 0, 0, 2048;
     /// Được kém thêm nhiều nhất chừng này khi mình đang thua.
