@@ -459,13 +459,15 @@ impl Table {
         let mut limits = Job::limits(seat.pace(scale));
         let clock = game.clock.map(|clock| clock.save(now));
         limits.time = limits.time.map(|most| engine::time_for(most, clock));
+        let manner = seat.manner(scale);
+        limits.threads = engine::threads(manner.is_none()).get().into();
         let job = Job {
             search_id: engine::search_id()?,
             match_id: game.id.clone(),
             rev: game.rev,
             state: Box::new(game.snapshot(viewer).map_err(HostError::Corrupt)?),
             limits,
-            manner: seat.manner(scale),
+            manner,
             cunning: seat.strength.is_some(),
             cancel: CancelToken::default(),
         };

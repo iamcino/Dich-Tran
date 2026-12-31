@@ -52,12 +52,14 @@ static KEYS: LazyLock<Keys> = LazyLock::new(|| {
 
 /// Điều cần để hoàn tác một nước và để xét lặp.
 #[derive(Clone, Copy)]
-struct Past {
+pub(super) struct Past {
     key: u64,
-    mv: Move,
-    moved: i8,
-    captured: i8,
-    unseen: [[u8; 6]; 2],
+    pub(super) mv: Move,
+    pub(super) moved: i8,
+    /// Quân đứng ở ô đến sau nước này.
+    pub(super) now: i8,
+    pub(super) captured: i8,
+    pub(super) unseen: [[u8; 6]; 2],
     generals: [u8; 2],
     quiet: u32,
     /// Số nước liền trước chỉ dời quân đã lật và không ăn, nên có thể đi ngược lại.
@@ -78,7 +80,7 @@ pub struct View {
     /// Điểm các quân đã rõ, dương nghiêng Đỏ.
     pub(super) score: i32,
     key: u64,
-    past: Vec<Past>,
+    pub(super) past: Vec<Past>,
     weights: Weights,
 }
 
@@ -161,6 +163,24 @@ impl View {
         self.turn
     }
 
+    /// Các nước đã đi như bên này thấy: nước, quân vừa lật, và quân úp vừa bị ăn nếu bên này biết.
+    pub fn story(&self) -> Vec<(Move, Option<i8>, Option<i8>)> {
+        let after = self.past.iter().skip(1).map(|past| &past.unseen);
+        let after = after.chain([&self.unseen]);
+        let shown = |before: &[u8; 6], after: &[u8; 6], sign: i8| {
+            let kind = (0..6).find(|&kind| after[kind] < before[kind])?;
+            Some((kind as i8 + 2) * sign)
+        };
+        let seen = self.past.iter().zip(after).map(|(past, after)| {
+            let sign = past.moved.signum();
+            let sides = if sign > 0 { [0, 1] } else { [1, 0] };
+            let [ours, theirs] = sides.map(|side: usize| (&past.unseen[side], &after[side]));
+            let side = |(before, after), sign| shown(before, after, sign);
+            (past.mv, side(ours, sign), side(theirs, -sign))
+        });
+        seen.collect()
+    }
+
     /// Đi một nước của ván thật. `revealed` là quân vừa lật, `captured` là quân úp vừa bị ăn nếu bên
     /// này được biết. `None` khi nước không đi được hay quân không khớp số còn lại.
     pub fn advance(&mut self, mv: Move, revealed: Option<i8>, captured: Option<i8>) -> Option<()> {
@@ -201,10 +221,12 @@ impl View {
         let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
         let (moved, captured) = (self.board[from], self.board[to]);
         let us = self.turn as usize;
+        let now = if shown != 0 { shown } else { moved };
         self.past.push(Past {
             key: self.key,
             mv,
             moved,
+            now,
             captured,
             unseen: self.unseen,
             generals: self.generals,
@@ -213,7 +235,6 @@ impl View {
             score: self.score,
             checks: false,
         });
-        let now = if shown != 0 { shown } else { moved };
         if shown != 0 && shown.abs() != BLUR {
             self.draw(us, kind(shown));
         }
@@ -338,6 +359,15 @@ impl View {
             100.. => self.key ^ u64::from(self.quiet).wrapping_mul(0x9e37_79b9_7f4a_7c15),
             _ => self.key,
         }
+    }
+
+    /// Khóa của thế sau `ply` lượt, không kể bên đến lượt.
+    pub(super) fn still_key(&self, ply: usize) -> u64 {
+        let (key, black) = match self.past.get(ply) {
+            Some(past) => (past.key, past.moved < 0),
+            None => (self.key, self.turn == Color::Black),
+        };
+        if black { key ^ KEYS.turn } else { key }
     }
 
     /// Thế này đã có trong vòng đi lại hiện tại thì ai được lợi khi cứ đi mãi.
