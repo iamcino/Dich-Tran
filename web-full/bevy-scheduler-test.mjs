@@ -123,7 +123,28 @@ const tests=[];
  const {board:b,state:s,ack}=make();b.layer={style:{}};b.wrap.getBoundingClientRect=()=>({width:390,height:396});b.pixelScale=1;
  b.sync(datum());clock+=40;ack();assert(b.active);
  const x=datum();x[1]=663;b.sync(x);clock+=310;b.watch();assert(b.surfacePrep&&!b.pending&&!b.active);
- clock+=250;b.watch();assert.equal(s.sent.at(-1)[17],0);clock+=1800;b.watch();assert(b.dead&&!b.active);tests.push('unavailable physical resize backing has bounded inactive preparation and falls back');
+ const from=s.sent.length-1,start=b.surfacePrep.start;
+ for(let i=0;i<8;i++){clock+=250;b.watch();assert.equal(b.surfacePrep.start,start);assert(!b.pending&&!b.active&&!b.dead);}
+ assert.equal(s.sent.length-from,9);assert(s.sent.slice(from).every(d=>d[17]===0));
+ clock++;b.watch();assert(b.dead&&!b.active);const done=s.sent.length;clock+=30000;b.watch();assert.equal(s.sent.length,done);
+ tests.push('unavailable physical resize backing has at most nine inactive wakes, unchanged deadline, then falls back');
+}
+{
+ const {board:b,state:s,ack}=make();b.layer={style:{}};b.wrap.getBoundingClientRect=()=>({width:390,height:396});b.pixelScale=1;
+ b.sync(datum());clock+=40;ack();assert(b.active);
+ const x=datum();x[1]=663;b.sync(x);clock+=310;b.watch();
+ const start=b.surfacePrep.start, sent=s.sent.length;
+ assert(!b.pending&&!b.active);assert.equal(b.surfacePrep.wakes,1);
+ clock+=250;b.watch();assert.equal(b.surfacePrep.wakes,2);assert.equal(s.sent.length,sent+1);
+ clock+=250;b.watch();assert.equal(b.surfacePrep.wakes,3);assert.equal(s.sent.length,sent+2);
+ assert(s.sent.slice(sent-1).every(d=>d[17]===0));assert.equal(b.surfacePrep.start,start);
+ // The independent resize arrives after the first two wakes. Only a later
+ // inactive wake can make exact backing available to the authorized frame.
+ clock+=500;b.watch();assert.equal(b.surfacePrep.wakes,4);assert(!b.pending&&!b.active);
+ b.canvas.width=663;clock+=25;b.watch();assert.equal(b.pending.w,663);assert.equal(b.pending.limit,2000);
+ assert.equal(s.sent.at(-1)[17],1);clock+=40;ack();assert(b.active&&!b.dead);
+ const final=s.sent.length;clock+=30000;b.watch();assert.equal(s.sent.length,final);
+ tests.push('late Winit resize after two inactive wakes recovers within same bounded deadline, no idle or stale frame');
 }
 {
  const {board:b,state:s,ack}=make();b.layer={style:{}};b.wrap.getBoundingClientRect=()=>({width:390,height:396});b.pixelScale=1;

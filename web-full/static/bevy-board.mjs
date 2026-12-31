@@ -212,10 +212,11 @@ export class BevyBoard{
   let p=this.surfacePrep;
   if(!p||p.key!==key){p={key,start:now,wakes:0,lastWake:0};this.surfacePrep=p;}
   if(now-p.start>RESIZE_PREP_MS){this.fail('GPU không cấp được surface đúng độ phân giải.');return false;}
-  // Inactive epoch wakes Winit to apply the new dimensions, but does not
-  // render or count as a presented frame. One bounded retry if the actual
-  // browser content-box resize arrives after the first wake.
-  if(!p.wakes||(p.wakes===1&&now-p.lastWake>=250)){
+  // Inactive epochs wake Winit to apply the new dimensions, but do not
+  // render or count as presented frames. The independent Winit resize
+  // callback can arrive after several wakes; continue at most every 250ms
+  // within the original preparation deadline, never while settled.
+  if(!p.wakes||now-p.lastWake>=250){
    const probe=data.slice();probe[0]=++this.count;probe[17]=0;this.lastData=probe.slice();p.wakes++;p.lastWake=now;
    if(!this.api.dt_bevy_submit(probe)){this.fail('GPU từ chối cấp lại surface.');return false;}
   }
