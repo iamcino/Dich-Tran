@@ -26,7 +26,7 @@ permissions:
 jobs:
   real-host-and-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -34,7 +34,13 @@ jobs:
         with: {node-version: '24'}
       - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt --target wasm32-wasip1
       - run: cargo +1.95.0 build --locked -p dt-host --bin cino-host
-      - run: node web-full/build.mjs
+      # Bevy is a separate pinned WASM build; workspace remains Rust 1.95.
+      # Combined native Host + two GPU variants + CLI install need extra time.
+      - run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt --target wasm32-unknown-unknown
+      - run: cargo +1.101.0 install wasm-bindgen-cli --version 0.2.131 --locked
+      - run: cargo +1.101.0 fmt --manifest-path web-full/bevy/Cargo.toml --check
+      - run: DT_WEB_BEVY=1 node web-full/build.mjs
+      - run: node web-full/bevy-projection-test.mjs
       - run: node web-qa/test.mjs
       - run: node web-full/projection-test.mjs
       - run: node web-full/journal-test.mjs
@@ -59,7 +65,7 @@ jobs:
       - run: cargo +1.95.0 build --locked --release -p dt-host --bin cino-host
       - run: cargo +1.95.0 build --locked --release --manifest-path deploy/web-public/Cargo.toml
       - run: node web-full/contribution-test.mjs target/release/cino-host deploy/web-public/target/release/dt-web-public
-      - run: node web-full/package.mjs target/release/cino-host deploy/web-public/target/release/dt-web-public "$RUNNER_TEMP/dich-tran-web-test"
+      - run: DT_WEB_BEVY=1 node web-full/package.mjs target/release/cino-host deploy/web-public/target/release/dt-web-public "$RUNNER_TEMP/dich-tran-web-test"
       - uses: actions/upload-artifact@v4
         with:
           name: Dich-Tran-Web-Test-${{ github.sha }}

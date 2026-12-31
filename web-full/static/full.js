@@ -1,4 +1,5 @@
 import {openEngine} from "./wasi.js";
+import {BevyBoard,packProjection} from "./bevy-board.mjs";
 import {LocalGame,canPlayLocal} from "./local-game.mjs";
 import {SoundDesk} from "./audio.js";
 import {createResultSeal,resultInfo} from "./result.mjs";
@@ -43,9 +44,15 @@ function connectionFailure(err){
 }
 
 const contributions=new Map();let contributionKey=null;
-let prefs={side:"red",level:"0",rule:"0",control:"none",execution:"device",board:0,piece:0,day:false,cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35};
+let prefs={side:"red",level:"0",rule:"0",control:"none",execution:"device",board:0,piece:0,day:false,renderer:"light",cueVolume:70,voiceVolume:70,voiceEnabled:true,musicEnabled:true,musicVolume:35};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("dt-full-prefs")||"{}")}}catch{}
 const save=()=>{try{localStorage.setItem("dt-full-prefs",JSON.stringify(prefs))}catch{}};
+let bevyMotion=-1,boardGeoKey=null;
+function boardMotion(ms){bevyMotion=ms;e.dt_motion_ms(ms)}
+const bevyBoard=new BevyBoard({wrap,board,status:$("rendererStatus"),onChange:()=>paintBoard(),onFailure:()=>{prefs.renderer="light";save();$("rendererChoice").value="light";}});
+$("rendererBox").hidden=!bevyBoard.available;$("rendererStatus").hidden=!bevyBoard.available;
+$("rendererChoice").value=prefs.renderer==="bevy"&&bevyBoard.available?"bevy":"light";
+$("rendererChoice").addEventListener("change",()=>{prefs.renderer=$("rendererChoice").value==="bevy"?"bevy":"light";save();if(prefs.renderer==="light")bevyBoard.disable();else if(screen==="game")bevyBoard.request(true);paintBoard()});
 const snap=()=>match?.snapshot;
 const machine=()=>match?.engine;
 const machineTurn=()=>snap()?.status==="active"&&machine()?.side===snap()?.turn;
@@ -70,11 +77,20 @@ function rulesUI(){
  $("setupSummary").textContent=cov?"Cờ úp · "+(vsMachine?"Đấu máy":"Đấu tại chỗ"):vsMachine?"Đấu máy":"Đấu tại chỗ";
 }
 function paintBoard(){
- if(!e||!(screen==="game"||screen==="setup"&&editing))return;
- const r=wrap.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,1.7),w=Math.max(160,Math.min(1440,Math.round(r.width*dpr))),h=Math.max(160,Math.min(1440,Math.round(r.height*dpr)));
+ if(!e||!(screen==="game"||screen==="setup"&&editing)){bevyBoard.suspend();return;}
+ const r=wrap.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,1.7),w=Math.max(160,Math.min(1440,Math.round(r.width*dpr))),h=Math.max(160,Math.min(1440,Math.round(r.height*dpr))),compact=r.width<420;
  if(board.width!==w||board.height!==h){board.width=w;board.height=h}
- e.dt_compact_touch(+(r.width<420));const p=e.dt_render(w,h);if(!p)return;
- ctx.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer,p,w*h*4),w,h),0,0)
+ e.dt_compact_touch(+compact);
+ // Keep the existing Rust hit geometry even when RGB presentation is
+ // delegated to Bevy; its checked camera matches this exact projection.
+ const geoKey=[w,h,compact,flipped].join(":");
+ const supported=screen==="game"&&!editing&&review===null&&studyLine===null&&!!snap()&&prefs.renderer==="bevy"&&bevyBoard.available&&!bevyBoard.dead;
+ if(supported&&!bevyBoard.desired)bevyBoard.request(true);
+ const projection=supported?packProjection({e,snapshot:snap(),covered,w,h,compact,flipped,prefs,focus:document.activeElement===board?focus:-1,motion:bevyMotion}):null;
+ const gpu=bevyBoard.sync(projection);
+ if(gpu&&geoKey===boardGeoKey)return;
+ const p=e.dt_render(w,h);if(!p)return;
+ boardGeoKey=geoKey;ctx.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer,p,w*h*4),w,h),0,0)
 }
 function syncMusicScene(){
  const scene=screen==="menu"||screen==="saved"||screen==="profile"?"lobby":screen==="puzzles"||attempt?"puzzle":covered?"co_up":"battle";
@@ -252,7 +268,7 @@ function setMatch(next,cov=covered,before=null,clockOnly=false){
  match=next;covered=cov;
  // After an acknowledged move the first paint is the origin pose, never
  // the final position followed by a visible jump back to the origin.
- if(changed&&canAnimate(before,s))e.dt_motion_ms(0);
+ if(changed)boardMotion(canAnimate(before,s)?0:-1);
  render(!clockOnly||changed);
 }
 function setLocalMatch(next,before=null){
@@ -261,7 +277,7 @@ function setLocalMatch(next,before=null){
  const old=snap(),s=next.snapshot;
  if(old?.match_id===s.match_id&&old.status!=="finished"&&s.status==="finished")freshResultKey=s.match_id+":"+s.rev;
  projectSnapshot(e,s);match=next;covered=false;review=null;latestLocal=localGame.record;
- if(canAnimate(before,s))e.dt_motion_ms(0);render();
+ boardMotion(canAnimate(before,s)?0:-1);render();
 }
 async function loadState(before=null,clockOnly=false){
  if(isLocal()){setLocalMatch(await localGame.load(snap().match_id),before);return;}
@@ -313,7 +329,7 @@ function canAnimate(before,s=snap()){
   typeof requestAnimationFrame==="function"&&!document.hidden&&!matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 async function motion(before){
- if(!canAnimate(before)){e.dt_motion_ms(-1);return;}
+ if(!canAnimate(before)){boardMotion(-1);return;}
  const duration=e.dt_motion_duration();
  // setMatch has already prepared/painted the origin pose. Start the
  // visual clock on the first display callback, not during preparation.
@@ -326,11 +342,11 @@ async function motion(before){
    if(start===undefined){start=t;raf=requestAnimationFrame(frame);return;}
    const elapsed=t-start;
    if(elapsed>=duration||document.hidden){finish();return;}
-   e.dt_motion_ms(elapsed);paintBoard();raf=requestAnimationFrame(frame);
+   boardMotion(elapsed);paintBoard();raf=requestAnimationFrame(frame);
   };
   raf=requestAnimationFrame(frame);
  });
- e.dt_motion_ms(-1);paintBoard();
+ boardMotion(-1);paintBoard();
 }
 function commitCue(before){
  const s=snap();if(!s||s.ply<=before.ply||s.match_id!==before.match_id)return;

@@ -1,5 +1,5 @@
 import {spawnSync} from "node:child_process";
-import {cpSync,rmSync,mkdirSync,readFileSync} from "node:fs";
+import {cpSync,rmSync,mkdirSync,readFileSync,writeFileSync} from "node:fs";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 const here=dirname(fileURLToPath(import.meta.url)),root=resolve(here,".."),dist=join(here,"dist");
@@ -20,4 +20,13 @@ const local=join(root,"web-local-engine"),result=spawnSync(process.execPath,[joi
 const localDist=join(dist,"local-engine");rmSync(localDist,{recursive:true,force:true});mkdirSync(localDist,{recursive:true});
 const m=JSON.parse(readFileSync(join(local,"static/manifest.json"),"utf8"));
 for(const file of ["local-client.mjs","local-worker.mjs","wasi.js","manifest.json",...Object.values(m.variants).map(v=>v.file)])cpSync(join(local,"static",file),join(localDist,file));
+// Optional Bevy presentation is a separately pinned compiler/build. The
+// production shell defaults to the proven renderer; no large eager fetch.
+const bevyDir=join(here,"bevy"),bevyDist=join(dist,"bevy");
+rmSync(bevyDist,{recursive:true,force:true});
+if(process.env.DT_WEB_BEVY==="1"){
+ const b=spawnSync(process.execPath,[join(bevyDir,"build.mjs")],{stdio:"inherit",cwd:root});if(b.status!==0)process.exit(b.status??1);
+ cpSync(join(bevyDir,"dist"),bevyDist,{recursive:true});
+ writeFileSync(join(dist,"bevy-config.mjs"),"export const BEVY_AVAILABLE=true;\n");
+}
 console.log("Web full dev build:",dist);

@@ -1,0 +1,14 @@
+{
+  "package": "accesskit_winit-0.33.2",
+  "repository": "https://github.com/AccessKit/accesskit",
+  "commit": "c88605b96d04431f9c3c792464a0f2f253480e94",
+  "declared_license": "Apache-2.0",
+  "notes": [],
+  "files": [
+    {
+      "file": "LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "url": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE"
+    }
+  ]
+}
