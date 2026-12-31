@@ -812,6 +812,44 @@ Phần gài (`co_up/play.rs`), 30.000 nút, thắng-hòa-thua:
 Gặp người 40% nước vội: 417-14-169, không gài 411-16-173. Lần đo 200 ván trước đó (116 so với 101 thắng) là may.
 Một bản thử cho 266-8-126 nhưng tính ra đã dùng quá ngân sách 24%, nên không tính.
 
+#### Mạng chấm thế cho cờ úp (2026-12-31)
+
+Trước đó engine cờ úp chỉ đếm giá quân. Có thêm bản cờ úp của engine đối chứng để đấu tập; nó thiếu tệp mạng nên chạy
+bằng cách chấm viết tay. Mã nó theo GPL, nên chỉ đấu, không chép mã, điểm hay ván nào của nó. Thỉnh thoảng nó tự hỏng
+giữa ván, `cino-co-up` mở lại rồi hỏi tiếp.
+
+Vòng luyện: `dt-teach covered own <mạng> 5000 6000 <đợt> <tệp>` rồi `dt-teach covered fit <mạng mẹ> <mạng ra> 6 0.0003 0.9
+<tệp>`. Mỗi đợt 6.000 ván chừng 4 phút với 4 nhân, ra 420.000 thế. Ngoài thế trước nước đi, mỗi nước lật còn cho một thế
+"vừa lật, chưa biết quân gì", vì điểm của nước lật chính là trung bình các khả năng.
+
+| Mạng | Học từ | Kết quả, thắng-hòa-thua |
+|---|---|---|
+| t1 | 1,8 triệu thế của bản tính giá quân | 0,1 giây, gặp bản tính giá quân: 74-5-41 |
+| n2b | thêm 4,2 triệu thế của t1 | 20.000 nút, gặp t1: 179-12-109 |
+| n3, `co-up-1e9a2190c556d4a7` | thêm 3,4 triệu thế của n2b | 20.000 nút, gặp n2b: 170-11-119 |
+
+Học đợt mới từ mạng trước tốt hơn trộn lại cả đợt cũ (n3b, 162-9-129 trước n2b). Học lâu với kết quả ván chiếm 20% thì
+mạng thuộc lòng: sai số trên phần để riêng tăng từ vòng hai, nên `fit` giữ vòng tốt nhất.
+
+0,1 giây mỗi nước, 200 ván, một nhân:
+
+| Bản | Gặp engine đối chứng cờ úp | Gặp bản trong ứng dụng |
+|---|---|---|
+| Bản trong ứng dụng | 78-6-116 | |
+| Bản đó, có gài | 75-10-115 | |
+| n2b | 113-8-79 | |
+| n3 | 124-6-70 | 144-6-50 |
+| n3, có gài | 119-6-75 | |
+
+Bốn nhân gặp một nhân, cùng mạng, 80 ván: 45-4-31. Mức dùng hết sức giờ được nhiều nhân như cờ thường.
+
+Bốn cách tìm mới (`late`, `futile`, `slope`, `hintless`) và mười hai cách đổi số cũ, 400 ván 20.000 nút mỗi cách trên
+mạng t1: không cách nào ra ngoài sai số, trừ `blur=2` kém hẳn (165-28-207). Tất cả giữ như cũ.
+
+Thang sức cờ úp đo lại vì cùng số nút giờ mạnh hơn. Neo vào thang cũ bằng bốn trận cùng nấc (0, 400, 800, 1.200), rồi nối
+các nấc kề nhau. Người chơi giả vẫn dùng bản tính giá quân, 8 lần 40 ván, từ ván 21: Dễ 66–78%, Vừa 58–67%, Khó 46–51%,
+Thích nghi 60–70%.
+
 ## Báo cáo ngoài đã đọc
 
 Các báo cáo học từ cờ vua, cờ vây và cờ Shogi (Cino gửi, 2026-12-28 tới 29) là điều cần kiểm, không phải kết quả

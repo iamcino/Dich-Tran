@@ -7,7 +7,11 @@ use std::sync::Arc;
 
 use dt_rules::Move;
 
-use super::{Best, Searcher, View, net::{Net, bundled}, search::WIN_BOUND};
+use super::{
+    Best, Searcher, View,
+    net::{Net, bundled},
+    search::WIN_BOUND,
+};
 use crate::{CancelToken, Limits, gentle::Manner};
 
 /// Nước gài được kém nước hay nhất nhiều nhất chừng này khi đối phương trả lời đúng.

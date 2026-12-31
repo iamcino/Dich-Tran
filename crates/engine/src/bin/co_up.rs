@@ -45,13 +45,14 @@ enum Seat {
 
 /// Một engine ngoài chạy riêng, chỉ dùng để đo. Nó được báo đúng những gì bên nó được biết.
 struct Outside {
+    path: String,
     child: Child,
     lines: Box<dyn Iterator<Item = String> + Send>,
 }
 
 impl Outside {
-    fn start(path: &str) -> Result<Self, String> {
-        let path = Path::new(path).canonicalize();
+    fn start(name: &str) -> Result<Self, String> {
+        let path = Path::new(name).canonicalize();
         let path = path.map_err(|e| format!("engine ngoài: {e}"))?;
         let mut child = Command::new(&path)
             .current_dir(path.parent().expect("tệp nằm trong thư mục"))
@@ -63,25 +64,26 @@ impl Outside {
         let output = child.stdout.take().expect("vừa mở");
         let lines = BufReader::new(output).lines().map_while(Result::ok);
         let mut outside = Self {
+            path: name.to_owned(),
             child,
             lines: Box::new(lines),
         };
         let hash = HASH >> 20;
         outside.say(&format!("uci\nsetoption name Hash value {hash}\nisready"));
-        outside.wait("readyok");
+        outside
+            .wait("readyok")
+            .ok_or("engine ngoài không trả lời")?;
         Ok(outside)
     }
 
     fn say(&mut self, text: &str) {
         let input = self.child.stdin.as_mut().expect("vừa mở");
-        writeln!(input, "{text}").expect("engine ngoài còn chạy");
+        // Nó đã dừng thì lúc đợi trả lời sẽ biết.
+        let _ = writeln!(input, "{text}");
     }
 
-    fn wait(&mut self, word: &str) -> String {
-        let lines = self.lines.by_ref();
-        lines
-            .find(|line| line.starts_with(word))
-            .expect("engine ngoài còn chạy")
+    fn wait(&mut self, word: &str) -> Option<String> {
+        self.lines.by_ref().find(|line| line.starts_with(word))
     }
 
     /// Nước đi viết kèm quân vừa lật, rồi tới quân úp bị ăn nếu bên này biết.
@@ -103,8 +105,18 @@ impl Outside {
             Some(time) => format!("movetime {}", time.as_millis()),
             None => format!("nodes {}", limits.nodes),
         };
-        self.say(&format!("{line}\ngo {limit}"));
-        let best = self.wait("bestmove");
+        let mut best = None;
+        // Nó tự hỏng giữa chừng thì mở lại và hỏi lần nữa, để ván vẫn đánh tiếp.
+        for _ in 0..3 {
+            self.say(&format!("{line}\ngo {limit}"));
+            best = self.wait("bestmove");
+            if best.is_some() {
+                break;
+            }
+            eprintln!("engine ngoài hỏng, mở lại");
+            *self = Self::start(&self.path.clone()).ok()?;
+        }
+        let best = best?;
         let mv = best.split_whitespace().nth(1)?.parse().ok()?;
         let legal = view.legal_moves().contains(&mv);
         if !legal {
