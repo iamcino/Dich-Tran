@@ -56,7 +56,12 @@ class Element{
 const elements=new Map(),el=id=>elements.get(id)||elements.set(id,new Element()).get(id);
 el("mode").value="machine";el("coveredOpponent").value="local";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";el("pauseRestriction").hidden=true;
 globalThis.addEventListener=()=>{};
-globalThis.document={getElementById:el,createElement:()=>new Element(),documentElement:{dataset:{}}};
+// Document is an event target, including the visibility lifecycle used by
+// the optional retained renderer. Dispatch actual events when changing the
+// shim's hidden state instead of silently bypassing registered handlers.
+globalThis.document=Object.assign(new EventTarget(),{
+ getElementById:el,createElement:()=>new Element(),documentElement:{dataset:{}},hidden:false
+});
 const storage=new Map();
 globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v))};
 const savedMachine=()=>{const {side,level,rule,control}=JSON.parse(storage.get('dt-full-prefs')||'{}');return {side,level,rule,control}};
@@ -116,7 +121,9 @@ try{
  const guideText=await guide.text();for(const id of ['basic','casual-v1','wxf-2018','cxa-2020','co-up-v1'])assert.ok(guideText.includes('id="'+id+'"'));
  await start('local','red','0','600+5');assert.equal(el('redCaptured').textContent,'Đỏ ăn: 0');assert.equal(el('blackCaptured').textContent,'Xanh ăn: 0');assert.equal(el('redClock').textContent,'10:00');assert.equal(document.activeElement,el('board'));
  // A hidden tab should not poll a running clock.
- document.hidden=true;const beforeHidden=stateRequests;await sleep(1200);assert.equal(stateRequests,beforeHidden);document.hidden=false;
+ document.hidden=true;document.dispatchEvent(new Event('visibilitychange'));
+ const beforeHidden=stateRequests;await sleep(1200);assert.equal(stateRequests,beforeHidden);
+ document.hidden=false;document.dispatchEvent(new Event('visibilitychange'));
  // Selection and target are accepted during a poll; the queued mutation
  // must not reach Host until that poll response has been applied.
  holdNextState=true;await wait(()=>heldState);
