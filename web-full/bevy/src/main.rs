@@ -719,7 +719,7 @@ fn setup(
                 mask,
             );
             glyph_contacts.push(mats.add(StandardMaterial {
-                base_color: rgb([46, 35, 29]),
+                base_color: rgb([91, 57, 35]),
                 base_color_texture: Some(tex),
                 alpha_mode: AlphaMode::Blend,
                 unlit: true,

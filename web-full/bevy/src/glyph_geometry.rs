@@ -603,14 +603,27 @@ fn raster_cap(cap: &RawMesh) -> Vec<f32> {
 pub fn contact_mask(cap: &RawMesh) -> Vec<u8> {
     let n = CONTACT_SIDE;
     let coverage = raster_cap(cap);
-    let kernel = [1., 4., 6., 4., 1.];
+    // Match the heritage painter's narrow penumbra, rather than masking
+    // relief with a symmetrical five-tap blur. The real cap height also
+    // displaces the projected surface shadow downward.
+    let kernel = [1., 2., 1.];
     let mut tmp = vec![0.; n * n];
-    for y in 2..n - 2 {
-        for x in 2..n - 2 {
+    let mut soft = vec![0.; n * n];
+    for y in 1..n - 1 {
+        for x in 1..n - 1 {
             tmp[y * n + x] = kernel
                 .iter()
                 .enumerate()
-                .map(|(k, w)| coverage[y * n + x + k - 2] * w / 16.)
+                .map(|(k, w)| coverage[y * n + x + k - 1] * w / 4.)
+                .sum();
+        }
+    }
+    for y in 1..n - 1 {
+        for x in 1..n - 1 {
+            soft[y * n + x] = kernel
+                .iter()
+                .enumerate()
+                .map(|(k, w)| tmp[(y + k - 1) * n + x] * w / 4.)
                 .sum();
         }
     }
@@ -618,20 +631,33 @@ pub fn contact_mask(cap: &RawMesh) -> Vec<u8> {
     for p in rgba.chunks_exact_mut(4) {
         p[3] = 0;
     }
-    // Small offset follows the actual key: +X/+Z. A soft 1–2 texel
-    // penumbra, not a second thick drop-shadow stroke.
-    for y in 4..n - 4 {
-        for x in 4..n - 4 {
-            let v = kernel
-                .iter()
-                .enumerate()
-                .map(|(k, w)| tmp[(y + k - 4) * n + x - 2] * w / 16.)
-                .sum::<f32>();
+    // The original sprite offsets by 1.8% of its nominal diameter,
+    // i.e. 3.13 texels across this 160-wide face in both axes. Keep the
+    // full registered southeast offset on the receiving surface: the
+    // visible outer shoulder, not only the elevated cap, occludes part of
+    // the cast footprint. The old +2 texel shift and weak alpha hid it.
+    const SHIFT_X: f32 = 3.13;
+    const SHIFT_Z: f32 = 3.13;
+    // GPU alpha is blended in linear light. A 0.64 warm occlusion is
+    // approximately the heritage display-space 120/255 shadow strength
+    // on an ivory glaze, not a brighter or darker whole-disc exposure.
+    const STRENGTH: f32 = 0.64;
+    for y in 5..n - 5 {
+        for x in 5..n - 5 {
+            let sx = x as f32 - SHIFT_X;
+            let sz = y as f32 - SHIFT_Z;
+            let ix = sx.floor() as usize;
+            let iz = sz.floor() as usize;
+            let fx = sx - ix as f32;
+            let fz = sz - iz as f32;
+            let a = soft[iz * n + ix] * (1. - fx) + soft[iz * n + ix + 1] * fx;
+            let b = soft[(iz + 1) * n + ix] * (1. - fx) + soft[(iz + 1) * n + ix + 1] * fx;
+            let v = a * (1. - fz) + b * fz;
             let radial = (x as f32 + 0.5 - n as f32 * 0.5).hypot(y as f32 + 0.5 - n as f32 * 0.5)
                 / (n as f32 * 0.5);
-            // Do not let the shadow reach the circular ink ring.
+            // The shadow remains on the face; no pigment ring/body tint.
             let fade = ((0.85 - radial) / 0.025).clamp(0., 1.);
-            rgba[(y * n + x) * 4 + 3] = (v * fade * 0.27 * 255.).round() as u8;
+            rgba[(y * n + x) * 4 + 3] = (v * fade * STRENGTH * 255.).round() as u8;
         }
     }
     rgba
@@ -702,6 +728,14 @@ pub fn glazed_bevel_colors(edge: &RawMesh, red: bool) -> Vec<[f32; 4]> {
     } else {
         [132., 176., 205.]
     };
+    // Fine warm/cool glaze shoulder, lit by the same broad upper-left
+    // source as the heritage painter. Only the actual upper bevel gets
+    // this second reflection; the cap and lower pigment remain opaque.
+    let ivory: [f32; 3] = if red {
+        [255., 249., 220.]
+    } else {
+        [224., 240., 248.]
+    };
     let shaded: [f32; 3] = if red { [65., 13., 9.] } else { [8., 17., 30.] };
     let linear = |v: f32| {
         let v = (v / 255.).clamp(0., 1.);
@@ -725,9 +759,19 @@ pub fn glazed_bevel_colors(edge: &RawMesh, red: bool) -> Vec<[f32; 4]> {
                 * (0.28 + 0.72 * n[1])
                 * (0.18 + 0.82 * h);
             let shade = ((-directional).max(0.) * 0.67 + (1. - h) * 0.18).clamp(0., 0.67);
+            let smooth = |x: f32| {
+                let x = x.clamp(0., 1.);
+                x * x * (3. - 2. * x)
+            };
+            // Continuous normal/height weighting, no disconnected white
+            // pixels or artificial rim. The physical cap geometry and its
+            // opaque pigment (including the closed interior) are untouched.
+            let upper = smooth((h - 0.72) / 0.24) * smooth((n[1] - 0.50) / 0.335);
+            let reflection = upper * 0.82;
             let rgb: [f32; 3] = std::array::from_fn(|k| {
                 let c = base[k] + (shaded[k] - base[k]) * shade;
-                linear(c + (pale[k] - c) * t)
+                let shoulder = pale[k] + (ivory[k] - pale[k]) * reflection;
+                linear(c + (shoulder - c) * t)
             });
             [rgb[0], rgb[1], rgb[2], 1.]
         })
@@ -859,7 +903,9 @@ mod tests {
     #[test]
     fn contact_is_soft_local_and_registered() {
         let f = Face::parse(include_bytes!("../assets/DichTranHanKai-Bold.ttf"), 0).unwrap();
-        for ch in ['帥', '俥', '炮', '將', '車', '砲'] {
+        for ch in [
+            '帥', '仕', '相', '傌', '俥', '炮', '兵', '將', '士', '象', '馬', '車', '砲', '卒',
+        ] {
             let (cap, edge, footprint) = glyph(&f, ch);
             let mask = contact_mask(&footprint);
             let colors = glazed_bevel_colors(&edge, true);
@@ -871,7 +917,7 @@ mod tests {
             );
             assert!(colors.iter().any(|c| c[0] > 0.35));
             assert!(colors.iter().any(|c| c[0] < 0.2));
-            let red = ch == '帥' || ch == '俥' || ch == '炮';
+            let red = ['帥', '仕', '相', '傌', '俥', '炮', '兵'].contains(&ch);
             let glaze = cap_glaze(&cap, red);
             assert_eq!(glaze.len(), CONTACT_SIDE * CONTACT_SIDE * 4);
             assert!(glaze.chunks_exact(4).all(|p| p[3] == 255));
@@ -893,7 +939,30 @@ mod tests {
             assert_eq!(alpha.len(), CONTACT_SIDE * CONTACT_SIDE);
             assert!(alpha.iter().any(|a| *a > 40));
             assert!(alpha.iter().any(|a| *a > 0 && *a < 20));
-            assert!(alpha.iter().all(|a| *a <= 69));
+            assert!(alpha.iter().all(|a| *a <= 164));
+            let original = raster_cap(&footprint);
+            let centroid = |values: &[f32]| {
+                let total = values.iter().sum::<f32>();
+                let x = values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| (i % CONTACT_SIDE) as f32 * v)
+                    .sum::<f32>()
+                    / total;
+                let z = values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| (i / CONTACT_SIDE) as f32 * v)
+                    .sum::<f32>()
+                    / total;
+                [x, z]
+            };
+            let before = centroid(&original);
+            let after = centroid(&alpha.iter().map(|&a| a as f32).collect::<Vec<_>>());
+            // Finite, positive directional shift in both axes, even with
+            // bounded radial falloff; no symmetric glow around the font.
+            assert!(after[0] - before[0] > 1.8 && after[0] - before[0] < 3.5);
+            assert!(after[1] - before[1] > 1.8 && after[1] - before[1] < 3.5);
             for (i, &a) in alpha.iter().enumerate() {
                 let n = CONTACT_SIDE as f32;
                 let r = (i as f32 % n + 0.5 - n / 2.)
