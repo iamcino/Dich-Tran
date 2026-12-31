@@ -751,10 +751,38 @@ Thước đo chung, luật thi đấu, 0,1 giây, một nhân, 64 MB, 100 khai c
 | Bản | Gặp Fairy-Stockfish | Gặp engine đối chứng |
 |---|---|---|
 | `r8`, thấy trước đuổi dai là thua (`chase=1`) | 13-63-124 | 1-40-159 |
-| `r8` | 13-57-130 | đang đo |
+| `r8` | 13-57-130 | 3-37-160 |
+| `r5` (bản trong ứng dụng lúc đó), `chase=1` | 12-58-130 | 2-29-169 |
+| Kỳ Tiên đủ kỹ năng trên `r8`, `chase=1` | 7-64-129 | 1-40-159 |
 
-Hai hàng đầu cách nhau trong sai số, nên `chase=1` vẫn để tắt: **chưa rõ**, không phải kém. Các hàng còn lại (`r5` với `chase=1`, Kỳ Tiên trên `r8`,
-luật thường) ghi thêm sau.
+Luật thường, cùng cách đo, 50 khai cuộc đổi màu (100 ván mỗi hàng):
+
+| Bản | Gặp Fairy-Stockfish | Gặp engine đối chứng |
+|---|---|---|
+| `r8` | 9-74-17 | 0-77-23 |
+| Kỳ Tiên đủ kỹ năng trên `r8` | 4-80-16 | 0-70-30 |
+
+Đọc bảng:
+
+- `chase=1` không khác bản tắt quá sai số ở cả hai đối thủ, nên vẫn để tắt: **chưa rõ**, không phải kém.
+- Hơn `r5` 55 Elo khi tự đấu, nhưng gặp Fairy-Stockfish thì gần như không đổi (13-57-130 so với 12-58-130). **Hơn chính mình chưa phải hơn người ngoài**,
+  nên mỗi chặng phải đo cả hai.
+- Kỳ Tiên thắng ít hơn bản không kỹ năng trước engine ngoài (7 so với 13, 4 so với 9), vì tiêu chừng ba phần mười thời gian cho gài và đòn kết liễu mà
+  đối thủ không sai: nhìn nông hơn 0,7 lượt. Việc kế: đọc ra đối thủ không sai thì trả thời gian lại cho cách tìm chính.
+
+### Chạy nhanh hơn một phần tư (2026-12-31)
+
+Soi bằng `perf` (đồng hồ CPU, không cần quyền gì) thấy ba chỗ phí:
+
+- Tướng đổi chỗ thì cộng lại cả bàn cho góc nhìn đó, mà vòng cộng ấy chưa dùng AVX2: 12% thời gian. Nay nhớ tổng của thế gần nhất với từng nhóm ô
+  Tướng (`Seen`), chỉ sửa quân nào khác.
+- Chờ bộ nhớ ở bảng chuyển vị, bảng điểm mạng và bảng `follow`: nạp trước ngay khi biết khóa của thế sau, trước cả khi đi nước đó.
+- Chọn nước hay nhất bằng cách dò lại cả danh sách ở mỗi nước: từ nước thứ tư thì sắp một lần. Xét chiếu hỏi bằng tập ô 128 bit, không phải chép bàn.
+
+48 thế, 400.000 nút, máy yên: CPU 31,5 giây còn 25,3 giây, **nhanh hơn 1,245 lần, nước, điểm, độ sâu và số nút y hệt ở cả 48 thế**. So bằng
+`nhanh.py`: hai bản xen kẽ, đo thời gian CPU chứ không đo đồng hồ.
+
+Chưa hơn: `quiet_late=1` (1%, mà đổi cả nước đi), bảng hướng tính sẵn cho `cheapest` (1%).
 
 ### Mạng của đợt này
 

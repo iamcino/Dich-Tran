@@ -110,11 +110,14 @@ static HORSED: [([(u8, u8); 8], u8); 90] = {
 
 /// Các ô mà quân nhà đi khỏi hay đi vào thì có thể làm Tướng bị chiếu, mỗi ô một bit. Chỉ đúng
 /// khi Tướng `color` đang không bị chiếu. Nước không chạm ô nào ở đây và không phải nước Tướng
-/// thì chắc chắn an toàn.
-pub(crate) fn guarded(board: &Board, general: usize, color: Color) -> u128 {
+/// thì chắc chắn an toàn. `theirs` là các ô có quân địch.
+pub(crate) fn guarded(board: &Board, theirs: u128, general: usize, color: Color) -> u128 {
     let enemy = color.opposite().sign();
     let mut mask = 0;
     for (dir, (ray, len)) in RAYS[general].iter().enumerate() {
+        if theirs & RAY_BITS[general][dir] == 0 {
+            continue;
+        }
         let mut passed = 0u128;
         for &sq in &ray[..usize::from(*len)] {
             passed |= 1 << sq;
@@ -163,6 +166,120 @@ const NEAR: [u128; 90] = {
 /// này không bị chiếu.
 pub(crate) fn may_check(general: usize, from: usize, to: usize) -> bool {
     NEAR[general] & (1 << from | 1 << to) != 0
+}
+
+/// Các ô của mỗi hướng trong [`RAYS`], mỗi ô một bit.
+static RAY_BITS: [[u128; 4]; 90] = {
+    let mut bits = [[0; 4]; 90];
+    let mut sq = 0;
+    while sq < 90 {
+        let mut dir = 0;
+        while dir < 4 {
+            let (ray, len) = RAYS[sq][dir];
+            let mut i = 0;
+            while i < len as usize {
+                bits[sq][dir] |= 1 << ray[i];
+                i += 1;
+            }
+            dir += 1;
+        }
+        sq += 1;
+    }
+    bits
+};
+
+/// Chỗ Mã đứng để đi được tới mỗi ô.
+static HORSED_BITS: [u128; 90] = {
+    let mut bits = [0; 90];
+    let mut sq = 0;
+    while sq < 90 {
+        let (from, count) = HORSED[sq];
+        let mut i = 0;
+        while i < count as usize {
+            bits[sq] |= 1 << from[i].1;
+            i += 1;
+        }
+        sq += 1;
+    }
+    bits
+};
+
+/// Chỗ Tốt Đỏ, rồi Tốt Đen, đứng để ăn được mỗi ô.
+static SOLDIER_BITS: [[u128; 90]; 2] = {
+    let mut bits = [[0; 90]; 2];
+    let mut sq = 0;
+    while sq < 90 {
+        // Đỏ tiến về hàng nhỏ, và chỉ đi ngang khi đã qua sông.
+        if sq < 81 {
+            bits[0][sq] |= 1 << (sq + 9);
+        }
+        if sq >= 9 {
+            bits[1][sq] |= 1 << (sq - 9);
+        }
+        let side = if sq < 45 { 0 } else { 1 };
+        if sq % 9 > 0 {
+            bits[side][sq] |= 1 << (sq - 1);
+        }
+        if sq % 9 < 8 {
+            bits[side][sq] |= 1 << (sq + 1);
+        }
+        sq += 1;
+    }
+    bits
+};
+
+/// Quân đầu tiên trong `cells`, các ô có quân trên một hướng, tính từ gốc của hướng đó.
+fn nearest(cells: u128, dir: usize) -> usize {
+    if ORTHOGONAL[dir].0 + ORTHOGONAL[dir].1 < 0 {
+        127 - cells.leading_zeros() as usize
+    } else {
+        cells.trailing_zeros() as usize
+    }
+}
+
+/// Như [`general_attacked`], khi đã biết các ô có quân `enemy` và mọi ô có quân `all`. Chỉ đọc
+/// `board` ở các ô trong `enemy`, nên hỏi trước được về thế sau một nước mà chưa phải đi nước đó.
+pub(crate) fn general_attacked_by(
+    board: &Board,
+    enemy: u128,
+    all: u128,
+    general: usize,
+    color: Color,
+) -> bool {
+    let side = color.opposite();
+    let is =
+        |sq: usize, piece: Piece| enemy & 1 << sq != 0 && board[sq] == piece as i8 * side.sign();
+    for (dir, &ray) in RAY_BITS[general].iter().enumerate() {
+        if enemy & ray == 0 {
+            continue;
+        }
+        let cells = all & ray;
+        let first = nearest(cells, dir);
+        if is(first, Piece::Chariot) || ORTHOGONAL[dir].1 == 0 && is(first, Piece::General) {
+            return true;
+        }
+        let rest = cells & !(1 << first);
+        if rest != 0 && is(nearest(rest, dir), Piece::Cannon) {
+            return true;
+        }
+    }
+    if enemy & HORSED_BITS[general] != 0 {
+        let (horses, count) = &HORSED[general];
+        if horses[..usize::from(*count)]
+            .iter()
+            .any(|&(leg, from)| all & 1 << leg == 0 && is(usize::from(from), Piece::Horse))
+        {
+            return true;
+        }
+    }
+    let mut near = enemy & SOLDIER_BITS[side as usize][general];
+    while near != 0 {
+        if is(near.trailing_zeros() as usize, Piece::Soldier) {
+            return true;
+        }
+        near &= near - 1;
+    }
+    false
 }
 
 /// Tướng `color` tại `general` có đang bị chiếu không, kể cả lộ mặt Tướng.
