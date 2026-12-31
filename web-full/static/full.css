@@ -209,3 +209,44 @@
  #gameShell[data-screen="game"] .board-slot{grid-row:1/-1;grid-column:2}
  #gameShell[data-screen="game"] #actionRail{grid-template-columns:minmax(0,1fr);gap:8px}
 }
+
+/* Âm/dương of the same lacquer room. In low warm light, primary actions
+   remain cinnabar lacquer; quiet controls are warm wood, not black glass.
+   A restrained edge and broad specular light avoid nine-slice streaks.
+   Keep Cino material touch responses and leave the daylight art unchanged. */
+@media not (forced-colors: active){
+ :root[data-cino-material="tet"][data-theme="dark"]{
+  --room:#231a14;--lamp:#493126;--surface:#39271f;
+  --paper:#f7e9d0;--muted:#dbc6a6;--line:#ab855d;
+  --gold:#e0bd85;--focus:#fff3da;
+  --cino-accent-fill:#88231b;--cino-on-accent:#fff1d8;
+ }
+ :root[data-cino-material="tet"][data-theme="dark"] button.cino-piece-key{
+  border-image:none;border:1px solid #b88a58;border-radius:7px;
+  color:var(--cino-on-accent);
+  background:radial-gradient(ellipse at 32% -45%,#b34a36 0%,transparent 63%),
+   linear-gradient(180deg,#972b20 0%,#84231b 48%,#621813 100%);
+  box-shadow:inset 0 1px 1px rgba(255,220,167,.29),
+   inset 0 -2px 3px rgba(51,8,5,.22),0 3px 8px rgba(18,8,4,.26);
+ }
+ :root[data-cino-material="tet"][data-theme="dark"] :is(button.cino-piece-off,select.cino-piece-well){
+  border-image:none;border:1px solid #a9825c;border-radius:7px;
+  color:var(--paper);
+  background:radial-gradient(ellipse at 34% -60%,#634332 0%,transparent 70%),
+   linear-gradient(180deg,#493226,#38261e 65%,#33231b);
+  box-shadow:inset 0 1px 1px rgba(255,222,176,.12),
+   inset 0 -1px 2px rgba(30,14,9,.18),0 3px 8px rgba(18,8,4,.20);
+ }
+ :root[data-cino-material="tet"][data-theme="dark"] select.cino-piece-well{
+  padding:8px 12px;
+  background:linear-gradient(180deg,#2e2019,#39271f);
+  box-shadow:inset 0 1px 3px rgba(15,6,2,.25);
+ }
+ :root[data-cino-material="tet"][data-theme="dark"] .mode-key:not(.menu-primary) strong{
+  color:var(--paper);background:none;-webkit-text-fill-color:currentColor;
+ }
+ :root[data-cino-material="tet"][data-theme="dark"] .mode-key.menu-primary span{color:var(--cino-on-accent)}
+ :root[data-cino-material="tet"][data-theme="dark"] :is(.main-menu button,.action-rail button):focus-visible{
+  outline:3px solid var(--focus);outline-offset:3px;
+ }
+}
