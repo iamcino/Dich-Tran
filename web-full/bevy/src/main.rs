@@ -33,6 +33,7 @@ mod glyph_geometry;
 mod heritage_porcelain;
 mod materials;
 mod piece_art;
+mod resize_reactor;
 mod visual_contract;
 use materials::Finish;
 use visual_contract as visual;
@@ -444,13 +445,37 @@ fn reactor(wait: Duration) -> WinitSettings {
         unfocused_mode: mode,
     }
 }
-fn maintain_reactor(state: Res<Current>, mut cfg: ResMut<WinitSettings>) {
+fn maintain_reactor(
+    state: Res<Current>,
+    mut cfg: ResMut<WinitSettings>,
+    now: Res<Time<Real>>,
+    windows: Query<&Window>,
+    mut resize: Local<resize_reactor::ResizePoll>,
+) {
     let pending = state
         .0
         .as_ref()
         .is_some_and(|s| s.active && s.epoch > PRESENTED.load(Ordering::Relaxed));
+    // Inactive resize epochs carry the desired physical extent. Web Winit
+    // can consume that epoch before its independent ResizeObserver callback.
+    // Keep its reactor awake only while the requested extent is mismatched,
+    // for the original bounded preparation interval, never while settled.
+    let requested = state
+        .0
+        .as_ref()
+        .filter(|s| !s.active)
+        .map(|s| (s.w as u32, s.h as u32));
+    let physical = windows.single().ok().map(|w| {
+        (
+            w.resolution.physical_width(),
+            w.resolution.physical_height(),
+        )
+    });
+    let resizing = resize.waiting(requested, physical, now.elapsed());
     let target = reactor(if pending {
         Duration::from_millis(16)
+    } else if resizing {
+        Duration::from_millis(50)
     } else {
         Duration::MAX
     });

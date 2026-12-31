@@ -115,10 +115,10 @@ export class BevyBoard{
   this.wrapObserver?.disconnect();this.surfaceObserver?.disconnect();
   this.message(reason+' Đã dùng renderer nhẹ.');this.onFailure?.(reason);
  }
- suspend(){
-  const hadScene=!!this.pending||!!this.queued||this.active||!!this.lastSignature;
+ suspend(resizeData=null){
+  const hadScene=!!resizeData||!!this.pending||!!this.queued||this.active||!!this.lastSignature;
   this.stopTimer();this.pending=null;this.queued=null;this.surfacePrep=null;this.lastKey='';this.lastSignature='';this.motion=null;this.setActive(false);
-  if(hadScene&&this.api&&this.lastData){const data=this.lastData.slice();data[0]=++this.count;data[17]=0;this.api.dt_bevy_submit(data);}
+  if(hadScene&&this.api&&(resizeData||this.lastData)){const data=(resizeData||this.lastData).slice();data[0]=++this.count;data[17]=0;if(resizeData)this.lastData=data.slice();this.api.dt_bevy_submit(data);}
  }
  request(enabled){
   this.desired=!!enabled&&this.available;if(!this.desired){this.suspend();this.message('Renderer nhẹ đang hoạt động.');return;}
@@ -173,7 +173,9 @@ export class BevyBoard{
   const key=[data[1],data[2],rect.width,rect.height,scale].join(':');
   if(this.layout?.key===key)return;
   // A previous epoch at another resolution can never swap in.
-  if(this.active||this.pending||this.queued||this.lastSignature)this.suspend();
+  // Send the new authoritative geometry in the first inactive epoch.
+  // Winit may not deliver its resize callback until after this wake.
+  if(this.active||this.pending||this.queued||this.lastSignature||(this.readyOnce&&this.layout))this.suspend(data);
   this.layout={...surfacePlan(data[1],data[2],rect,scale),key,rect,scale,corrections:0};
   this.surfaceNeedsAck=true;this.setSurfaceStyle();
  }

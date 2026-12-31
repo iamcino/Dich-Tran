@@ -67,6 +67,7 @@ const tests=[];
  b.sync(datum());clock+=50;ack();assert(b.active);
  const next=datum();next[1]=663;next[2]=673;
  b.sync(next);assert(!b.active);assert.equal(s.sent.at(-1)[17],0);
+ assert.deepEqual(s.sent.at(-1).slice(1,3),[663,673],'first inactive resize epoch must already hold new authoritative target');
  assert.equal(b.layer.style.width,'663px');
  clock+=310;b.watch();assert(!b.pending&&b.surfacePrep);assert.equal(s.sent.at(-1)[17],0);
  b.canvas.width=663;b.canvas.height=673;clock+=100;b.watch();assert.equal(b.pending.w,663);assert.equal(b.pending.limit,2000);
@@ -150,5 +151,14 @@ const tests=[];
  const {board:b,state:s,ack}=make();b.layer={style:{}};b.wrap.getBoundingClientRect=()=>({width:390,height:396});b.pixelScale=1;
  b.sync(datum());clock+=40;ack();const x=datum();x[1]=663;b.sync(x);b.canvas.width=663;clock+=310;b.watch();assert.equal(b.pending.limit,2000);
  const latest=x.slice();latest[18]=1;b.sync(latest);clock+=100;ack();assert(!b.active&&b.surfaceNeedsAck);clock+=310;b.watch();assert.equal(b.pending.limit,2000);clock+=40;ack();assert(b.active&&!b.surfaceNeedsAck);tests.push('resize budget retained until matching visible latest epoch, never consumed by superseded frame');
+}
+{
+ const {board:b,state:s,ack}=make();b.layer={style:{}};b.wrap.getBoundingClientRect=()=>({width:390,height:396});b.pixelScale=1;
+ b.sync(datum());clock+=40;ack();assert(b.active);
+ const sel=datum();sel[8]=70;b.sync(sel);assert(!b.active);assert.deepEqual(s.sent.at(-1).slice(1,3),[390,396]);
+ const n=sel.slice();n[1]=663;n[2]=673;const from=s.sent.length;b.sync(n);
+ assert.equal(s.sent.length,from+1);assert.equal(s.sent.at(-1)[17],0);assert.deepEqual(s.sent.at(-1).slice(1,3),[663,673]);
+ assert(!b.pending&&!b.active);const parked=s.sent.length;clock+=30000;b.watch();assert.equal(s.sent.length,parked);
+ tests.push('resize while selection is parked submits new inactive target once, no idle polling');
 }
 console.log(JSON.stringify({tests,passed:tests.length},null,2));
