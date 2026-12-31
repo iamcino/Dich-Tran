@@ -27,6 +27,7 @@ mod breaks;
 mod deepen;
 mod exam;
 mod glance;
+mod kinds;
 mod lab;
 mod leaves;
 mod levels;
@@ -34,6 +35,8 @@ mod measure;
 mod mend;
 mod own;
 mod plan;
+mod school;
+mod seats;
 mod serve;
 mod shapes;
 mod source;
@@ -75,10 +78,12 @@ const HELP: &str = "cách dùng:
   dt-teach glance <Fairy-Stockfish> <hạt giống> <thư mục> <dữ liệu...>    # điểm tĩnh của thầy, xem glance.rs
   dt-teach leaves <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # thế nằm giữa đường tính, chờ relabel
   dt-teach mend <bên> <giây> <nút> <hạt giống> <thư mục>    # ván mà bên thua được lùi về sửa, hai ghế thay nhau
+  dt-teach school <bên> <Fairy-Stockfish> <giây> <nút của mình> <nút của thầy> <hạt giống> <thư mục>    # đánh với thầy, thầy chấm mọi thế
   dt-teach turns <bên> <giây> <nút> <hạt giống> <thư mục> <dữ liệu tự đấu...>    # đứng bên thua, tìm chỗ ngoặt
   dt-teach shapes <tệp ra> <dữ liệu tự đấu...>    # nhóm quân nào hứa thắng mà thật ra hòa
   dt-teach starts <số khai cuộc> <hạt giống>    # bộ khai cuộc cho thước đo chung
-  dt-teach measure <giờ[@wxf]> <số nhân> <MB> <tệp khai cuộc> <loại=tệp> <loại=tệp>    # thước đo chung, xem measure.rs
+  dt-teach measure <giờ[@wxf]> <số nhân> <MB> <tệp khai cuộc> <loại=tệp> <loại=tệp> [tệp ghi ván]    # thước đo chung, xem measure.rs
+  dt-teach seats <tệp ghi ván của duel> <bên> <Fairy-Stockfish> <số nút của thầy> <tệp ra>    # mổ ván thua và hòa từ hai ghế
   dt-teach speed <bên> <giới hạn>
   dt-teach ladder <cặp ván> <đợt> <bên...>    # từng nấc sức hơn nhau bao nhiêu điểm
   dt-teach climb <easy|medium|hard|auto> <số ván> <số lần> <người chơi giả...>    # máy theo họ có kịp không
@@ -117,6 +122,10 @@ fn main() -> ExitCode {
         ["traps", side, plain, foe, limit, theirs, pairs, round] => {
             trap::run([side, plain, foe], limit, theirs, pairs, round)
         }
+        ["kinds", fens] => kinds::tags(fens),
+        ["kinds", fens, foe, limit, theirs, ref sides @ ..] if !sides.is_empty() => {
+            kinds::run(fens, foe, [limit, theirs], sides)
+        }
         ["ladder", pairs, round, ref sides @ ..] if sides.len() > 1 => {
             levels::ladder(pairs, round, sides)
         }
@@ -137,6 +146,9 @@ fn main() -> ExitCode {
         }
         ["leaves", side, seconds, nodes, seed, dir, ref files @ ..] if !files.is_empty() => {
             leaves::run(side, seconds, nodes, seed, dir, files)
+        }
+        ["school", side, engine, seconds, ours, theirs, seed, dir] => {
+            school::run(side, engine, [seconds, ours, theirs, seed], dir)
         }
         ["mend", side, seconds, nodes, seed, dir] => mend::play(side, seconds, nodes, seed, dir),
         ["turns", side, seconds, nodes, seed, dir, ref files @ ..] if !files.is_empty() => {
@@ -163,8 +175,12 @@ fn main() -> ExitCode {
         }
         ["starts", count, seed] => measure::starts(count, seed),
         ["measure", limit, threads, hash, file, ours, theirs] => {
-            measure::run(limit, threads, hash, file, ours, theirs)
+            measure::run(limit, threads, hash, file, ours, theirs, None)
         }
+        ["measure", limit, threads, hash, file, ours, theirs, log] => {
+            measure::run(limit, threads, hash, file, ours, theirs, Some(log))
+        }
+        ["seats", log, side, judge, nodes, out] => seats::run(log, side, judge, nodes, out),
         ["speed", side, limit] => arena::speed(side, limit),
         ["spsa", start, names, limit, steps, seed, log] => {
             arena::spsa(start, names, limit, steps, seed, log)

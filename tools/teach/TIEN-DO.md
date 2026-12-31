@@ -167,13 +167,20 @@ Lượt 1, 2026-12-30, thắng-hòa-thua nhìn từ bên đứng trước:
 | Cặp | Luật thường | Luật thi đấu |
 |---|---|---|
 | PR 65 gặp Fairy-Stockfish | 14-76-10 | 2-30-68 |
+| PR 65 gặp Fairy-Stockfish, lượt 2 | 6-81-13 | 7-27-66 |
 | PR 62 gặp Fairy-Stockfish | 7-79-14 | 4-33-63 |
 | PR 65 gặp engine đối chứng | 0-86-14 | 0-16-84 |
+| PR 65 gặp engine đối chứng, lượt 2 | 0-72-28 | 0-14-86 |
 | PR 62 gặp engine đối chứng | 0-72-28 | 0-15-85 |
+| Kỳ Tiên (PR 66) gặp Fairy-Stockfish | 7-81-12 | 4-26-70 |
+| Kỳ Tiên (PR 66) gặp engine đối chứng | 0-75-25 | 0-13-87 |
 | Fairy-Stockfish gặp engine đối chứng | 1-27-72 | 2-30-68 |
 
 Hai bên dùng 92 tới 99 ms mỗi nước ở mọi cặp. Ở luật thường 70 tới 78 ván hòa là do lặp thế. Hai engine kia không coi đuổi dai là hòa nên
 bỏ lỡ lối hòa mà luật thường cho; vì vậy luật thi đấu nói đúng sức hơn. Chưa đo: PR 49, 54, 60 và dòng 1 giây.
+
+Hàng Kỳ Tiên bật mọi kỹ năng (`cino-uci` với `Skills=5`), dùng 103 tới 110 ms mỗi nước. Các khai cuộc này đã rời thế gốc nên kho khai cuộc
+không dùng tới. Trước hai engine này nó ngang bản không kỹ năng.
 
 ## Nhiều nhân và phần tăng tốc của PR 50 (2026-12-29, PR 49)
 
@@ -609,8 +616,145 @@ Chưa hơn vì tốn thời gian nghĩ, còn phải làm nhẹ.
 
 ### Giải thế ngược
 
-`cino-puzzle back <tệp> <giây>` gom dần các thế con đã chứng minh rồi đi lùi từ đó về đề, tự đổi giữa xuôi và ngược. Mới chạy 12 thế
-trong 40 giây mỗi thế, chưa ra lời giải nào; có thế gom được hơn 1.000 thế con. Còn phải chạy đủ 143 thế.
+`cino-puzzle back <tệp> <giây>` gom dần các thế con đã chứng minh rồi đi lùi từ đó về đề, tự đổi giữa xuôi và ngược. Mạng `r5`, 25 giây mỗi
+thế: thử đủ 143 thế còn mở, xong thế 399 và 440, đã vào kho: 1.323 thế, còn 141 thế mở.
+
+`LUAT=wxf` thì giải theo luật thi đấu: bên thủ chỉ sống được nhờ chiếu mãi thì thua. Bộ giải nhận một vòng lặp khi trong vòng đó bên thủ nước
+nào cũng chiếu còn bên công thì không, và không nhớ kết quả nào còn tùy đường đi. Xong cây thì trọng tài đánh lại mọi đường đỡ tới hết ván
+(`verify_by_playing`). `DUOI=1` nhận thêm vòng đuổi dai; vòng đuổi hai quân khác nhau nối nhau có thể hết phạm luật, nên ở đó chỉ tin kết quả
+của trọng tài. Cây dựa vào luật có nút `=`, phần kiểm của luật thường không nhận, nên không lọt vào kho thường.
+
+Lượt 40 giây mỗi thế theo `wxf-2018` cho 141 thế còn mở: thêm 11 thế (56, 74, 95, 294, 309, 322, 358, 368, 382, 389, 398) chỉ thắng nhờ bên thủ
+phải chiếu mãi, trọng tài đánh lại mọi đường đỡ đều đạt ở cả hai luật thi đấu; giữ ở `book-rules.txt`, luật thường vẫn hòa.
+`cino-puzzle rules puzzles` đánh lại cả kho: 1.322 trên 1.322 thế thắng vẫn thắng theo cả hai luật thi đấu.
+
+### Mổ ván thua và ván hòa từ hai ghế (`dt-teach seats`)
+
+`measure` ghi được ván ra tệp, `seats` đọc lại: ghế mình thì tìm thế cuối cùng còn giữ được (ván thua) hay còn đường thắng (ván hòa), ghế người
+thắng thì tìm nước của họ mà cách tìm của mình không thấy, rồi bộ giải chứng minh đoạn cuối. Thầy CC0 chấm, điểm của đối thủ không dùng.
+Tệp ra để đọc, không đem đi dạy, và không đưa vào kho mã.
+
+`r5`, luật thi đấu, 0,1 giây, gặp hai đối thủ của thước đo chung:
+
+| | Ván | Có chỗ ngoặt | Đánh lại 6 lần, giữ được từ một nửa | Có lần thắng |
+|---|---|---|---|---|
+| Thua | 152 | 135 | 99 | 57 |
+| Hòa | 41 | 24 | 24 | 23 |
+
+Đoạn cuối của cả 152 ván thua đều chứng minh được là bên kia thắng, chừng 5 thế mỗi ván. Chỗ mình hay sai nhất: chấm sai nước điều quân, rồi nước
+dọa bắt, phần lớn ở đầu trung cuộc. Nước của người thắng mà mình hay không thấy cũng là hai loại đó.
+
+Đấu lại từ mỗi chỗ ngoặt một ván với đúng đối thủ cũ (`MOT_GHE=1`, 0,1 giây, luật thi đấu), thắng-hòa-thua:
+
+| Chỗ ngoặt của | Bản không kỹ năng | Kỳ Tiên |
+|---|---|---|
+| 135 ván thua | 2-6-127 | 1-5-129 |
+| 24 ván hòa | 0-19-5 | 5-13-6 |
+| Trong đó phần để riêng (50 thua, 8 hòa) | 0-2-48 và 0-7-1 | 1-2-47 và 0-7-1 |
+
+Tự đánh hai ghế thì giữ được, gặp lại đối thủ mạnh hơn thì vẫn đuối: đó là khoảng cách sức, không phải một nước sai. `lead=1..5` cho một hành dẫn
+suốt ván để đo từng lối đánh; chưa đo xong.
+
+Thử ngay ý rút ra từ đây: nước yên tĩnh dọa bắt thêm quân thì xét sớm hơn (`press`) và giảm độ sâu ít hơn (`press_deep`). Bài chấm từng thế, 16.000
+nút: +0,124 ± 0,119 trên 3.000 thế, +0,044 ± 0,118 trên 3.000 thế khác. Nhưng 1.000 ván luật thi đấu ở 8.000 nút thì 268-418-314, kém hơn, nên
+để tắt. Lỗi chính là chấm sai chứ không phải bỏ sót, nên hướng kế tiếp là dạy mạng.
+
+### Tự đấu theo luật thi đấu (chặng 6, đang làm)
+
+`LUAT=wxf`, `chase=1`: cách tìm thấy trước đuổi dai là thua. Dữ liệu `sua3` đánh bằng bản chưa có `chase`, nên bỏ 43.280 trên 6.299.299 thế mang
+điểm đúng 0 trong ván không hòa. `mend` giờ sửa cả ván hòa từ hai ghế, và khi sắp lặp lại thế cũ mà chưa bí thì nghĩ lại một lần với ý chê hòa;
+điểm và kết quả ghi lại vẫn là thật. 17.633 ván: thua thành hòa 5.147 lần, thua thành thắng 3.656, hòa thành thắng 552.
+
+**Mạng `r6`** (r5 học 37,5 triệu thế giằng co mới, rồi 56,4 triệu thế, bỏ `own800`, `leaf/a-diem`, `chang2/van` cho vừa 15 GB RAM), đấu với
+`r5` đang kèm ứng dụng: 20.000 nút, 800 ván 142-512-146; 8.000 nút từ trung cuộc, 400 ván mỗi luật: luật thường 82-236-82 và 73-252-75,
+luật thi đấu 136-158-106. Chưa hơn, nên không thay.
+
+### Vì sao học thêm mà không mạnh lên (2026-12-30, chiều)
+
+Đo trên 100 ván `r5` gặp Fairy-Stockfish theo luật thi đấu (7-27-66), giám khảo là engine đối chứng, chỉ để đo, không đem đi dạy:
+
+- Mỗi nước mình mất 0,96% phần thắng, Fairy-Stockfish 0,19%.
+- Tìm lại từ đầu ở đúng các thế đó với 75.000 nút mất 0,85%, với 300.000 nút vẫn mất 0,84%, giảm sâu mạnh tay hơn (`late_slope=200`)
+  cũng 0,86%. Lúc đầu tôi kết luận lỗi nằm cả ở cách chấm thế, nhưng chỉ có 100 thế nên sai số tới 0,3%; đo lại ở dưới.
+- Điểm tĩnh lệch so với thầy nhìn 60.000 nút, theo phần thắng:
+
+| Thế lấy từ | r5 | r6 | rong3 | la2 | Thầy nhìn một thoáng |
+|---|---|---|---|---|---|
+| Ván tự đấu (`m3000b.txt`, 2.996 thế) | 8,36% | 8,39% | 8,38% | | 8,26% |
+| Ván gặp Fairy-Stockfish (916 thế) | 12,35% | 12,11% | 12,13% | 12,20% | 9,90% |
+
+Vậy bài kiểm tra cũ đã chạm trần: trên thế của chính mình thì mình chấm ngang thầy, còn trên thế mà đối thủ mạnh dắt tới thì kém hẳn, và ba đợt
+gần đây không khá lên ở đó. Từ giờ đo cả hai loại thế. Lệnh mới `school` cho engine mình đánh với thầy, thầy chấm mọi thế của cả hai ghế.
+
+### Chặng 7: đi học với thầy
+
+`truong1`: 6.022 ván luật thi đấu, mình 6.000 nút gặp thầy 4.000 nút, 1.302-1.298-3.422, 602.752 thế. `liec4`: 27,5 triệu thế giằng co quanh đó, điểm
+tĩnh của thầy. `r7a` = r6 học `liec4` 3 vòng; `r7` = r7a học 52 triệu thế gồm `truong1` ba lần.
+
+| Mạng | Lệch trên ván gặp Fairy-Stockfish | Lệch trên ván tự đấu | Kết quả |
+|---|---|---|---|
+| r6 | 12,11% | 8,39% | |
+| r7a | **10,76%** | 8,38% | gặp Fairy-Stockfish, luật thi đấu, 200 ván: 11-61-128 (20,8%) |
+| r7 | 11,89% | 8,36% | gặp r5, 20.000 nút, 800 ván: 149-511-140 |
+
+Chấm đúng hơn hẳn mà điểm trận gần như không đổi, nên soi lại, giám khảo là engine đối chứng 150.000 tới 200.000 nút:
+
+- 300 thế trong ván, tìm mới từ đầu: Fairy-Stockfish 33.000 nút mất 0,95%, cách tìm của mình với điểm của thầy 75.000 nút 1,10%, `r5` 1,18%,
+  `r7a` 1,13%, `r7` 1,09%, sai số mỗi số chừng 0,28%.
+- 236 thế ở lượt của Fairy-Stockfish: nhớ các nước trước thì nó mất 0,43%, tìm mới 0,68%; mình 0,71% và 0,96%. Nó sâu 13,3 lượt ở 45.000 nút, mình 11,6
+  lượt ở 75.000 nút.
+
+Vậy phần kém còn lại nghiêng về cách tìm nhiều hơn cách chấm. Thi trên 4.997 thế lấy từ ván với thầy (`that5000.txt`, luật thi đấu, 60.000 nút, thầy
+nhìn 200.000 nút chấm), phần thắng hơn `r5` tính theo điểm phần trăm, sai số chừng 0,06:
+
+| Cách tìm | Hơn mốc | Cách tìm | Hơn mốc |
+|---|---|---|---|
+| `late_cut=2200` | +0,058 | `razor=250` | +0,009 |
+| `late_captures=512` | +0,047 | `no_hint=6` | −0,011 |
+| `probe=200` | +0,036 | `pass_base=4` | −0,013 |
+| `margin_depth=8` | +0,032 | `single=7,single_gap=32` | −0,015 |
+| `deeper=40` | +0,032 | `quiet_count=12` | −0,016 |
+| `hint_low=1` | +0,018 | `checks=1` | −0,023 |
+| `few_replies=2` | +0,013 | `late_slope=200` | −0,047 |
+| `late_history=8000` | +0,010 | `late_slope=260,late_base=0,late_main=900` | −0,048 |
+
+Gộp `margin_depth=8,probe=200,late_captures=512` được +0,034, không cộng dồn. Riêng mạng `r7a` với cách tìm cũ được **+0,083 ± 0,077**. Vặn số của
+cách tìm không còn lợi; học với thầy thì có, nên chặng 8 lặp lại từ `r7a`.
+
+### Chặng 8: học mọi kho cùng lúc
+
+`r7a` chấm sát thầy hơn hẳn mà gặp `r5` ở 20.000 nút, 800 ván, chỉ được **100-490-210**. Vậy bài thi do thầy làm giám khảo thiên vị mạng
+nhìn giống thầy: **chỉ trận đấu mới quyết**. Học nối tiếp còn làm bài sau xóa bài trước, nên lần này xáo chung mọi kho: 211 triệu thế, tám lượt, mỗi
+lượt một phần tư mọi kho, từ `r7`, bước giảm dần từ 0,0004 tới 0,00007. Tốn 55 phút trên 4 nhân.
+
+| Sau lượt | Lệch trên ván gặp Fairy-Stockfish | Lệch trên ván tự đấu |
+|---|---|---|
+| `r5` | 12,1% | 8,4% |
+| 1 | 11,18% | 8,12% |
+| 3 | 10,93% | 8,05% |
+| 8 | 10,94% | **7,98%** |
+
+`r8` = `net-34a1d368dc21845b`, gặp `r5` (bản trong ứng dụng), 2026-12-30 tối:
+
+| Trận | Thắng-hòa-thua |
+|---|---|
+| Luật thi đấu, 20.000 nút, 800 ván | **301-323-176**, +54,7 ± 16,8 Elo |
+| Luật thường, 20.000 nút, 800 ván | 120-551-129 |
+| Luật thường, 0,1 giây, 400 ván | 52-305-43 |
+| Kỳ Tiên trước người chắc tay, 200 ván mỗi bản | 80-112-8, `r5` 79-109-12 |
+| Kỳ Tiên trước người hay vội, 120 ván mỗi bản | 98-20-2, `r5` 96-22-2 |
+
+Luật thường hòa nhiều vì được chiếu và đuổi mãi, nên nó che mất phần mạnh lên. Từ nay kiểm định cả hai luật.
+
+Thước đo chung, luật thi đấu, 0,1 giây, một nhân, 64 MB, 100 khai cuộc đổi màu (200 ván mỗi hàng):
+
+| Bản | Gặp Fairy-Stockfish | Gặp engine đối chứng |
+|---|---|---|
+| `r8`, thấy trước đuổi dai là thua (`chase=1`) | 13-63-124 | 1-40-159 |
+| `r8` | 13-57-130 | đang đo |
+
+Hai hàng đầu cách nhau trong sai số, nên `chase=1` vẫn để tắt: **chưa rõ**, không phải kém. Các hàng còn lại (`r5` với `chase=1`, Kỳ Tiên trên `r8`,
+luật thường) ghi thêm sau.
 
 ### Mạng của đợt này
 

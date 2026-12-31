@@ -77,6 +77,64 @@ pub(crate) fn defended(board: &Board, from: usize, to: usize) -> bool {
     false
 }
 
+/// Nước yên tĩnh `from` tới `to` dọa bắt thêm quân nào đáng giá nhất: phần được nếu bắt ngay lượt sau.
+/// Chỉ tính quân vừa bị dọa bởi chính quân đang đi.
+pub(crate) fn threat(board: &Board, from: usize, to: usize) -> i32 {
+    let us = board[from].signum();
+    let value = |cell: i8| VALUE[usize::from(cell.unsigned_abs())];
+    let own = value(board[from]);
+    let at = |sq: usize| if sq == from { 0 } else { board[sq] };
+    let gain = |sq: usize| {
+        let target = at(sq);
+        if target * us >= 0 || target.unsigned_abs() == Piece::General as u8 {
+            return 0;
+        }
+        let back = if defended(board, from, sq) { own } else { 0 };
+        (value(target) - back).max(0)
+    };
+    let mut best = 0;
+    let piece = board[from].unsigned_abs();
+    if piece == Piece::Chariot as u8 || piece == Piece::Cannon as u8 {
+        // Đi dọc theo một đường thì quân trên chính đường đó đã bị dọa từ trước.
+        let along = if from % 9 == to % 9 {
+            [(0, -1), (0, 1)]
+        } else {
+            [(-1, 0), (1, 0)]
+        };
+        for (dr, dc) in along {
+            let mut jump = piece == Piece::Cannon as u8;
+            let mut next = step(to, dr, dc);
+            while let Some(sq) = next {
+                if at(sq) != 0 {
+                    if !jump {
+                        best = best.max(gain(sq));
+                        break;
+                    }
+                    jump = false;
+                }
+                next = step(sq, dr, dc);
+            }
+        }
+    } else if piece == Piece::Horse as u8 {
+        for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            if step(to, dr, dc).is_some_and(|leg| at(leg) == 0) {
+                for side in [-1, 1] {
+                    let sq = step(to, 2 * dr + side * dc, 2 * dc + side * dr);
+                    best = best.max(sq.map_or(0, gain));
+                }
+            }
+        }
+    } else if piece == Piece::Soldier as u8 {
+        let across = if us > 0 { to < 45 } else { to >= 45 };
+        let ahead = step(to, -i32::from(us), 0);
+        let beside = [step(to, 0, -1), step(to, 0, 1)].map(|sq| sq.filter(|_| across));
+        for sq in [ahead, beside[0], beside[1]].into_iter().flatten() {
+            best = best.max(gain(sq));
+        }
+    }
+    best
+}
+
 /// Đổi quân ở `to` tới cùng, mỗi bên luôn dùng quân rẻ nhất và được dừng khi lỗ: bên đi nước
 /// `from` tới `to` có được ít nhất `least` điểm không. Không xét ghim.
 pub(crate) fn wins(board: &Board, from: usize, to: usize, least: i32) -> bool {
@@ -250,5 +308,46 @@ mod tests {
         }
         // Ghim và chiếu không được xét, nên chỉ đòi giống ở gần như mọi nước.
         assert!(same * 100 >= all * 98, "{same}/{all}");
+    }
+
+    /// Quân bị `threat` báo là bị dọa thì đúng là bắt được ngay lượt sau, và ngược lại.
+    #[test]
+    fn threats_are_real_captures() {
+        let value = |cell: i8| VALUE[usize::from(cell.unsigned_abs())];
+        let mut seen = 0;
+        for seed in 0..300 {
+            let terms = dt_rules::Terms::new(dt_rules::Ruleset::CasualV1, dt_rules::Pace::Standard);
+            let mut pos = opening(seed, 8 + (seed % 60) as usize, terms);
+            for mv in pos.legal_moves() {
+                let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+                let (mover, cell) = (pos.board()[from], pos.board()[to]);
+                if cell != 0 || pos.in_check() {
+                    continue;
+                }
+                let found = threat(pos.board(), from, to);
+                pos.make(mv);
+                let next = dt_rules::Position::from_board(*pos.board(), pos.turn().opposite());
+                pos.unmake();
+                let Ok(next) = next else { continue };
+                let straight = matches!(mover.abs(), 5 | 6);
+                let real = next
+                    .legal_moves()
+                    .into_iter()
+                    .filter(|m| m.from() == mv.to() && next.board()[usize::from(m.to())] != 0)
+                    .filter(|m| !straight || (m.to() / 9 == m.from() / 9) == (from / 9 != to / 9))
+                    .map(|m| {
+                        let (at, target) = (usize::from(m.from()), usize::from(m.to()));
+                        let back = defended(next.board(), at, target);
+                        let own = if back { value(mover) } else { 0 };
+                        value(next.board()[target]) - own
+                    })
+                    .max()
+                    .map_or(0, |gain| gain.max(0));
+                // Quân bị ghim thì bắt không hợp lệ, nên chỉ được báo thừa chứ không được thiếu.
+                assert!(found >= real || mover.abs() < 4, "{mv} {}", pos.fen());
+                seen += i32::from(real > 0);
+            }
+        }
+        assert!(seen > 200, "{seen}");
     }
 }

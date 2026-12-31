@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeMap,
     fs,
+    io::Write,
     path::Path,
     sync::{
         Mutex,
@@ -78,7 +79,8 @@ struct Totals {
     depths: [u64; 2],
 }
 
-/// `limit` như `100ms` hay `1000ms@wxf`. Kết quả nhìn từ bên `ours`.
+/// `limit` như `100ms` hay `1000ms@wxf`. Kết quả nhìn từ bên `ours`. `log` nhận từng ván, cùng dạng với `duel`
+/// nhưng không ghi điểm của bên nào.
 pub fn run(
     limit: &str,
     threads: &str,
@@ -86,7 +88,9 @@ pub fn run(
     file: &str,
     ours: &str,
     theirs: &str,
+    log: Option<&str>,
 ) -> Result<()> {
+    let log = log.map(fs::File::create_new).transpose()?.map(Mutex::new);
     let (time, rules) = match limit.strip_suffix("@wxf") {
         Some(time) => (time, Ruleset::Wxf2018),
         None => (limit, Ruleset::CasualV1),
@@ -98,6 +102,8 @@ pub fn run(
     let starts: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
     let entries = [Entry::parse(ours)?, Entry::parse(theirs)?];
     let tables = (cores() / threads).max(1);
+    // Đánh lại từ các chỗ ngoặt: mỗi thế một ván, bên mình là bên đến lượt.
+    let one_seat = std::env::var_os("MOT_GHE").is_some();
     let (next, totals) = (AtomicUsize::new(0), Mutex::new(Totals::default()));
     everywhere(|table| {
         if table >= tables {
@@ -109,15 +115,19 @@ pub fn run(
         ];
         loop {
             let game = next.fetch_add(1, Ordering::Relaxed);
-            let Some(fen) = starts.get(game / 2) else {
+            let Some(fen) = starts.get(if one_seat { game } else { game / 2 }) else {
                 return Ok(());
             };
             for seat in &mut seats {
                 seat.new_game().map_err(|e| e.to_string())?;
             }
-            let red = game % 2;
             let mut pos = Position::from_fen(fen).map_err(|e| e.to_string())?;
+            let red = match one_seat {
+                true => usize::from(pos.turn() == Color::Black),
+                false => game % 2,
+            };
             let mut got = Totals::default();
+            let mut story = String::new();
             let (points, reason) = loop {
                 if let Some(end) = pos.outcome_under(terms) {
                     let ours = if red == 0 { Color::Red } else { Color::Black };
@@ -145,7 +155,13 @@ pub fn run(
                 got.moves[who] += 1;
                 got.depths[who] += u64::from(answer.depth);
                 pos.try_make(answer.mv).map_err(|e| e.to_string())?;
+                story += &format!("{}/0/{} ", answer.mv, answer.depth);
             };
+            if let Some(log) = &log {
+                let mut log = log.lock().map_err(|_| "một luồng bị lỗi")?;
+                let side = ["Red", "Black"][red];
+                writeln!(log, "{game}\t{side}\t{points}\t{fen}\t{reason}\t{story}")?;
+            }
             let mut all = totals.lock().map_err(|_| "một luồng bị lỗi")?;
             all.results[points] += 1;
             *all.ends.entry((points, reason)).or_default() += 1;

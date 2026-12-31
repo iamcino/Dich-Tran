@@ -129,7 +129,14 @@ let upgrade = AutoUpgrade::start(&host, &dir, |event| { /* UpgradeEvent, có th�
 
 Bản này học từ thầy ngoài rồi tự học thêm nhiều đợt, đều trên máy phát triển, không phải trên máy người chơi. Ứng dụng không chứa và không gọi engine ngoài nào.
 
-Mạng rộng học ván của chính nó (`net-0aa2c39a6101bf0f`):
+Mạng học mọi kho cùng lúc (`net-34a1d368dc21845b`):
+
+- Học lại chừng 211 triệu thế xáo chung, thay vì hết kho này mới tới kho kia. Có thêm ván tự đấu theo luật thi đấu và ván engine này đánh với thầy.
+- Kiểm định với bản kèm ứng dụng trước (`net-0aa2c39a6101bf0f`), cùng cách tìm, 400 cặp ván, 20.000 nút. Luật thi đấu: thắng 301, hòa 323, thua 176, được 57,8%, cận dưới 55,5%.
+  Luật thường: thắng 120, hòa 551, thua 129. Ở 0,1 giây mỗi nước, luật thường, 400 ván: thắng 52, hòa 305, thua 43. Tức mạnh hơn ở luật thi đấu, ngang ở luật thường.
+- Từng bước, dữ liệu và mã SHA-256 ở [`tools/teach/NGUON.md`](../../tools/teach/NGUON.md).
+
+Mạng rộng học ván của chính nó, kèm ứng dụng từ PR 65 (`net-0aa2c39a6101bf0f`):
 
 - Học thêm 8 triệu thế từ ván hai ghế cùng sửa, 9 triệu thế ván thường và 65 triệu thế giữa đường tính, đều do mạng trước của chính engine đánh ra. Kho khai cuộc dựng lại theo mạng này.
 - Kiểm định với bản kèm ứng dụng trước (`net-45ac34ad7fac2190`), cùng cách tìm, 400 cặp ván, 20.000 nút: thắng 180, hòa 521, thua 99, được 55,1%, cận dưới 53,3%. Ở 0,1 giây mỗi nước, 400 ván: thắng 76, hòa 267, thua 57.

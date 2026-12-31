@@ -24,6 +24,7 @@ pub mod shapes;
 mod table;
 mod tactics;
 mod trap;
+pub mod trigram;
 mod tune;
 mod weave;
 

@@ -483,7 +483,10 @@ impl Run<'_> {
         let mut lure = 0;
         // Ở ghế đối phương, sau nước của cách tìm chính.
         let mut seat = None;
-        let lead = (tune.weave > 4).then(|| leader(self.position(), value, &mood));
+        let lead = (tune.weave > 4).then(|| match tune.lead {
+            1..=5 => tune.lead as usize - 1,
+            _ => leader(self.position(), value, &mood),
+        });
         let plan = match tune.weave > 5 {
             true => self.their_plan(depth - 4),
             false => None,

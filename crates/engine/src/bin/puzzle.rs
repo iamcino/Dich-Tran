@@ -11,6 +11,8 @@
 //! cino-puzzle solve  <tệp FEN>                  engine tự giải từng thế, in thế có đường thắng đã chứng minh
 //! cino-puzzle book   <tệp thế>                  như solve, cho thế trong sách; thử thêm hai cách cho thế dài
 //! cino-puzzle back   <tệp thế> <giây>           như book, nhưng chỉ giải ngược, mỗi thế chừng ấy giây
+//! cino-puzzle rules  <thư mục kho>              thế thắng trong kho có còn thắng theo hai bộ luật thi đấu không
+//! cino-puzzle gather <tệp thế> <tệp ra của back> các thế chỉ thắng theo luật thi đấu, dạng của book-rules.txt
 //! cino-puzzle rate   <tệp gọn>                 in lại tệp với độ khó đo lại
 //! cino-puzzle mine   <ván đầu> <số ván>         như solve, với thế nảy ra khi engine tự đấu
 //! ```
@@ -34,15 +36,15 @@ use dt_engine::{
     mate_distance,
     puzzle::{
         BookPuzzle, Catalog, Claim, Entry, Force, Forcer, Graph, Guide, Packed, Proof,
-        PuzzleSolution, Sample, Solutions, WinNode, Work, assess, digest, grade, rate, verify,
-        verify_shortest,
+        PuzzleSolution, Sample, Solutions, WinNode, Work, assess, digest, grade, needs_ruling,
+        rate, verify, verify_by_playing, verify_shortest, verify_win,
     },
     scoring::SCORING_VERSION,
 };
 use dt_protocol::{
     Id, Ruleset, Snapshot, V1,
     analysis::{AnalysisJob, AnalysisReport, AnalysisSource},
-    puzzle::{AttemptView, PuzzleGoal, PuzzleKey, PuzzlePublic},
+    puzzle::{AttemptView, Difficulty, PuzzleGoal, PuzzleKey, PuzzlePublic},
 };
 use dt_rules::{Color, Pace, Position, Terms};
 use serde::{Serialize, de::DeserializeOwned};
@@ -52,6 +54,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 /// Đủ cho mọi thế trong kho. Chỉ dùng khi soạn và kiểm, không dùng lúc chơi.
 const NODES: u64 = 100_000_000;
+/// Trọng tài đánh lại một cây thắng nhờ luật trong nhiều nhất chừng này nước.
+const PLAYED: usize = 50_000_000;
 const MAX_POSITIONS: usize = 5_000_000;
 const MAX_MOVES: u32 = 8;
 
@@ -72,6 +76,8 @@ fn main() -> ExitCode {
             Ok(seconds) => book(Path::new(list), Some(Duration::from_secs(seconds))),
             Err(_) => Err("số giây sai".into()),
         },
+        ["rules", dir] => rules(Path::new(dir)),
+        ["gather", list, found] => gather(Path::new(list), Path::new(found)),
         ["rate", list] => rate_file(Path::new(list)),
         ["mine", first, games] => mine(first, games),
         _ => Err("cách dùng ở đầu src/bin/puzzle.rs".into()),
@@ -145,6 +151,109 @@ fn check(dir: &Path) -> Result<()> {
         let packed = Packed::parse(line)?;
         Some((packed.entry(i + 1, source, like), packed))
     })
+}
+
+/// Mọi cây thắng trong kho, đánh lại theo từng bộ luật thi đấu.
+fn rules(dir: &Path) -> Result<()> {
+    let catalog = catalog(dir)?;
+    let solutions: Solutions = read(&dir.join("solutions.json"))?;
+    let like = catalog.puzzles.first().ok_or("kho trống")?;
+    let mut all: Vec<(Entry, PuzzleSolution)> = Vec::new();
+    for puzzle in &catalog.puzzles {
+        all.push((puzzle.clone(), solution(&solutions, puzzle)?.clone()));
+    }
+    let source = &like.source_id;
+    for name in ["book-solved.txt", "self-play.txt"] {
+        let text = fs::read_to_string(dir.join(name))?;
+        for (i, line) in text.lines().enumerate() {
+            let (entry, packed) = if name == "self-play.txt" {
+                let packed = Packed::parse(line).ok_or("dòng sai dạng")?;
+                (packed.entry(i + 1, source, like), packed)
+            } else {
+                let puzzle = BookPuzzle::parse(line).ok_or("dòng sai dạng")?;
+                (puzzle.entry(source, like), puzzle.packed)
+            };
+            let found = packed.solution(&entry.puzzle_id, &entry.puzzle_id);
+            all.push((entry, found.ok_or("dòng sai dạng")?));
+        }
+    }
+    for ruleset in [dt_rules::Ruleset::Wxf2018, dt_rules::Ruleset::Cxa2020] {
+        let terms = Terms::new(ruleset, Pace::Standard);
+        let (mut good, mut wins) = (0, 0);
+        for (entry, solution) in &all {
+            let Proof::Win { lines, .. } = &solution.proof else {
+                continue;
+            };
+            wins += 1;
+            let pos = entry.position()?;
+            let first = lines
+                .iter()
+                .find_map(|line| verify_win(&pos, terms, line).err());
+            match first {
+                None => good += 1,
+                Some(error) => println!("{}: {error}", entry.puzzle_id.as_str()),
+            }
+        }
+        println!("{}: {good}/{wins} thế vẫn thắng", ruleset.as_str());
+    }
+    only_by_rule(dir)
+}
+
+/// Các thế ở `book-rules.txt`: thắng theo mỗi luật thi đấu, và không bao giờ được là thắng theo luật thường.
+fn only_by_rule(dir: &Path) -> Result<()> {
+    let text = fs::read_to_string(dir.join("book-rules.txt"))?;
+    let lines: Vec<&str> = text.lines().collect();
+    each(lines.len(), |i, _| {
+        let Some(puzzle) = BookPuzzle::parse(lines[i]) else {
+            return println!("dòng {}: sai dạng", i + 1);
+        };
+        let number = lines[i].split('\t').next().unwrap_or_default();
+        let fen = format!("{} w - - 0 1", puzzle.packed.board);
+        let (Ok(pos), Some(trees)) = (Position::from_fen(&fen), puzzle.packed.win_trees()) else {
+            return println!("thế {number}: đọc không được");
+        };
+        let wins = |ruleset| {
+            let terms = Terms::new(ruleset, Pace::Standard);
+            let mut trees = trees.iter();
+            trees.all(|tree| {
+                needs_ruling(tree)
+                    && matches!(verify_by_playing(&pos, terms, tree, PLAYED), Ok(Some(_)))
+            })
+        };
+        let [casual, wxf, cxa] = [
+            dt_rules::Ruleset::CasualV1,
+            dt_rules::Ruleset::Wxf2018,
+            dt_rules::Ruleset::Cxa2020,
+        ]
+        .map(wins);
+        println!("thế {number}: thắng theo wxf {wxf}, cxa {cxa}, luật thường {casual}");
+    });
+    Ok(())
+}
+
+/// Đổi các dòng thắng nhờ luật mà `back` in ra thành dòng của `book-rules.txt`.
+fn gather(list: &Path, found: &Path) -> Result<()> {
+    let list = fs::read_to_string(list)?;
+    for line in fs::read_to_string(found)?.lines() {
+        let [number, title, "LUẬT", moves, checked, tree] =
+            line.split('\t').collect::<Vec<_>>()[..]
+        else {
+            continue;
+        };
+        if !checked.starts_with("Ok(Some(") {
+            continue;
+        }
+        let tree: WinNode = serde_json::from_str(tree)?;
+        let moves = moves.parse()?;
+        let place = list
+            .lines()
+            .find(|line| line.rsplit('\t').next() == Some(number));
+        let board = place.and_then(|line| line.split(' ').next());
+        let board = board.ok_or("thế không có trong danh sách")?;
+        let packed = Packed::line(moves, Claim::Wins, Difficulty::Hard, board, &[tree]);
+        println!("{number}\t{title}\t{title}\t{packed}");
+    }
+    Ok(())
 }
 
 fn check_packed(
@@ -453,8 +562,17 @@ fn book(list: &Path, back: Option<Duration>) -> Result<()> {
         let mut work = Work::new(PROVE, CancelToken::default());
         let backward = |searcher: &mut Searcher, time| {
             let mut guide = Guide::new(searcher, terms(), BACK, MAX_TREE);
+            guide.chases = std::env::var_os("DUOI").is_some();
             guide.watch = std::env::var_os("XEM").is_some();
             let (moves, tree) = guide.prove_backward(&pos, time)?;
+            if needs_ruling(&tree) {
+                // Chỉ thắng theo luật thi đấu, nên in riêng và không bao giờ vào dòng của kho thường.
+                let checked = verify_by_playing(&pos, terms(), &tree, PLAYED);
+                let tree = serde_json::to_string(&tree).unwrap_or_default();
+                println!("{number}\t{title}\tLUẬT\t{moves}\t{checked:?}\t{tree}");
+                eprintln!("{title}: thắng nhờ luật, trọng tài: {checked:?}");
+                return None;
+            }
             let trees = vec![tree];
             let short = Packed::line(moves, Claim::Wins, rate(&pos, moves), "", &trees);
             (short.len() <= MAX_PROOF).then_some((Claim::Wins, moves, trees))
@@ -596,8 +714,13 @@ fn as_red(pos: &Position) -> Position {
     Position::from_board(board, Color::Red).expect("lật bàn không làm thế cờ sai luật")
 }
 
+/// Luật thường, hoặc luật thi đấu khi có `LUAT=wxf`.
 fn terms() -> Terms {
-    Terms::new(dt_rules::Ruleset::CasualV1, Pace::Standard)
+    let ruleset = match std::env::var("LUAT").as_deref() {
+        Ok("wxf") => dt_rules::Ruleset::Wxf2018,
+        _ => dt_rules::Ruleset::CasualV1,
+    };
+    Terms::new(ruleset, Pace::Standard)
 }
 
 fn look(searcher: &mut Searcher, pos: &Position, nodes: u64) -> Option<(dt_rules::Move, i32)> {

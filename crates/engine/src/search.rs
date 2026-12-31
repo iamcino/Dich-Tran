@@ -16,7 +16,7 @@ use dt_protocol::Score;
 use dt_rules::{Color, Move, Outcome, Position, Ruleset, Terms, Winner};
 
 use crate::{
-    attack::{cheapest, defended, wins},
+    attack::{cheapest, defended, threat, wins},
     eval::{VALUE, can_attack, cell_score},
     known::Known,
     net::{Net, Sums, regroups},
@@ -34,7 +34,7 @@ pub(crate) const MATE_BOUND: i32 = MATE - 1_000;
 const INFINITY: i32 = MATE + 1;
 /// Điểm của bên không phải đổi nước khi đối phương chiếu dai trong luật thi đấu.
 /// Dưới ngưỡng chiếu hết, vì bên kia còn được đổi nước.
-const PERPETUAL: i32 = 15_000;
+pub(crate) const PERPETUAL: i32 = 15_000;
 /// Số lượt bắt quân liên tiếp tối đa sau độ sâu chính. Nước đỡ chiếu không bị giới hạn này.
 const MAX_CAPTURES: usize = 12;
 /// Xem đồng hồ sau mỗi chừng này nút.
@@ -1773,8 +1773,13 @@ impl<'a> Run<'a> {
             } else {
                 depth
             };
+            let presses = (tune.press_deep > 0 || tune.press_keep > 0)
+                && quiet
+                && index > 0
+                && threat(self.pos.board(), from, to) >= PRESSES;
             let hopeless = options.skip_quiets
                 && quiet
+                && !(tune.press_keep > 0 && presses)
                 && may_skip
                 && left <= shallow
                 && rank < 1_000_000
@@ -1820,7 +1825,8 @@ impl<'a> Run<'a> {
                     let (from, to) = (mv.from() / 9, mv.to() / 9);
                     let red = self.pos.turn() == Color::Black;
                     let back = tune.retreat > 0 && quiet && (to > from) == red && to != from;
-                    let calm = if back { tune.retreat } else { 0 };
+                    let calm = if back { tune.retreat } else { 0 }
+                        + if presses { tune.press_deep } else { 0 };
                     self.lateness(
                         ply, depth, index, rank, quiet, improving, narrow, cut, hint_takes, calm,
                     )
@@ -2470,6 +2476,9 @@ impl<'a> Run<'a> {
         if let Some((_, loss)) = self.hanging.iter().find(|(sq, _)| *sq == mv.from()) {
             score += loss * tune.flee;
         }
+        if tune.press > 0 {
+            score += threat(self.pos.board(), usize::from(mv.from()), to) * tune.press;
+        }
         if tune.enter > 0
             && piece.abs() != 1
             && !wins(self.pos.board(), usize::from(mv.from()), to, -50)
@@ -2495,6 +2504,8 @@ impl<'a> Run<'a> {
 /// Hạng tạm của nước yên tĩnh chưa xếp hạng: sau các nước bắt quân có lời, trước mọi nước khác.
 /// Nhiều nút bị cắt trước khi tới chúng, nên chỉ xếp khi thật sự cần.
 const LATER: i32 = 1_500_000;
+/// Dọa được chừng này trở lên mới coi là nước dọa bắt.
+const PRESSES: i32 = 150;
 /// Số chỗ của mỗi phần trong `fixes`.
 const FIXES: usize = 1 << 14;
 /// Số nhóm chỗ đứng Tốt trong `soil`.

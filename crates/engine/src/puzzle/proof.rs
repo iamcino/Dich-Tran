@@ -140,6 +140,102 @@ fn win_node(
     Ok(longest + 1)
 }
 
+/// Thay cho nước đi trong cây thắng theo luật thi đấu: thế này đã gặp trên cùng nhánh, bên công cứ đi lại
+/// như lần đó. [`verify_win`] không nhận, nên cây như vậy không bao giờ lọt vào luật thường.
+pub const AGAIN: &str = "=";
+
+/// Cây có nhánh thắng nhờ bên thủ phạm luật lặp không.
+pub fn needs_ruling(tree: &WinNode) -> bool {
+    tree.mv == AGAIN || tree.replies.values().any(needs_ruling)
+}
+
+/// Kiểm cây thắng của bên đến lượt, kể cả cây có [`AGAIN`], bằng cách đánh thật tới khi trọng tài xử xong
+/// theo `terms`: bên công đi theo cây, bên thủ thử mọi nước, gặp [`AGAIN`] thì đi tiếp từ chỗ thế đó xuất
+/// hiện trước. Trả về số ván đã đánh, hoặc `None` khi quá `most` nước.
+pub fn verify_by_playing(
+    pos: &Position,
+    terms: Terms,
+    tree: &WinNode,
+    most: usize,
+) -> Result<Option<usize>, ProofError> {
+    let mut left = most;
+    let mut games = 0;
+    let mut line = Vec::new();
+    let done = play_out(
+        &mut pos.clone(),
+        terms,
+        tree,
+        &mut line,
+        &mut left,
+        &mut games,
+    )?;
+    Ok(done.then_some(games))
+}
+
+/// `line` là các thế bên công đã đến lượt trong ván này cùng nhánh cây của chúng.
+fn play_out<'a>(
+    pos: &mut Position,
+    terms: Terms,
+    node: &'a WinNode,
+    line: &mut Vec<(u64, &'a WinNode)>,
+    left: &mut usize,
+    games: &mut usize,
+) -> Result<bool, ProofError> {
+    let side = pos.turn();
+    let won = |end: &Outcome| {
+        end.winner
+            == if side == Color::Red {
+                Winner::Red
+            } else {
+                Winner::Black
+            }
+    };
+    if let Some(end) = pos.outcome_under(terms) {
+        *games += 1;
+        return if won(&end) {
+            Ok(true)
+        } else {
+            Err(wrong_end(pos, end))
+        };
+    }
+    let node = match node.mv.as_str() {
+        AGAIN => {
+            let before = line.iter().rev().find(|(key, _)| *key == pos.key());
+            before
+                .ok_or_else(|| ProofError::Missing { fen: pos.fen() })?
+                .1
+        }
+        _ => node,
+    };
+    if *left == 0 {
+        return Ok(false);
+    }
+    *left -= 1;
+    line.push((pos.key(), node));
+    play(pos, &node.mv)?;
+    let mut done = true;
+    if let Some(end) = pos.outcome_under(terms) {
+        *games += 1;
+        if !won(&end) {
+            return Err(wrong_end(pos, end));
+        }
+    } else {
+        for mv in pos.legal_moves() {
+            let next = node.replies.get(&mv.to_string());
+            let next = next.ok_or_else(|| ProofError::Replies { fen: pos.fen() })?;
+            pos.make(mv);
+            done = play_out(pos, terms, next, line, left, games)?;
+            pos.unmake();
+            if !done {
+                break;
+            }
+        }
+    }
+    pos.unmake();
+    line.pop();
+    Ok(done)
+}
+
 /// Kiểm bảng giữ: theo bảng này thì `side` không bao giờ hết nước đi, đối phương đi gì cũng vậy.
 /// Trả số thế trong bảng thật sự gặp.
 ///
