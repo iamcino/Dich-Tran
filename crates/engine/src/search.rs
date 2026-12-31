@@ -694,6 +694,8 @@ pub(crate) struct Run<'a> {
     doubled: Vec<u8>,
     /// Số lần bị cắt ở mỗi lượt, tính từ lần cuối nút ông của nó được xét.
     cuts: Vec<u32>,
+    /// Nút ở mỗi lượt vừa bị tìm nông đi mấy lượt.
+    reduced: Vec<i32>,
     /// Nước tốt nhất ở gốc trong vòng đang tìm dở, kèm điểm và biến chính.
     partial: Option<(i32, Vec<Move>)>,
     /// Nước yên tĩnh vừa bác được một nước, theo mã quân và ô đến của nước bị bác.
@@ -795,6 +797,7 @@ impl<'a> Run<'a> {
             without: vec![None; MAX_PLY + 2],
             doubled: vec![0; MAX_PLY + 3],
             cuts: vec![0; MAX_PLY + 4],
+            reduced: vec![0; MAX_PLY + 3],
             partial: None,
             answers: vec![[None; 90]; 15],
             tried: vec![Vec::new(); MAX_PLY + 2],
@@ -1550,6 +1553,11 @@ impl<'a> Run<'a> {
         let selective = options.null_move || options.deep_reductions || options.skip_quiets;
         let quiet_score = (selective && !check).then(|| self.fixed_score());
         self.statics[ply] = quiet_score;
+        let unsure = if tune.late_unsure > 0 {
+            quiet_score.map_or(0, |score| (score - self.static_score()).abs())
+        } else {
+            0
+        };
         // Nước yên tĩnh vừa đi làm thế của đối phương khá lên hay kém đi so với lượt trước.
         if tune.praise_gain > 0
             && ply >= 1
@@ -1566,6 +1574,38 @@ impl<'a> Run<'a> {
             Some(known) if tune.table_score > 0 => closer(&known, score, ply),
             _ => score,
         });
+
+        // Vừa bị tìm nông đi mà nước trước của đối phương lại không làm họ khá lên, hoặc ngược lại.
+        let shorter = mem::take(&mut self.reduced[ply]);
+        if ply > 0
+            && whole
+            && let (Some(now), Some(before)) = (quiet_score, self.statics[ply - 1])
+        {
+            if tune.back_deep > 0 && shorter >= tune.back_deep && now + before <= 0 {
+                depth += 1;
+            } else if tune.back_less > 0
+                && shorter >= 1
+                && depth >= 2
+                && now + before > tune.back_less
+            {
+                depth -= 1;
+            }
+        }
+        // Bảng đã có cận dưới vượt xa cửa sổ, chỉ nông hơn vài lượt.
+        if tune.near_sure > 0
+            && narrow
+            && whole
+            && ply > 0
+            && beta.abs() < MATE_BOUND
+            && let Some(known) = known
+            && matches!(known.bound, Bound::Lower | Bound::Exact)
+            && i32::from(known.depth) >= depth - 4
+        {
+            let score = from_table(known.score, ply);
+            if score >= beta + tune.near_sure && score.abs() < MATE_BOUND {
+                return Value::board(beta + tune.near_sure);
+            }
+        }
 
         if options.futility && narrow && whole && !check && beta.abs() < MATE_BOUND {
             let (deepest, step) = if tune.margin > 0 {
@@ -1814,6 +1854,17 @@ impl<'a> Run<'a> {
                     let late = index >= enough && !(tune.prune_reduced > 0 && depth > shallow);
                     far || bad || late
                 };
+            // Bắt quân này xong vẫn kém xa cửa sổ.
+            let hopeless = hopeless
+                || tune.take_gap > 0
+                    && !quiet
+                    && may_skip
+                    && depth <= 7
+                    && rank < 3_000_000
+                    && guess.is_some_and(|score| {
+                        let target = self.pos.board()[to];
+                        score + cell_score(target, to).abs() + tune.take_gap * (depth + 1) <= alpha
+                    });
             // Nước mất quân thì ở độ sâu thấp không đáng thử.
             let loses = !hopeless
                 && may_skip
@@ -1847,6 +1898,8 @@ impl<'a> Run<'a> {
                     let back = tune.retreat > 0 && quiet && (to > from) == red && to != from;
                     let calm = if back { tune.retreat } else { 0 }
                         + if presses { tune.press_deep } else { 0 };
+                    // Điểm tĩnh ở đây hay sai thì đừng vội tin mà tìm nông.
+                    let calm = calm + unsure * tune.late_unsure / 64;
                     self.lateness(
                         ply, depth, index, rank, quiet, improving, narrow, cut, hint_takes, calm,
                     )
@@ -1870,7 +1923,9 @@ impl<'a> Run<'a> {
                         0
                     }
                 };
+                self.reduced[ply + 1] = less;
                 value = self.child(next - less, alpha, alpha + 1, ply, less > 0 || !cut);
+                self.reduced[ply + 1] = 0;
                 if less > 0 && value.score > alpha {
                     let deeper = tune.deeper > 0 && value.score > best + tune.deeper;
                     let next = next + i32::from(deeper);
@@ -1897,6 +1952,10 @@ impl<'a> Run<'a> {
                     self.extend_pv(ply, mv);
                     if ply == 0 {
                         self.partial = Some((best, self.pv[0].clone()));
+                    }
+                    // Đã có nước hay thì các nước sau chỉ cần xem nông hơn.
+                    if best < beta && (3..14).contains(&depth) && best.abs() < MATE_BOUND {
+                        depth -= tune.raise_less.min(depth - 1);
                     }
                 }
                 if best >= beta {

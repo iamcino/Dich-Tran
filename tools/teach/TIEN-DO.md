@@ -786,6 +786,20 @@ Soi bằng `perf` (đồng hồ CPU, không cần quyền gì) thấy ba chỗ p
 
 Chưa hơn: `quiet_late=1` (1%, mà đổi cả nước đi), bảng hướng tính sẵn cho `cheapest` (1%).
 
+### Lời đoán ban đầu về đối thủ (`doubt`)
+
+Kỳ Tiên bắt đầu ván với lời đoán là đối thủ hay sai (`guess=1024`), và lời đoán đó không bao giờ nhạt hẳn: gặp người không sai nước nào vẫn tiêu
+chừng một phần sáu thời gian cho gài. `doubt=12` cho nó nhạt dần sau 12 nước, rồi trả thời gian lại cho cách tìm chính. Trên `r8`, bản nhanh, 2026-12-31:
+
+| Đối thủ | Không có | `doubt=12` |
+|---|---|---|
+| Fairy-Stockfish, luật thi đấu, 0,1 giây, 200 ván | 12-68-120 | 6-82-112 |
+| Người chắc tay, 200 ván | 65-118-17 | 66-124-10 |
+| Người hay vội, 120 ván (có việc khác chen vào) | 98-20-2 | 97-21-2 |
+
+Bớt thua ở hai loại đầu nhưng thắng không nhiều hơn, mà đích là thắng, nên còn để tắt: **chưa rõ**. Bản nhanh hơn thì tự nó đã giúp: gặp
+Fairy-Stockfish Kỳ Tiên từ 7-64-129 (đo với `chase=1`) lên 12-68-120.
+
 ### Mạng của đợt này
 
 8.000 nút mỗi nước, khai cuộc ngẫu nhiên, đấu với mạng trong ứng dụng:

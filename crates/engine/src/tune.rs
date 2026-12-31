@@ -141,6 +141,18 @@ tune! {
     quiet_late = 0, 0, 1;
     /// Tìm lại sâu hơn một lượt khi nước giảm hóa ra hơn hẳn.
     deeper = 0, 0, 150;
+    /// Bảng có cận dưới hơn cửa sổ chừng này, nông hơn nhiều nhất bốn lượt, thì cắt luôn.
+    near_sure = 0, 0, 600;
+    /// Nút bị tìm nông đi từ chừng này lượt mà đối phương không khá lên thì tìm sâu lại một lượt.
+    back_deep = 0, 0, 5;
+    /// Nút bị tìm nông mà nước trước làm đối phương kém đi quá chừng này thì bớt thêm một lượt.
+    back_less = 0, 0, 500;
+    /// Bỏ nước bắt quân khi cộng cả quân bắt được vẫn kém cửa sổ hơn chừng này mỗi độ sâu.
+    take_gap = 0, 0, 300;
+    /// Bớt giảm độ sâu khi điểm tĩnh ở đây hay sai, phần 1024 của một lượt cho mỗi 64 điểm bù.
+    late_unsure = 0, 0, 2048;
+    /// Ở nhánh chính, có nước vượt cửa sổ rồi thì các nước sau tìm nông đi chừng này.
+    raise_less = 0, 0, 3;
     /// Gài: phần trăm thời gian dành để tìm nước gài, sau khi đã tìm xong nước hay nhất. 0 là không
     /// gài. Xem `trap.rs`.
     trap = 0, 0, 40;
@@ -199,6 +211,9 @@ tune! {
     shape_heavy = 4, 0, 12;
     /// Chưa thấy gì về đối phương thì đoán họ hay sai tới đâu, từ 0 là chắc tay tới 1024.
     guess = 0, 0, 1024;
+    /// Sau chừng này nước của đối phương thì chỉ tin những gì họ đã đi, thôi đoán theo `guess`. 0 là
+    /// đoán mãi.
+    doubt = 0, 0, 40;
     /// Nước yên tĩnh lùi về phía mình thì giảm độ sâu ít hơn, tính bằng phần 1024 của một lượt.
     retreat = 0, 0, 2048;
     /// Được kém thêm nhiều nhất chừng này khi mình đang thua.
