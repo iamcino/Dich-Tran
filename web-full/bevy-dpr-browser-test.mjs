@@ -13,13 +13,24 @@ if(!chrome)throw Error('Set CHROME; pass the real Host executable');
 const dataRoot=await mkdtemp(join(tmpdir(),'dt-bevy-dpr-'));
 const gate=await createGateway({exe:resolve(process.argv[2]),dataRoot,dist:resolve(process.env.DT_TEST_DIST||'dist'),maxWorkers:2,engineCores:1,publicIntake:false});
 const browser=await chromium.launch({executablePath:chrome,args:['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader','--disable-gpu-sandbox']});
+let page;
 try{
  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:3});
  await ctx.addInitScript(()=>{localStorage.setItem('dt-full-prefs',JSON.stringify({musicEnabled:false,voiceEnabled:false,cueVolume:0,execution:'device',side:'red',level:'0',rule:'0',control:'none'}));
+  // Browser-test only: retain numeric geometry deliveries, no game data.
+  window.__dtResizeTrace=[];const trace=x=>{const a=window.__dtResizeTrace;a.push(x);if(a.length>160)a.shift();};
+  window.__dtResizeTracePush=trace;
+  const NativeRO=window.ResizeObserver;let canvasObservers=0;
+  window.ResizeObserver=class extends NativeRO{
+   constructor(fn){let self;super((entries,obs)=>{const e=entries[0],box=e?.devicePixelContentBoxSize?.[0];
+    if(self.__dtCanvasObserver)trace({t:Math.round(performance.now()),type:'observer',observer:self.__dtCanvasObserver,css:[e.contentRect.width,e.contentRect.height],pixels:box&&[box.inlineSize,box.blockSize]});
+    fn(entries,obs);});self=this;}
+   observe(target,opts){if(target.id==='dtBevyCanvas'&&!this.__dtCanvasObserver)this.__dtCanvasObserver=++canvasObservers;return super.observe(target,opts);}
+  };
   window.__dtMaterialPaints=0;const put=CanvasRenderingContext2D.prototype.putImageData;
   CanvasRenderingContext2D.prototype.putImageData=function(...args){if(this.canvas.id==='dtBevyMaterial')window.__dtMaterialPaints++;return put.apply(this,args);};
  });
- const p=await ctx.newPage(),errors=[],net=[];p.on('pageerror',e=>errors.push(String(e)));p.on('request',r=>net.push(new URL(r.url()).pathname));
+ const p=page=await ctx.newPage(),errors=[],net=[];p.on('pageerror',e=>errors.push(String(e)));p.on('request',r=>net.push(new URL(r.url()).pathname));
  await p.goto(gate.url);await p.waitForFunction(()=>!document.getElementById('menuQuick').disabled);await p.locator('#menuQuick').click();
  await p.waitForFunction(()=>document.getElementById('gameShell').dataset.screen==='game'&&document.getElementById('plyLabel').textContent==='0 nước'&&!document.getElementById('new').disabled);
  const available=await p.evaluate(()=>{const gl=document.createElement('canvas').getContext('webgl2');const ok=Boolean(gl);gl?.getExtension('WEBGL_lose_context')?.loseContext();return ok;});
@@ -40,6 +51,34 @@ try{
   console.log(label,JSON.stringify({renderer:state.renderer,backing:state.backing,gpu:state.gpu,material:state.material,materialPaints:state.materialPaints,status:state.status}));return state;
  }
  const first=await check('DPR3 cap');
+ // Observe the actual app instance only in this Playwright page. The probe
+ // neither submits scenes nor changes deadlines or resize event delivery.
+ await p.evaluate(async()=>{
+  const {BevyBoard}=await import('/bevy-board.mjs');
+  const snapshot=(type,b,extra={})=>{
+   const l=b.layout,prep=b.surfacePrep,c=b.canvas;
+   window.__dtResizeTracePush({t:Math.round(performance.now()),type,dpr:devicePixelRatio,
+    active:b.active,ready:b.readyOnce,needsAck:b.surfaceNeedsAck,
+    layout:l&&[l.w,l.h,l.width,l.height,l.scale,l.corrections],
+    board:[b.board.width,b.board.height],canvas:c&&[c.width,c.height],
+    prep:prep&&[Math.round(prep.start),prep.wakes,Math.round(prep.lastWake)],
+    epoch:b.count,queued:b.queued&&[b.queued.data[1],b.queued.data[2]],
+    pending:b.pending&&[b.pending.epoch,b.pending.w,b.pending.h],
+    pulse:b.api?.dt_bevy_pulse(),ack:b.api?.dt_bevy_presented(),ackMs:b.api?.dt_bevy_ack_ms(),
+    rust:b.api?.dt_bevy_resize_diag?Array.from(b.api.dt_bevy_resize_diag()):null,...extra});
+  };
+  for(const name of ['applySurface','setSurfaceStyle','correctSurface','prepareBacking','fail']){
+   const old=BevyBoard.prototype[name];BevyBoard.prototype[name]=function(...args){
+    const before=this.layout?.key,wakes=this.surfacePrep?.wakes;
+    if(name==='fail')snapshot(name,this,{reason:args[0]});
+    const result=old.apply(this,args);
+    if(name==='setSurfaceStyle'||(name==='applySurface'&&before!==this.layout?.key)||name==='correctSurface'||(name==='prepareBacking'&&wakes!==this.surfacePrep?.wakes))
+     snapshot(name,this,{result});
+    return result;
+   };
+  }
+ });
+
  if(first.renderer?.startsWith('bevy-')){
   await p.waitForTimeout(1200);assert.equal(await p.evaluate(()=>window.__dtMaterialPaints),first.materialPaints,'retained background must not repaint at idle');
   await p.locator('#materialsOpen').click();await p.locator('#boardMaterial').selectOption('1');await p.locator('#materialsClose').click();
@@ -51,4 +90,10 @@ try{
  await p.setViewportSize({width:390,height:844});await p.waitForFunction(w=>document.getElementById('board').width===w,initial);await check('portrait');
  assert(!net.some(n=>n.startsWith('/api/')));assert.equal(errors.length,0,JSON.stringify(errors));
  await ctx.close();
+}catch(error){
+ if(page){
+  const diagnostic=await page.evaluate(()=>{const b=document.getElementById('board'),g=document.getElementById('dtBevyCanvas'),w=document.getElementById('boardWrap');return{trace:window.__dtResizeTrace,renderer:w?.dataset.renderer,status:document.getElementById('rendererStatus')?.textContent,board:b&&[b.width,b.height],canvas:g&&[g.width,g.height],inlineStyle:g?.style.cssText,wrap:w?.getBoundingClientRect().toJSON()};}).catch(e=>({diagnosticError:String(e)}));
+  console.log('BEVY RESIZE DIAGNOSTIC',JSON.stringify({browser:browser.version(),...diagnostic}));
+ }
+ throw error;
 }finally{await browser.close();await gate.close();await rm(dataRoot,{recursive:true,force:true});}

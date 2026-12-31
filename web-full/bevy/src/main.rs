@@ -45,6 +45,18 @@ static FAILED: AtomicU32 = AtomicU32::new(0);
 static PULSE: AtomicU32 = AtomicU32::new(0);
 static ACK_MS: AtomicU32 = AtomicU32::new(0);
 static LAST_SUBMIT: AtomicU32 = AtomicU32::new(0);
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    // Numeric geometry only for diagnosing the optional renderer in browser
+    // acceptance. Never reads pieces, rules, players or captures.
+    static RESIZE_DIAG: RefCell<[u32; 10]> = const { RefCell::new([0; 10]) };
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn dt_bevy_resize_diag() -> Vec<u32> {
+    RESIZE_DIAG.with(|d| d.borrow().to_vec())
+}
+
 thread_local! {
     static PENDING:RefCell<Option<Scene>>=const{RefCell::new(None)};
     // Winit user events wake a genuinely sleeping web event loop. Store a
@@ -449,7 +461,33 @@ fn verify_projection(
     state: Res<Current>,
     cam: Query<(&Camera, &GlobalTransform)>,
     mut ack: ResMut<Ack>,
+    #[cfg(target_arch = "wasm32")] windows: Query<&Window>,
+    #[cfg(target_arch = "wasm32")] mut resized: MessageReader<bevy::window::WindowResized>,
 ) {
+    #[cfg(target_arch = "wasm32")]
+    RESIZE_DIAG.with(|d| {
+        let mut d = d.borrow_mut();
+        // Updates, physical Window dimensions, consumed scene epoch/size,
+        // active bit, actual Winit resize count, camera physical viewport.
+        d[0] = d[0].saturating_add(1);
+        if let Ok(w) = windows.single() {
+            d[1] = w.resolution.physical_width();
+            d[2] = w.resolution.physical_height();
+        }
+        if let Some(s) = &state.0 {
+            d[3] = s.epoch;
+            d[4] = s.w as u32;
+            d[5] = s.h as u32;
+            d[6] = u32::from(s.active);
+        }
+        d[7] = d[7].saturating_add(resized.read().count() as u32);
+        if let Ok((c, _)) = cam.single() {
+            if let Some(v) = c.physical_viewport_size() {
+                d[8] = v.x;
+                d[9] = v.y;
+            }
+        }
+    });
     let Some(s) = state.0.as_ref() else { return };
     if !s.active {
         ack.aligned = false;
