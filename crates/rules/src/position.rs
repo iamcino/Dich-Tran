@@ -3,7 +3,8 @@ use std::fmt;
 use crate::{
     judge::{Ply, plies},
     movegen::{
-        general_attacked, guarded, in_palace, may_check, moves_from, on_own_side, piece_moves,
+        general_attacked, general_attacked_by, guarded, in_palace, may_check, moves_from,
+        on_own_side, piece_moves,
     },
     types::{Board, Color, Move, Piece, Square},
 };
@@ -201,7 +202,11 @@ impl Position {
 
     /// Bên đến lượt có đang bị chiếu không.
     pub fn in_check(&self) -> bool {
-        general_attacked(&self.board, self.general(self.turn), self.turn)
+        let [own, enemy] = [self.own(), self.sides[self.turn.opposite() as usize]];
+        let general = self.general(self.turn);
+        let check = general_attacked_by(&self.board, enemy, own | enemy, general, self.turn);
+        debug_assert_eq!(check, general_attacked(&self.board, general, self.turn));
+        check
     }
 
     /// Như [`Position::in_check`], nhanh hơn khi đã có nước trước: bên vừa được đi thì trước đó
@@ -263,7 +268,6 @@ impl Position {
 
     /// Bên đến lượt còn nước đi không. Dừng ở nước hợp lệ đầu tiên.
     pub fn has_legal_move(&self) -> bool {
-        let mut scratch = self.board;
         let mut own = self.own();
         while own != 0 {
             let from = own.trailing_zeros() as usize;
@@ -271,7 +275,7 @@ impl Position {
             let mut found = false;
             if let Some((piece, color)) = Piece::from_cell(self.board[from]) {
                 piece_moves(&self.board, from, piece, color, false, &mut |mv| {
-                    found = found || self.keeps_general_safe(&mut scratch, mv);
+                    found = found || self.keeps_general_safe(mv);
                 });
             }
             if found {
@@ -292,7 +296,18 @@ impl Position {
                 found |= candidate == mv;
             });
         }
-        found && self.keeps_general_safe(&mut self.board.clone(), mv)
+        found && self.keeps_general_safe(mv)
+    }
+
+    /// Khóa của thế sau nước `mv`, chưa cần đi, để engine nạp trước chỗ nhớ của thế đó.
+    pub fn key_after(&self, mv: Move) -> u64 {
+        let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+        let (moved, captured) = (self.board[from], self.board[to]);
+        self.key
+            ^ cell_key(moved, from)
+            ^ cell_key(moved, to)
+            ^ cell_key(captured, to)
+            ^ BLACK_TO_MOVE
     }
 
     /// Đi một nước sau khi kiểm tra hợp lệ. Khi lỗi, thế cờ giữ nguyên.
@@ -318,10 +333,9 @@ impl Position {
             quiet_plies: self.quiet_plies,
         });
 
+        self.key = self.key_after(mv);
         self.board[from] = 0;
         self.board[to] = moved;
-        self.key ^=
-            cell_key(moved, from) ^ cell_key(moved, to) ^ cell_key(captured, to) ^ BLACK_TO_MOVE;
         self.quiet_plies = if captured == 0 {
             self.quiet_plies + 1
         } else {
@@ -390,12 +404,12 @@ impl Position {
         let guarded = if check {
             u128::MAX
         } else {
-            guarded(&self.board, general, self.turn) | 1 << general
+            let theirs = self.sides[self.turn.opposite() as usize];
+            guarded(&self.board, theirs, general, self.turn) | 1 << general
         };
-        let mut scratch = self.board;
         moves.retain(|&mv| {
             let touched = 1u128 << mv.from() | 1 << mv.to();
-            touched & guarded == 0 || self.keeps_general_safe(&mut scratch, mv)
+            touched & guarded == 0 || self.keeps_general_safe(mv)
         });
     }
 
@@ -407,17 +421,21 @@ impl Position {
         usize::from(self.generals[color as usize])
     }
 
-    /// Thử `mv` trên `scratch` (bản sao của bàn) rồi trả `scratch` về như cũ.
-    fn keeps_general_safe(&self, scratch: &mut Board, mv: Move) -> bool {
+    /// Sau nước `mv` thì Tướng nhà có an toàn không. Chưa phải đi nước đó.
+    fn keeps_general_safe(&self, mv: Move) -> bool {
         let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
-        let captured = scratch[to];
-        scratch[to] = scratch[from];
-        scratch[from] = 0;
+        let enemy = self.sides[self.turn.opposite() as usize] & !(1 << to);
+        let own = self.own() & !(1 << from) | 1 << to;
         let general = self.general(self.turn);
         let general = if general == from { to } else { general };
-        let safe = !general_attacked(scratch, general, self.turn);
-        scratch[from] = scratch[to];
-        scratch[to] = captured;
+        let safe = !general_attacked_by(&self.board, enemy, own | enemy, general, self.turn);
+        #[cfg(debug_assertions)]
+        {
+            let mut board = self.board;
+            board[to] = board[from];
+            board[from] = 0;
+            assert_eq!(safe, !general_attacked(&board, general, self.turn));
+        }
         safe
     }
 }

@@ -297,6 +297,16 @@ mod wide {
     ) {
         super::blend(sums, last, rows, taken);
     }
+
+    /// Cùng mã với [`super::add_rows`].
+    #[target_feature(enable = "avx2")]
+    pub fn shift(
+        sums: &mut [i16; HIDDEN],
+        more: Option<&[i16; HIDDEN]>,
+        less: Option<&[i16; HIDDEN]>,
+    ) {
+        super::add_rows(sums, more, less);
+    }
 }
 
 /// Giai đoạn của ván khi trên bàn còn `count` quân.
@@ -343,6 +353,54 @@ pub(crate) fn regroups(moved: i8, from: usize, to: usize) -> bool {
     moved.abs() == 1 && group(seen(from)) != group(seen(to))
 }
 
+/// Tổng của lớp ẩn ở thế gần nhất đã gặp với mỗi góc nhìn và mỗi bộ trọng số. Tướng đổi chỗ thì chỉ
+/// phải sửa các quân khác với thế đó, thay vì cộng lại cả bàn.
+pub(crate) struct Seen(Vec<([i8; 90], [i16; HIDDEN])>);
+
+impl Seen {
+    pub fn new(net: &Net) -> Self {
+        Self(vec![([0; 90], net.bias); 2 * GROUPS])
+    }
+
+    fn sums(&mut self, net: &Net, board: &[i8; 90], side: usize, group: usize) -> &[i16; HIDDEN] {
+        let (last, sums) = &mut self.0[side * GROUPS + group];
+        for (sq, (old, &new)) in last.iter_mut().zip(board).enumerate() {
+            if *old == new {
+                continue;
+            }
+            let row = |cell: i8| net.row(group * INPUTS + features(cell, sq)[side]);
+            shift(
+                sums,
+                (new != 0).then(|| row(new)),
+                (*old != 0).then(|| row(*old)),
+            );
+            *old = new;
+        }
+        sums
+    }
+}
+
+/// Cộng một hàng trọng số và bớt một hàng khác.
+#[allow(unsafe_code)]
+fn shift(sums: &mut [i16; HIDDEN], more: Option<&[i16; HIDDEN]>, less: Option<&[i16; HIDDEN]>) {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") {
+        // SAFETY: vừa kiểm tra máy có AVX2.
+        return unsafe { wide::shift(sums, more, less) };
+    }
+    add_rows(sums, more, less);
+}
+
+#[inline(always)]
+fn add_rows(sums: &mut [i16; HIDDEN], more: Option<&[i16; HIDDEN]>, less: Option<&[i16; HIDDEN]>) {
+    if let Some(row) = more {
+        sums.iter_mut().zip(row).for_each(|(s, w)| *s += w);
+    }
+    if let Some(row) = less {
+        sums.iter_mut().zip(row).for_each(|(s, w)| *s -= w);
+    }
+}
+
 /// Tổng của lớp ẩn trước khi cắt, theo góc nhìn Đỏ rồi góc nhìn Đen.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Sums {
@@ -369,18 +427,11 @@ impl Sums {
     }
 
     /// Tính lại góc nhìn của bên vừa đổi bộ trọng số. Góc nhìn kia không đổi theo Tướng này.
-    pub fn regroup(&mut self, net: &Net, board: &[i8; 90], black: bool) {
+    pub fn regroup(&mut self, net: &Net, board: &[i8; 90], black: bool, seen: &mut Seen) {
         let side = usize::from(black);
-        self.groups[side] = groups(board)[side];
-        let first = self.groups[side] * INPUTS;
-        let sums = &mut self.sides[side];
-        *sums = net.bias;
-        for (sq, &cell) in board.iter().enumerate() {
-            if cell != 0 {
-                let row = net.row(first + features(cell, sq)[side]);
-                sums.iter_mut().zip(row).for_each(|(s, w)| *s += w);
-            }
-        }
+        let group = groups(board)[side];
+        self.groups[side] = group;
+        self.sides[side] = *seen.sums(net, board, side, group);
     }
 
     /// Thành thế sau khi quân `moved` đi từ `from` tới `to` ở thế `last`, bắt `captured` nếu khác
@@ -498,6 +549,8 @@ mod tests {
     fn changing_one_move_at_a_time_matches_a_full_count() {
         let net = noisy();
         let mut below = random(8);
+        // Dùng chung cho mọi ván, như trong một lần tìm.
+        let mut seen = Seen::new(&net);
         for _ in 0..20 {
             let mut pos = Position::initial();
             let mut sums = Sums::new(&net, pos.board());
@@ -513,7 +566,7 @@ mod tests {
                 sums.follow(&last, &net, moved, from, to, pos.board()[to]);
                 pos.make(mv);
                 if regroups(moved, from, to) {
-                    sums.regroup(&net, pos.board(), moved < 0);
+                    sums.regroup(&net, pos.board(), moved < 0, &mut seen);
                 }
                 assert_eq!(sums, Sums::new(&net, pos.board()));
             }

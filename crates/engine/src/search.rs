@@ -1,6 +1,7 @@
 //! Negamax alpha-beta tìm sâu dần. Mọi điểm bên trong nhìn từ bên đến lượt.
 
 use std::{
+    cmp::Reverse,
     collections::HashMap,
     hash::{BuildHasherDefault, Hasher},
     mem,
@@ -19,7 +20,7 @@ use crate::{
     attack::{cheapest, defended, threat, wins},
     eval::{VALUE, can_attack, cell_score},
     known::Known,
-    net::{Net, Sums, regroups},
+    net::{Net, Seen, Sums, regroups},
     shapes::{EVEN, Shapes, shape},
     table::{Bound, Entry, Table},
     trap::{Foe, ripe},
@@ -646,6 +647,8 @@ pub(crate) struct Run<'a> {
     /// Lớp ẩn của các thế đầu trong `frames`, tính tới đâu dùng tới đó. Chỗ sau `known` là cũ.
     sums: Vec<Sums>,
     known: usize,
+    /// Để Tướng đổi chỗ thì khỏi cộng lại cả bàn.
+    seen: Option<Seen>,
     pos: Position,
     terms: Terms,
     limits: Limits,
@@ -764,6 +767,7 @@ impl<'a> Run<'a> {
             walked: 0,
             known: sums.len(),
             sums,
+            seen: net.map(Seen::new),
             pos: start,
             terms,
             limits,
@@ -1215,8 +1219,13 @@ impl<'a> Run<'a> {
         if let Some(net) = regroup {
             self.current_sums(net);
         }
-        self.pos.make(mv);
         let last = *self.top();
+        // Nạp trước hàng của thế sau, để lúc hỏi bảng khỏi phải chờ bộ nhớ.
+        let path = if captured == 0 { last.repeated } else { 0 };
+        let next = self.pos.key_after(mv);
+        self.table.prefetch(next ^ path);
+        prefetch(&self.corrections[next as usize % CORRECTIONS]);
+        self.pos.make(mv);
         let key = self.pos.key();
         // Cùng lượt thì cách nhau số lượt chẵn, và phải đi ít nhất bốn lượt mới quay lại.
         let now = self.frames.len();
@@ -1226,7 +1235,7 @@ impl<'a> Run<'a> {
             .filter(|i| (now - i).is_multiple_of(2))
             .find(|&i| self.frames[i].key == key);
         let seen = 1 + before.map_or(0, |i| self.frames[i].seen);
-        let mut repeated = if captured == 0 { last.repeated } else { 0 };
+        let mut repeated = path;
         if seen > 1 {
             repeated ^= mix(key.wrapping_add(u64::from(seen)));
         }
@@ -1246,7 +1255,6 @@ impl<'a> Run<'a> {
                 parts[which] ^= key;
             }
         }
-        self.table.prefetch(key ^ repeated);
         self.frames.push(Frame {
             parts,
             key,
@@ -1264,12 +1272,15 @@ impl<'a> Run<'a> {
             repeated,
             path: mix(last.path ^ key),
         });
-        if let Some(net) = regroup {
-            self.sums.truncate(self.known);
-            let mut sums = self.sums[self.known - 1].clone();
-            sums.follow(&self.sums[self.known - 1], net, moved, from, to, captured);
-            sums.regroup(net, self.pos.board(), moved < 0);
-            self.sums.push(sums);
+        if let Some(net) = regroup
+            && let Some(seen) = &mut self.seen
+        {
+            if self.sums.len() == self.known {
+                self.sums.push(self.sums[self.known - 1].clone());
+            }
+            let (done, rest) = self.sums.split_at_mut(self.known);
+            rest[0].follow(&done[self.known - 1], net, moved, from, to, captured);
+            rest[0].regroup(net, self.pos.board(), moved < 0, seen);
             self.known += 1;
         }
     }
@@ -1278,6 +1289,7 @@ impl<'a> Run<'a> {
     fn pass(&mut self) {
         self.pos.pass();
         let (last, key) = (*self.top(), self.pos.key());
+        self.table.prefetch(key);
         self.frames.push(Frame {
             key,
             captured: 0,
@@ -1734,6 +1746,7 @@ impl<'a> Run<'a> {
         };
         let hint_takes = hint.is_some_and(|mv| self.pos.board()[usize::from(mv.to())] != 0);
         let mut next_index = 0;
+        let mut sorted = false;
         loop {
             let index = next_index;
             next_index += 1;
@@ -1747,12 +1760,19 @@ impl<'a> Run<'a> {
             if index >= moves.len() {
                 break;
             }
-            if options.ordering {
-                pull_best(&mut moves[index..]);
+            // Hai nước đầu thường đã đủ để cắt. Qua đó thì gần như phải thử hết, nên sắp một lần cho xong.
+            if options.ordering && !sorted {
+                if index > 2 && moves[index].0 != LATER {
+                    moves[index..].sort_by_key(|&(rank, _)| Reverse(rank));
+                    sorted = true;
+                } else {
+                    pull_best(&mut moves[index..]);
+                }
             }
             if moves[index].0 == LATER {
                 self.rank_quiets(ply, &mut moves[index..]);
                 pull_best(&mut moves[index..]);
+                sorted = false;
             }
             let (rank, mv) = moves[index];
             if Some(mv) == without {
@@ -2370,9 +2390,24 @@ impl<'a> Run<'a> {
         let (moved, _, to) = self.frames[self.frames.len() - 1].moved;
         let answer = self.answers[(moved + 7) as usize][usize::from(to)];
         let losing = self.options.losing_captures;
-        let follow = self.options.better_history.then(|| self.befores());
+        let follow = if self.options.better_history {
+            self.befores()
+        } else {
+            [None; 3]
+        };
         let tune = self.options.tune;
         let taken = (!self.taken.is_empty()).then_some(&self.taken);
+        // Bảng `follow` lớn, mỗi nước đọc vài chỗ rải rác, nên nạp trước cả loạt.
+        if !plain && !later {
+            for before in follow.iter().flatten() {
+                for mv in &self.scratch {
+                    let piece = board[usize::from(mv.from())];
+                    if board[usize::from(mv.to())] == 0 {
+                        prefetch(&self.follow[before * SLOTS + slot(piece, mv.to().into())]);
+                    }
+                }
+            }
+        }
         ranked.extend(self.scratch.iter().map(|&mv| {
             let piece = board[usize::from(mv.from())];
             let target = board[usize::from(mv.to())];
@@ -2407,7 +2442,7 @@ impl<'a> Run<'a> {
             } else if later {
                 LATER
             } else {
-                self.quiet_rank(mv, piece, killers, answer, follow)
+                self.quiet_rank(mv, piece, killers, answer, &follow)
             };
             (rank, mv)
         }));
@@ -2420,10 +2455,14 @@ impl<'a> Run<'a> {
         let killers = self.killers[ply];
         let (moved, _, to) = self.top().moved;
         let answer = self.answers[(moved + 7) as usize][usize::from(to)];
-        let follow = self.options.better_history.then(|| self.befores());
+        let follow = if self.options.better_history {
+            self.befores()
+        } else {
+            [None; 3]
+        };
         for (rank, mv) in moves.iter_mut().filter(|(rank, _)| *rank == LATER) {
             let piece = self.pos.board()[usize::from(mv.from())];
-            *rank = self.quiet_rank(*mv, piece, killers, answer, follow);
+            *rank = self.quiet_rank(*mv, piece, killers, answer, &follow);
         }
     }
 
@@ -2457,7 +2496,7 @@ impl<'a> Run<'a> {
         piece: i8,
         killers: [Option<Move>; 2],
         answer: Option<Move>,
-        follow: Option<[Option<usize>; 3]>,
+        follow: &[Option<usize>; 3],
     ) -> i32 {
         if killers[0] == Some(mv) {
             return 1_000_001;
@@ -2487,8 +2526,8 @@ impl<'a> Run<'a> {
         } else if tune.give > 0 && self.pos.might_check(mv) {
             score += tune.give;
         }
-        for (i, before) in follow.into_iter().flatten().enumerate() {
-            if let Some(before) = before {
+        for (i, before) in follow.iter().enumerate() {
+            if let &Some(before) = before {
                 let part = i32::from(self.follow[before * SLOTS + slot(piece, to)]);
                 score += if i == 2 {
                     part * self.options.tune.follow_far / 1024
@@ -2563,6 +2602,19 @@ fn log2(x: usize) -> i32 {
         })
     });
     TABLE[x.min(127)]
+}
+
+/// Báo CPU nạp sẵn chỗ nhớ sắp đọc. Chỉ là gợi ý, không đổi kết quả.
+#[allow(unsafe_code)]
+fn prefetch<T>(spot: &T) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+        // SAFETY: lệnh này không đọc ghi gì, và `spot` là một tham chiếu còn sống.
+        unsafe { _mm_prefetch::<_MM_HINT_T0>((&raw const *spot).cast()) };
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = spot;
 }
 
 /// Đưa nước có điểm cao nhất lên đầu, giữ thứ tự ổn định khi bằng điểm.
