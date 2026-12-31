@@ -341,6 +341,7 @@ struct Palette {
     edges: Vec<Vec<Handle<StandardMaterial>>>,
     face_meshes: [Handle<Mesh>; 2],
     glyph_caps: Vec<Handle<Mesh>>,
+    ceramic_glyph_caps: Vec<Handle<Mesh>>,
     glyph_edges: Vec<Handle<Mesh>>,
     ceramic_glyph_edges: Vec<Handle<Mesh>>,
     glyph_contacts: Vec<Handle<StandardMaterial>>,
@@ -645,6 +646,7 @@ fn setup(
         piece_art::ink_mask(&seal_mask),
     );
     let mut glyph_caps = Vec::new();
+    let mut ceramic_glyph_caps = Vec::new();
     let mut glyph_edges = Vec::new();
     let mut ceramic_glyph_edges = Vec::new();
     let mut glyph_contacts = Vec::new();
@@ -702,10 +704,14 @@ fn setup(
             ceramic_glyph_edges.push(meshes.add(
                 raw_glyph_mesh(edge.clone()).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors),
             ));
+            ceramic_glyph_caps.push(meshes.add(raw_glyph_mesh(
+                glyph_geometry::ceramic_closed_cap(&cap, &footprint),
+            )));
             glyph_caps.push(meshes.add(raw_glyph_mesh(cap)));
             glyph_edges.push(meshes.add(raw_glyph_mesh(edge)));
         } else {
             glyph_caps.push(face.clone());
+            ceramic_glyph_caps.push(face.clone());
             glyph_edges.push(face.clone());
             ceramic_glyph_edges.push(face.clone());
             glyph_contacts.push(empty_contact.clone());
@@ -1102,6 +1108,7 @@ fn setup(
         edges,
         face_meshes: [face, sculpted_face],
         glyph_caps,
+        ceramic_glyph_caps,
         glyph_edges,
         ceramic_glyph_edges,
         glyph_contacts,
@@ -1408,6 +1415,8 @@ fn update_scene(
                 }
                 let glyph = if p.code.abs() == 8 || p.code == 0 {
                     &pal.face_meshes[usize::from(s.piece != 0)]
+                } else if s.piece == 0 {
+                    &pal.ceramic_glyph_caps[id]
                 } else {
                     &pal.glyph_caps[id]
                 };

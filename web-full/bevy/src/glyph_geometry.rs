@@ -539,6 +539,26 @@ fn side(c: &[Vec<Pt>], inset: &[Vec<Pt>]) -> RawMesh {
     }
     mesh
 }
+/// Close the opaque porcelain glyph volume at its middle cross-section.
+/// The raised inset cap and lit shoulder still supply the visible relief.
+/// The original nonzero-winding footprint keeps counters open; placing the
+/// solid interior just below the shoulder's .023 plane prevents pale host
+/// porcelain leaking through subpixel cap/shoulder joins. Same cap mesh,
+/// texture and draw, without an enlarged silhouette or brighter pigment.
+pub fn ceramic_closed_cap(top: &RawMesh, footprint: &RawMesh) -> RawMesh {
+    const INTERIOR_RISE: f32 = 0.0215;
+    let mut m = top.clone();
+    let offset = m.positions.len() as u32;
+    m.positions.extend(footprint.positions.iter().map(|p| {
+        let [x, y, z] = *p;
+        [x, y - cap_rise(x) + INTERIOR_RISE, z]
+    }));
+    m.normals.extend_from_slice(&footprint.normals);
+    m.uv.extend_from_slice(&footprint.uv);
+    m.indices
+        .extend(footprint.indices.iter().map(|i| i + offset));
+    m
+}
 /// Soft, registered local contact footprint of the *actual public glyph
 /// cap*, not a second text renderer or a hidden piece label. Coverage comes
 /// from cap triangles (including counters), spreads by a bounded two-pass
@@ -899,6 +919,50 @@ mod tests {
             '帥', '仕', '相', '傌', '俥', '炮', '兵', '將', '士', '象', '馬', '車', '砲', '卒',
         ] {
             let (a, b, footprint) = glyph(&f, ch);
+            let closed = ceramic_closed_cap(&a, &footprint);
+            // The upper relief is byte-for-byte unchanged. The middle
+            // closure has exactly the footprint's topology/UV, including
+            // its true counters, and lies above the dome and below cap.
+            assert_eq!(&closed.positions[..a.positions.len()], &a.positions);
+            assert_eq!(&closed.indices[..a.indices.len()], &a.indices);
+            assert_eq!(&closed.uv[a.uv.len()..], &footprint.uv);
+            assert_eq!(
+                closed.indices[a.indices.len()..]
+                    .iter()
+                    .map(|i| i - a.positions.len() as u32)
+                    .collect::<Vec<_>>(),
+                footprint.indices
+            );
+            assert!(closed.triangle_count() + b.triangle_count() < 6500);
+            for p in &closed.positions[a.positions.len()..] {
+                let dome = 0.043 * (1. - (p[0].hypot(p[2]) / RADIUS).powi(2));
+                assert!((p[1] - dome - 0.0215).abs() < 0.000001);
+            }
+            let mut min_interior_clearance = f32::INFINITY;
+            for t in closed.indices[a.indices.len()..].chunks_exact(3) {
+                let [u, v, w] = [
+                    closed.positions[t[0] as usize],
+                    closed.positions[t[1] as usize],
+                    closed.positions[t[2] as usize],
+                ];
+                for weights in [
+                    [0.5, 0.5, 0.],
+                    [0.5, 0., 0.5],
+                    [0., 0.5, 0.5],
+                    [1. / 3., 1. / 3., 1. / 3.],
+                ] {
+                    let p: [f32; 3] = std::array::from_fn(|i| {
+                        u[i] * weights[0] + v[i] * weights[1] + w[i] * weights[2]
+                    });
+                    let dome = 0.043 * (1. - (p[0].hypot(p[2]) / RADIUS).powi(2));
+                    min_interior_clearance = min_interior_clearance.min(p[1] - dome);
+                }
+            }
+            assert!(min_interior_clearance > 0.019);
+            println!(
+                "{ch} closed cap + edge={} triangles, minimum interior clearance={min_interior_clearance:.5}",
+                closed.triangle_count() + b.triangle_count()
+            );
             let ratio = mesh_area(&a) / mesh_area(&footprint);
             assert!((0.73..=1.0001).contains(&ratio));
             let top_coverage = raster_cap(&a);
