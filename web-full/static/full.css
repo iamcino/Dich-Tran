@@ -250,3 +250,43 @@
   outline:3px solid var(--focus);outline-offset:3px;
  }
 }
+
+/* Player-first home: an existing match is the primary task; quick play
+   shows the remembered selection, and advanced setup is disclosed on demand. */
+.main-menu{max-width:660px;padding:clamp(16px,3vw,32px) 20px 20px}
+.menu-intro{margin-bottom:12px}.menu-intro h2{margin:0;font-size:clamp(1.8rem,5vw,2.6rem)}
+.mode-menu{gap:10px}
+.mode-key{min-height:72px;padding:8px 10px;gap:2px}
+.mode-key strong{font-size:1.35rem}
+.mode-key.menu-primary,.menu-continue{min-height:74px}
+.menu-continue{margin-bottom:10px}
+.menu-continue strong{font:600 1.36rem/1.4 ThuTich,Georgia,serif;color:inherit}
+.menu-continue span{color:inherit}
+.has-resume .mode-key.menu-primary{min-height:58px}
+.menu-secondary{gap:8px;margin:12px 0}
+.menu-secondary button{flex:1 1 28%;min-width:0;min-height:44px;padding:6px}
+#menuStatus:empty{display:none}
+#gameShell[data-screen="setup"]{grid-template-columns:minmax(0,440px)}
+#gameShell[data-screen="setup"] .ledger-body{grid-template-columns:minmax(0,1fr)}
+#gameShell[data-screen="setup"][data-editing="true"]{grid-template-columns:minmax(182px,330px) minmax(0,650px)}
+#machineChoices{grid-template-columns:repeat(2,minmax(0,1fr))}
+#machineChoices[hidden],#startField[hidden],#executionField[hidden]{display:none}
+.setup-advanced{grid-column:1/-1;border:1px solid var(--line);border-radius:8px}
+.setup-advanced>summary{min-height:44px;padding:8px 10px;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.setup-advanced>summary::after{content:"＋";margin-left:auto}
+.setup-advanced[open]>summary::after{content:"−"}
+.setup-advanced small{font-size:.82rem;text-align:left;flex:1 1 100%;color:var(--muted)}
+.advanced-fields{padding:10px;display:grid;gap:12px}
+#executionNote{margin:0;font-size:.85rem;line-height:1.45}
+#new{min-height:48px}
+@media(max-width:350px){.main-menu{padding:12px 12px 16px}.mode-menu{grid-template-columns:repeat(2,minmax(0,1fr))}.mode-key{min-height:75px}.mode-key strong{font-size:1.23rem}.mode-key span{font-size:.80rem}.menu-secondary button{font-size:.85rem}}
+@media(max-width:700px){#gameShell[data-screen="setup"][data-editing="true"]{grid-template-columns:minmax(0,1fr)}}
+
+#setupPanel #advancedSetup>summary::after{content:"+"}
+#setupPanel #advancedSetup[open]>summary::after{content:"−"}
+#setupPanel #advancedSetup:not([open])>summary{border-bottom:0}
+.has-resume .mode-key.menu-primary,.has-resume .mode-key.menu-primary span{color:var(--paper)}
+.menu-continue strong{color:inherit!important;-webkit-text-fill-color:currentColor!important}
+
+/* Programmatically focus the non-interactive destination heading for AT. */
+#menuTitle:focus{outline:none}

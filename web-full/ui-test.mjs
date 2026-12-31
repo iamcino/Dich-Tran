@@ -286,7 +286,7 @@ try{
  el('puzzleDifficulty').value='easy';el('puzzleDifficulty').dispatch('change');assert.ok(el('puzzleList').children.length>0);
  const first=el('puzzleList').children[0];first.dispatch('click');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);
  assert.equal(el('puzzleActions').hidden,false);assert.equal(document.activeElement,el('board'));
- click('homeOpen');await wait(()=>!el('mainMenu').hidden);assert.equal(el('menuContinue').textContent,'Tiếp tục giải thế');assert.equal(document.activeElement,el('menuTitle'));
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);assert.equal(el('menuContinueTitle').textContent,'Tiếp tục giải thế');assert.equal(document.activeElement,el('menuTitle'));
  click('menuContinue');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);assert.equal(document.activeElement,el('board'));
  assert.match(el('attemptStatus').textContent,/Mục tiêu/);assert.equal(el('undo').disabled,true);
  // Reveal is explicit, actual Host reply, and the action is sticky.

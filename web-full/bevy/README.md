@@ -88,8 +88,11 @@ dùng bản gốc tại git commit nguồn đã ghi. Không thay giấy phép c�
   Mipmap albedo được tính trong không gian ánh sáng; normal được chuẩn hóa
   lại, các kênh khác lọc tuyến tính. Các bản đồ vật liệu và mười bốn hình
   học chữ công khai được dùng chung, không nhân bản ảnh trên từng quân.
-  Mực khắc nổi là mặt hình học có sắc tố đặc, không phải texture chữ
-  phát sáng. Men sứ dùng `src/heritage_porcelain.rs` với vật liệu đã bao hàm
+  Mực chạm nổi là mặt hình học có sắc tố đặc, không phải texture chữ
+  phát sáng. Riêng men sứ, bề mặt và sườn chữ có phản quang cục bộ theo
+  đúng đường bao/normal của hình học, cùng mặt nạ bóng tiếp xúc mềm
+  160×160 dùng chung theo chữ công khai, tạo một lần khi dựng renderer.
+  Men sứ dùng `src/heritage_porcelain.rs` với vật liệu đã bao hàm
   ánh sáng studio của Cino UI 0.20.4 (`cc66ceff`) và `paint_ceramic_wall` /
   `piece_sprite` gốc. Đây là màu mỹ thuật phụ thuộc góc nhìn cố định, không
   phải albedo PBR. Đảo biến đổi màu Bevy hiện hành theo từng texel để không
@@ -117,10 +120,16 @@ kích thước mặt chơi.
 Chữ Hán khắc nổi là hình học thật từ đường bao của font OFL đã ghim,
 đọc bởi ttf-parser đã có trong lock. Phép chia dải theo nonzero winding
 giữ các khoảng rỗng và đường bao chồng nhau; mỗi chữ có mặt trên đặc
-và sườn vát hẹp nhận ánh sáng studio. Độ nổi 0,0175, độ rộng vát 0,0065
-trên đơn vị cảnh (bán kính đĩa 0,416), không giả bằng rãnh lõm hay bóng
-đổ 2D. Mép ngoài thân quân lượn tròn, vai mặt chỉ thay ngoài bán kính
-tương đối 0,82; khoảng hở chữ giữ nguyên. Men sứ satin phi kim loại,
+và vai bo hai đoạn với độ nổi thật 0,030 trên đơn vị cảnh (bán kính đĩa
+0,416). Mặt trên lùi vào tối đa 0,009 theo khoảng hở nét; vai giữa đi
+đúng đường bao gốc, chân chỉ mở ra 0,0025. Đo kiểm 14 chữ Hán cho
+mặt trên giữ 74,1–81,4% diện tích nét gốc, không có điểm ảnh mẫu vượt
+đường bao gốc. Phản quang men ở vai phía nguồn studio dựa trên normal
+thật; nền mực đặc bên trong giữ sắc tố, bóng tiếp xúc mềm lấy từ chính
+đường bao, không dùng shadow-map toàn cảnh. Không hiện bóng chữ của quân
+úp chưa lật hay quân ăn trong khay. Mép ngoài thân quân lượn tròn, vai
+mặt chỉ thay ngoài bán kính tương đối 0,82; khoảng hở chữ giữ nguyên.
+Men sứ satin phi kim loại,
 một vòng mực nung tối và vai màu chuyển dịu, không có sọc sáng mép
 như kim loại. Vật liệu khác giữ đặc tính riêng.
 

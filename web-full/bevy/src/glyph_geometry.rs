@@ -4,8 +4,13 @@
 use ttf_parser::{Face, OutlineBuilder};
 type Pt = [f32; 2];
 const RADIUS: f32 = 0.416;
-const CAP_RISE: f32 = 0.0175;
-const BEVEL: f32 = 0.0065;
+// True relief, sized to read at the fixed 2.5D camera without broadening
+// the Han cap. The rounded side remains substantially thinner than a stroke.
+const CAP_RISE: f32 = 0.030;
+// Rounded shoulder lies chiefly *inside* the original font outline.
+const CAP_INSET: f32 = 0.0090;
+const FOOT_BEVEL: f32 = 0.0025;
+pub const CONTACT_SIDE: usize = 160;
 const EPS: f32 = 0.000001;
 #[derive(Default)]
 struct Outline {
@@ -215,7 +220,7 @@ fn normalize(c: &mut [Vec<Pt>]) {
         subdivide_closed(contour);
     }
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct RawMesh {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -371,30 +376,110 @@ fn cap(c: &[Vec<Pt>]) -> RawMesh {
     }
     mesh
 }
-fn side(c: &[Vec<Pt>]) -> RawMesh {
+fn exposed_outward(contour: &[Pt], es: &[Edge]) -> Vec<Option<Pt>> {
+    let n = contour.len();
+    (0..n)
+        .map(|i| {
+            let a = contour[i];
+            let b = contour[(i + 1) % n];
+            let d = unit(sub(b, a));
+            if len(d) < EPS {
+                return None;
+            }
+            let q = [d[1], -d[0]];
+            let m = mul(add(a, b), 0.5);
+            let right = winding(add(m, mul(q, 0.0014)), es) == 0;
+            let left = winding(add(m, mul(q, -0.0014)), es) == 0;
+            match (right, left) {
+                (true, false) => Some(q),
+                (false, true) => Some(mul(q, -1.)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+/// Conservative clearance along an inward corner ray, including other
+/// strokes/counters. This keeps very thin strokes or acute turns from
+/// collapsing when the physical top is inset.
+fn ray_clearance(p: Pt, inward: Pt, es: &[Edge]) -> f32 {
+    let mut nearest = f32::INFINITY;
+    for e in es {
+        let d = sub(e.b, e.a);
+        let k = cross(inward, d);
+        if k.abs() < EPS * EPS {
+            continue;
+        }
+        let v = sub(e.a, p);
+        let t = cross(v, d) / k;
+        let u = cross(v, inward) / k;
+        if t > 0.00020 && u >= -EPS && u <= 1. + EPS {
+            nearest = nearest.min(t);
+        }
+    }
+    nearest
+}
+fn inset_contours(c: &[Vec<Pt>], amount: f32) -> Vec<Vec<Pt>> {
+    let es = edges(c);
+    c.iter()
+        .map(|contour| {
+            let n = contour.len();
+            let out = exposed_outward(contour, &es);
+            (0..n)
+                .map(|i| {
+                    let p = contour[i];
+                    // Overlap joins remain exact; only exposed closed edges acquire
+                    // a shoulder. No inset at the end of an obscured contour edge.
+                    let (Some(before), Some(after)) = (out[(i + n - 1) % n], out[i]) else {
+                        return p;
+                    };
+                    let normal = unit(add(before, after));
+                    if len(normal) < EPS {
+                        return p;
+                    }
+                    let inward = mul(normal, -1.);
+                    let clearance = ray_clearance(p, inward, &es);
+                    let mut push =
+                        (amount / dot(normal, after).abs().clamp(0.60, 1.)).min(clearance * 0.23);
+                    // Acute short corners get a bounded taper rather than a spike;
+                    // smooth flattened font arcs keep their ordinary parallel offset.
+                    if dot(before, after) < 0.35 {
+                        let short = len(sub(p, contour[(i + n - 1) % n]))
+                            .min(len(sub(contour[(i + 1) % n], p)));
+                        push = push.min(short * 0.45);
+                    }
+                    for _ in 0..5 {
+                        if push < EPS {
+                            return p;
+                        }
+                        let q = add(p, mul(inward, push));
+                        if winding(q, &es) != 0 {
+                            return q;
+                        }
+                        push *= 0.5;
+                    }
+                    p
+                })
+                .collect()
+        })
+        .collect()
+}
+fn mesh_area(m: &RawMesh) -> f32 {
+    m.indices
+        .chunks_exact(3)
+        .map(|t| {
+            let a = m.positions[t[0] as usize];
+            let b = m.positions[t[1] as usize];
+            let c = m.positions[t[2] as usize];
+            cross([b[0] - a[0], b[2] - a[2]], [c[0] - a[0], c[2] - a[2]]).abs() * 0.5
+        })
+        .sum()
+}
+fn side(c: &[Vec<Pt>], inset: &[Vec<Pt>]) -> RawMesh {
     let es = edges(c);
     let mut mesh = RawMesh::default();
-    for contour in c {
+    for (contour, top) in c.iter().zip(inset) {
         let n = contour.len();
-        let out: Vec<Option<Pt>> = (0..n)
-            .map(|i| {
-                let a = contour[i];
-                let b = contour[(i + 1) % n];
-                let d = unit(sub(b, a));
-                if len(d) < EPS {
-                    return None;
-                }
-                let q = [d[1], -d[0]];
-                let m = mul(add(a, b), 0.5);
-                let right = winding(add(m, mul(q, 0.0014)), &es) == 0;
-                let left = winding(add(m, mul(q, -0.0014)), &es) == 0;
-                match (right, left) {
-                    (true, false) => Some(q),
-                    (false, true) => Some(mul(q, -1.)),
-                    _ => None,
-                }
-            })
-            .collect();
+        let out = exposed_outward(contour, &es);
         let corner = |i: usize, edge: Pt| {
             let v = match (out[(i + n - 1) % n], out[i]) {
                 (Some(a), Some(b)) => unit(add(a, b)),
@@ -402,9 +487,9 @@ fn side(c: &[Vec<Pt>]) -> RawMesh {
                 _ => edge,
             };
             if len(v) < EPS {
-                return mul(edge, BEVEL);
+                return mul(edge, FOOT_BEVEL);
             }
-            mul(v, BEVEL / dot(v, edge).abs().clamp(0.66, 1.))
+            mul(v, FOOT_BEVEL / dot(v, edge).abs().clamp(0.66, 1.))
         };
         for i in 0..n {
             let Some(o) = out[i] else { continue };
@@ -417,51 +502,276 @@ fn side(c: &[Vec<Pt>]) -> RawMesh {
             // Interpolate bevel normals at shared contour vertices. The
             // geometry is still raised, but a flattened font curve no longer
             // changes sheen abruptly at every small line segment.
-            let smooth_corner = |i| {
+            let smooth_corner = |i, radial, up| {
                 let d = unit(corner(i, o));
-                [d[0] * 0.88, 0.475, d[1] * 0.88]
+                [d[0] * radial, up, d[1] * radial]
             };
-            let na = smooth_corner(i);
-            let nb = smooth_corner(j);
             let norm = [o[0] * 0.88, 0.475, o[1] * 0.88];
-            let aa = mesh.push(a, cap_rise(a[0]), na);
-            let bb = mesh.push(b, cap_rise(b[0]), nb);
-            let cc = mesh.push(b0, 0.0008, nb);
-            let dd = mesh.push(a0, 0.0008, na);
-            let p = mesh.positions[aa as usize];
-            let q = mesh.positions[bb as usize];
-            let r = mesh.positions[cc as usize];
-            let u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-            let v = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
-            let normal = [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ];
-            let facing = normal[0] * norm[0] + normal[1] * norm[1] + normal[2] * norm[2];
-            if facing > 0. {
-                mesh.indices.extend([aa, bb, cc, aa, cc, dd]);
-            } else {
-                mesh.indices.extend([aa, cc, bb, aa, dd, cc]);
+            let ta = top[i];
+            let tb = top[j];
+            let top_a = mesh.push(ta, cap_rise(ta[0]), smooth_corner(i, 0.55, 0.835));
+            let top_b = mesh.push(tb, cap_rise(tb[0]), smooth_corner(j, 0.55, 0.835));
+            // Two real fillet segments: the small lit shoulder rolls gently
+            // into the steeper side. The cap contour and pigment stay exact.
+            let mid_a = mesh.push(a, 0.023, smooth_corner(i, 0.85, 0.527));
+            let mid_b = mesh.push(b, 0.023, smooth_corner(j, 0.85, 0.527));
+            let foot_a = mesh.push(a0, 0.0008, smooth_corner(i, 0.97, 0.243));
+            let foot_b = mesh.push(b0, 0.0008, smooth_corner(j, 0.97, 0.243));
+            for [aa, bb, cc, dd] in [[top_a, top_b, mid_b, mid_a], [mid_a, mid_b, foot_b, foot_a]] {
+                let p = mesh.positions[aa as usize];
+                let q = mesh.positions[bb as usize];
+                let r = mesh.positions[cc as usize];
+                let u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+                let v = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+                let normal = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                let facing = normal[0] * norm[0] + normal[1] * norm[1] + normal[2] * norm[2];
+                if facing > 0. {
+                    mesh.indices.extend([aa, bb, cc, aa, cc, dd]);
+                } else {
+                    mesh.indices.extend([aa, cc, bb, aa, dd, cc]);
+                }
             }
         }
     }
     mesh
 }
-pub fn glyph(font: &Face<'_>, ch: char) -> (RawMesh, RawMesh) {
+/// Soft, registered local contact footprint of the *actual public glyph
+/// cap*, not a second text renderer or a hidden piece label. Coverage comes
+/// from cap triangles (including counters), spreads by a bounded two-pass
+/// binomial kernel, and is offset away from the upper-left studio key.
+/// Cached once per glyph, never recomputed per frame or from game data.
+fn raster_cap(cap: &RawMesh) -> Vec<f32> {
+    let n = CONTACT_SIDE;
+    let mut coverage = vec![0_f32; n * n];
+    for tri in cap.indices.chunks_exact(3) {
+        let [a, b, c] = [
+            cap.uv[tri[0] as usize],
+            cap.uv[tri[1] as usize],
+            cap.uv[tri[2] as usize],
+        ]
+        .map(|p| mul(p, n as f32));
+        let min_x = a[0].min(b[0]).min(c[0]).floor().clamp(0., n as f32 - 1.) as usize;
+        let max_x = a[0].max(b[0]).max(c[0]).ceil().clamp(0., n as f32 - 1.) as usize;
+        let min_y = a[1].min(b[1]).min(c[1]).floor().clamp(0., n as f32 - 1.) as usize;
+        let max_y = a[1].max(b[1]).max(c[1]).ceil().clamp(0., n as f32 - 1.) as usize;
+        let ab = sub(b, a);
+        let bc = sub(c, b);
+        let ca = sub(a, c);
+        let area = cross(ab, sub(c, a));
+        if area.abs() < EPS {
+            continue;
+        }
+        let sign = area.signum();
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let p = [x as f32 + 0.5, y as f32 + 0.5];
+                if cross(ab, sub(p, a)) * sign >= -EPS
+                    && cross(bc, sub(p, b)) * sign >= -EPS
+                    && cross(ca, sub(p, c)) * sign >= -EPS
+                {
+                    coverage[y * n + x] = 1.;
+                }
+            }
+        }
+    }
+    coverage
+}
+pub fn contact_mask(cap: &RawMesh) -> Vec<u8> {
+    let n = CONTACT_SIDE;
+    let coverage = raster_cap(cap);
+    let kernel = [1., 4., 6., 4., 1.];
+    let mut tmp = vec![0.; n * n];
+    for y in 2..n - 2 {
+        for x in 2..n - 2 {
+            tmp[y * n + x] = kernel
+                .iter()
+                .enumerate()
+                .map(|(k, w)| coverage[y * n + x + k - 2] * w / 16.)
+                .sum();
+        }
+    }
+    let mut rgba = vec![255_u8; n * n * 4];
+    for p in rgba.chunks_exact_mut(4) {
+        p[3] = 0;
+    }
+    // Small offset follows the actual key: +X/+Z. A soft 1–2 texel
+    // penumbra, not a second thick drop-shadow stroke.
+    for y in 4..n - 4 {
+        for x in 4..n - 4 {
+            let v = kernel
+                .iter()
+                .enumerate()
+                .map(|(k, w)| tmp[(y + k - 4) * n + x - 2] * w / 16.)
+                .sum::<f32>();
+            let radial = (x as f32 + 0.5 - n as f32 * 0.5).hypot(y as f32 + 0.5 - n as f32 * 0.5)
+                / (n as f32 * 0.5);
+            // Do not let the shadow reach the circular ink ring.
+            let fade = ((0.85 - radial) / 0.025).clamp(0., 1.);
+            rgba[(y * n + x) * 4 + 3] = (v * fade * 0.27 * 255.).round() as u8;
+        }
+    }
+    rgba
+}
+/// A narrow optical fillet on the *real raised cap*. This reproduces the
+/// studio glaze's broad key-facing glint on the top lip without changing the
+/// geometry, lighting rig, stroke width, or flat interior pigment. Gradient
+/// comes from the same closed contour coverage used by the physical mesh.
+pub fn cap_glaze(cap: &RawMesh, red: bool) -> Vec<u8> {
+    let n = CONTACT_SIDE;
+    let cov = raster_cap(cap);
+    let mut soft = vec![0.; n * n];
+    for y in 1..n - 1 {
+        for x in 1..n - 1 {
+            let i = y * n + x;
+            soft[i] = (4. * cov[i]
+                + 2. * (cov[i - 1] + cov[i + 1] + cov[i - n] + cov[i + n])
+                + cov[i - n - 1]
+                + cov[i - n + 1]
+                + cov[i + n - 1]
+                + cov[i + n + 1])
+                / 16.;
+        }
+    }
+    let pigment: [u8; 3] = if red { [132, 20, 12] } else { [14, 29, 49] };
+    let lit: [u8; 3] = if red { [192, 68, 42] } else { [65, 108, 153] };
+    let dark: [u8; 3] = if red { [94, 11, 7] } else { [9, 19, 32] };
+    let mut rgba = vec![255_u8; n * n * 4];
+    for y in 0..n {
+        for x in 0..n {
+            let i = y * n + x;
+            let mut c = pigment;
+            if x > 0 && x + 1 < n && y > 0 && y + 1 < n {
+                let dx = (soft[i + 1] - soft[i - 1]) * 0.5;
+                let dz = (soft[i + n] - soft[i - n]) * 0.5;
+                // Outward side faces the negative X/Z studio key where
+                // coverage rises inward. Broad reflection, no bright-white
+                // outline and no variation in the fully covered interior.
+                let d = dx * 0.62 + dz * 0.78;
+                let (target, t) = if d >= 0. {
+                    (lit, (d * 2.25).clamp(0., 0.72))
+                } else {
+                    (dark, (-d * 1.25).clamp(0., 0.52))
+                };
+                for k in 0..3 {
+                    c[k] = (pigment[k] as f32 + (target[k] as f32 - pigment[k] as f32) * t).round()
+                        as u8;
+                }
+            }
+            rgba[i * 4..i * 4 + 3].copy_from_slice(&c);
+        }
+    }
+    rgba
+}
+/// A deterministic local studio response on real rounded bevel normals.
+/// Porcelain's authored glaze is already display-referred, so use the
+/// fixed broad key in mesh space instead of illuminating these artist
+/// colors twice. Vertex interpolation keeps the physical shoulder smooth;
+/// top key-facing edge is warm/pale, dark side stays in pigment family.
+pub fn glazed_bevel_colors(edge: &RawMesh, red: bool) -> Vec<[f32; 4]> {
+    let base: [f32; 3] = if red {
+        [132., 20., 12.]
+    } else {
+        [14., 29., 49.]
+    };
+    let pale: [f32; 3] = if red {
+        [231., 148., 99.]
+    } else {
+        [132., 176., 205.]
+    };
+    let shaded: [f32; 3] = if red { [65., 13., 9.] } else { [8., 17., 30.] };
+    let linear = |v: f32| {
+        let v = (v / 255.).clamp(0., 1.);
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    edge.positions
+        .iter()
+        .zip(&edge.normals)
+        .map(|(p, n)| {
+            let r = p[0].hypot(p[2]) / RADIUS;
+            let height = (p[1] - 0.043 * (1. - r * r)) / CAP_RISE;
+            let h = height.clamp(0., 1.);
+            let directional = -(n[0] * 0.62 + n[2] * 0.78);
+            // Soft falloff, concentrated on actual upper fillet. Do not turn
+            // the bottom of the stroke into a luminous outline.
+            let t = (directional.max(0.) * 1.45).clamp(0., 1.)
+                * (0.28 + 0.72 * n[1])
+                * (0.18 + 0.82 * h);
+            let shade = ((-directional).max(0.) * 0.67 + (1. - h) * 0.18).clamp(0., 0.67);
+            let rgb: [f32; 3] = std::array::from_fn(|k| {
+                let c = base[k] + (shaded[k] - base[k]) * shade;
+                linear(c + (pale[k] - c) * t)
+            });
+            [rgb[0], rgb[1], rgb[2], 1.]
+        })
+        .collect()
+}
+/// A low-poly convex surface just above the porcelain, conforming precisely
+/// to the cap's shared dome. Unlit alpha decal depth-tests behind the true
+/// raised cap; the shadow is a stable local contact term, not a shadow map.
+pub fn contact_surface() -> RawMesh {
+    const SEG: usize = 32;
+    const RINGS: usize = 8;
+    let mut m = RawMesh::default();
+    m.push([0., 0.], 0.002, [0., 1., 0.]);
+    for k in 1..=RINGS {
+        let r = RADIUS * 0.86 * k as f32 / RINGS as f32;
+        for j in 0..SEG {
+            let a = j as f32 / SEG as f32 * std::f32::consts::TAU;
+            m.push([r * a.cos(), r * a.sin()], 0.002, [0., 1., 0.]);
+        }
+    }
+    for j in 0..SEG {
+        m.tri_up(0, 1 + j as u32, 1 + ((j + 1) % SEG) as u32);
+    }
+    for k in 1..RINGS {
+        for j in 0..SEG {
+            let a = (1 + (k - 1) * SEG + j) as u32;
+            let b = (1 + k * SEG + j) as u32;
+            let c = (1 + (k - 1) * SEG + (j + 1) % SEG) as u32;
+            let d = (1 + k * SEG + (j + 1) % SEG) as u32;
+            m.tri_up(a, b, c);
+            m.tri_up(c, b, d);
+        }
+    }
+    m
+}
+pub fn glyph(font: &Face<'_>, ch: char) -> (RawMesh, RawMesh, RawMesh) {
     let mut o = Outline::default();
     font.outline_glyph(font.glyph_index(ch).expect("required Han glyph"), &mut o)
         .expect("glyf contour");
     o.finish();
     normalize(&mut o.contours);
-    let a = cap(&o.contours);
-    let b = side(&o.contours);
+    let footprint = cap(&o.contours);
+    let area = mesh_area(&footprint);
+    let mut amount = CAP_INSET;
+    let mut inner = inset_contours(&o.contours, amount);
+    let mut a = cap(&inner);
+    // All contours are tested at the same original scale. Reduce the
+    // inset uniformly if a complex glyph would lose too much top coverage.
+    for _ in 0..4 {
+        if mesh_area(&a) >= area * 0.73 && mesh_area(&a) <= area * 1.0001 {
+            break;
+        }
+        amount *= 0.5;
+        inner = inset_contours(&o.contours, amount);
+        a = cap(&inner);
+    }
+    let b = side(&o.contours, &inner);
     assert!(a.triangle_count() > 0 && b.triangle_count() > 0);
+    assert!(mesh_area(&a) >= area * 0.73 && mesh_area(&a) <= area * 1.0001);
     assert!(
         a.triangle_count() + b.triangle_count() < 6500,
         "glyph geometry bounded"
     );
-    (a, b)
+    (a, b, footprint)
 }
 #[cfg(test)]
 mod tests {
@@ -487,6 +797,29 @@ mod tests {
         assert_eq!(winding([0.5, 0.5], &edges(&contours)), 0);
     }
     #[test]
+    fn narrow_short_contours_and_holes_keep_valid_cap() {
+        let narrow = vec![vec![[0., 0.], [0.005, 0.], [0.005, 0.06], [0., 0.06]]];
+        let inner = inset_contours(&narrow, CAP_INSET);
+        let area = mesh_area(&cap(&narrow));
+        let inset = mesh_area(&cap(&inner));
+        assert!(inset > area * 0.40 && inset <= area);
+        let hole = vec![
+            vec![[0., 0.], [0.10, 0.], [0.10, 0.10], [0., 0.10]],
+            vec![[0.04, 0.04], [0.04, 0.06], [0.06, 0.06], [0.06, 0.04]],
+        ];
+        let inset = inset_contours(&hole, CAP_INSET);
+        assert_eq!(winding([0.05, 0.05], &edges(&inset)), 0);
+        assert!(mesh_area(&cap(&inset)) > 0.);
+        assert!(mesh_area(&cap(&inset)) < mesh_area(&cap(&hole)));
+        assert!(
+            side(&hole, &inset)
+                .positions
+                .iter()
+                .flatten()
+                .all(|v| v.is_finite())
+        );
+    }
+    #[test]
     fn cap_shared_edge_is_linear_within_world_grid() {
         // A contour start/end may introduce an extra vertex on a neighbour
         // slab. All vertices sharing this Y and X cell must lie on the same
@@ -504,12 +837,82 @@ mod tests {
         }
     }
     #[test]
+    fn contact_is_soft_local_and_registered() {
+        let f = Face::parse(include_bytes!("../assets/DichTranHanKai-Bold.ttf"), 0).unwrap();
+        for ch in ['帥', '俥', '炮', '將', '車', '砲'] {
+            let (cap, edge, footprint) = glyph(&f, ch);
+            let mask = contact_mask(&footprint);
+            let colors = glazed_bevel_colors(&edge, true);
+            assert_eq!(colors.len(), edge.positions.len());
+            assert!(
+                colors
+                    .iter()
+                    .all(|c| c.iter().all(|v| v.is_finite() && *v >= 0. && *v <= 1.))
+            );
+            assert!(colors.iter().any(|c| c[0] > 0.35));
+            assert!(colors.iter().any(|c| c[0] < 0.2));
+            let red = ch == '帥' || ch == '俥' || ch == '炮';
+            let glaze = cap_glaze(&cap, red);
+            assert_eq!(glaze.len(), CONTACT_SIDE * CONTACT_SIDE * 4);
+            assert!(glaze.chunks_exact(4).all(|p| p[3] == 255));
+            let pigment = if red { [132, 20, 12] } else { [14, 29, 49] };
+            let cov = raster_cap(&cap);
+            let n = CONTACT_SIDE;
+            let mut interior = 0;
+            for y in 2..n - 2 {
+                for x in 2..n - 2 {
+                    if (y - 2..=y + 2).all(|j| (x - 2..=x + 2).all(|i| cov[j * n + i] == 1.)) {
+                        assert_eq!(&glaze[(y * n + x) * 4..(y * n + x) * 4 + 3], &pigment);
+                        interior += 1;
+                    }
+                }
+            }
+            assert!(interior > 0);
+            assert!(glaze.chunks_exact(4).any(|p| p[0] > pigment[0] + 10));
+            let alpha: Vec<u8> = mask.chunks_exact(4).map(|p| p[3]).collect();
+            assert_eq!(alpha.len(), CONTACT_SIDE * CONTACT_SIDE);
+            assert!(alpha.iter().any(|a| *a > 40));
+            assert!(alpha.iter().any(|a| *a > 0 && *a < 20));
+            assert!(alpha.iter().all(|a| *a <= 69));
+            for (i, &a) in alpha.iter().enumerate() {
+                let n = CONTACT_SIDE as f32;
+                let r = (i as f32 % n + 0.5 - n / 2.)
+                    .hypot((i / CONTACT_SIDE) as f32 + 0.5 - n / 2.)
+                    / (n / 2.);
+                if r >= 0.85 {
+                    assert_eq!(a, 0);
+                }
+            }
+        }
+        let m = contact_surface();
+        assert!(m.triangle_count() <= 500);
+        assert!(
+            m.positions
+                .iter()
+                .all(|p| p[0].hypot(p[2]) <= 0.861 * RADIUS)
+        );
+    }
+    #[test]
     fn actual_all_han_bounded_positive_bevel() {
         let f = Face::parse(include_bytes!("../assets/DichTranHanKai-Bold.ttf"), 0).unwrap();
         for ch in [
             '帥', '仕', '相', '傌', '俥', '炮', '兵', '將', '士', '象', '馬', '車', '砲', '卒',
         ] {
-            let (a, b) = glyph(&f, ch);
+            let (a, b, footprint) = glyph(&f, ch);
+            let ratio = mesh_area(&a) / mesh_area(&footprint);
+            assert!((0.73..=1.0001).contains(&ratio));
+            let top_coverage = raster_cap(&a);
+            let original_coverage = raster_cap(&footprint);
+            let leaked = top_coverage
+                .iter()
+                .zip(&original_coverage)
+                .filter(|(a, b)| **a > 0. && **b == 0.)
+                .count();
+            assert!(
+                leaked <= 2,
+                "{ch} cap escaped original contour at {leaked} texels"
+            );
+            println!("{ch} cap area retained={ratio:.3}, outside sample pixels={leaked}");
             assert!(
                 a.positions
                     .iter()
@@ -525,7 +928,7 @@ mod tests {
                 .iter()
                 .map(|p| p[1] - 0.043 * (1. - (p[0].hypot(p[2]) / RADIUS).powi(2)))
                 .fold(0., f32::max);
-            assert!(lift > 0.015 && lift < 0.020);
+            assert!(lift > 0.028 && lift < 0.032);
             let mut minimum = f32::INFINITY;
             for t in a.indices.chunks_exact(3) {
                 let [u, v, w] = [
@@ -547,7 +950,7 @@ mod tests {
                 }
             }
             assert!(
-                minimum > 0.012,
+                minimum > 0.025,
                 "{ch}: cap chord intersects dome: {minimum}"
             );
             println!("{ch} minimum sampled physical cap clearance={minimum:.5}");

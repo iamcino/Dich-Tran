@@ -306,6 +306,8 @@ struct Ink(usize);
 #[derive(Component)]
 struct GlyphEdge(usize);
 #[derive(Component)]
+struct GlyphContact(usize);
+#[derive(Component)]
 struct Body(usize);
 #[derive(Component)]
 struct Footprint(usize);
@@ -328,6 +330,8 @@ struct Palette {
     face_meshes: [Handle<Mesh>; 2],
     glyph_caps: Vec<Handle<Mesh>>,
     glyph_edges: Vec<Handle<Mesh>>,
+    ceramic_glyph_edges: Vec<Handle<Mesh>>,
+    glyph_contacts: Vec<Handle<StandardMaterial>>,
     dot: Handle<Mesh>,
     ring: Handle<Mesh>,
     marks: [Handle<StandardMaterial>; 5],
@@ -604,6 +608,16 @@ fn setup(
     );
     let mut glyph_caps = Vec::new();
     let mut glyph_edges = Vec::new();
+    let mut ceramic_glyph_edges = Vec::new();
+    let mut glyph_contacts = Vec::new();
+    let mut glazed_caps = Vec::new();
+    let contact_mesh = meshes.add(raw_glyph_mesh(glyph_geometry::contact_surface()));
+    let empty_contact = mats.add(StandardMaterial {
+        base_color: Color::srgba(0., 0., 0., 0.),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
     for code in -8i8..=8 {
         let glyph = if (1..=7).contains(&code) {
             Some(RED[code as usize - 1])
@@ -613,18 +627,51 @@ fn setup(
             None
         };
         if let Some(ch) = glyph {
-            let (cap, edge) = glyph_geometry::glyph(&outline_font, ch);
+            let (cap, edge, footprint) = glyph_geometry::glyph(&outline_font, ch);
             info!(
                 "DT_BEVY_GLYPH {} cap_tri={} edge_tri={}",
                 ch,
                 cap.indices.len() / 3,
                 edge.indices.len() / 3
             );
+            let glaze = glyph_geometry::cap_glaze(&cap, code > 0);
+            let glaze_tex = tex_engraved(
+                &mut images,
+                glyph_geometry::CONTACT_SIDE as u32,
+                glyph_geometry::CONTACT_SIDE as u32,
+                glaze,
+            );
+            glazed_caps.push(mats.add(StandardMaterial {
+                base_color_texture: Some(glaze_tex),
+                unlit: true,
+                ..default()
+            }));
+            let mask = glyph_geometry::contact_mask(&footprint);
+            let tex = tex(
+                &mut images,
+                glyph_geometry::CONTACT_SIDE as u32,
+                glyph_geometry::CONTACT_SIDE as u32,
+                mask,
+            );
+            glyph_contacts.push(mats.add(StandardMaterial {
+                base_color: rgb([46, 35, 29]),
+                base_color_texture: Some(tex),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            }));
+            let colors = glyph_geometry::glazed_bevel_colors(&edge, code > 0);
+            ceramic_glyph_edges.push(meshes.add(
+                raw_glyph_mesh(edge.clone()).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors),
+            ));
             glyph_caps.push(meshes.add(raw_glyph_mesh(cap)));
             glyph_edges.push(meshes.add(raw_glyph_mesh(edge)));
         } else {
             glyph_caps.push(face.clone());
             glyph_edges.push(face.clone());
+            ceramic_glyph_edges.push(face.clone());
+            glyph_contacts.push(empty_contact.clone());
+            glazed_caps.push(empty_contact.clone());
         }
     }
     for k in 0..4 {
@@ -780,9 +827,15 @@ fn setup(
         });
         let side_edges = [true, false].map(|red| {
             let p = piece.profile(red);
-            let c = if piece == Finish::Porcelain {
-                piece_art::ink_color(piece, red)
-            } else if piece == Finish::CarvedWood && !red {
+            if piece == Finish::Porcelain {
+                // Actual geometry normals supply a bounded artist studio
+                // response in vertex colors. No second light/metal shine.
+                return mats.add(StandardMaterial {
+                    unlit: true,
+                    ..default()
+                });
+            }
+            let c = if piece == Finish::CarvedWood && !red {
                 [204, 166, 106]
             } else if piece == Finish::Bronze {
                 if red { [142, 74, 33] } else { [76, 83, 65] }
@@ -793,17 +846,9 @@ fn setup(
             };
             mats.add(StandardMaterial {
                 base_color: rgb(c),
-                perceptual_roughness: if piece == Finish::Porcelain {
-                    0.76
-                } else {
-                    (p.roughness + 0.08).clamp(0.18, 0.85)
-                },
+                perceptual_roughness: (p.roughness + 0.08).clamp(0.18, 0.85),
                 metallic: p.metallic * 0.40,
-                reflectance: if piece == Finish::Porcelain {
-                    0.22
-                } else {
-                    0.43
-                },
+                reflectance: 0.43,
                 ..default()
             })
         });
@@ -818,6 +863,8 @@ fn setup(
                 .map(|code| {
                     if code == 0 || code.abs() == 8 {
                         side_seals[side(code)].clone()
+                    } else if piece == Finish::Porcelain {
+                        glazed_caps[code_idx(code)].clone()
                     } else {
                         side_caps[side(code)].clone()
                     }
@@ -954,6 +1001,14 @@ fn setup(
                     Transform::from_xyz(0., 0.121, 0.),
                 ));
                 p.spawn((
+                    GlyphContact(i),
+                    Mesh3d(contact_mesh.clone()),
+                    MeshMaterial3d(empty_contact.clone()),
+                    Transform::from_xyz(0., 0.121, 0.),
+                    Visibility::Hidden,
+                    NotShadowCaster,
+                ));
+                p.spawn((
                     Ink(i),
                     Mesh3d(glyph_caps[code_idx(8)].clone()),
                     MeshMaterial3d(inks[0][code_idx(8)].clone()),
@@ -1010,6 +1065,8 @@ fn setup(
         face_meshes: [face, sculpted_face],
         glyph_caps,
         glyph_edges,
+        ceramic_glyph_edges,
+        glyph_contacts,
         dot,
         ring,
         marks,
@@ -1153,12 +1210,19 @@ fn update_scene(
                 Option<&Face>,
                 Option<&Ink>,
                 Option<&GlyphEdge>,
+                Option<&GlyphContact>,
                 &mut Mesh3d,
                 &mut Visibility,
                 &mut MeshMaterial3d<StandardMaterial>,
                 &mut Transform,
             ),
-            Or<(With<Body>, With<Face>, With<Ink>, With<GlyphEdge>)>,
+            Or<(
+                With<Body>,
+                With<Face>,
+                With<Ink>,
+                With<GlyphEdge>,
+                With<GlyphContact>,
+            )>,
         >,
         Query<(
             &Footprint,
@@ -1254,11 +1318,12 @@ fn update_scene(
             *v = Visibility::Hidden;
         }
     }
-    for (body, face, ink, edge, mut mesh, mut vis, mut m, mut child) in &mut q.p5() {
+    for (body, face, ink, edge, contact, mut mesh, mut vis, mut m, mut child) in &mut q.p5() {
         if let Some(i) = face
             .map(|x| x.0)
             .or_else(|| ink.map(|x| x.0))
             .or_else(|| edge.map(|x| x.0))
+            .or_else(|| contact.map(|x| x.0))
         {
             if let Some(p) = poses.get(i) {
                 // Keep the true raised cap and face dome in a modest
@@ -1312,6 +1377,21 @@ fn update_scene(
                     mesh.0 = glyph.clone();
                 }
             }
+        } else if let Some(contact) = contact {
+            // Never render a glyph or its silhouette shadow on sealed
+            // pieces or smaller tray tokens. Use only authorized public code.
+            if let Some(p) = poses
+                .get(contact.0)
+                .filter(|p| s.piece == 0 && !p.tray && p.code != 0 && p.code.abs() <= 7)
+            {
+                *vis = Visibility::Inherited;
+                let mat = &pal.glyph_contacts[code_idx(p.code)];
+                if m.0 != *mat {
+                    m.0 = mat.clone();
+                }
+            } else {
+                *vis = Visibility::Hidden;
+            }
         } else if let Some(edge) = edge {
             if let Some(p) = poses.get(edge.0) {
                 let id = code_idx(p.code);
@@ -1321,8 +1401,13 @@ fn update_scene(
                     if m.0 != *mat {
                         m.0 = mat.clone();
                     }
-                    if mesh.0 != pal.glyph_edges[id] {
-                        mesh.0 = pal.glyph_edges[id].clone();
+                    let surface = if s.piece == 0 {
+                        &pal.ceramic_glyph_edges[id]
+                    } else {
+                        &pal.glyph_edges[id]
+                    };
+                    if mesh.0 != *surface {
+                        mesh.0 = surface.clone();
                     }
                 } else {
                     *vis = Visibility::Hidden;

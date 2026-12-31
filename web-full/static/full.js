@@ -75,7 +75,7 @@ function enable(id,allowed){$(id).disabled=!allowed}
 function clock(ms){if(ms==null)return "—";const s=Math.ceil(Math.max(0,ms)/1000);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}
 function rulesUI(){
  const mode=$("mode").value,cov=mode==="covered",vsMachine=mode==="machine"||cov&&$("coveredOpponent").value==="machine";
- $("coveredOpponentField").hidden=!cov;
+ $("coveredOpponentField").hidden=!cov;$("machineChoices").hidden=!vsMachine;$("startField").hidden=cov;
  enable("side",vsMachine);enable("level",vsMachine);enable("rule",!cov);enable("startType",!cov);
  $("rule").hidden=cov;$("coveredRuleText").hidden=!cov;
  $("ruleHelp").href="./rules.html#"+(cov?"co-up-v1":RULES[Number($("rule").value)]||"casual-v1");
@@ -83,7 +83,9 @@ function rulesUI(){
  $("fenLabel").hidden=cov||$("startType").value!=="fen";
  const eligible=canPlayLocal({mode,rule:$("rule").value,control:$("control").value,execution:$("execution").value,startType:$("startType").value,level:$("level").value,side:$("side").value});
  const ex=$("execution");if(!eligible){ex.value="host";ex.dataset.forced="true";}else if(ex.dataset.forced==="true"){ex.value=prefs.execution==="host"?"host":"device";delete ex.dataset.forced;}
- ex.querySelector('option[value="device"]').disabled=!eligible;ex.disabled=!eligible;$("executionNote").textContent=eligible&&ex.value==="device"?"Máy tìm nước ngay trên thiết bị. Không giờ, không xếp hạng hay đóng góp kỳ phổ.":"Ván này dùng Host. Chỉ Phổ thông khai cuộc chuẩn, không giờ, mức cố định hỗ trợ trên thiết bị.";
+ ex.querySelector('option[value="device"]').disabled=!eligible;ex.disabled=!eligible;$("executionField").hidden=!eligible;
+ $("executionNote").textContent=eligible&&ex.value==="device"?"Trên thiết bị · Ván lưu trong trình duyệt, không xếp hạng.":"Trên máy chủ · Cần kết nối mạng, ván lưu riêng theo phiên.";
+ $("advancedSummary").textContent=(cov?"Luật cờ úp":(["Phổ thông","WXF 2018","CXA 2020"][+$("rule").value]||"Phổ thông"))+(cov?"":" · "+({normal:"Khai cuộc chuẩn",piece_odds:"Chấp quân",move_odds:"Chấp nước",fen:"Thế tự chọn"}[$("startType").value]||"Khai cuộc chuẩn"));
  $("setupSummary").textContent=cov?"Cờ úp · "+(vsMachine?"Đấu máy":"Đấu tại chỗ"):vsMachine?"Đấu máy":"Đấu tại chỗ";
 }
 function paintBoard(){
@@ -106,6 +108,15 @@ function syncMusicScene(){
  const scene=screen==="menu"||screen==="saved"||screen==="profile"?"lobby":screen==="puzzles"||attempt?"puzzle":covered?"co_up":"battle";
  sound?.music.setScene(scene);
 }
+function quickConfig(){
+ const c={mode:"machine",side:prefs.side,level:prefs.level,rule:prefs.rule,control:prefs.control,startType:"normal"};
+ c.execution=canPlayLocal(c)&&prefs.execution!=="host"?"device":"host";return c;
+}
+function quickDetail(c){
+ const [base,increment]=c.control.split("+").map(Number);
+ const time=c.control==="none"?"Không giờ":base/60+" phút + "+increment+" giây";
+ return [labels[c.level==="auto"?"auto":LEVELS[+c.level]],labels[c.side],...(String(c.rule)!=="0"?[["Phổ thông","WXF 2018","CXA 2020"][+c.rule]]:[]),time,c.execution==="device"?"Thiết bị":"Máy chủ"].join(" · ");
+}
 function render(paint=true){
  if(!e)return;
  syncMusicScene();
@@ -114,8 +125,16 @@ function render(paint=true){
  $("homeOpen").hidden=screen==="menu";enable("materialsOpen",!busy);$("audioOpen").hidden=screen!=="game";
  for(const id of ["menuQuick","menuMachine","menuLocal","menuCovered","menuPuzzles","menuSaved","menuProfile"])enable(id,ready&&!busy);
  $("menuContinue").hidden=!snap()&&!latestLocal;enable("menuContinue",ready&&!busy&&!!(snap()||latestLocal));
- $("menuContinue").textContent=!snap()&&latestLocal?"Mở ván trên thiết bị":attempt?(attempt.mode==="self_solve"&&attempt.phase==="active"?"Tiếp tục giải thế":"Xem lượt giải"):snap()?.status==="finished"?"Xem ván vừa chơi":"Tiếp tục ván đang chơi";
- if(screen==="menu")$("menuStatus").textContent=ready?"Chơi nhanh ưu tiên máy trên thiết bị.":notice?"Chưa kết nối được kỳ đài.":"Đang mở kỳ đài…";
+ $("menuContinueTitle").textContent=!snap()&&latestLocal?"Tiếp tục ván đã lưu":attempt?(attempt.mode==="self_solve"&&attempt.phase==="active"?"Tiếp tục giải thế":"Xem lượt giải"):snap()?.status==="finished"?"Xem ván vừa chơi":"Tiếp tục ván đang chơi";
+ $("menuContinueDetail").textContent=snap()?[(covered?"Cờ úp":attempt?"Cờ thế":machine()?"Đấu máy":"Đấu tại chỗ"),snap().ply+" nước",isLocal()?"Thiết bị":"Máy chủ"].join(" · "):latestLocal?["Đấu máy",latestLocal.moves.length+" nước","Thiết bị"].join(" · "):"";
+ const hasResume=!$("menuContinue").hidden;
+ $("mainMenu").classList.toggle("has-resume",hasResume);
+ $("menuQuick").classList.toggle("cino-piece-key",!hasResume);
+ $("menuQuick").classList.toggle("cino-piece-off",hasResume);
+ $("menuQuickTitle").textContent=hasResume?"Ván mới · Chơi nhanh":"Chơi nhanh";
+ $("menuQuickDetail").textContent=quickDetail(quickConfig());
+ enable("menuAudio",ready&&!busy);
+ if(screen==="menu")$("menuStatus").textContent=ready?"":notice?"Chưa kết nối được kỳ đài.":"Đang mở kỳ đài…";
  if(paint)paintBoard();
  const s=snap(),active=s?.status==="active",paused=s?.status==="paused",inplay=active||paused;
  const resultLive=screen==="game"&&!editing&&review===null&&studyLine===null&&s?.status==="finished";
@@ -499,7 +518,7 @@ for(const id of ["boardMaterial","pieceMaterial"])$(id).addEventListener("change
 function theme(){document.documentElement.dataset.theme=prefs.day?"light":"dark";$("light").textContent=prefs.day?"Đèn · Ngày":"Đèn · Đêm";$("light").setAttribute("aria-pressed",String(prefs.day));e.dt_light(+prefs.day)}
 $("light").addEventListener("click",()=>{if(!e)return;prefs.day=!prefs.day;save();theme();render()});
 // The audio dialog uses the same modal/focus rules as Appearance and game info.
-bindDialog("audioPanel",["audioOpen"],"audioClose",()=>sound?.unlock());
+bindDialog("audioPanel",["audioOpen","menuAudio"],"audioClose",()=>sound?.unlock());
 for(const [key,id,label] of [["cueVolume","cueVolume","cueLevel"],["voiceVolume","voiceVolume","voiceLevel"]])$(id).addEventListener("input",()=>{sound?.unlock();prefs[key]=+$(id).value;$(label).textContent=prefs[key]+"%";save()});
 $("musicEnabled").addEventListener("change",()=>sound?.music.enable($("musicEnabled").checked));
 $("musicVolume").addEventListener("input",()=>{prefs.musicVolume=+$("musicVolume").value;$("musicLevel").textContent=prefs.musicVolume+"%";save();sound?.music.volume()});
@@ -535,14 +554,14 @@ const refreshProfile=()=>void run(async()=>{
 });$("refreshProfile").addEventListener("click",refreshProfile);
 function openSetup(mode){
  if(!ready||busy)return;
- screen="setup";$("mode").value=mode;$("startType").value="normal";
+ screen="setup";$("advancedSetup").open=false;$("mode").value=mode;$("startType").value="normal";
  if(mode==="covered"){$("coveredOpponent").value="local";$("level").value="0"}
  else if(mode==="machine")applySetup(prefs);$("setupPanel").open=true;rulesUI();syncOdds();render();
 }
 $("menuMachine").addEventListener("click",()=>openSetup("machine"));
 $("menuLocal").addEventListener("click",()=>openSetup("local"));
 $("menuCovered").addEventListener("click",()=>openSetup("covered"));
-$("menuQuick").addEventListener("click",()=>{const c={mode:"machine",side:prefs.side,level:prefs.level,rule:prefs.rule,control:prefs.control,startType:"normal"};c.execution=canPlayLocal(c)&&prefs.execution!=="host"?"device":"host";start(c)});
+$("menuQuick").addEventListener("click",()=>start(quickConfig()));
 $("localEngineStop").addEventListener("click",()=>{if(localThinking&&isLocal()){localGame.cancel();localInterrupted=true;}});
 $("localEngineRetry").addEventListener("click",()=>void run(()=>playMachine()));
 addEventListener("pagehide",()=>localGame.cancel());

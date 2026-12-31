@@ -12,16 +12,16 @@
 <button id="connectionRetry" class="cino-piece-key" type="button" hidden>Thử kết nối lại</button>
 </section>
 <main id="mainMenu" class="main-menu" aria-labelledby="menuTitle">
-<div class="menu-intro"><span class="menu-kicker">Kỳ đài Dịch Trận</span><h2 id="menuTitle" tabindex="-1">Chọn lối chơi</h2><p>Một kỳ đài, nhiều cách chơi.</p></div>
-<button id="menuContinue" class="menu-continue cino-piece-off" type="button" hidden>Tiếp tục ván đang chơi</button>
+<div class="menu-intro"><h2 id="menuTitle" tabindex="-1">Chọn lối chơi</h2></div>
+<button id="menuContinue" class="mode-key menu-continue cino-piece-key" type="button" hidden><strong id="menuContinueTitle">Tiếp tục ván đang chơi</strong><span id="menuContinueDetail"></span></button>
 <div class="mode-menu">
-<button id="menuQuick" class="mode-key cino-piece-key menu-primary" disabled type="button"><strong>Chơi nhanh</strong><span>Đấu máy trên thiết bị khi phù hợp, theo lựa chọn gần nhất</span></button>
-<button id="menuMachine" class="mode-key cino-piece-off" disabled type="button"><strong>Đấu máy</strong><span>Chọn độ khó, quân và thời gian</span></button>
-<button id="menuLocal" class="mode-key cino-piece-off" disabled type="button"><strong>Đấu tại chỗ</strong><span>Hai người chơi chung một thiết bị</span></button>
-<button id="menuCovered" class="mode-key cino-piece-off" disabled type="button"><strong>Cờ úp</strong><span>Đấu máy hoặc hai người chung thiết bị</span></button>
-<button id="menuPuzzles" class="mode-key cino-piece-off" disabled type="button"><strong>Cờ thế</strong><span>Thử tìm cách thắng hoặc hòa</span></button>
+<button id="menuQuick" class="mode-key cino-piece-key menu-primary" disabled type="button"><strong id="menuQuickTitle">Chơi nhanh</strong><span id="menuQuickDetail">Đấu máy · Dễ · Không giờ</span></button>
+<button id="menuMachine" class="mode-key cino-piece-off" disabled type="button"><strong>Đấu máy</strong><span>Chọn quân và sức máy</span></button>
+<button id="menuLocal" class="mode-key cino-piece-off" disabled type="button"><strong>Đấu tại chỗ</strong><span>Hai người cùng máy</span></button>
+<button id="menuCovered" class="mode-key cino-piece-off" disabled type="button"><strong>Cờ úp</strong><span>Quân úp, đấu máy hoặc bạn</span></button>
+<button id="menuPuzzles" class="mode-key cino-piece-off" disabled type="button"><strong>Cờ thế</strong><span>Giải thế cờ kinh điển</span></button>
 </div>
-<div class="menu-secondary"><button id="menuSaved" type="button" disabled>Ván đã lưu</button><button id="menuProfile" type="button" disabled>Hồ sơ</button></div>
+<div class="menu-secondary"><button id="menuSaved" type="button" disabled>Ván đã lưu</button><button id="menuProfile" type="button" disabled>Hồ sơ</button><button id="menuAudio" type="button" aria-controls="audioPanel" aria-haspopup="dialog" aria-expanded="false">Âm thanh</button></div>
 <p id="menuStatus" role="status" aria-live="polite">Đang mở kỳ đài…</p>
 </main>
 <main id="gameShell" class="hall" data-screen="game" hidden>
@@ -38,22 +38,22 @@
 </div>
 <div id="reviewRail" class="review-controls" hidden aria-label="Xem lại kỳ phổ"><button id="reviewBack" disabled type="button">‹ Nước trước</button><button id="reviewForward" disabled type="button">Nước sau ›</button><button id="reviewLive" disabled type="button">Về ván thật</button><output id="reviewPosition" aria-live="polite"></output><button id="reviewInfoOpen" type="button" aria-controls="matchPanel" aria-haspopup="dialog" aria-expanded="false">Ván cờ</button></div>
 </section>
-<details class="setup ledger" id="setupPanel" open><summary id="setupHeading"><span>01 · Khai cuộc</span><small id="setupSummary">Đấu máy · Phổ thông</small></summary><div class="ledger-body">
+<details class="setup ledger" id="setupPanel" open><summary id="setupHeading"><span id="setupSummary">Đấu máy</span></summary><div class="ledger-body">
 <label id="modeField">Chế độ<select class="cino-piece-well" id="mode"><option value="machine">Đấu với máy</option><option value="local">Đấu tại chỗ</option><option value="covered">Cờ úp</option></select></label>
 <label id="coveredOpponentField" hidden>Đối thủ Cờ úp<select class="cino-piece-well" id="coveredOpponent"><option value="local">Hai người tại chỗ</option><option value="machine">Đấu với máy</option></select></label>
-<div class="pair"><label>Bên người chơi<select class="cino-piece-well" id="side"><option value="red">Đỏ</option><option value="black">Xanh (Đen)</option></select></label>
+<div class="pair" id="machineChoices"><label>Bên người chơi<select class="cino-piece-well" id="side"><option value="red">Đỏ</option><option value="black">Xanh (Đen)</option></select></label>
 <label>Độ khó<select class="cino-piece-well" id="level"><option value="0" selected>Dễ</option><option value="1">Vừa</option><option value="2">Khó</option><option id="autoLevel" value="auto">Thích nghi</option><option id="masterLevel" value="3">Kỳ Tiên</option></select></label></div>
 <small id="levelNote" hidden>Kỳ Tiên: Độc cô cầu bại</small>
-<div class="rule-field"><label for="rule">Luật</label><a id="ruleHelp" class="rule-info" href="./rules.html#casual-v1" target="_blank" rel="noopener" aria-label="Xem luật chơi tóm tắt (mở thẻ mới)" title="Xem luật chơi tóm tắt">i</a><select class="cino-piece-well" id="rule"><option value="0">Phổ thông</option><option value="1">WXF 2018</option><option value="2">CXA 2020</option></select><p id="coveredRuleText" class="covered-rule-note" hidden>Cờ úp (luật riêng)</p></div>
 <label>Đồng hồ<select id="control" class="cino-piece-well"><option value="none">Không giờ</option><option value="600+5" selected>10 phút + 5 giây</option><option value="300+3">5 phút + 3 giây</option><option value="1800+10">30 phút + 10 giây</option></select></label>
-<label>Thế bắt đầu<select id="startType" class="cino-piece-well"><option value="normal">Khai cuộc chuẩn</option><option value="piece_odds">Chấp quân</option><option value="move_odds">Chấp nước</option><option value="fen">Thế cờ tự chọn (FEN)</option></select></label>
+<details id="advancedSetup" class="setup-advanced"><summary><span>Tùy chọn nâng cao</span><small id="advancedSummary"></small></summary><div class="advanced-fields"><div class="rule-field"><label for="rule">Luật</label><a id="ruleHelp" class="rule-info" href="./rules.html#casual-v1" target="_blank" rel="noopener" aria-label="Xem luật chơi tóm tắt (mở thẻ mới)" title="Xem luật chơi tóm tắt">i</a><select class="cino-piece-well" id="rule"><option value="0">Phổ thông</option><option value="1">WXF 2018</option><option value="2">CXA 2020</option></select><p id="coveredRuleText" class="covered-rule-note" hidden>Cờ úp (luật riêng)</p></div>
+<label id="startField">Thế bắt đầu<select id="startType" class="cino-piece-well"><option value="normal">Khai cuộc chuẩn</option><option value="piece_odds">Chấp quân</option><option value="move_odds">Chấp nước</option><option value="fen">Thế cờ tự chọn (FEN)</option></select></label>
 <div id="oddsPanel" class="pair" hidden>
 <label id="giverLabel">Bên chấp<select id="oddsGiver" class="cino-piece-well"><option value="red">Đỏ</option><option value="black">Xanh</option></select></label>
 <label id="firstLabel">Bên đi trước<select id="oddsFirst" class="cino-piece-well"><option value="giver">Bên chấp</option><option value="red">Đỏ</option><option value="black">Xanh</option></select></label>
 <output id="oddsSummary" aria-live="polite"></output><button id="oddsReset" type="button">Đặt lại bàn chấp</button>
 </div><label id="fenLabel" hidden>FEN<input id="fen" type="text" spellcheck="false" placeholder="Thế và lượt"></label>
-<label>Nơi máy tính nước<select id="execution" class="cino-piece-well"><option value="device">Thiết bị này</option><option value="host">Host / máy chủ</option></select></label><p id="executionNote" class="quiet" aria-live="polite"></p><button class="cino-piece-key" id="new" disabled type="button">Bắt đầu ván</button>
-<p class="quiet">Ván trên thiết bị chỉ lưu trong trình duyệt này. Ván Host lưu riêng trên máy chủ.</p></div></details>
+<label id="executionField">Máy suy nghĩ ở<select id="execution" class="cino-piece-well"><option value="device">Thiết bị này</option><option value="host">Máy chủ</option></select></label></div></details><p id="executionNote" class="quiet" aria-live="polite"></p><button class="cino-piece-key" id="new" disabled type="button">Bắt đầu ván</button>
+</div></details>
 
 
 
