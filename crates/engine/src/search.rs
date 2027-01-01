@@ -293,6 +293,8 @@ struct Frame {
     path: u64,
     /// Tóm tắt chỗ đứng của Tốt hai bên, rồi các quân khác của Đỏ và của Đen.
     parts: [u64; 3],
+    /// Tóm tắt chỗ đứng của Sĩ và Tượng hai bên.
+    guards: u64,
 }
 
 /// Khóa của quân `cell` ở `sq` trong `parts`, và phần nó thuộc về.
@@ -381,7 +383,7 @@ impl Memory {
             when(options.better_history, SLOTS * SLOTS),
         );
         clear(&mut self.taken, when(options.tune.taken > 0, SLOTS * 8));
-        clear(&mut self.fixes, when(options.tune.fixing(), 8 * FIXES));
+        clear(&mut self.fixes, when(options.tune.fixing(), 14 * FIXES));
         clear(&mut self.origin, when(options.tune.origin > 0, 2 * 90 * 90));
         clear(&mut self.danger, when(options.tune.danger > 0, 8 * 90 * 90));
         clear(&mut self.soil, when(options.tune.soil > 0, SOILS * SLOTS));
@@ -775,6 +777,9 @@ impl<'a> Run<'a> {
                     parts
                 },
             ),
+            guards: cells()
+                .filter(|&(_, &cell)| matches!(cell, 2 | 3 | -2 | -3))
+                .fold(0, |guards, (sq, &cell)| guards ^ part(cell, sq).1),
         };
         let sums: Vec<_> = net
             .map(|net| Sums::new(net, start.board()))
@@ -1285,14 +1290,19 @@ impl<'a> Run<'a> {
             last.factor
         };
         let mut parts = last.parts;
+        let mut guards = last.guards;
         for (cell, sq) in [(moved, from), (moved, to), (captured, to)] {
             if cell != 0 {
                 let (which, key) = part(cell, sq);
                 parts[which] ^= key;
+                if matches!(cell, 2 | 3 | -2 | -3) {
+                    guards ^= key;
+                }
             }
         }
         self.frames.push(Frame {
             parts,
+            guards,
             key,
             heavy,
             factor,
@@ -1894,6 +1904,12 @@ impl<'a> Run<'a> {
                         at += 1;
                         at <= index || rank != LATER || self.pos.might_check(mv)
                     });
+                    if tune.honest > 0
+                        && let Some(score) = guess
+                    {
+                        let most = score + tune.quiet_base + tune.quiet_slope * depth;
+                        best = best.max(most.min(alpha));
+                    }
                     if index >= moves.len() {
                         break;
                     }
@@ -1928,6 +1944,8 @@ impl<'a> Run<'a> {
                 && quiet
                 && index > 0
                 && threat(self.pos.board(), from, to) >= PRESSES;
+            // Nước bị bỏ hay lắm cũng chỉ tới đây, nên không được nói thế này kém hơn chừng ấy.
+            let mut most = -INFINITY;
             let hopeless = options.skip_quiets
                 && quiet
                 && !(tune.press_keep > 0 && presses)
@@ -1943,6 +1961,13 @@ impl<'a> Run<'a> {
                     let far = guess.is_some_and(|score| score + gap <= alpha);
                     let bad = tune.quiet_bad > 0 && rank < -tune.quiet_bad * depth;
                     let late = index >= enough && !(tune.prune_reduced > 0 && depth > shallow);
+                    if let Some(score) = guess {
+                        if far {
+                            most = score + gap;
+                        } else if (bad || late) && tune.honest > 1 {
+                            most = score;
+                        }
+                    }
                     far || bad || late
                 };
             // Bắt quân này xong vẫn kém xa cửa sổ.
@@ -1970,11 +1995,17 @@ impl<'a> Run<'a> {
                 };
             // Nước có chiếu thì không bỏ. Đã bỏ nước thì điểm thấp nhất có thể nói là cửa sổ.
             if (loses || hopeless) && !self.pos.might_check(mv) {
+                if tune.honest > 0 {
+                    best = best.max(most.min(alpha));
+                }
                 continue;
             }
             self.make(mv);
             if (loses || hopeless) && !self.check() {
                 self.unmake();
+                if tune.honest > 0 {
+                    best = best.max(most.min(alpha));
+                }
                 continue;
             }
             let next = depth - 1 + if Some(mv) == hint { extra } else { 0 };
@@ -2105,11 +2136,12 @@ impl<'a> Run<'a> {
             && !self.fixes.is_empty()
             && !historic
             && best.abs() < MATE_BOUND
-            && best_move.is_none_or(|mv| self.pos.board()[usize::from(mv.to())] == 0)
+            && (tune.fix_low > 0 && best <= first_alpha
+                || best_move.is_none_or(|mv| self.pos.board()[usize::from(mv.to())] == 0))
             && !(best >= beta && best <= score)
             && !(best <= first_alpha && best >= score)
         {
-            self.learn_fix((best - score) * depth * 2);
+            self.learn_fix((best - score) * depth * tune.fix_rate);
         }
         // Điểm của riêng một nước không phải điểm của thế gốc.
         if options.table && only.is_none() {
@@ -2251,20 +2283,37 @@ impl<'a> Run<'a> {
             return score;
         }
         let tune = self.options.tune;
-        let [soldiers, red, black, follow] =
+        let [soldiers, red, black, follow, guards, pair, far] =
             self.fix_slots().map(|slot| i32::from(self.fixes[slot]));
         let fix = soldiers * tune.fix_soldiers
             + (red + black) * tune.fix_sides
-            + follow * tune.fix_follow;
+            + follow * tune.fix_follow
+            + guards * tune.fix_guards
+            + pair * tune.fix_pair
+            + far * tune.fix_pair_far;
         (score + fix / (1 << 17)).clamp(1 - MATE_BOUND, MATE_BOUND - 1)
     }
 
-    fn fix_slots(&self) -> [usize; 4] {
+    fn fix_slots(&self) -> [usize; 7] {
         let turn = usize::from(self.pos.turn() == Color::Black);
         let frame = self.top();
-        let (moved, _, to) = frame.moved;
-        let key = |part: usize| frame.parts[part] as usize % FIXES;
-        let parts = [key(0), key(1), key(2), slot(moved, usize::from(to))];
+        let key = |part: u64| part as usize % FIXES;
+        let last = |back: usize| {
+            let at = self.frames.len().checked_sub(back + 1);
+            let (moved, _, to) = at.map_or((0, 0, 0), |at| self.frames[at].moved);
+            slot(moved, usize::from(to))
+        };
+        let pair = |back: usize| key(mix((last(0) * SLOTS + last(back) + 1) as u64));
+        let [soldiers, red, black] = frame.parts.map(key);
+        let parts = [
+            soldiers,
+            red,
+            black,
+            last(0),
+            key(frame.guards),
+            pair(1),
+            pair(3),
+        ];
         std::array::from_fn(|i| (i * 2 + turn) * FIXES + parts[i])
     }
 

@@ -37,6 +37,19 @@ tune! {
     fix_sides = 880, 0, 2048;
     /// Bù điểm tĩnh theo nước vừa đi.
     fix_follow = 741, 0, 2048;
+    /// Bù điểm tĩnh theo chỗ đứng của Sĩ và Tượng hai bên.
+    fix_guards = 0, 0, 2048;
+    /// Bù điểm tĩnh theo nước vừa đi cùng nước ngay trước nó.
+    fix_pair = 0, 0, 2048;
+    /// Bù điểm tĩnh theo nước vừa đi cùng nước trước đó ba lượt.
+    fix_pair_far = 0, 0, 2048;
+    /// 1 là nút kém cửa sổ thì học phần bù dù nước khá nhất là nước bắt quân.
+    fix_low = 0, 0, 1;
+    /// 1 là nước bị bỏ vì điểm tĩnh kém vẫn nâng điểm của nút tới mức nó có thể đạt, để bảng không ghi điểm
+    /// thấp quá sự thật. 2 là cả nước bị bỏ vì xếp sau.
+    honest = 0, 0, 2;
+    /// Học phần bù nhanh chậm, nhân với điểm lệch và độ sâu.
+    fix_rate = 2, 1, 20;
     /// Thay điểm tĩnh bằng điểm trong bảng khi điểm đó chắc hơn.
     table_score = 1, 0, 1;
     /// Dùng bảng cả ở bước xét bắt quân.
