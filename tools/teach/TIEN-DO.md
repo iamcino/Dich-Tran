@@ -900,6 +900,37 @@ Các mức có nương tay đo lại trên bản này với bảy người chơi
 Cách đo nhanh đã dùng, chỉ tốn vài giây mỗi bộ số: tỉ lệ nút mà nước đầu gây cắt ngay. Nó chỉ để sàng; `soil=2048,origin=2048` làm sâu thêm một
 lượt mà đấu lại thua 52-169-79.
 
+### Chia lại chỗ kém sau PR 74 (2027-01-01)
+
+Mục trước nói chỗ kém nằm ở cách tìm. Sau PR 74 đo lại bằng hai bản lai, chỉ để đo, không vào ứng dụng hay repo. 20.000 nút, luật thi đấu,
+200 ván mỗi dòng, mạng `r8`:
+
+| Trận | Thắng-hòa-thua |
+|---|---|
+| Bản PR 74 gặp Fairy-Stockfish | 32-73-95 |
+| Cách tìm của họ với mạng của mình, gặp Fairy-Stockfish nguyên bản | 37-72-91 |
+| Bản PR 74 gặp cách tìm của họ với mạng của mình | 26-94-80 |
+| Bản PR 74 gặp Fairy-Stockfish bị tắt bảy phần của cách tìm | 69-67-64 |
+
+Tức bây giờ cách chấm và cách tìm mỗi thứ kém chừng một nửa, mỗi nửa chừng 95 Elo. Tắt từng phần của họ ở 10.000 nút thì phần nào cũng chỉ đáng
+10 tới 60 Elo: sửa điểm tĩnh, kéo dài nước duy nhất, dùng lịch sử khi bỏ nước, giảm thêm ở nút cắt. Cùng phần ấy ở bên mình (`fix_*`, `single*`,
+`prune_history`) gần như không đáng gì: tắt sửa điểm tĩnh 99-190-111, tắt kéo dài 92-203-105. Bật riêng từng ý mới, 400 tới 600 ván mỗi ý, không ý
+nào ra ngoài sai số theo hướng tốt; bảng sửa điểm tĩnh giàu hơn làm điểm tĩnh sát hơn mà đấu thua 20 tới 30 Elo. Cách hiểu hiện giờ: các phần ấy
+chỉ ăn khi chỉnh cùng nhau, nên đang chỉnh 79 số một lúc. Kết quả chưa có.
+
+Xếp các mạng của mình trong cách tìm của họ, gặp Fairy-Stockfish nguyên bản, 10.000 nút, 200 ván:
+
+| Mạng | Thắng-hòa-thua |
+|---|---|
+| `r8-4` (khúc bốn của chặng 8) | 58-42-100 |
+| `r8` (trong ứng dụng) | 43-69-88 |
+| `r7a` | 45-60-95 |
+| `r5a` | 37-67-96 |
+| `rong3` | 40-49-111 |
+
+Cũng đã đo: chỉnh tiếp 43 số từ bản PR 74, 600 ván 30.000 nút, +7,5 ± 15,5; `danger=800` +5,2 ± 18,5; `follow_three/six` −7,8 ± 18,4. Độ sâu ghi
+trên màn hình của hai bên không so được: họ ghi 14 tới 16, mình ghi 9, nhưng cả hai đều thêm chừng hai lượt khi có gấp bốn số nút.
+
 ### Mạng của đợt này
 
 8.000 nút mỗi nước, khai cuộc ngẫu nhiên, đấu với mạng trong ứng dụng:
