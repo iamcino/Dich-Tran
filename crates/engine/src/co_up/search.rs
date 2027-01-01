@@ -73,48 +73,48 @@ knobs! {
     /// Cho bớt độ sâu của nước xét sau.
     reductions = 1, 0, 1;
     /// Biên cắt sớm mỗi độ sâu. 0 là tắt.
-    margin = 90, 20, 250;
+    margin = 153, 20, 250;
     /// Cắt sớm theo biên khi độ sâu không quá chừng này.
     margin_depth = 5, 2, 9;
     /// Bớt độ sâu khi nhường lượt.
-    pass_less = 3, 2, 6;
+    pass_less = 5, 2, 6;
     /// Điểm tĩnh hơn cửa sổ mỗi chừng này thì nhường lượt bớt thêm một lượt. 0 là tắt.
-    pass_gap = 0, 0, 600;
+    pass_gap = 446, 0, 600;
     /// Khả năng lật có xác suất dưới một phần này thì tìm nông thêm một lượt. 0 là tắt.
     rare = 0, 0, 30;
     /// Ở nút hẹp còn nông, chỉ xét chừng này nước yên tĩnh, cộng thêm bình phương độ sâu. 0 là tắt.
-    late = 0, 0, 40;
+    late = 12, 0, 40;
     /// Ở nút hẹp còn nông, bỏ nước yên tĩnh khi điểm tĩnh cộng chừng này mỗi độ sâu vẫn chưa tới
     /// cửa sổ. 0 là tắt.
-    futile = 0, 0, 400;
+    futile = 157, 0, 400;
     /// Bớt độ sâu của nước xét sau theo tích hai logarit, tính bằng phần trăm. 0 là bậc thang cũ.
-    slope = 0, 0, 120;
+    slope = 57, 0, 120;
     /// Cộng vào độ giảm khi có `slope`, phần trăm lượt.
-    slope_base = 0, -100, 200;
+    slope_base = 11, -100, 200;
     /// Nước có lịch sử tốt chừng này thì giảm bớt một lượt, tệ chừng này thì giảm thêm. 0 là tắt.
-    soften = 0, 0, 40_000;
+    soften = 10_508, 0, 40_000;
     /// Thế đang xấu đi so với hai lượt trước thì giảm thêm chừng này phần trăm lượt. Cần `slope`.
-    worse = 0, 0, 200;
+    worse = 120, 0, 200;
     /// Chưa có nước gợi ý thì tìm nông hơn một lượt, từ độ sâu này. 0 là tắt.
     hintless = 0, 0, 10;
     /// Phần của lịch sử nước nào hay đi sau nước vừa đi, phần 1024. 0 là tắt.
-    follow_one = 0, 0, 3072;
+    follow_one = 2_385, 0, 3072;
     /// Như `follow_one`, theo nước của chính mình lượt trước.
-    follow_two = 0, 0, 3072;
+    follow_two = 1_382, 0, 3072;
     /// Thưởng nước đưa quân đang bị dọa đi chỗ khác, nhân với giá quân. 0 là tắt.
-    flee = 0, 0, 60;
+    flee = 25, 0, 60;
     /// Phạt nước đưa quân vào chỗ bị bắt lỗ, nhân với giá quân. 0 là tắt.
-    enter = 0, 0, 60;
+    enter = 46, 0, 60;
     /// Giữ lại chừng này phần 1024 lịch sử của lần tìm trước trong cùng ván. 0 là quên hết.
-    keep = 0, 0, 1024;
+    keep = 819, 0, 1024;
     /// Điểm thưởng lịch sử mỗi bình phương độ sâu.
-    praise = 16, 4, 60;
+    praise = 22, 4, 60;
     /// Ở cuối đường tính, chừa chừng này điểm khi bỏ nước ăn quân không đủ kéo lại thế.
-    spare = 150, 30, 500;
+    spare = 311, 30, 500;
     /// Ăn quân rẻ hơn quân đi quá chừng này mà có quân giữ thì là ăn lỗ.
-    risk = 60, 0, 300;
+    risk = 36, 0, 300;
     /// Nửa bề rộng cửa sổ đầu tiên ở gốc.
-    window = 40, 8, 120;
+    window = 115, 8, 120;
 }
 
 /// Đổi một con số theo tên, để đấu thử. `false` khi không có tên này.
