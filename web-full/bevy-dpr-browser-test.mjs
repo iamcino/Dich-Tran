@@ -30,6 +30,14 @@ try{
   window.__dtMaterialPaints=0;const put=CanvasRenderingContext2D.prototype.putImageData;
   CanvasRenderingContext2D.prototype.putImageData=function(...args){if(this.canvas.id==='dtBevyMaterial')window.__dtMaterialPaints++;return put.apply(this,args);};
  });
+ // Internal real software GL proof, deliberately separate from production capability.
+ // Route only this test context's module response; no shipped bypass or setting.
+ await ctx.route('**/bevy-board.mjs',async route=>{
+  const response=await route.fetch(),source=await response.text(),needle='const capability=await chooseBackend();';
+  assert.equal(source.split(needle).length,2,'exact capability seam');
+  const forced=`const capability=(()=>{const gl=document.createElement('canvas').getContext('webgl2');if(!gl)return {reason:'WebGL2 unavailable in internal QA'};gl.getExtension('WEBGL_lose_context')?.loseContext();return {backend:'webgl2',settledOnly:true};})();`;
+  await route.fulfill({response,body:source.replace(needle,forced)});
+ });
  const p=page=await ctx.newPage(),errors=[],net=[];p.on('pageerror',e=>errors.push(String(e)));p.on('request',r=>net.push(new URL(r.url()).pathname));
  await p.goto(gate.url);await p.waitForFunction(()=>!document.getElementById('menuQuick').disabled);await p.locator('#menuQuick').click();
  await p.waitForFunction(()=>document.getElementById('gameShell').dataset.screen==='game'&&document.getElementById('plyLabel').textContent==='0 nước'&&!document.getElementById('new').disabled);

@@ -290,3 +290,7 @@
 
 /* Programmatically focus the non-interactive destination heading for AT. */
 #menuTitle:focus{outline:none}
+
+/* Saved/replay is a quiet action below the new-game modes, not Continue. */
+.menu-review{margin:10px 0 0;min-height:56px}
+.menu-review strong{font-size:1.15rem}

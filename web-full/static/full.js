@@ -7,7 +7,7 @@ import {formatJournal,formatLocalJournal} from "./journal.mjs";
 import {HostTransportError,NativeHostClient,projectSnapshot,coordinate} from "./client.mjs";
 import {eligibleContribution,contributionPayload} from "./contribution.mjs";
 import {contributionResult,declaredActors,withConsentV2} from "./consent.mjs";
-const $=id=>document.getElementById(id),board=$("board"),wrap=$("boardWrap"),ctx=board.getContext("2d",{alpha:true});
+const $=id=>document.getElementById(id),board=$("board"),wrap=$("boardWrap"),ctx=board.getContext("2d",{alpha:true,willReadFrequently:true});
 const host=new NativeHostClient(),localGame=new LocalGame();
 let latestLocal=null,localThinking=false,localInterrupted=false,hostConnectTask=null;
 const isLocal=()=>match?.source==="local_device_unverified";
@@ -56,7 +56,9 @@ function paintMaterialSurface(canvas,w,h,compact,material){
  // Exactly the legacy Canvas::rgba/putImageData boundary: this is a retained
  // DOM background canvas, NOT a second sRGB/premultiply decode into GPU.
  // No pieces, game state or identities are accepted by this export.
- canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer,p,w*h*4),w,h),0,0);
+ // CPU-generated pixels stay in a CPU-backed canvas. Avoid a shared GPU
+ // Canvas2D finalize fence when the optional WebGL/WebGPU surface is present.
+ canvas.getContext("2d",{alpha:true,willReadFrequently:true}).putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer,p,w*h*4),w,h),0,0);
  return true;
 }
 const bevyBoard=new BevyBoard({wrap,board,paintMaterialSurface,status:$("rendererStatus"),onChange:()=>paintBoard(),onFailure:()=>{prefs.renderer="light";save();$("rendererChoice").value="light";}});
@@ -124,10 +126,17 @@ function render(paint=true){
  $("mainMenu").hidden=screen!=="menu";$("gameShell").hidden=screen==="menu";$("gameShell").dataset.screen=screen;$("gameShell").dataset.editing=String(!!editing);
  $("homeOpen").hidden=screen==="menu";enable("materialsOpen",!busy);$("audioOpen").hidden=screen!=="game";
  for(const id of ["menuQuick","menuMachine","menuLocal","menuCovered","menuPuzzles","menuSaved","menuProfile"])enable(id,ready&&!busy);
- $("menuContinue").hidden=!snap()&&!latestLocal;enable("menuContinue",ready&&!busy&&!!(snap()||latestLocal));
- $("menuContinueTitle").textContent=!snap()&&latestLocal?"Tiếp tục ván đã lưu":attempt?(attempt.mode==="self_solve"&&attempt.phase==="active"?"Tiếp tục giải thế":"Xem lượt giải"):snap()?.status==="finished"?"Xem ván vừa chơi":"Tiếp tục ván đang chơi";
- $("menuContinueDetail").textContent=snap()?[(covered?"Cờ úp":attempt?"Cờ thế":machine()?"Đấu máy":"Đấu tại chỗ"),snap().ply+" nước",isLocal()?"Thiết bị":"Máy chủ"].join(" · "):latestLocal?["Đấu máy",latestLocal.moves.length+" nước","Thiết bị"].join(" · "):"";
- const hasResume=!$("menuContinue").hidden;
+ // Only a verified, playable current snapshot earns the primary resume
+ // action. A cold journal's phase does not certify a live rules position.
+ const current=snap(),hasSaved=!!(current||latestLocal);
+ const hasResume=!!(current&&!match?.local_read_only&&["active","paused"].includes(current.status)&&(!attempt||attempt.mode==="self_solve"&&attempt.phase==="active"));
+ const detail=current?[(covered?"Cờ úp":attempt?"Cờ thế":machine()?"Đấu máy":"Đấu tại chỗ"),current.ply+" nước",isLocal()?"Thiết bị":"Máy chủ"].join(" · "):latestLocal?["Đấu máy",latestLocal.moves.length+" nước","Thiết bị"].join(" · "):"";
+ $("menuContinue").hidden=!hasResume;enable("menuContinue",ready&&!busy&&hasResume);
+ $("menuContinueTitle").textContent=attempt?"Tiếp tục giải thế":"Tiếp tục ván đang chơi";
+ $("menuContinueDetail").textContent=detail;
+ $("menuReview").hidden=!hasSaved||hasResume;enable("menuReview",ready&&!busy&&hasSaved&&!hasResume);
+ $("menuReviewTitle").textContent=current?(attempt?"Xem lượt giải":match?.local_read_only?"Xem ván bản máy cũ":"Xem ván vừa chơi"):latestLocal?.phase==="resigned"?"Xem ván đã lưu":"Mở ván đã lưu";
+ $("menuReviewDetail").textContent=detail;
  $("mainMenu").classList.toggle("has-resume",hasResume);
  $("menuQuick").classList.toggle("cino-piece-key",!hasResume);
  $("menuQuick").classList.toggle("cino-piece-off",hasResume);
@@ -565,10 +574,12 @@ $("menuQuick").addEventListener("click",()=>start(quickConfig()));
 $("localEngineStop").addEventListener("click",()=>{if(localThinking&&isLocal()){localGame.cancel();localInterrupted=true;}});
 $("localEngineRetry").addEventListener("click",()=>void run(()=>playMachine()));
 addEventListener("pagehide",()=>localGame.cancel());
-$("menuContinue").addEventListener("click",()=>{if(busy)return;if(!snap()&&latestLocal){void run(()=>openLocal(latestLocal.id));return;}if(!snap())return;if(isLocal()){void run(()=>openLocal(snap().match_id));return;}if(snap().status==="paused"&&(!attempt||attempt.phase==="active"&&attempt.mode==="self_solve")){
+function openCurrentOrSaved(){if(busy)return;if(!snap()&&latestLocal){void run(()=>openLocal(latestLocal.id));return;}if(!snap())return;if(isLocal()){void run(()=>openLocal(snap().match_id));return;}if(snap().status==="paused"&&(!attempt||attempt.phase==="active"&&attempt.mode==="self_solve")){
   void run(async()=>{const r=await host.command(snap(),"resume");requireReceipt(r);screen="game";await loadState();await playMachine();},{refresh:true});
  }else{screen="game";render();}
-});
+}
+$("menuContinue").addEventListener("click",openCurrentOrSaved);
+$("menuReview").addEventListener("click",openCurrentOrSaved);
 function goHome(){
  if(!ready||busy||screen==="menu")return;
  void run(async()=>{

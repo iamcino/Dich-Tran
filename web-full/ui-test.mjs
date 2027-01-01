@@ -279,6 +279,7 @@ try{
  assert.match(el('profileData').children[0].textContent,/Đang làm quen/);
  // Menu returns to a separate destination, pauses the active game first.
  click('homeOpen');await wait(()=>!el('mainMenu').hidden);
+ assert.equal(el('menuContinue').hidden,true);assert.equal(el('menuReview').hidden,false);assert.equal(el('menuReviewTitle').textContent,'Xem ván vừa chơi');assert.equal(el('menuQuickTitle').textContent,'Chơi nhanh');
  click('menuPuzzles');await wait(()=>el('puzzleList').children.length>0&&!el('menuPuzzles').disabled);
  const nativeCatalog=await raw({op:'puzzles'});
  assert.ok(nativeCatalog.length>=1321,'Engine catalog shall include the new verified puzzles');
@@ -286,7 +287,7 @@ try{
  el('puzzleDifficulty').value='easy';el('puzzleDifficulty').dispatch('change');assert.ok(el('puzzleList').children.length>0);
  const first=el('puzzleList').children[0];first.dispatch('click');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);
  assert.equal(el('puzzleActions').hidden,false);assert.equal(document.activeElement,el('board'));
- click('homeOpen');await wait(()=>!el('mainMenu').hidden);assert.equal(el('menuContinueTitle').textContent,'Tiếp tục giải thế');assert.equal(document.activeElement,el('menuTitle'));
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);assert.equal(el('menuContinueTitle').textContent,'Tiếp tục giải thế');assert.equal(el('menuContinue').hidden,false);assert.equal(el('menuReview').hidden,true);assert.equal(document.activeElement,el('menuTitle'));
  click('menuContinue');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);assert.equal(document.activeElement,el('board'));
  assert.match(el('attemptStatus').textContent,/Mục tiêu/);assert.equal(el('undo').disabled,true);
  // Reveal is explicit, actual Host reply, and the action is sticky.
@@ -300,10 +301,12 @@ try{
  at(70);at(67);assert.deepEqual(await get({op:'attempt',attempt_id:id}),beforeStudy);
  click('studyBack');assert.match(el('studyPosition').textContent,/0\//);
  click('studyClose');assert.equal(el('studyControls').hidden,true);assert.equal(document.activeElement,el('matchInfoOpen'));assert.equal(el('studyResult').children.length,0);
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);assert.equal(el('menuContinue').hidden,true);assert.equal(el('menuReview').hidden,false);assert.equal(el('menuReviewTitle').textContent,'Xem lượt giải');assert.equal(el('menuQuickTitle').textContent,'Chơi nhanh');
+ click('menuReview');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);
  click('puzzleRetry');await wait(()=>el('studyResult').children.length===0&&!el('new').disabled);
  assert.match(el('attemptStatus').textContent,/Đã xem lời giải/);
  // A printed excerpt is not a terminal result. Exercise a known one-move book line.
- click('homeOpen');await wait(()=>!el('mainMenu').hidden);click('menuPuzzles');
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);assert.equal(el('menuContinue').hidden,false);assert.equal(el('menuReview').hidden,true);click('menuPuzzles');
  await wait(()=>el('puzzleList').children.length>0&&!el('menuPuzzles').disabled);
  el('puzzleDifficulty').value='';el('puzzleSearch').value='Thu binh bãi chiến';el('puzzleSearch').dispatch('input');
  const excerpt=el('puzzleList').children.find(x=>x.textContent.includes('Thu binh bãi chiến'));assert.ok(excerpt);excerpt.dispatch('click');

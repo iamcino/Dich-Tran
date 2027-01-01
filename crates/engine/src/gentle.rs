@@ -81,7 +81,7 @@ impl Scale {
     };
     /// Cờ úp có may rủi, nên cùng hơn nhau chừng ấy sức mà tỉ lệ thắng ít chênh hơn.
     pub const CO_UP: Self = Self {
-        knots: [60, 380, 590, 735, 885, 1005, 1120, 1250, 1385, 1510, 1630],
+        knots: [100, 430, 645, 760, 920, 1065, 1195, 1300, 1405, 1530, 1650],
         start: 400,
         old_easy: Strength(615),
         old_medium: Strength(900),

@@ -6,7 +6,7 @@ globalThis.document={hidden:false,addEventListener:(e,f)=>{handlers[e]=f;}};
 globalThis.requestAnimationFrame=fn=>{events.push(fn);return 1;};
 globalThis.setTimeout=(fn,ms)=>({fn,ms});
 globalThis.clearTimeout=()=>{};
-const {BevyBoard,measuredPixelScale,surfacePlan,displayPixelPlan}=await import('./static/bevy-board.mjs');
+const {BevyBoard,measuredPixelScale,surfacePlan,displayPixelPlan,rendererApiCompatible,rendererClass}=await import('./static/bevy-board.mjs');
 globalThis.devicePixelRatio=1;
 const datum=(moving=-1)=>{const d=new Int32Array(230);d[1]=390;d[2]=396;d[8]=-1;d[13]=moving;d[17]=1;return d;};
 function make(settledOnly=true){
@@ -193,4 +193,139 @@ const tests=[];
  globalThis.devicePixelRatio=1;
  tests.push('active common board snaps to physical origin; layout/backing unchanged, no idle submits, inactive restores old raster');
 }
+
+// Quality readiness is a separate, optional cleanup proof. The ordinary
+// authoritative ack and physical surface gates still apply independently.
+function qualityFixture(settledOnly=true){
+ const f=make(settledOnly),states=new Map(),reads=[],activations=[];
+ const b=f.board;b.canvas.style.opacity='0';b.board.style.opacity='';b.wrap.dataset.renderer='canvas';
+ b.api.dt_bevy_cache_state=epoch=>{reads.push(epoch);return states.has(epoch)?states.get(epoch):3;};
+ const active=b.setActive.bind(b);b.setActive=v=>{activations.push(!!v);active(v);};
+ return {...f,states,reads,activations};
+}
+{
+ const {board:b,state:s,ack,states,reads}=qualityFixture();
+ b.sync(datum());const epoch=b.pending.epoch;states.set(epoch,1);clock+=45;ack();
+ assert(b.readyOnce&&!b.pending&&!b.surfaceNeedsAck);assert.equal(b.qualityWait.epoch,epoch);
+ assert(!b.active&&!b.dead);assert.equal(b.board.style.opacity,'');assert.equal(b.canvas.style.opacity,'0');assert.equal(b.timer.ms,25);
+ const count=s.sent.length;clock+=3000;b.watch();assert(!b.active&&b.qualityWait);assert.equal(s.sent.length,count,'quality poll must not submit scenes');
+ states.set(epoch,2);clock+=25;b.watch();assert(b.active&&!b.qualityWait);assert.equal(b.board.style.opacity,'0');assert.equal(b.canvas.style.opacity,'1');
+ assert.equal(b.timer.ms,1000);assert(reads.every(e=>e===epoch));clock+=30000;b.watch();assert.equal(s.sent.length,count);
+ tests.push('porcelain holds raster during matching quality pending, then swaps once on explicit ready; ack deadlines and no idle submits preserved');
+}
+{
+ const {board:b,state:s,ack,states,activations}=qualityFixture();b.sync(datum());const old=b.pending.epoch;states.set(old,1);clock+=30;ack();assert(b.qualityWait);
+ // A ready notification may arrive immediately before a synchronous newer projection.
+ states.set(old,2);const next=datum();next[18]=5;b.sync(next);
+ assert(!b.active&&!b.qualityWait);assert(!activations.includes(true),'superseded cache must never even request a GPU swap');
+ clock+=200;b.watch();const latest=b.pending.epoch;assert.notEqual(old,latest);states.set(latest,1);clock+=30;ack();
+ clock+=25;b.watch();assert(!b.active);assert.equal(b.qualityWait.epoch,latest);
+ states.set(latest,2);clock+=25;b.watch();assert(b.active);assert.equal(s.sent.length,2);
+ tests.push('superseded quality-ready scene never presents even during synchronous new projection; only latest matching epoch swaps');
+}
+{
+ const {board:b,state:s,states,activations,ack}=qualityFixture();b.sync(datum());const old=b.pending.epoch;
+ // Ordinary ack can arrive in the same callback as a newer input projection.
+ states.set(old,2);s.ack=old;s.ms=clock;const next=datum();next[18]=5;b.sync(next);
+ assert(!b.active&&!b.qualityWait&&!activations.includes(true));clock+=200;b.watch();const latest=b.pending.epoch;
+ states.set(latest,2);ack();assert(b.active);assert.equal(s.sent.length,2);
+ tests.push('ready porcelain ordinary ack cannot flash when superseded by incoming signature before observation');
+}
+{
+ for(const immediate of [true,false]){
+  const {board:b,state:s,ack,states}=qualityFixture();b.sync(datum());const epoch=b.pending.epoch;
+  states.set(epoch,immediate?3:1);clock+=30;ack();if(!immediate){states.set(epoch,3);clock+=25;b.watch();}
+  assert(!b.active&&!b.dead&&!b.qualityWait);assert.equal(b.board.style.opacity,'');assert.equal(b.timer.ms,1000);
+  assert.match(b.status.textContent,/Đang dùng bản nhẹ/);assert.equal(s.failures.length,0);const count=s.sent.length;
+  clock+=30000;b.watch();assert.equal(s.sent.length,count);
+  const next=datum();next[18]=7;b.sync(next);clock+=200;b.watch();states.set(b.pending.epoch,2);ack();assert(b.active,'next authorized scene may use healthy GPU');
+ }
+ tests.push('cache abort before or after wait leaves raster/input available, no GPU death, next authorized scene can present');
+}
+{
+ const {board:b,state:s,ack,states}=qualityFixture();b.sync(datum());const epoch=b.pending.epoch;states.set(epoch,1);clock+=30;ack();
+ clock+=7999;b.watch();assert(b.qualityWait&&!b.active&&!b.dead);clock++;b.watch();assert(!b.qualityWait&&!b.active&&!b.dead);
+ states.set(epoch,2);clock+=1000;b.watch();assert(!b.active);assert.equal(s.sent.length,1);assert.equal(s.failures.length,0);
+ tests.push('independent 8s quality safety bound stops polling; late ready cannot present until new authorized scene');
+}
+{
+ const {board:b,state:s,ack,states}=qualityFixture();b.layer={style:{}};b.wrap.getBoundingClientRect=()=>({width:390,height:396});b.pixelScale=1;
+ b.sync(datum());const old=b.pending.epoch;states.set(old,1);clock+=40;ack();assert(b.qualityWait&&!b.surfaceNeedsAck);
+ const next=datum();next[1]=663;states.set(old,2);b.sync(next);assert(!b.qualityWait&&!b.active&&b.surfaceNeedsAck);assert.deepEqual(s.sent.at(-1).slice(1,3),[663,396]);assert.equal(s.sent.at(-1)[17],0);
+ b.canvas.width=663;clock+=310;b.watch();const latest=b.pending.epoch;assert.equal(b.pending.limit,2000);states.set(latest,1);clock+=40;ack();assert(!b.surfaceNeedsAck&&!b.active&&b.qualityWait);
+ states.set(latest,2);clock+=25;b.watch();assert(b.active&&!b.surfaceNeedsAck);
+ tests.push('resize clears old quality wait, exact new backing and original resize latency gate precede separate quality-ready swap');
+}
+{
+ const {board:b,state:s,ack,states,reads}=qualityFixture();b.sync(datum());const old=b.pending.epoch;states.set(old,1);clock+=40;ack();const before=reads.length;
+ const sel=datum();sel[8]=70;states.set(old,2);b.sync(sel);assert(!b.qualityWait&&!b.active);assert.equal(reads.length,before);assert.equal(s.sent.at(-1)[17],0);
+ const count=s.sent.length;clock+=500;b.watch();assert.equal(s.sent.length,count);assert(!b.active);
+ b.sync(datum());clock+=200;b.watch();states.set(b.pending.epoch,2);ack();assert(b.active);
+ tests.push('weak GL selection parks and cancels pending quality without stale read or extra poll submission');
+}
+{
+ const {board:b,state:s,ack,states}=qualityFixture(false);b.sync(datum());const old=b.pending.epoch;states.set(old,1);clock+=40;ack();assert(b.qualityWait);
+ const sel=datum();sel[8]=70;states.set(old,2);b.sync(sel);assert(!b.active&&!b.qualityWait);assert(b.pending);
+ clock+=20;ack();assert(b.active,'strong GL selected position preserves existing path');
+ tests.push('strong GL selection invalidates quality wait and keeps original immediate authorized ack path');
+}
+{
+ const {board:b,state:s,ack,states,reads}=qualityFixture(false);const other=datum();other[7]=1;b.sync(other);clock+=30;ack();assert(b.active);assert.equal(reads.length,0);
+ b.sync(datum(20));clock+=30;ack();assert(b.active);assert.equal(reads.length,0);
+ tests.push('non-porcelain and moving projections keep original ack path, no quality probes');
+}
+{
+ const {board:b,ack,states}=qualityFixture();b.sync(datum());states.set(b.pending.epoch,0);clock+=30;ack();assert(b.active&&!b.qualityWait);
+ tests.push('explicit state 0 needs no quality cache, original visible ack path retained');
+}
+{
+ const {board:b,state:s,ack,states}=qualityFixture();b.sync(datum());states.set(b.pending.epoch,1);clock+=30;ack();b.canvas.width=389;clock+=25;b.watch();assert(!b.active&&b.dead&&!b.qualityWait);assert.equal(s.failures.length,1);
+ tests.push('quality-ready cannot bypass physical backing checks after ordinary ack');
+}
+{
+ const {board:b,state:s,ack,states}=qualityFixture();b.sync(datum());const old=b.pending.epoch;states.set(old,1);clock+=30;ack();
+ states.set(old,2);document.hidden=true;handlers.visibilitychange();assert(!b.qualityWait&&!b.active);assert.equal(s.sent.at(-1)[17],0);
+ document.hidden=false;handlers.visibilitychange();b.sync(datum());clock+=200;b.watch();assert.notEqual(b.pending.epoch,old);states.set(b.pending.epoch,2);ack();assert(b.active);
+ tests.push('visibility reset cancels pending quality; resume requires new authorized scene ack');
+}
+{
+ const {board:b,state:s,ack,states}=qualityFixture();b.sync(datum());const old=b.pending.epoch;states.set(old,1);clock+=30;ack();
+ globalThis.devicePixelRatio=2;states.set(old,2);clock+=25;b.watch();assert(!b.active&&!b.qualityWait);assert.equal(s.sent.at(-1)[17],0);
+ globalThis.devicePixelRatio=1;tests.push('DPR change while waiting cancels old quality proof before any presentation');
+}
+{
+ const {board:b,state:s,ack,states}=qualityFixture();b.sync(datum());const old=b.pending.epoch;states.set(old,1);clock+=30;ack();
+ states.set(old,2);s.ack=old+1;clock+=25;b.watch();assert(!b.active&&!b.qualityWait&&!b.dead);
+ tests.push('matching cache-ready cannot present an unexpected future ordinary epoch');
+}
+
+
+{
+ const {board:b,state:s,ack,states}=qualityFixture();b.sync(datum());const old=b.pending.epoch;states.set(old,1);clock+=30;ack();
+ // A source repaint may notice DPR before watch, with the same capped backing.
+ globalThis.devicePixelRatio=2;states.set(old,2);b.sync(datum());assert(!b.active&&!b.qualityWait);assert.equal(s.sent.at(-1)[17],0);
+ clock+=200;b.watch();assert(b.pending&&b.pending.epoch!==old);states.set(b.pending.epoch,2);ack();assert(b.active);
+ globalThis.devicePixelRatio=1;tests.push('DPR detected by sync before heartbeat parks old cache even at unchanged capped backing and resumes new authorization');
+}
+{
+ for(const invalid of [0,4,NaN,'2',undefined]){
+  const {board:b,state:s,ack,states}=qualityFixture();b.sync(datum());const old=b.pending.epoch;states.set(old,1);clock+=30;ack();
+  states.set(old,invalid);clock+=25;b.watch();assert(!b.qualityWait&&!b.active&&!b.dead);assert.equal(s.sent.length,1);
+ }
+ const {board:b,ack,states}=qualityFixture();b.sync(datum());states.set(b.pending.epoch,1);clock+=30;ack();b.api.dt_bevy_cache_state=()=>{throw Error('cache failure');};clock+=25;b.watch();assert(!b.active&&!b.dead&&!b.qualityWait);
+ tests.push('after pending, invalid or reset quality states and export exceptions safely keep raster without GPU failure');
+}
+
+assert.equal(rendererApiCompatible({dt_bevy_ack_ms:()=>0,dt_bevy_material_layer_version:()=>1}),true);
+assert.equal(rendererApiCompatible({dt_bevy_ack_ms:()=>0,dt_bevy_material_layer_version:()=>2,dt_bevy_cache_state:()=>2}),true);
+assert.equal(rendererApiCompatible({dt_bevy_ack_ms:()=>0,dt_bevy_material_layer_version:()=>2}),false);
+assert.equal(rendererApiCompatible({dt_bevy_ack_ms:()=>0,dt_bevy_material_layer_version:()=>3}),false);
+assert.equal(rendererApiCompatible({dt_bevy_material_layer_version:()=>1}),false);
+assert.equal(rendererApiCompatible({dt_bevy_ack_ms:()=>0,dt_bevy_material_layer_version:()=>{throw Error('old')}}),false);
+tests.push("renderer API legacy v1 and strict cache v2 validated");
+for(const r of ['ANGLE (Google, SwiftShader)','llvmpipe (LLVM 19)','lavapipe','softpipe','ANGLE (Microsoft Basic Render Driver 0x0000008C Direct3D11)','Microsoft WARP','GDI Generic','OSMesa'])assert.equal(rendererClass(r),'software');
+assert.equal(rendererClass('NVIDIA RTX 4060',true),'software');
+assert.equal(rendererClass(''),'unknown');assert.equal(rendererClass(null),'unknown');assert.equal(rendererClass('unknown unknown'),'unknown');assert.equal(rendererClass('WebKit WebGL'),'unknown');assert.equal(rendererClass('ANGLE (Unrecognized adapter)'),'unknown');assert.equal(rendererClass('VMware virtual display'),'unknown');assert.equal(rendererClass('Qualcomm Adreno 740'),'hardware-hint');assert.equal(rendererClass('Apple M3'),'hardware-hint');
+assert.equal(rendererClass('ANGLE (AMD Radeon RX 7600 XT Direct3D11)'),'hardware-hint');
+tests.push('known CPU renderers never classified as hardware; unknown remains unknown');
 console.log(JSON.stringify({tests,passed:tests.length},null,2));

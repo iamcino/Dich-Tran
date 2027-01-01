@@ -545,6 +545,7 @@ fn side(c: &[Vec<Pt>], inset: &[Vec<Pt>]) -> RawMesh {
 /// solid interior just below the shoulder's .023 plane prevents pale host
 /// porcelain leaking through subpixel cap/shoulder joins. Same cap mesh,
 /// texture and draw, without an enlarged silhouette or brighter pigment.
+#[cfg(test)]
 pub fn ceramic_closed_cap(top: &RawMesh, footprint: &RawMesh) -> RawMesh {
     const INTERIOR_RISE: f32 = 0.0215;
     let mut m = top.clone();
@@ -807,7 +808,10 @@ pub fn contact_surface() -> RawMesh {
     }
     m
 }
-pub fn glyph(font: &Face<'_>, ch: char) -> (RawMesh, RawMesh, RawMesh) {
+fn glyph_parts(
+    font: &Face<'_>,
+    ch: char,
+) -> (RawMesh, RawMesh, RawMesh, Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
     let mut o = Outline::default();
     font.outline_glyph(font.glyph_index(ch).expect("required Han glyph"), &mut o)
         .expect("glyf contour");
@@ -835,11 +839,141 @@ pub fn glyph(font: &Face<'_>, ch: char) -> (RawMesh, RawMesh, RawMesh) {
         a.triangle_count() + b.triangle_count() < 6500,
         "glyph geometry bounded"
     );
-    (a, b, footprint)
+    (a, b, footprint, o.contours, inner)
+}
+#[cfg(test)]
+pub fn glyph(font: &Face<'_>, ch: char) -> (RawMesh, RawMesh, RawMesh) {
+    let (a, b, f, _, _) = glyph_parts(font, ch);
+    (a, b, f)
+}
+// Closed contour coverage is independent of the slab tessellation. Integrate
+// horizontal intervals exactly, with eight vertical quadrature samples per
+// texel. Nonzero winding preserves overlapping strokes and real counters.
+pub const COVERAGE_SIDE: usize = 256;
+fn contour_coverage(contours: &[Vec<Pt>]) -> Vec<u8> {
+    let es = edges(contours);
+    let n = COVERAGE_SIDE;
+    let mut alpha = vec![0_f32; n * n];
+    let scale = n as f32 / (2. * RADIUS);
+    for y in 0..n {
+        for sub in 0..8 {
+            let z = (y as f32 + (sub as f32 + 0.5) / 8.) / scale - RADIUS;
+            let mut xs: Vec<_> = es
+                .iter()
+                .filter(|e| e.crosses(z))
+                .map(|e| ((e.x_at(z) + RADIUS) * scale, e.wind()))
+                .collect();
+            xs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            let (mut w, mut start) = (0, 0.);
+            for (x, sign) in xs {
+                let old = w;
+                w += sign;
+                if old == 0 && w != 0 {
+                    start = x;
+                }
+                if old != 0 && w == 0 {
+                    let a = start.clamp(0., n as f32);
+                    let b = x.clamp(0., n as f32);
+                    for ix in a.floor() as usize..(b.ceil() as usize).min(n) {
+                        alpha[y * n + ix] +=
+                            (b.min(ix as f32 + 1.) - a.max(ix as f32)).max(0.) / 8.;
+                    }
+                }
+            }
+            debug_assert_eq!(w, 0);
+        }
+    }
+    alpha
+        .into_iter()
+        .map(|a| (a.clamp(0., 1.) * 255.).round() as u8)
+        .collect()
+}
+// Two continuous convex grids at genuine physical relief heights. The
+// lower receiver and upper cap are analytically clipped by their own closed
+// contour masks; the existing physical bevel is still the opaque side.
+pub fn coverage_surface() -> RawMesh {
+    const SEG: usize = 24;
+    let mut m = RawMesh::default();
+    for layer in 0..2 {
+        let offset = m.positions.len() as u32;
+        for y in 0..=SEG {
+            for x in 0..=SEG {
+                let p = [
+                    RADIUS * (2. * x as f32 / SEG as f32 - 1.),
+                    RADIUS * (2. * y as f32 / SEG as f32 - 1.),
+                ];
+                let h = if layer == 0 { 0.0215 } else { cap_rise(p[0]) };
+                let i = m.push(p, h, [0., 1., 0.]);
+                m.uv[i as usize][1] = (m.uv[i as usize][1] + layer as f32) * 0.5;
+            }
+        }
+        for y in 0..SEG {
+            for x in 0..SEG {
+                let a = offset + (y * (SEG + 1) + x) as u32;
+                let b = a + 1;
+                let c = a + (SEG + 1) as u32;
+                let d = c + 1;
+                m.tri_up(a, b, c);
+                m.tri_up(b, d, c);
+            }
+        }
+    }
+    m
+}
+pub fn glyph_with_coverage(
+    font: &Face<'_>,
+    ch: char,
+    red: bool,
+) -> (RawMesh, RawMesh, RawMesh, Vec<u8>) {
+    let (cap, edge, footprint, original, inner) = glyph_parts(font, ch);
+    let mut rgba = Vec::with_capacity(COVERAGE_SIDE * COVERAGE_SIDE * 8);
+    let glaze = cap_glaze(&cap, red);
+    let n = COVERAGE_SIDE;
+    let c = CONTACT_SIDE;
+    for contour in [&original, &inner] {
+        let mask = contour_coverage(contour);
+        for y in 0..n {
+            for x in 0..n {
+                let gx = ((x as f32 + 0.5) * c as f32 / n as f32 - 0.5).clamp(0., (c - 1) as f32);
+                let gy = ((y as f32 + 0.5) * c as f32 / n as f32 - 0.5).clamp(0., (c - 1) as f32);
+                let (ix, iy) = (gx.floor() as usize, gy.floor() as usize);
+                let (jx, jy) = ((ix + 1).min(c - 1), (iy + 1).min(c - 1));
+                let (fx, fy) = (gx - ix as f32, gy - iy as f32);
+                for k in 0..3 {
+                    let a = glaze[(iy * c + ix) * 4 + k] as f32 * (1. - fx)
+                        + glaze[(iy * c + jx) * 4 + k] as f32 * fx;
+                    let b = glaze[(jy * c + ix) * 4 + k] as f32 * (1. - fx)
+                        + glaze[(jy * c + jx) * 4 + k] as f32 * fx;
+                    rgba.push((a * (1. - fy) + b * fy).round() as u8);
+                }
+                rgba.push(mask[y * n + x]);
+            }
+        }
+    }
+    (cap, edge, footprint, rgba)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn continuous_coverage_matches_all_public_font_footprints() {
+        let n = COVERAGE_SIDE;
+        let f = Face::parse(include_bytes!("../assets/DichTranHanKai-Bold.ttf"), 0).unwrap();
+        for ch in "帥仕相俥傌炮兵將士象車馬砲卒".chars() {
+            let (cap, _edge, foot, outer, inner) = glyph_parts(&f, ch);
+            for (m, c) in [(&foot, &outer), (&cap, &inner)] {
+                let mask = contour_coverage(c);
+                let area = mask.iter().map(|&v| v as f64 / 255.).sum::<f64>()
+                    * (2. * RADIUS as f64 / n as f64).powi(2);
+                assert!((area - mesh_area(m) as f64).abs() < 0.0001, "{ch}");
+                assert!(mask.iter().any(|&v| v > 0 && v < 255));
+                assert_eq!(mask[n / 2], 0);
+            }
+        }
+        let m = coverage_surface();
+        assert_eq!(m.indices.len() / 3, 2304);
+        assert!(m.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+    }
     #[test]
     fn contour_hole_nonzero_fill() {
         let contours = vec![

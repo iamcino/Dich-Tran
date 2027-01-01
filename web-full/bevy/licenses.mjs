@@ -9,6 +9,14 @@ const safe=/^[a-zA-Z0-9_.+-]+$/;
 const isNotice=name=>/^(license|licence|copying|notice|copyright|unlicense)([._-]|$)/i.test(name);
 function bytes(file,max=512*1024){const b=readFileSync(file);if(b.length<20||b.length>max)throw Error('Invalid upstream notice size: '+basename(file));return b;}
 function writeNotice(out,relative,b){if(relative.split('/').some(x=>!safe.test(x)||x==='..'))throw Error('Invalid notice filename');const dst=join(out,relative);mkdirSync(dirname(dst),{recursive:true});writeFileSync(dst,b);return {path:relative,sha256:hash(b),bytes:b.length};}
+const localLifecycle = {
+ 'winit@0.30.13': {commit:'e9809ef54b18499bb4f2cac945719ecc2a61061b', archiveSha256:'a6755fa58a9f8350bd1e472d4c3fcc25f824ec358933bba33306d0b63df5978d'},
+ 'bevy_winit@0.20.1': {commit:'a0577b5c6a7b208719dd761c5c6a7a539e472a97', archiveSha256:'397c685e6ab6d4d87b89fb4ce11993c223d0e3c7b34c415cb4b9f69f213d85b6'},
+};
+function lifecycleOrigin(p,here){const pinned=localLifecycle[p.name+'@'+p.version];if(!pinned||p.source)return null;
+ const src=join(here,'lifecycle-vendor',p.name+'-'+p.version);if(resolve(p.manifest_path)!==resolve(src,'Cargo.toml'))throw Error('Unexpected local lifecycle manifest');
+ const vcs=JSON.parse(readFileSync(join(src,'.cargo_vcs_info.json'),'utf8'));if(vcs.git.sha1!==pinned.commit)throw Error('Local lifecycle provenance mismatch');
+ return {...pinned,kind:'patched-published-crate',package:p.name+'-'+p.version};}
 export function stageLicenses({cargo,prefix,rustSysroot,here,dist,env=process.env}){
  const selected=new Map();
  for(const feature of ['webgpu','webgl2']){
@@ -20,7 +28,7 @@ export function stageLicenses({cargo,prefix,rustSysroot,here,dist,env=process.en
     if(d.dep_kinds.some(k=>k.kind===null))visit(d.pkg);
    }}
   visit(m.resolve.root);
-  for(const id of seen){const p=packages.get(id);if(p.source)selected.set(id,p);}
+  for(const id of seen){const p=packages.get(id);if(p.source||lifecycleOrigin(p,here))selected.set(id,p);}
  }
  const out=join(dist,'third-party');mkdirSync(out,{recursive:true});
  const font=writeNotice(out,'OFL-Han-Kai.txt',bytes(join(here,'assets/OFL-Han-Kai.txt')));
@@ -31,7 +39,7 @@ export function stageLicenses({cargo,prefix,rustSysroot,here,dist,env=process.en
   const name=p.name+'-'+p.version,src=dirname(p.manifest_path),found=new Map();
   for(const file of readdirSync(src,{withFileTypes:true}))if(file.isFile()&&isNotice(file.name))found.set(file.name,join(src,file.name));
   if(p.license_file){const file=resolve(src,p.license_file);if(relative(src,file).split(sep).includes('..')||!existsSync(file)||!statSync(file).isFile())throw Error('Missing declared license: '+name);found.set(basename(file),file);}
-  let upstream=null;
+  let upstream=lifecycleOrigin(p,here);
   if(!found.size){
    const extra=join(here,'licenses-upstream',name),vcs=JSON.parse(readFileSync(join(src,'.cargo_vcs_info.json'),'utf8'));
    upstream=JSON.parse(readFileSync(join(extra,'SOURCE.json'),'utf8'));
@@ -40,7 +48,7 @@ export function stageLicenses({cargo,prefix,rustSysroot,here,dist,env=process.en
   }
   if(!found.size)throw Error('No license text for '+name);
   const files=[...found.entries()].sort().map(([f,path])=>writeNotice(out,name+'/'+f,bytes(path)));
-  packages.push({name:p.name,version:p.version,license:p.license||null,repository:p.repository||null,source:p.source,upstream,files});
+  packages.push({name:p.name,version:p.version,license:p.license||null,repository:p.repository||null,source:p.source||(upstream?"vendored-crates.io":"local"),upstream,files});
  }
  const index=Buffer.from(JSON.stringify({schema:'dt-bevy-license-v1',closure:'normal wasm32-unknown-unknown runtime dependency union',font,rust,packages},null,2)+'\n');
  writeFileSync(join(out,'INDEX.json'),index);

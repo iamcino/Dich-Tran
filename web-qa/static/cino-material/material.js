@@ -78,7 +78,9 @@
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
-    const context = canvas.getContext("2d");
+    // Dịch Trận local pinned-copy adaptation: CPU-generated lens is immediately
+    // read back by toDataURL; keep it off the shared optional 3D context.
+    const context = canvas.getContext("2d", { willReadFrequently: true });
     const map = context.createImageData(width, height);
     const radius = height / 2;
     for (let j = 0; j < height; j++) {

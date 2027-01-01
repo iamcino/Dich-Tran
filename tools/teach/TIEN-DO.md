@@ -970,7 +970,38 @@ Các đợt sau n3 (chưa vào ứng dụng), 300 ván, 20.000 nút:
 | n5 | như n5x, thêm thế ở cuối đường tính của mọi lượt | n4 | **74-13-213** |
 
 n5 hỏng vì lấy cả thế đang ăn quân dở: điểm của chúng là điểm sau khi ăn xong, mà mạng thì phải chấm lúc chưa ăn. `own` giờ chỉ giữ thế cuối
-đường tính nào mà nước hay nhất không ăn quân (tham số thứ ba là số nút để chấm thế ấy). Chưa đấu lại.
+đường tính nào mà nước hay nhất không ăn quân (tham số thứ ba là số nút để chấm thế ấy). Đấu lại ở dưới, n7e.
+
+#### Cách tìm và mạng thứ hai cho cờ úp (2027-01-01)
+
+Cách tìm thêm bốn thứ, tất cả bật tắt được trong `Knobs` (`co_up/search.rs`):
+
+- Bảng nhớ nước hay theo ô bị dọa, theo nước vừa đi và nước trước đó; bảng giữ lại giữa các nước của cùng ván.
+- Bản đồ ô bị dọa (`view.rs`, `risks`), chỉ tính từ những gì ghế này thấy. Quân úp đi theo ô nó đứng, Sĩ và Tượng đã lật
+  đi khắp bàn.
+- Giảm độ sâu theo lôgarit, nhìn sâu hơn nước duy nhất giữ được thế, và sửa điểm tĩnh theo các lần tìm trước.
+- Xếp dần nước thường, chỉ khi cần tới.
+
+Chỉnh 19 con số ở 8.000 nút thì thắng 333-23-244 (600 ván, cùng số nút), nhưng ở 0,1 giây chỉ 164-7-129 rồi 201-8-191:
+0,1 giây bằng chừng 270.000 nút, số chỉnh ở chỗ nông không dùng được ở chỗ sâu. Chỉnh lại 24 con số ở 50.000 nút,
+4.000 bước thì được. Từ giờ cờ úp phải chỉnh ở 50.000 nút trở lên.
+
+| Mạng | Học gì | Gặp | 8.000 nút, 600 ván, thắng-hòa-thua |
+| --- | --- | --- | --- |
+| n6 | từ n5x, cả bốn lượt tự đấu từ n2b tới n5x | n5x | 277-17-306 |
+| n6f | như n6, thêm thế cuối đường tính đã yên | n6 | 256-33-311 |
+| n7t, `co-up-aac762f749b462b7` | từ n5x, tám đợt tự đấu của n4 và bốn đợt của n5x, điểm chiếm 60%, giữ vòng đầu | | mạng của bản này |
+
+Bản này (n7t và các số mới), một nhân, 0,1 giây mỗi nước:
+
+| Gặp | Ván | Thắng-hòa-thua |
+| --- | --- | --- |
+| Bản trong ứng dụng (PR 72) | 400 | **223-15-162** |
+| Engine đối chứng cờ úp | 200 | **136-2-62** (bản PR 72: 124-6-70) |
+
+Các mức, người chơi giả, 8 lần 40 ván, từ ván 21, đo với thang sức mới (neo và nối như đợt trước): Dễ 71–80%, Vừa 57–63%, Khó 43–49%,
+Thích nghi 62–68%.
+
 
 ## Báo cáo ngoài đã đọc
 

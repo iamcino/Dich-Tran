@@ -32,9 +32,51 @@ không có nền hoặc sai backing thì bộ dựng GPU không được hiện.
 mặc định không gọi export mới.
 
 Lớp Bevy trong suốt dựng quân bằng mesh, chiều sâu, nét chữ nổi, dấu tương
-tác, bóng tiếp xúc và chuyển động; chỉ nền bàn và khay rỗng dùng lại mỹ thuật
-2.5D gốc. Không chụp/copy hình bàn đang chơi để giả khung hình GPU. Native
-prototype vẫn có mesh bàn riêng, chưa nghiệm thu thị giác hoặc GPU thật.
+tác và chuyển động; nền bàn và khay rỗng dùng lại mỹ thuật 2.5D gốc. Riêng
+quân sứ đang đứng yên trên Web dùng cache GPU-local mô tả bên dưới.
+Không chụp/copy hình bàn đang chơi để giả khung hình GPU. Native prototype
+vẫn có mesh bàn riêng, chưa nghiệm thu thị giác hoặc GPU thật.
+
+### Khử răng cưa 2D trên màu và độ nổi 3D
+
+- Nét sứ dùng đường bao nonzero winding của font gốc; tích phân khoảng phủ
+  ngang và tám mẫu dọc cho hai mặt nạ 256 × 256, trên hai lưới lồi liên tục
+  ở đúng chiều cao hình học. Vai bo nổi thật, bóng chữ cục bộ và sắc tố
+  giữ nguyên. Không dùng khe ghép dải tam giác mảnh làm biên nét.
+- `tile_cache.rs` tạo render target GPU 2× cho từng quân sứ công khai,
+  từ chính mesh, men, chữ nổi, đèn và bóng chữ hiện tại. Camera và tọa độ
+  giữ nguyên hình chiếu cố định, đưa tâm ảnh và pha pixel vào cache key.
+  Bóng tiếp xúc với mặt bàn vẫn là lớp riêng, không nướng vào ảnh màu quân.
+  Khử răng cưa bình phương cạnh theo chính đường bao mesh đã chiếu 2D
+  qua Tiny-Skia 0.12.0, fill rule winding, anti_alias=true như painter gốc.
+  Shader `tile_resolve.wesl` đọc bốn mẫu màu thực trong đúng pixel, gộp
+  premultiplied tuyến tính, dùng alpha phủ biên từ Tiny-Skia. Không nội suy
+  màu từ pixel hàng xóm, không blur toàn bảng, không chiếu sáng lần hai.
+  Texture lưu GPU; không readback ảnh qua CPU trong đường trình bày.
+- Chỉ cache quân sứ đứng yên, không chọn quân, không khay. Mỗi key gồm mã
+  công khai (±8 luôn là mặt úp trung tính), hình chiếu/kích thước, ngày/đêm
+  và pha pixel. Không đọc danh tính quân chưa lật, không trộn dữ liệu luật
+  hoặc ván vào texture. Vật liệu khác, chuyển động và khay quân giữ đường
+  mesh hiện tại; WebGL2 yếu vẫn dùng raster trong chọn/đi quân.
+- Tối đa 40 key LRU, 24 MiB dữ liệu ảnh màu/mặt nạ nguồn; tối đa bốn
+  camera/mảnh đang tạo mỗi lần dựng. Texture MSAA tạm có chi phí riêng,
+  không phải số RAM/VRAM đo trên máy người dùng. Camera/mảnh đang tạo
+  hủy khi cảnh mới đến; chỉ dựng key còn thiếu, không dựng lại mỗi lượt
+  hay khi đứng yên. Hình chiếu mới hoặc đổi đèn tạo lại các key cần thiết.
+- Xác nhận cảnh thông thường không bị chặn bởi cache mỹ thuật. Rust chỉ
+  xác nhận quality epoch sau cleanup render target đúng kích thước, đủ
+  mesh/quads hiện diện trong render phase đã xếp hàng và pipeline sẵn sàng.
+  Nếu toàn bộ key còn thiếu vừa lô cuối (tối đa bốn), camera tile được
+  xếp trước camera bảng trong cùng lượt dựng; chỉ xác nhận sau cleanup
+  của cả hai lượt. Điều này không buộc chờ thêm một RAF riêng sau tile.
+  Giao ước lớp vật liệu v2 yêu cầu export trạng thái quality; loader mới
+  vẫn đọc v1 cũ, loader cũ từ chối v2 trước khi bật renderer.
+  JS giữ raster đúng trạng thái
+  cho tới đúng quality epoch đã dựng; chọn quân/đổi cảnh hủy chờ. Thời hạn
+  riêng tối đa 6 giây cho cache lạnh, 2 giây nếu ít key thiếu, bắt đầu sau
+  core ack. Hỏng/quá hạn thì giữ raster, không lặp lại tạo cache cùng
+  profile đã hỏng trong phiên. Các thời hạn surface/resize/cảnh/chuyển
+  động không đổi. Không chặn đầu vào, luật hay Worker tìm nước.
 
 ## Build và kiểm thử
 
@@ -88,7 +130,7 @@ dùng bản gốc tại git commit nguồn đã ghi. Không thay giấy phép c�
   Mipmap albedo được tính trong không gian ánh sáng; normal được chuẩn hóa
   lại, các kênh khác lọc tuyến tính. Các bản đồ vật liệu và mười bốn hình
   học chữ công khai được dùng chung, không nhân bản ảnh trên từng quân.
-  Mực chạm nổi là mặt hình học có sắc tố đặc, không phải texture chữ
+  Mực chạm nổi giữ sắc tố và chiều cao hình học, không phải texture chữ
   phát sáng. Riêng men sứ, bề mặt và sườn chữ có phản quang cục bộ theo
   đúng đường bao/normal của hình học, cùng mặt nạ bóng tiếp xúc mềm
   160×160 dùng chung theo chữ công khai, tạo một lần khi dựng renderer.
@@ -99,7 +141,7 @@ dùng bản gốc tại git commit nguồn đã ghi. Không thay giấy phép c�
   chiếu sáng hai lần; không đổi exposure toàn cảnh. `build.rs` tạo bốn
   bảng mip sRGB 192→1 xác định: gộp màu đã vẽ rồi mới đảo tone-map, nhúng
   vào bundle WASM. Không tải thêm texture từ mạng hay tính bake khi mở ván.
-  Các texture sứ đặc 100%; biên do MSAA mesh, không giải mã alpha hai lần.
+  Các atlas sắc tố thân sứ đặc 100%; mesh động dùng MSAA, quân sứ tĩnh Web dùng phủ biên riêng như trên. Không giải mã alpha hai lần.
 - `src/board_art.rs`, `src/piece_art.rs`, `src/glyph_geometry.rs`:
   hình học bàn cố định, vật liệu, đường viền và chữ Hán riêng Dịch Trận.
   Mặt quân úp trung tính, không dùng dữ liệu bí mật hay tự phát lệnh.
@@ -118,10 +160,10 @@ dưới từng quân thay cho bản đồ bóng đổ cứng/nhiễu. Bóng toà
 kích thước mặt chơi.
 
 Chữ Hán khắc nổi là hình học thật từ đường bao của font OFL đã ghim,
-đọc bởi ttf-parser đã có trong lock. Phép chia dải theo nonzero winding
-giữ các khoảng rỗng và đường bao chồng nhau; mỗi chữ có mặt trên đặc
-và vai bo hai đoạn với độ nổi thật 0,030 trên đơn vị cảnh (bán kính đĩa
-0,416). Mặt trên lùi vào tối đa 0,009 theo khoảng hở nét; vai giữa đi
+đọc bởi ttf-parser đã có trong lock. Nonzero winding giữ khoảng rỗng và
+đường bao chồng nhau; vai bo hai đoạn có độ nổi thật 0,030 trên đơn vị
+cảnh (bán kính đĩa 0,416). Men sứ dùng mặt phủ liên tục; vật liệu còn lại
+giữ mesh chia dải. Mặt trên lùi vào tối đa 0,009 theo khoảng hở nét; vai giữa đi
 đúng đường bao gốc, chân chỉ mở ra 0,0025. Đo kiểm 14 chữ Hán cho
 mặt trên giữ 74,1–81,4% diện tích nét gốc, không có điểm ảnh mẫu vượt
 đường bao gốc. Phản quang men ở vai phía nguồn studio dựa trên normal
@@ -143,7 +185,10 @@ thẩm quyền lệnh, luật, ghi ván, Host hay engine.
 ## Dựng theo yêu cầu và bảo vệ trải nghiệm
 
 Winit nhận sự kiện đánh thức khi hình chiếu đã xác thực hoặc điều kiện
-trình bày thay đổi. Mỗi phiên dựng có epoch; chỉ hiện ảnh GPU khi xác
+trình bày thay đổi. Khởi tạo gửi một redraw thật, mỗi update cần khung
+tiếp theo chỉ gửi một RequestRedraw; không dùng timer tự hủy RAF đang
+chờ. Khi chuẩn bị surface không hoạt động, nhận sự kiện window thật và
+probe giới hạn từ JS. Mỗi phiên dựng có epoch; chỉ hiện ảnh GPU khi xác
 nhận đúng epoch sau bước dọn khung hình. Sau đó ngủ, không vẽ liên tục.
 Hình chiếu raster chính xác vẫn hiện trong lúc chờ; không dùng ảnh GPU
 cũ cho trạng thái mới.
@@ -151,7 +196,7 @@ cũ cho trạng thái mới.
 WebGL2 yếu hoặc chưa biết khả năng (kể cả software adapter) dùng bộ
 dựng nhẹ từ lúc chọn quân, trong chuyển động và lúc engine cục bộ tìm nước,
 sau khoảng lặng 150 ms (300 ms khi backing vượt 350.000 pixel) mới gửi cảnh
-tĩnh không còn quân được chọn đúng epoch. Cả WebGL2 và WebGPU dùng MSAA 4x để giữ biên hình học chữ và viền.
+tĩnh không còn quân được chọn đúng epoch. Cả WebGL2 và WebGPU dùng MSAA 4x cho mesh; riêng cache sứ tĩnh thêm lấy mẫu 2× trên tile và phủ biên Tiny-Skia, không tăng backing toàn bảng.
 Độ phân giải backing GPU và nền vật liệu khớp tuyệt đối backing raster được gói hình chiếu
 cấp (DPR giới hạn 1,7 và tối đa 1440 × 1440). Lớp GPU độc lập bố cục nhận
 kích thước content box theo số pixel thực mà Winit quan sát, rồi khớp kích
@@ -177,3 +222,9 @@ nghiệm thu WebGPU runtime, GPU thật trên Windows/điện thoại hay độ 
 chuyển động phần cứng. Nền mỹ thuật Web dùng đúng raster cũ; quân mesh
 có độ nổi thật và vẫn phải được người dùng đánh giá riêng. Giữ bộ dựng
 nhẹ mặc định và cho người dùng tự bật thử Bevy.
+
+### Kiểm tra khả năng phần cứng (E2)
+
+Bevy chỉ tải khi trình duyệt xác nhận bộ dựng phần cứng phù hợp. Bộ dựng phần mềm đã biết (SwiftShader, llvmpipe, lavapipe, Microsoft Basic Render Driver/WARP và các tín hiệu tương tự), hoặc khả năng không xác định, giữ bản nhẹ và hiện lý do; không tải WASM Bevy, không thu thập danh tính GPU. Worker một lần kiểm tra OffscreenCanvas/WebGPU trong tối đa 5 giây, giữ kết quả thô chỉ trong phiên trang rồi tự kết thúc; không tạo ngữ cảnh dò GPU trên luồng giao diện. Kiểm tra nội bộ GL phần mềm chỉ dùng tuyến thử nghiệm của trình duyệt ngoài mã sản phẩm; đây không phải nghiệm thu GPU thật.
+
+Bản sao Cino UI được ghim trong `web-qa/static/cino-material/material.js` giữ nguyên công thức lens 132×74 và thiết kế; Dịch Trận chỉ dùng ngữ cảnh 2D đọc lại từ CPU cho bitmap đầu ra `toDataURL` để không chặn bộ dựng GPU dùng chung. Không sửa repo Cino UI.

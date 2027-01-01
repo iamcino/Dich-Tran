@@ -18,7 +18,7 @@ use bevy::{
         settings::{RenderCreation, WgpuSettings, WgpuSettingsPriority},
         view::Msaa,
     },
-    window::WindowResolution,
+    window::{RequestRedraw, WindowResolution},
     winit::{EventLoopProxyWrapper, UpdateMode, WinitSettings, WinitUserEvent},
 };
 use std::{
@@ -31,9 +31,11 @@ mod board_art;
 mod glyph_geometry;
 #[allow(dead_code)]
 mod heritage_porcelain;
+mod material_probe;
 mod materials;
 mod piece_art;
 mod resize_reactor;
+mod tile_cache;
 mod visual_contract;
 use materials::Finish;
 use visual_contract as visual;
@@ -45,6 +47,8 @@ static PRESENTED: AtomicU32 = AtomicU32::new(0);
 static FAILED: AtomicU32 = AtomicU32::new(0);
 static PULSE: AtomicU32 = AtomicU32::new(0);
 static ACK_MS: AtomicU32 = AtomicU32::new(0);
+#[cfg(target_arch = "wasm32")]
+static UPDATE_START_MS: AtomicU32 = AtomicU32::new(0);
 static LAST_SUBMIT: AtomicU32 = AtomicU32::new(0);
 #[cfg(target_arch = "wasm32")]
 thread_local! {
@@ -57,12 +61,25 @@ thread_local! {
 pub fn dt_bevy_resize_diag() -> Vec<u32> {
     RESIZE_DIAG.with(|d| d.borrow().to_vec())
 }
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn dt_bevy_wake_diag() -> Vec<u32> {
+    WAKE_LATCH.with(|l| {
+        let mut d = l.borrow().diagnostics().to_vec();
+        d.extend(bevy::winit::demand_event_timing());
+        d.push(UPDATE_START_MS.load(Ordering::Relaxed));
+        d.extend(material_probe::diagnostics());
+        d
+    })
+}
 
 thread_local! {
     static PENDING:RefCell<Option<Scene>>=const{RefCell::new(None)};
     // Winit user events wake a genuinely sleeping web event loop. Store a
     // closure over the cloned event-loop proxy, not a World or leaked app.
     static WAKE:RefCell<Option<Box<dyn Fn() -> bool>>>=const{RefCell::new(None)};
+    #[cfg(target_arch = "wasm32")]
+    static WAKE_LATCH:RefCell<resize_reactor::WakeLatch>=RefCell::new(resize_reactor::WakeLatch::default());
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -178,7 +195,21 @@ pub fn dt_bevy_submit(values: &[i32]) -> bool {
     PENDING.with(|p| *p.borrow_mut() = Some(scene));
     // Prior to Startup, the initial lifecycle update will consume this.
     // Once registered, a failed proxy wake is an explicit submission error.
-    WAKE.with(|w| w.borrow().as_ref().is_none_or(|wake| wake()))
+    WAKE.with(|w| {
+        w.borrow()
+            .as_ref()
+            .is_none_or(|wake| WAKE_LATCH.with(|l| l.borrow_mut().request(wake)))
+    })
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn dt_bevy_cache_state(epoch: u32) -> u32 {
+    tile_cache::quality_state(epoch)
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn dt_bevy_cache_stats() -> Vec<u32> {
+    tile_cache::stats()
 }
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
@@ -204,7 +235,7 @@ pub fn dt_bevy_ack_ms() -> u32 {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn dt_bevy_material_layer_version() -> u32 {
-    1
+    2
 }
 
 #[derive(Clone, Copy)]
@@ -301,6 +332,8 @@ impl ExtractResource<RenderApp> for Ack {
     }
 }
 #[derive(Component)]
+struct MainBoardCamera;
+#[derive(Component)]
 struct BoardTop;
 #[derive(Component)]
 struct FrameWall;
@@ -381,8 +414,9 @@ fn main() {
                 ..default()
             }),
     )
+    .add_plugins(MaterialPlugin::<tile_cache::TileResolveMaterial>::default())
     .insert_resource(ClearColor(Color::NONE))
-    .insert_resource(reactor(Duration::from_millis(50)))
+    .insert_resource(reactor(Duration::MAX, true))
     .insert_resource(GlobalAmbientLight {
         brightness: materials::studio_lighting(false).ambient,
         color: Color::WHITE,
@@ -394,24 +428,47 @@ fn main() {
         RenderErrorPolicy::StopRendering
     }))
     .init_resource::<Current>()
+    .init_resource::<material_probe::ProbeState>()
+    .init_resource::<material_probe::ProbeProof>()
+    .add_plugins(ExtractResourcePlugin::<material_probe::ProbeProof>::default())
+    .init_resource::<tile_cache::CacheState>()
+    .init_resource::<tile_cache::RenderProof>()
+    .add_plugins(ExtractResourcePlugin::<tile_cache::RenderProof>::default())
     .init_resource::<Ack>()
     .add_plugins(ExtractResourcePlugin::<Ack>::default())
     .add_systems(Startup, setup)
     .add_systems(
         Update,
-        (update_scene, update_table_footprint, maintain_reactor).chain(),
+        (
+            update_scene,
+            material_probe::update_probe,
+            tile_cache::update_cache,
+            update_table_footprint,
+            maintain_reactor,
+        )
+            .chain(),
     )
     .add_systems(
         PostUpdate,
         verify_projection.after(bevy::transform::TransformSystems::Propagate),
     );
-    app.sub_app_mut(RenderApp)
-        .add_systems(Render, acknowledge.in_set(RenderSystems::Cleanup));
+    tile_cache::register_shader(&mut app);
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        (
+            material_probe::ack_probe,
+            acknowledge,
+            tile_cache::ack_cache,
+        )
+            .chain()
+            .in_set(RenderSystems::Cleanup),
+    );
     app.run();
 }
 fn acknowledge(ack: Res<Ack>, pipelines: Res<PipelineCache>) {
     PULSE.fetch_add(1, Ordering::Relaxed);
     if ack.aligned
+        && material_probe::allows_core_ack()
         && ack.epoch > 0
         && pipelines.waiting_pipelines().next().is_none()
         && FAILED.load(Ordering::Relaxed) == 0
@@ -433,12 +490,12 @@ fn acknowledge(ack: Res<Ack>, pipelines: Res<PipelineCache>) {
 /// pipeline can poll while an epoch is awaiting pipelines/geometry. Once
 /// acknowledged, wait indefinitely; no idle render or fake refresh rate.
 /// Resize/settings are submitted by the existing authoritative web projection.
-fn reactor(wait: Duration) -> WinitSettings {
+fn reactor(wait: Duration, react_to_window_events: bool) -> WinitSettings {
     let mode = UpdateMode::Reactive {
         wait,
         react_to_device_events: false,
         react_to_user_events: true,
-        react_to_window_events: false,
+        react_to_window_events,
     };
     WinitSettings {
         focused_mode: mode,
@@ -451,6 +508,7 @@ fn maintain_reactor(
     now: Res<Time<Real>>,
     windows: Query<&Window>,
     mut resize: Local<resize_reactor::ResizePoll>,
+    mut redraw: MessageWriter<RequestRedraw>,
 ) {
     let pending = state
         .0
@@ -472,20 +530,21 @@ fn maintain_reactor(
         )
     });
     let resizing = resize.waiting(requested, physical, now.elapsed());
-    let target = reactor(if pending {
-        Duration::from_millis(16)
-    } else if resizing {
-        Duration::from_millis(50)
-    } else {
-        Duration::MAX
-    });
+    // Real update-driven redraw only. Repeated web Winit timers can
+    // cancel a queued delayed RAF before it ever runs.
+    let wake = pending || tile_cache::quality_pending();
+    let (wait, react, next) = resize_reactor::reactor_plan(wake, resizing);
+    if next {
+        redraw.write(RequestRedraw);
+    }
+    let target = reactor(wait, react);
     if cfg.focused_mode != target.focused_mode || cfg.unfocused_mode != target.unfocused_mode {
         *cfg = target;
     }
 }
 fn verify_projection(
     state: Res<Current>,
-    cam: Query<(&Camera, &GlobalTransform)>,
+    cam: Query<(&Camera, &GlobalTransform), With<MainBoardCamera>>,
     mut ack: ResMut<Ack>,
     #[cfg(target_arch = "wasm32")] windows: Query<&Window>,
     #[cfg(target_arch = "wasm32")] mut resized: MessageReader<bevy::window::WindowResized>,
@@ -595,15 +654,24 @@ fn setup(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     proxy: Res<EventLoopProxyWrapper>,
+    mut redraw: MessageWriter<RequestRedraw>,
 ) {
+    // Startup supplies the first actual RAF; future scene submissions use
+    // the registered user-event proxy. No self-cancelling bootstrap timer.
+    redraw.write(RequestRedraw);
     let p = (**proxy).clone();
     WAKE.with(|w| {
         *w.borrow_mut() = Some(Box::new(move || {
-            p.send_event(WinitUserEvent::WakeUp).is_ok()
+            #[cfg(target_arch = "wasm32")]
+            let event = WinitUserEvent::DemandUpdate(LAST_SUBMIT.load(Ordering::Relaxed));
+            #[cfg(not(target_arch = "wasm32"))]
+            let event = WinitUserEvent::WakeUp;
+            p.send_event(event).is_ok()
         }))
     });
     commands.spawn((
         Camera3d::default(),
+        MainBoardCamera,
         Tonemapping::SomewhatBoringDisplayTransform,
         DebandDither::Disabled,
         // The original raster face uses analytic coverage. For true mesh
@@ -630,6 +698,7 @@ fn setup(
     let studio = materials::studio_lighting(false);
     commands.spawn((
         KeyLight,
+        bevy::camera::visibility::RenderLayers::from_layers(&[0, 7, 8, 9, 10, 11]),
         PointLight {
             intensity: studio.key_lumens,
             radius: studio.key_radius,
@@ -677,6 +746,7 @@ fn setup(
     let mut glyph_contacts = Vec::new();
     let mut glazed_caps = Vec::new();
     let contact_mesh = meshes.add(raw_glyph_mesh(glyph_geometry::contact_surface()));
+    let analytic_surface = meshes.add(raw_glyph_mesh(glyph_geometry::coverage_surface()));
     let empty_contact = mats.add(StandardMaterial {
         base_color: Color::srgba(0., 0., 0., 0.),
         unlit: true,
@@ -692,23 +762,27 @@ fn setup(
             None
         };
         if let Some(ch) = glyph {
-            let (cap, edge, footprint) = glyph_geometry::glyph(&outline_font, ch);
+            let (cap, edge, footprint, glaze) =
+                glyph_geometry::glyph_with_coverage(&outline_font, ch, code > 0);
             info!(
                 "DT_BEVY_GLYPH {} cap_tri={} edge_tri={}",
                 ch,
                 cap.indices.len() / 3,
                 edge.indices.len() / 3
             );
-            let glaze = glyph_geometry::cap_glaze(&cap, code > 0);
-            let glaze_tex = tex_engraved(
+            let glaze_tex = tex(
                 &mut images,
-                glyph_geometry::CONTACT_SIDE as u32,
-                glyph_geometry::CONTACT_SIDE as u32,
+                glyph_geometry::COVERAGE_SIDE as u32,
+                (glyph_geometry::COVERAGE_SIDE * 2) as u32,
                 glaze,
             );
             glazed_caps.push(mats.add(StandardMaterial {
                 base_color_texture: Some(glaze_tex),
                 unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                // Draw analytically clipped raised ink after the receiving
+                // contact shadow, without changing physical depth.
+                depth_bias: 0.1,
                 ..default()
             }));
             let mask = glyph_geometry::contact_mask(&footprint);
@@ -729,9 +803,7 @@ fn setup(
             ceramic_glyph_edges.push(meshes.add(
                 raw_glyph_mesh(edge.clone()).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors),
             ));
-            ceramic_glyph_caps.push(meshes.add(raw_glyph_mesh(
-                glyph_geometry::ceramic_closed_cap(&cap, &footprint),
-            )));
+            ceramic_glyph_caps.push(analytic_surface.clone());
             glyph_caps.push(meshes.add(raw_glyph_mesh(cap)));
             glyph_edges.push(meshes.add(raw_glyph_mesh(edge)));
         } else {
@@ -1269,7 +1341,7 @@ fn update_scene(
     mut key_light: Query<&mut PointLight, With<KeyLight>>,
 
     mut q: ParamSet<(
-        Query<(&mut Camera, &mut Projection, &mut Transform)>,
+        Query<(&mut Camera, &mut Projection, &mut Transform), With<MainBoardCamera>>,
         Query<(&mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>), With<BoardTop>>,
         Query<(&mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>), With<FrameWall>>,
         Query<(&Tray, &mut Transform, &mut MeshMaterial3d<StandardMaterial>)>,
@@ -1313,6 +1385,18 @@ fn update_scene(
     let Some(scene) = PENDING.with(|v| v.borrow_mut().take()) else {
         return;
     };
+    #[cfg(target_arch = "wasm32")]
+    {
+        WAKE_LATCH.with(|l| l.borrow_mut().consumed());
+        bevy::winit::mark_demand_consumed(scene.epoch);
+        UPDATE_START_MS.store(
+            web_sys::window()
+                .and_then(|w| w.performance())
+                .map(|p| p.now().ceil() as u32)
+                .unwrap_or(0),
+            Ordering::Relaxed,
+        );
+    }
     let old = current.0.replace(scene.clone());
     let s = &scene;
     if old.as_ref() == Some(s) {

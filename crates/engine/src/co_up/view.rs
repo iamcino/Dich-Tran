@@ -5,9 +5,10 @@
 use std::sync::LazyLock;
 
 use dt_protocol::co_up::{CoUpSnapshot, Unseen};
-use dt_rules::{Board, CoUpPosition, Color, Move, Piece, co_up_attacked, co_up_moves};
+use dt_rules::{Board, CoUpPosition, Color, Move, Piece, Position, co_up_attacked, co_up_moves};
 
 use super::eval::Weights;
+use crate::attack::{Reach, reach};
 
 pub(super) const DARK: i8 = 8;
 /// Quân vừa lật ở một nhánh chưa đáng xét từng khả năng: biết giá trung bình, không biết là quân gì.
@@ -18,6 +19,9 @@ pub(super) const CODES: usize = 19;
 pub(super) fn code(cell: i8) -> usize {
     (cell + BLUR) as usize
 }
+
+/// Quân đứng ở mỗi ô lúc khai cuộc cờ thường: quân úp đi theo quân gốc này.
+static HOMES: LazyLock<Board> = LazyLock::new(|| *Position::initial().board());
 
 struct Keys {
     cells: [[u64; 90]; CODES],
@@ -54,6 +58,7 @@ static KEYS: LazyLock<Keys> = LazyLock::new(|| {
 #[derive(Clone, Copy)]
 pub(super) struct Past {
     key: u64,
+    parts: [u64; 2],
     pub(super) mv: Move,
     pub(super) moved: i8,
     /// Quân đứng ở ô đến sau nước này.
@@ -80,6 +85,8 @@ pub struct View {
     /// Điểm các quân đã rõ, dương nghiêng Đỏ.
     pub(super) score: i32,
     key: u64,
+    /// Khóa của riêng quân mỗi bên, Đỏ trước.
+    pub(super) parts: [u64; 2],
     pub(super) past: Vec<Past>,
     weights: Weights,
 }
@@ -112,6 +119,7 @@ impl View {
             slides: 0,
             score: 0,
             key: 0,
+            parts: [0; 2],
             past: Vec::with_capacity(256),
             weights: super::eval::WEIGHTS,
         };
@@ -144,6 +152,10 @@ impl View {
         self.key = cells
             .clone()
             .fold(0, |k, (sq, &c)| k ^ keys.cells[code(c)][sq]);
+        self.parts = [1, -1].map(|side| {
+            let own = cells.clone().filter(|&(_, &c)| c * side > 0);
+            own.fold(0, |k, (sq, &c)| k ^ keys.cells[code(c)][sq])
+        });
         for (side, pool) in self.unseen.iter().enumerate() {
             for (kind, &count) in pool.iter().enumerate() {
                 self.key ^= keys.unseen[side][kind][usize::from(count)];
@@ -224,6 +236,7 @@ impl View {
         let now = if shown != 0 { shown } else { moved };
         self.past.push(Past {
             key: self.key,
+            parts: self.parts,
             mv,
             moved,
             now,
@@ -243,6 +256,10 @@ impl View {
             ^ keys.cells[code(captured)][to]
             ^ keys.cells[code(now)][to]
             ^ keys.turn;
+        self.parts[us] ^= keys.cells[code(moved)][from] ^ keys.cells[code(now)][to];
+        if captured != 0 {
+            self.parts[1 - us] ^= keys.cells[code(captured)][to];
+        }
         self.score += self.weights.cell(now, to)
             - self.weights.cell(moved, from)
             - self.weights.cell(captured, to);
@@ -273,6 +290,7 @@ impl View {
         self.board[usize::from(past.mv.to())] = past.captured;
         self.turn = self.turn.opposite();
         self.key = past.key;
+        self.parts = past.parts;
         self.unseen = past.unseen;
         self.generals = past.generals;
         self.quiet = past.quiet;
@@ -407,6 +425,44 @@ impl View {
         co_up_attacked(&board, to, self.turn)
     }
 
+    /// Các ô mà quân của bên đến lượt đặt vào thì bị bắt lỗ: có quân rẻ hơn ngó tới, hoặc có quân
+    /// ngó tới mà không quân nào của mình giữ.
+    pub(super) fn risks(&self) -> Risks {
+        // Quân úp đi như quân gốc của ô nó đứng.
+        let mut roles = self.board;
+        let (mut all, mut dark, mut shown) = (0u128, [0u128; 2], [0u128; 2]);
+        for (sq, &cell) in self.board.iter().enumerate() {
+            if cell == 0 {
+                continue;
+            }
+            let side = usize::from(cell < 0);
+            all |= 1 << sq;
+            if cell.abs() == DARK {
+                roles[sq] = HOMES[sq];
+                dark[side] |= 1 << sq;
+            } else if cell.abs() != BLUR {
+                shown[side] |= 1 << sq;
+            }
+        }
+        let union = |by: Reach| by.iter().fold(0, |a, b| a | b);
+        let us = usize::from(self.turn == Color::Black);
+        let (ours, theirs) = (self.turn.sign(), -self.turn.sign());
+        let held = union(reach::<true>(&roles, shown[us], all, ours))
+            | union(reach::<false>(&roles, dark[us], all, ours));
+        let [soldier, minor, middle, chariot, general] =
+            reach::<true>(&roles, shown[1 - us], all, theirs);
+        let dark = union(reach::<false>(&roles, dark[1 - us], all, theirs));
+        let any = soldier | minor | middle | chariot | general | dark;
+        let open = any & !held;
+        Risks([
+            open,
+            open | soldier,
+            open | soldier | minor,
+            open | soldier | minor | dark,
+            open | soldier | minor | dark | middle,
+        ])
+    }
+
     /// Chỉ còn hai Tướng.
     pub(super) fn bare(&self) -> bool {
         self.board.iter().all(|cell| cell.abs() <= 1)
@@ -418,7 +474,79 @@ impl View {
     }
 }
 
+/// Các ô mà quân đặt ở đó bị bắt lỗ, theo bậc giá của quân: Tốt, Sĩ Tượng, quân úp, Mã Pháo, Xe.
+pub(super) struct Risks([u128; 5]);
+
+impl Risks {
+    /// Quân `piece` đứng ở `sq` thì có bị bắt lỗ không.
+    pub(super) fn holds(&self, piece: i8, sq: usize) -> bool {
+        self.0[grade(piece)] >> sq & 1 != 0
+    }
+}
+
+fn grade(piece: i8) -> usize {
+    match piece.abs() {
+        7 => 0,
+        2 | 3 => 1,
+        DARK | BLUR => 2,
+        4 | 6 => 3,
+        _ => 4,
+    }
+}
+
 /// Loại quân theo thứ tự Sĩ, Tượng, Mã, Xe, Pháo, Tốt.
 fn kind(piece: i8) -> usize {
     usize::from(piece.unsigned_abs()) - Piece::Advisor as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::learn::random;
+
+    #[test]
+    fn risks_agree_with_the_moves_of_the_other_side() {
+        let (mut risky, mut safe) = (0, 0);
+        for seed in 0..40 {
+            let mut below = random(seed + 77);
+            let mut view = View::initial();
+            for _ in 0..120 {
+                let moves = view.legal_moves();
+                if moves.is_empty() {
+                    break;
+                }
+                let mv = moves[below(moves.len())];
+                let shown = view.flips(mv).then(|| {
+                    let pool = view.unseen[view.turn as usize];
+                    let kinds: Vec<usize> = (0..6).filter(|&kind| pool[kind] > 0).collect();
+                    (kinds[below(kinds.len())] as i8 + 2) * view.turn.sign()
+                });
+                view.advance(mv, shown, None).expect("nước hợp lệ");
+                let risks = view.risks();
+                let slides = view.pass();
+                let mut cheapest = [usize::MAX; 90];
+                view.moves(|mv| {
+                    let piece = view.board[usize::from(mv.from())];
+                    let rank = if piece.abs() == 1 { 5 } else { grade(piece) };
+                    let to = usize::from(mv.to());
+                    cheapest[to] = cheapest[to].min(rank);
+                });
+                view.unpass(slides);
+                for (sq, &cell) in view.board.iter().enumerate() {
+                    if cell * view.turn.sign() <= 0 || cell.abs() == 1 {
+                        continue;
+                    }
+                    let by = cheapest[sq];
+                    if by < grade(cell) {
+                        assert!(risks.holds(cell, sq), "{sq} bị quân rẻ hơn ngó tới");
+                        risky += 1;
+                    } else if by == usize::MAX {
+                        assert!(!risks.holds(cell, sq), "{sq} không ai ngó tới");
+                        safe += 1;
+                    }
+                }
+            }
+        }
+        assert!(risky > 500 && safe > 5_000, "{risky} {safe}");
+    }
 }
