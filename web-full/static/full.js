@@ -90,7 +90,7 @@ function rulesUI(){
 }
 function paintBoard(){
  if(!e||!(screen==="game"||screen==="setup"&&editing)){bevyBoard.suspend();return;}
- const r=wrap.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,1.7),w=Math.max(160,Math.min(1440,Math.round(r.width*dpr))),h=Math.max(160,Math.min(1440,Math.round(r.height*dpr))),compact=r.width<420;
+ const r=bevyBoard.layoutRect(),dpr=Math.min(devicePixelRatio||1,1.7),w=Math.max(160,Math.min(1440,Math.round(r.width*dpr))),h=Math.max(160,Math.min(1440,Math.round(r.height*dpr))),compact=r.width<420;
  if(board.width!==w||board.height!==h){board.width=w;board.height=h}
  e.dt_compact_touch(+compact);
  // Keep the existing Rust hit geometry even when RGB presentation is

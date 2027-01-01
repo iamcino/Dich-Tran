@@ -87,17 +87,51 @@ export function surfacePlan(w,h,rect,scale){
  const width=w/scale,height=h/scale;
  return {w,h,width,height,sx:rect.width/width,sy:rect.height/height};
 }
+// Snap the common displayed board origin, not the render target or layout.
+// Fractional device-pixel placement mixes the already-antialiased opaque
+// Han strokes with pale porcelain again in the browser compositor.
+export function displayPixelPlan(rect,dpr=1){
+ if(!Number.isFinite(dpr)||dpr<=0||!Number.isFinite(rect?.x)||!Number.isFinite(rect?.y)||!(rect.width>0&&rect.height>0))return null;
+ const dx=Math.round(rect.x*dpr)/dpr-rect.x,dy=Math.round(rect.y*dpr)/dpr-rect.y;
+ return {dx,dy};
+}
 export class BevyBoard{
  constructor({wrap,board,status,onChange,onFailure,paintMaterialSurface}){
   this.wrap=wrap;this.board=board;this.paintMaterialSurface=paintMaterialSurface;this.background=null;this.materialKey='';this.status=status;this.onChange=onChange;this.onFailure=onFailure;
   this.available=BEVY_AVAILABLE;this.desired=false;this.active=false;this.api=null;this.loading=null;this.dead=false;
   this.count=0;this.pending=null;this.queued=null;this.lastData=null;this.lastKey='';this.lastSignature='';this.timer=null;
-  this.canvas=null;this.layer=null;this.lastDpr=globalThis.devicePixelRatio||1;this.pixelScale=null;this.layout=null;this.surfaceNeedsAck=false;this.surfacePrep=null;this.wrapObserver=null;this.surfaceObserver=null;this.backend='';this.settledOnly=true;this.readyOnce=false;this.motion=null;
+  this.canvas=null;this.layer=null;this.lastDpr=globalThis.devicePixelRatio||1;this.pixelScale=null;this.layout=null;this.surfaceNeedsAck=false;this.surfacePrep=null;this.wrapObserver=null;this.surfaceObserver=null;this.backend='';this.settledOnly=true;this.readyOnce=false;this.motion=null;this.displaySnap=null;
   document.addEventListener('visibilitychange',()=>{if(document.hidden)this.suspend();else if(this.desired&&!this.dead){this.suspend();this.onChange?.();}});
+ }
+ // Keep layout/backing calculations in the original un-translated box.
+ // The transparent GPU canvas, original material canvas, and input canvas
+ // share the same small display offset; pointer hit testing uses real rect.
+ layoutRect(){
+  const r=this.wrap.getBoundingClientRect(),p=this.displaySnap;
+  if(!p)return r;
+  const stable=(actual,base)=>Math.abs(actual-base)<.002?base:actual;
+  return {x:stable(r.x-p.dx,p.base.x),y:stable(r.y-p.dy,p.base.y),width:stable(r.width,p.base.width),height:stable(r.height,p.base.height)};
+ }
+ alignDisplay(){
+  if(!this.active||!this.wrap.style||!this.wrap.getBoundingClientRect)return;
+  const base=this.layoutRect(),p=displayPixelPlan(base,globalThis.devicePixelRatio||1);
+  if(!p)return;
+  const old=this.displaySnap;
+  if(old&&Math.abs(old.dx-p.dx)<.001&&Math.abs(old.dy-p.dy)<.001)return;
+  if(!old&&Math.abs(p.dx)<.001&&Math.abs(p.dy)<.001)return;
+  const saved=old?.saved??this.wrap.style.transform;
+  this.displaySnap={...p,base,saved};
+  this.wrap.style.transform=`translate(${p.dx}px,${p.dy}px)`;
+ }
+ resetDisplayAlignment(){
+  if(!this.displaySnap)return;
+  this.wrap.style.transform=this.displaySnap.saved;
+  this.displaySnap=null;
  }
  message(text){if(this.status)this.status.textContent=text;}
  setActive(v){
   v=!!v;if(this.active===v)return;this.active=v;
+  if(v)this.alignDisplay();else this.resetDisplayAlignment();
   if(this.canvas)this.canvas.style.opacity=v?'1':'0';
   if(this.background)this.background.style.opacity=v?'1':'0';
   this.board.style.opacity=v?'0':'';
@@ -168,7 +202,7 @@ export class BevyBoard{
  }
  applySurface(data){
   if(!this.layer)return;
-  const rect=this.wrap.getBoundingClientRect(),scale=this.pixelScale??(devicePixelRatio||1);
+  const rect=this.layoutRect(),scale=this.pixelScale??(devicePixelRatio||1);
   if(rect.width<=0||rect.height<=0)return;
   const key=[data[1],data[2],rect.width,rect.height,scale].join(':');
   if(this.layout?.key===key)return;
@@ -276,6 +310,7 @@ export class BevyBoard{
   if(!this.desired||!this.api||this.dead||!data||document.hidden){if(this.active||this.pending||this.queued||this.lastSignature)this.suspend();return false;}
   this.lastDpr=globalThis.devicePixelRatio||1;
   this.applySurface(data);
+  if(this.active)this.alignDisplay();
   if(this.active&&!this.backingMatches(data[1],data[2])){this.fail('GPU thay đổi độ phân giải ngoài giao ước.');return false;}
   const now=performance.now();if(!this.observe(now))return false;
   const moving=data[13]>=0;
@@ -318,6 +353,7 @@ export class BevyBoard{
    if(this.wrapObserver){this.wrapObserver.unobserve(this.wrap);try{this.wrapObserver.observe(this.wrap,{box:'device-pixel-content-box'});}catch{this.wrapObserver.observe(this.wrap);}}
    this.onChange?.();this.schedule(25);return;
   }
+  if(this.active)this.alignDisplay();
   if(this.active&&this.layout&&!this.backingMatches(this.layout.w,this.layout.h)){this.fail('GPU thay đổi độ phân giải ngoài giao ước.');return;}
   const now=performance.now();if(!this.observe(now))return;
   this.dispatch(now);if(this.dead)return;

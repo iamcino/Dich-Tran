@@ -6,7 +6,7 @@ globalThis.document={hidden:false,addEventListener:(e,f)=>{handlers[e]=f;}};
 globalThis.requestAnimationFrame=fn=>{events.push(fn);return 1;};
 globalThis.setTimeout=(fn,ms)=>({fn,ms});
 globalThis.clearTimeout=()=>{};
-const {BevyBoard,measuredPixelScale,surfacePlan}=await import('./static/bevy-board.mjs');
+const {BevyBoard,measuredPixelScale,surfacePlan,displayPixelPlan}=await import('./static/bevy-board.mjs');
 globalThis.devicePixelRatio=1;
 const datum=(moving=-1)=>{const d=new Int32Array(230);d[1]=390;d[2]=396;d[8]=-1;d[13]=moving;d[17]=1;return d;};
 function make(settledOnly=true){
@@ -160,5 +160,37 @@ const tests=[];
  assert.equal(s.sent.length,from+1);assert.equal(s.sent.at(-1)[17],0);assert.deepEqual(s.sent.at(-1).slice(1,3),[663,673]);
  assert(!b.pending&&!b.active);const parked=s.sent.length;clock+=30000;b.watch();assert.equal(s.sent.length,parked);
  tests.push('resize while selection is parked submits new inactive target once, no idle polling');
+}
+{
+ for(const dpr of [1,1.25,1.7,2,3]){
+  const r={x:65.296875,y:330.296875,width:760,height:805.59375};
+  const p=displayPixelPlan(r,dpr);
+  for(const axis of ['x','y']){
+   const delta=p['d'+axis],physical=(r[axis]+delta)*dpr;
+   assert(Math.abs(delta*dpr)<=.500001);
+   assert(Math.abs(physical-Math.round(physical))<.000001);
+  }
+  // DPR cap is still governed by surfacePlan, never by display snap.
+  const capped=surfacePlan(646,685,r,dpr);
+  assert.equal(capped.w,646);assert.equal(capped.h,685);
+ }
+ const {board:b,state:s,ack}=make();globalThis.devicePixelRatio=1.7;
+ const base={x:65,y:330.296875,width:390,height:396};
+ b.wrap.style={transform:''};
+ b.wrap.getBoundingClientRect=()=>{
+  const m=b.wrap.style.transform.match(/translate\(([^p]+)px,([^p]+)px\)/);
+  return {...base,x:base.x+(m?+m[1]:0),y:base.y+(m?+m[2]:0)};
+ };
+ b.layer={style:{}};b.pixelScale=1;
+ b.sync(datum());clock+=30;ack();assert(b.active);assert(b.wrap.style.transform.startsWith('translate('));
+ assert.deepEqual(b.layoutRect(),base);const count=s.sent.length,key=b.layout.key;
+ base.x+=.13;base.y-=.08;clock+=1000;b.watch();
+ assert.equal(s.sent.length,count);assert.equal(b.layout.key,key);assert.deepEqual(b.layoutRect(),base);
+ const actual=b.wrap.getBoundingClientRect();
+ assert(Math.abs(actual.x*1.7-Math.round(actual.x*1.7))<.000001);
+ assert(Math.abs(actual.y*1.7-Math.round(actual.y*1.7))<.000001);
+ b.suspend();assert.equal(b.wrap.style.transform,'');assert.equal(b.displaySnap,null);
+ globalThis.devicePixelRatio=1;
+ tests.push('active common board snaps to physical origin; layout/backing unchanged, no idle submits, inactive restores old raster');
 }
 console.log(JSON.stringify({tests,passed:tests.length},null,2));
