@@ -129,6 +129,11 @@ tune! {
     window_less = 0, 0, 1;
     /// Độ sâu nông nhất được nhường lượt. 0 là 3 như cũ.
     pass_depth = 0, 1, 4;
+    /// Phần của từng nước trước khi nhớ nước nào hay đi sau nước nào: một, hai, ba và sáu lượt trước.
+    follow_one = 1024, 0, 2048;
+    follow_two = 1024, 0, 2048;
+    follow_three = 0, 0, 2048;
+    follow_six = 0, 0, 2048;
     /// Nhớ nước hay cả theo nước đi trước đó bốn lượt, phần 1024.
     follow_far = 204, 0, 1024;
     /// Nước giảm phải tìm lại thì thưởng hoặc phạt lịch sử theo kết quả, phần 1024.
@@ -161,6 +166,8 @@ tune! {
     near_main_keep = 0, 0, 1;
     /// Nhớ nước yên tĩnh hay theo cả ô đi lẫn ô đến, cộng phần 1024 này vào thứ hạng.
     origin = 330, 0, 3072;
+    /// Như `origin`, và phân biệt ô đi, ô đến có đang bị đối phương ngó tới không.
+    danger = 0, 0, 3072;
     /// Điểm thưởng của nước hay bớt đi chừng này, để nút sát lá gần như không được lên tiếng.
     praise_less = 56, 0, 1000;
     /// Nhìn ô nào đang bị quân rẻ hơn ngó tới thay vì tính đổi quân từng ô: nhanh hơn, thô hơn.
@@ -281,6 +288,17 @@ tune! {
 }
 
 impl Tune {
+    /// Phần của các nước trước, theo thứ tự một, hai, ba, bốn và sáu lượt.
+    pub(crate) const fn follow(self) -> [i32; 5] {
+        [
+            self.follow_one,
+            self.follow_two,
+            self.follow_three,
+            self.follow_far,
+            self.follow_six,
+        ]
+    }
+
     /// Thêm phần gài bẫy, cho lúc ngồi đánh với người.
     pub const fn cunning(self) -> Self {
         Self {

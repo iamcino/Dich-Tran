@@ -894,6 +894,9 @@ nút nào điểm tĩnh kém quá xa thì khỏi xếp nước yên tĩnh. Còn 
 | Kỳ Tiên gặp người chắc tay, 200 ván | 53-137-10 | 45-143-12 (cùng loạt) |
 | Kỳ Tiên gặp người hay vội, 120 ván | 106-14-0 | 102-18-0 (cùng loạt) |
 
+Các mức có nương tay đo lại trên bản này với bảy người chơi giả, 3 lần 40 ván, từ ván 21 họ được: Dễ 68–78%, Vừa 53–63%, Khó 45–56%, Thích nghi
+63–68% (người đánh hết sức engine ở 3.000 nút: 50%). Vẫn trong khoảng cũ nên thang sức giữ nguyên.
+
 Cách đo nhanh đã dùng, chỉ tốn vài giây mỗi bộ số: tỉ lệ nút mà nước đầu gây cắt ngay. Nó chỉ để sàng; `soil=2048,origin=2048` làm sâu thêm một
 lượt mà đấu lại thua 52-169-79.
 

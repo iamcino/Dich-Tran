@@ -359,6 +359,7 @@ struct Memory {
     taken: Vec<i16>,
     fixes: Vec<i16>,
     origin: Vec<i16>,
+    danger: Vec<i16>,
     soil: Vec<i16>,
     /// Xem [`Run::corrections`]. Mạng của một `Searcher` không đổi nên không phải quên.
     corrections: Vec<u64>,
@@ -382,6 +383,7 @@ impl Memory {
         clear(&mut self.taken, when(options.tune.taken > 0, SLOTS * 8));
         clear(&mut self.fixes, when(options.tune.fixing(), 8 * FIXES));
         clear(&mut self.origin, when(options.tune.origin > 0, 2 * 90 * 90));
+        clear(&mut self.danger, when(options.tune.danger > 0, 8 * 90 * 90));
         clear(&mut self.soil, when(options.tune.soil > 0, SOILS * SLOTS));
     }
 
@@ -686,6 +688,11 @@ pub(crate) struct Run<'a> {
     fixes: Vec<i16>,
     /// Như `history`, nhưng theo ô đi và ô đến của từng bên. Rỗng khi `Tune::origin` là 0.
     origin: Vec<i16>,
+    /// Như `origin`, chia bốn theo ô đi và ô đến có đang bị đối phương ngó tới không. Rỗng khi
+    /// `Tune::danger` là 0.
+    danger: Vec<i16>,
+    /// Khóa của thế và mọi ô đối phương của thế ấy đang bắt được, để khỏi tính lại.
+    reached: (u64, u128),
     /// Như `history`, nhưng theo cả chỗ đứng của Tốt hai bên.
     soil: Vec<i16>,
     /// Phần mạng chấm của các thế vừa gặp: nửa trên của khóa, rồi điểm ở 16 bit cuối. Một thế được
@@ -805,6 +812,8 @@ impl<'a> Run<'a> {
             taken: memory.taken,
             fixes: memory.fixes,
             origin: memory.origin,
+            danger: memory.danger,
+            reached: (0, 0),
             soil: memory.soil,
             corrections: memory.corrections,
             reach: 0,
@@ -836,6 +845,7 @@ impl<'a> Run<'a> {
             taken: mem::take(&mut self.taken),
             fixes: mem::take(&mut self.fixes),
             origin: mem::take(&mut self.origin),
+            danger: mem::take(&mut self.danger),
             soil: mem::take(&mut self.soil),
             corrections: mem::take(&mut self.corrections),
         }
@@ -2248,10 +2258,9 @@ impl<'a> Run<'a> {
             let at = soil(&self.frames[frame - 1]) + slot(moved, to);
             pull(&mut self.soil[at], bonus, 16_384);
         }
-        for back in [1, 2, 4] {
-            let far = back == 4 && self.options.tune.follow_far == 0;
-            let Some(before) = frame.checked_sub(back).filter(|_| !far) else {
-                break;
+        for (back, share) in BACKS.into_iter().zip(self.options.tune.follow()) {
+            let Some(before) = frame.checked_sub(back).filter(|_| share > 0) else {
+                continue;
             };
             let (piece, _, at) = self.frames[before].moved;
             if piece != 0 {
@@ -2482,10 +2491,12 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Hai nước vừa đi, dạng chỗ trong `follow`. Không có khi là nhường lượt hoặc thế gốc.
-    fn befores(&self) -> [Option<usize>; 3] {
-        [1, 2, 4].map(|back| {
-            if back == 4 && self.options.tune.follow_far == 0 {
+    /// Các nước vừa đi theo [`BACKS`], dạng chỗ trong `follow`. Không có khi là nhường lượt hoặc thế gốc.
+    fn befores(&self) -> [Option<usize>; BACKS.len()] {
+        let shares = self.options.tune.follow();
+        std::array::from_fn(|i| {
+            let back = BACKS[i];
+            if shares[i] == 0 {
                 return None;
             }
             let (moved, _, to) = self.frames.get(self.frames.len().checked_sub(back)?)?.moved;
@@ -2502,6 +2513,11 @@ impl<'a> Run<'a> {
         if !self.origin.is_empty() {
             let at = path(cell, usize::from(mv.from()), usize::from(mv.to()));
             pull(&mut self.origin[at], bonus, 16_384);
+        }
+        if !self.danger.is_empty() {
+            let held = self.held();
+            let at = risky(held, cell, usize::from(mv.from()), usize::from(mv.to()));
+            pull(&mut self.danger[at], bonus, 16_384);
         }
         if !self.soil.is_empty() {
             let at = soil(self.top()) + now;
@@ -2538,7 +2554,7 @@ impl<'a> Run<'a> {
         let follow = if self.options.better_history {
             self.befores()
         } else {
-            [None; 3]
+            [None; BACKS.len()]
         };
         let tune = self.options.tune;
         let taken = (!self.taken.is_empty()).then_some(&self.taken);
@@ -2603,7 +2619,7 @@ impl<'a> Run<'a> {
         let follow = if self.options.better_history {
             self.befores()
         } else {
-            [None; 3]
+            [None; BACKS.len()]
         };
         for (rank, mv) in moves.iter_mut().filter(|(rank, _)| *rank == LATER) {
             let piece = self.pos.board()[usize::from(mv.from())];
@@ -2611,11 +2627,23 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Mọi ô đối phương đang bắt được ở thế này.
+    fn held(&mut self) -> u128 {
+        let key = self.pos.key();
+        if self.reached.0 != key {
+            let theirs = self.pos.cells_of(self.pos.turn().opposite());
+            let all = theirs | self.pos.cells_of(self.pos.turn());
+            let by = reach(self.pos.board(), theirs, all, -self.pos.turn().sign());
+            self.reached = (key, by.iter().fold(0, |all, one| all | one));
+        }
+        self.reached.1
+    }
+
     /// Tìm quân mạnh của bên đến lượt đang bị dọa ăn có lời.
     fn find_hanging(&mut self) {
         self.hanging.clear();
         let tune = self.options.tune;
-        if tune.flee + tune.enter + tune.press == 0 {
+        if tune.flee + tune.enter + tune.press + tune.danger == 0 {
             return;
         }
         let (board, us) = (self.pos.board(), self.pos.turn().sign());
@@ -2623,6 +2651,7 @@ impl<'a> Run<'a> {
         let all = theirs | self.pos.cells_of(self.pos.turn());
         let by = reach(board, theirs, all, -us);
         self.reach = by.iter().fold(0, |all, one| all | one);
+        self.reached = (self.pos.key(), self.reach);
         // Ô mà quân rẻ hơn hẳn của họ đang ngó tới, theo loại quân của mình.
         let (soldier, guard) = (by[0], by[0] | by[1]);
         let most = guard | by[2];
@@ -2657,7 +2686,7 @@ impl<'a> Run<'a> {
         piece: i8,
         killers: [Option<Move>; 2],
         answer: Option<Move>,
-        follow: &[Option<usize>; 3],
+        follow: &[Option<usize>; BACKS.len()],
     ) -> i32 {
         let mut near = 0;
         if self.options.tune.killer > 0 {
@@ -2674,6 +2703,10 @@ impl<'a> Run<'a> {
         let to = usize::from(mv.to());
         let mut score = near + self.history[(piece + 7) as usize][to];
         let tune = self.options.tune;
+        if tune.danger > 0 {
+            let at = risky(self.reach, piece, usize::from(mv.from()), to);
+            score += i32::from(self.danger[at]) * tune.danger / 1024;
+        }
         if tune.origin > 0 {
             let part = i32::from(self.origin[path(piece, usize::from(mv.from()), to)]);
             score += part * tune.origin / 1024;
@@ -2712,19 +2745,18 @@ impl<'a> Run<'a> {
         } else if tune.give > 0 && self.pos.might_check(mv) {
             score += tune.give;
         }
-        for (i, before) in follow.iter().enumerate() {
+        for (before, share) in follow.iter().zip(tune.follow()) {
             if let &Some(before) = before {
                 let part = i32::from(self.follow[before * SLOTS + slot(piece, to)]);
-                score += if i == 2 {
-                    part * self.options.tune.follow_far / 1024
-                } else {
-                    part
-                };
+                score += part * share / 1024;
             }
         }
         score
     }
 }
+
+/// Nước yên tĩnh được nhớ theo từng nước đi trước nó chừng này lượt. Xem [`Tune::follow`].
+const BACKS: [usize; 5] = [1, 2, 3, 4, 6];
 
 /// Hạng tạm của nước yên tĩnh chưa xếp hạng: sau các nước bắt quân có lời, trước mọi nước khác.
 /// Nhiều nút bị cắt trước khi tới chúng, nên chỉ xếp khi thật sự cần.
@@ -2738,6 +2770,12 @@ const SOILS: usize = 1 << 10;
 /// Chỗ trong `origin` của nước đi từ `from` tới `to` bằng quân `piece`.
 fn path(piece: i8, from: usize, to: usize) -> usize {
     (usize::from(piece < 0) * 90 + from) * 90 + to
+}
+
+/// Chỗ trong `danger`, khi đối phương đang ngó tới các ô `held`.
+fn risky(held: u128, piece: i8, from: usize, to: usize) -> usize {
+    let part = (held >> from & 1) * 2 + (held >> to & 1);
+    part as usize * (2 * 90 * 90) + path(piece, from, to)
 }
 
 /// Kéo `score` đã vượt `beta` về gần `beta`, giữ lại `share` phần 1024 của khoảng vượt. 0 là giữ cả.
