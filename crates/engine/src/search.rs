@@ -2621,7 +2621,7 @@ impl<'a> Run<'a> {
         let (board, us) = (self.pos.board(), self.pos.turn().sign());
         let theirs = self.pos.cells_of(self.pos.turn().opposite());
         let all = theirs | self.pos.cells_of(self.pos.turn());
-        let by = reach(board, theirs, all, -us);
+        let by = reach::<false>(board, theirs, all, -us);
         self.reach = by.iter().fold(0, |all, one| all | one);
         // Ô mà quân rẻ hơn hẳn của họ đang ngó tới, theo loại quân của mình.
         let (soldier, guard) = (by[0], by[0] | by[1]);
