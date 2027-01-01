@@ -274,6 +274,9 @@ impl Searcher {
     }
 }
 
+/// Hạng tạm của nước yên tĩnh chưa xếp hạng: sau mọi nước ăn có lời, trước mọi nước ăn lỗ.
+const LATER: i32 = 1_500_000;
+
 /// Số chỗ cho một quân đứng ở một ô.
 const SLOTS: usize = super::view::CODES * 90;
 
@@ -548,7 +551,7 @@ impl Run<'_> {
         }
 
         let mut moves = std::mem::take(&mut self.buffers[ply]);
-        self.rank(ply, hint, false, passed, &mut moves);
+        self.rank(ply, hint, false, &mut moves);
         if let Some(only) = self.only.filter(|_| ply == 0) {
             moves.retain(|&(_, mv)| mv == only);
         }
@@ -556,6 +559,10 @@ impl Run<'_> {
         let (mut best, mut best_move, mut tried) = (-INFINITY, None, 0);
         for index in 0..moves.len() {
             pull_best(&mut moves[index..]);
+            if moves[index].0 == LATER {
+                self.rank_quiets(passed, &mut moves[index..]);
+                pull_best(&mut moves[index..]);
+            }
             let (rank, mv) = moves[index];
             if Some(mv) == without {
                 continue;
@@ -773,7 +780,10 @@ impl Run<'_> {
         let stand = best;
         let all = check && run <= 6;
         let mut moves = std::mem::take(&mut self.buffers[ply]);
-        self.rank(ply, None, !all, true, &mut moves);
+        self.rank(ply, None, !all, &mut moves);
+        if all {
+            self.rank_quiets(true, &mut moves);
+        }
         let mut tried = 0;
         for index in 0..moves.len() {
             pull_best(&mut moves[index..]);
@@ -892,24 +902,11 @@ impl Run<'_> {
         }
     }
 
-    fn rank(
-        &mut self,
-        ply: usize,
-        hint: Option<Move>,
-        takes: bool,
-        passed: bool,
-        moves: &mut Vec<(i32, Move)>,
-    ) {
+    /// Nước yên tĩnh chỉ nhận hạng [`LATER`]; tới lượt chúng thì mới gọi [`Run::rank_quiets`].
+    fn rank(&mut self, ply: usize, hint: Option<Move>, takes: bool, moves: &mut Vec<(i32, Move)>) {
         moves.clear();
         let view = &self.view;
         let killers = self.killers[ply];
-        let knobs = &self.knobs;
-        let befores = if takes {
-            [None; 2]
-        } else {
-            self.befores(passed)
-        };
-        let risks = (!takes && knobs.flee + knobs.enter > 0).then(|| view.risks());
         view.moves(|mv| {
             let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
             let (piece, target) = (view.board[from], view.board[to]);
@@ -921,35 +918,46 @@ impl Run<'_> {
             } else if target != 0 {
                 let (gain, risk) = (self.price(target), self.price(piece));
                 // Ăn lỗ mà quân kia có giữ thì để sau.
-                let bad = risk > gain + knobs.risk && view.guarded(mv);
+                let bad = risk > gain + self.knobs.risk && view.guarded(mv);
                 gain * 16 - risk + if bad { -5_000_000 } else { 5_000_000 }
             } else if killers[0] == Some(mv) {
                 2_000_001
             } else if killers[1] == Some(mv) {
                 2_000_000
             } else {
-                let slot = code(piece) * 90 + to;
-                let mut rank = i32::from(self.memory.plain[slot]);
-                for (before, share) in befores.iter().zip([knobs.follow_one, knobs.follow_two]) {
-                    if let Some(before) = before {
-                        rank += i32::from(self.memory.follow[before + slot]) * share / 1024;
-                    }
-                }
-                if let Some(risks) = &risks
-                    && piece.abs() != 1
-                {
-                    let price = self.price(piece);
-                    if risks.holds(piece, from) {
-                        rank += price * knobs.flee;
-                    }
-                    if risks.holds(piece, to) {
-                        rank -= price * knobs.enter;
-                    }
-                }
-                rank
+                LATER
             };
             moves.push((rank, mv));
         });
+    }
+
+    fn rank_quiets(&mut self, passed: bool, moves: &mut [(i32, Move)]) {
+        let view = &self.view;
+        let knobs = &self.knobs;
+        let befores = self.befores(passed);
+        let risks = (knobs.flee + knobs.enter > 0).then(|| view.risks());
+        for (rank, mv) in moves.iter_mut().filter(|entry| entry.0 == LATER) {
+            let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+            let piece = view.board[from];
+            let slot = code(piece) * 90 + to;
+            *rank = i32::from(self.memory.plain[slot]);
+            for (before, share) in befores.iter().zip([knobs.follow_one, knobs.follow_two]) {
+                if let Some(before) = before {
+                    *rank += i32::from(self.memory.follow[before + slot]) * share / 1024;
+                }
+            }
+            if let Some(risks) = &risks
+                && piece.abs() != 1
+            {
+                let price = self.price(piece);
+                if risks.holds(piece, from) {
+                    *rank += price * knobs.flee;
+                }
+                if risks.holds(piece, to) {
+                    *rank -= price * knobs.enter;
+                }
+            }
+        }
     }
 
     /// Nước yên tĩnh `mv` vừa gây cắt.
