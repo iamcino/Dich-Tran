@@ -1,14 +1,14 @@
 {
-  "id": "co-up-1e9a2190c556d4a7",
+  "id": "co-up-aac762f749b462b7",
   "eval_version": 1,
   "ruleset": "co-up-v1",
-  "parent": "co-up-a042200a836f63a4",
-  "samples": 3381905,
+  "parent": "co-up-6760199d929019c0",
+  "samples": 5256814,
   "gate": {
     "limit": "100ms",
-    "against": "co-up-1",
-    "wins": 144,
-    "draws": 6,
-    "losses": 50
+    "against": "co-up-1e9a2190c556d4a7",
+    "wins": 223,
+    "draws": 15,
+    "losses": 162
   }
 }
