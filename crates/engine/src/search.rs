@@ -17,9 +17,10 @@ use dt_protocol::Score;
 use dt_rules::{Color, Move, Outcome, Position, Ruleset, Terms, Winner};
 
 use crate::{
-    attack::{Aims, aims, cheapest, defended, reach, threat, wins},
+    attack::{Aims, Reach, aims, cheapest, defended, reach, threat, wins},
     eval::{VALUE, can_attack, cell_score},
     known::Known,
+    marks::Marks,
     net::{Net, Seen, Sums, regroups},
     shapes::{EVEN, Shapes, shape},
     table::{Bound, Entry, Table},
@@ -653,6 +654,8 @@ pub(crate) struct Run<'a> {
     walked: u64,
     /// Lớp ẩn của các thế đầu trong `frames`, tính tới đâu dùng tới đó. Chỗ sau `known` là cũ.
     sums: Vec<Sums>,
+    /// Của thế vừa chấm gần nhất, khi mạng dùng tới.
+    marks: Option<Box<Marks>>,
     known: usize,
     /// Để Tướng đổi chỗ thì khỏi cộng lại cả bàn.
     seen: Option<Seen>,
@@ -694,7 +697,8 @@ pub(crate) struct Run<'a> {
     /// `Tune::danger` là 0.
     danger: Vec<i16>,
     /// Khóa của thế và mọi ô đối phương của thế ấy đang bắt được, để khỏi tính lại.
-    reached: (u64, u128),
+    /// Ô mà Đỏ rồi Đen bắt được, kèm khóa của thế đã tính.
+    watched: [(u64, Reach); 2],
     /// Như `history`, nhưng theo cả chỗ đứng của Tốt hai bên.
     soil: Vec<i16>,
     /// Phần mạng chấm của các thế vừa gặp: nửa trên của khóa, rồi điểm ở 16 bit cuối. Một thế được
@@ -793,6 +797,9 @@ impl<'a> Run<'a> {
             wins: None,
             walked: 0,
             known: sums.len(),
+            marks: net
+                .filter(|net| !net.marks.is_empty())
+                .map(|_| Box::new(Marks::new())),
             sums,
             seen: net.map(Seen::new),
             pos: start,
@@ -818,7 +825,7 @@ impl<'a> Run<'a> {
             fixes: memory.fixes,
             origin: memory.origin,
             danger: memory.danger,
-            reached: (0, 0),
+            watched: [(0, Reach::default()); 2],
             soil: memory.soil,
             corrections: memory.corrections,
             reach: 0,
@@ -1213,7 +1220,16 @@ impl<'a> Run<'a> {
         if (known ^ key) & !LOW == 0 {
             return i32::from(known as i16);
         }
-        let score = net.correction(self.current_sums(net), turn);
+        self.current_sums(net);
+        if self.marks.is_some() {
+            let by = [Color::Red, Color::Black].map(|color| self.watch(color));
+            let sides = [Color::Red, Color::Black].map(|color| self.pos.cells_of(color));
+            if let Some(marks) = &mut self.marks {
+                marks.follow(net, self.pos.board(), sides, &by);
+            }
+        }
+        let sums = &self.sums[self.frames.len() - 1];
+        let score = net.correction(sums, self.marks.as_deref(), turn);
         self.corrections[slot] = key & !LOW | u64::from(score as i16 as u16);
         score
     }
@@ -2713,14 +2729,23 @@ impl<'a> Run<'a> {
 
     /// Mọi ô đối phương đang bắt được ở thế này.
     fn held(&mut self) -> u128 {
+        let by = self.watch(self.pos.turn().opposite());
+        by.iter().fold(0, |all, one| all | one)
+    }
+
+    /// Mọi ô bên `color` đang bắt được ở thế này, nhớ lại nếu vừa tính.
+    fn watch(&mut self, color: Color) -> Reach {
         let key = self.pos.key();
-        if self.reached.0 != key {
-            let theirs = self.pos.cells_of(self.pos.turn().opposite());
-            let all = theirs | self.pos.cells_of(self.pos.turn());
-            let by = reach::<false>(self.pos.board(), theirs, all, -self.pos.turn().sign());
-            self.reached = (key, by.iter().fold(0, |all, one| all | one));
+        let slot = &mut self.watched[color as usize];
+        if slot.0 != key {
+            let own = self.pos.cells_of(color);
+            let all = own | self.pos.cells_of(color.opposite());
+            *slot = (
+                key,
+                reach::<false>(self.pos.board(), own, all, color.sign()),
+            );
         }
-        self.reached.1
+        slot.1
     }
 
     /// Tìm quân mạnh của bên đến lượt đang bị dọa ăn có lời.
@@ -2730,12 +2755,11 @@ impl<'a> Run<'a> {
         if tune.flee + tune.enter + tune.press + tune.danger == 0 {
             return;
         }
+        let by = self.watch(self.pos.turn().opposite());
         let (board, us) = (self.pos.board(), self.pos.turn().sign());
         let theirs = self.pos.cells_of(self.pos.turn().opposite());
         let all = theirs | self.pos.cells_of(self.pos.turn());
-        let by = reach::<false>(board, theirs, all, -us);
         self.reach = by.iter().fold(0, |all, one| all | one);
-        self.reached = (self.pos.key(), self.reach);
         // Ô mà quân rẻ hơn hẳn của họ đang ngó tới, theo loại quân của mình.
         let (soldier, guard) = (by[0], by[0] | by[1]);
         let most = guard | by[2];

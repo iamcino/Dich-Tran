@@ -325,6 +325,8 @@ pub fn tune(
         rate: rate.parse::<f32>()? * if player.is_some() { 10.0 } else { 1.0 },
         trust: trust.parse()?,
         threads: cores(),
+        // `NGO=1`: học thêm đầu vào quân nào đang bị dọa.
+        marks: std::env::var_os("NGO").is_some(),
         ..Recipe::default()
     };
     let started = Instant::now();

@@ -10,7 +10,10 @@ use std::fmt;
 
 use dt_rules::{Color, Position};
 
-use crate::puzzle::sha256_hex;
+use crate::{
+    marks::{MARKS, Marks, SPAN, watch},
+    puzzle::sha256_hex,
+};
 
 /// Số nút ẩn của mỗi góc nhìn.
 pub const HIDDEN: usize = 1024;
@@ -35,6 +38,8 @@ pub(crate) const OUTPUT_MOST: i16 = 127;
 const ONE: &[u8; 8] = b"DTNET\0\0\x02";
 /// Tệp có đủ [`GROUPS`] bộ.
 const MANY: &[u8; 8] = b"DTNET\0\0\x03";
+/// Như [`MANY`], thêm các hàng của `marks` ở cuối.
+const MARKED: &[u8; 8] = b"DTNET\0\0\x04";
 
 const fn file_bytes(groups: usize) -> usize {
     let weights = groups * INPUTS * HIDDEN + HIDDEN + STAGES * 2 * HIDDEN;
@@ -75,6 +80,8 @@ pub struct Net {
     /// `STAGES` hàng. Nửa đầu mỗi hàng cho góc nhìn của bên đến lượt, nửa sau cho bên kia.
     pub(crate) output: Vec<i16>,
     pub(crate) output_bias: [i32; STAGES],
+    /// `MARKS` hàng cho các đầu vào của `marks.rs`, hoặc rỗng khi mạng không dùng chúng.
+    pub(crate) marks: Vec<i16>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +109,7 @@ impl Net {
             bias: [0; HIDDEN],
             output: vec![0; STAGES * 2 * HIDDEN],
             output_bias: [0; STAGES],
+            marks: Vec::new(),
         }
     }
 
@@ -109,7 +117,9 @@ impl Net {
         // Các bộ giống nhau thì chỉ ghi một, nên mạng cũ giữ nguyên tệp và tên.
         let (first, rest) = self.input.split_at(INPUTS * HIDDEN);
         let same = rest.chunks_exact(INPUTS * HIDDEN).all(|part| part == first);
-        let (magic, input) = if same {
+        let (magic, input) = if !self.marks.is_empty() {
+            (MARKED, &self.input[..])
+        } else if same {
             (ONE, first)
         } else {
             (MANY, &self.input[..])
@@ -119,10 +129,27 @@ impl Net {
         let weights = input.iter().chain(&self.bias).chain(&self.output);
         bytes.extend(weights.flat_map(|w| w.to_le_bytes()));
         bytes.extend(self.output_bias.iter().flat_map(|b| b.to_le_bytes()));
+        bytes.extend(self.marks.iter().flat_map(|w| w.to_le_bytes()));
         bytes
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, BadNet> {
+        if let Some(body) = bytes.strip_prefix(MARKED) {
+            if bytes.len() != file_bytes(GROUPS) + MARKS * SPAN * 2 {
+                return Err(BadNet("tệp mạng thiếu hoặc thừa dữ liệu"));
+            }
+            let (plain, marks) = body.split_at(file_bytes(GROUPS) - MANY.len());
+            let mut net = Self::from_bytes(&[MANY, plain].concat())?;
+            net.marks = marks
+                .chunks_exact(2)
+                .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            // Cộng đủ 32 quân vẫn phải vừa số 16 bit.
+            if net.marks.iter().any(|w| w.unsigned_abs() > 1_000) {
+                return Err(BadNet("trọng số quá lớn"));
+            }
+            return Ok(net);
+        }
         let (groups, body) = match (bytes.strip_prefix(ONE), bytes.strip_prefix(MANY)) {
             (Some(body), _) => (1, body),
             (_, Some(body)) => (GROUPS, body),
@@ -165,6 +192,7 @@ impl Net {
             bias: bias.try_into().expect("đã lấy đủ số"),
             output,
             output_bias,
+            marks: Vec::new(),
         })
     }
 
@@ -178,12 +206,27 @@ impl Net {
         row.try_into().expect("đúng một hàng")
     }
 
-    /// Phần chênh, nhìn từ bên đến lượt.
-    pub(crate) fn correction(&self, sums: &Sums, turn: Color) -> i32 {
+    /// Hàng của đầu vào `index` trong [`Net::marks`].
+    pub(crate) fn mark(&self, index: usize) -> &[i16; SPAN] {
+        let row = &self.marks[index * SPAN..][..SPAN];
+        row.try_into().expect("đúng một hàng")
+    }
+
+    /// Phần chênh, nhìn từ bên đến lượt. `marks` phải có khi mạng có các hàng ấy.
+    pub(crate) fn correction(&self, sums: &Sums, marks: Option<&Marks>, turn: Color) -> i32 {
         let us = usize::from(turn == Color::Black);
         let stage = stage(sums.count);
         let (mine, yours) = self.output[stage * 2 * HIDDEN..][..2 * HIDDEN].split_at(HIDDEN);
-        let total = output(&sums.sides[us], mine) + output(&sums.sides[1 - us], yours);
+        let part = |side: usize, weights: &[i16]| match marks {
+            Some(marks) => {
+                let (first, rest) = sums.sides[side].split_at(SPAN);
+                let first = join(first.try_into().expect("phần đầu"), &marks.sides[side]);
+                let rest: &[i16; HIDDEN - SPAN] = rest.try_into().expect("phần còn lại");
+                output::<SPAN>(&first, &weights[..SPAN]) + output(rest, &weights[SPAN..])
+            }
+            None => output(&sums.sides[side], weights),
+        };
+        let total = part(us, mine) + part(1 - us, yours);
         let total = total / i64::from(QA) + i64::from(self.output_bias[stage]);
         (total * i64::from(SCALE) / i64::from(QA * QB)).clamp(-i64::from(MOST), i64::from(MOST))
             as i32
@@ -191,7 +234,14 @@ impl Net {
 
     /// Điểm tĩnh của thế, tính lại từ đầu, nhìn từ bên đến lượt.
     pub fn evaluate(&self, pos: &Position) -> i32 {
-        crate::evaluate(pos) + self.correction(&Sums::new(self, pos.board()), pos.turn())
+        let marks = (!self.marks.is_empty()).then(|| {
+            let mut marks = Marks::new();
+            let sides = [Color::Red, Color::Black].map(|c| pos.cells_of(c));
+            marks.follow(self, pos.board(), sides, &watch(pos.board(), sides));
+            marks
+        });
+        let sums = Sums::new(self, pos.board());
+        crate::evaluate(pos) + self.correction(&sums, marks.as_ref(), pos.turn())
     }
 }
 
@@ -257,7 +307,7 @@ mod wide {
         _mm256_storeu_si256,
     };
 
-    use super::{HIDDEN, OUTPUT_MOST, QA};
+    use super::{HIDDEN, OUTPUT_MOST, QA, SPAN};
 
     /// Mỗi làn 32 bit cộng `HIDDEN / 8` tích, trọng số lớn nhất tệp cho phép cũng không tràn.
     const _: () = assert!(
@@ -297,6 +347,18 @@ mod wide {
         taken: Option<&[i16; HIDDEN]>,
     ) {
         super::blend(sums, last, rows, taken);
+    }
+
+    /// Cùng mã với [`super::join_rows`].
+    #[target_feature(enable = "avx2")]
+    pub fn join(one: &[i16; SPAN], two: &[i16; SPAN]) -> [i16; SPAN] {
+        super::join_rows(one, two)
+    }
+
+    /// Cùng mã với [`super::gather_rows`].
+    #[target_feature(enable = "avx2")]
+    pub fn gather(sums: &mut [i16; SPAN], more: &[&[i16; SPAN]], less: &[&[i16; SPAN]]) {
+        super::gather_rows(sums, more, less);
     }
 
     /// Cùng mã với [`super::add_rows`].
@@ -378,6 +440,58 @@ impl Seen {
             *old = new;
         }
         sums
+    }
+}
+
+/// Cộng hai phần của lớp ẩn, chạm biên của số 16 bit thì dừng ở biên.
+#[allow(unsafe_code)]
+fn join(one: &[i16; SPAN], two: &[i16; SPAN]) -> [i16; SPAN] {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") {
+        // SAFETY: vừa kiểm tra máy có AVX2.
+        return unsafe { wide::join(one, two) };
+    }
+    join_rows(one, two)
+}
+
+#[inline(always)]
+fn join_rows(one: &[i16; SPAN], two: &[i16; SPAN]) -> [i16; SPAN] {
+    let mut sums = *one;
+    for (sum, more) in sums.iter_mut().zip(two) {
+        *sum = sum.saturating_add(*more);
+    }
+    sums
+}
+
+/// Cộng mọi hàng trong `more` và bớt mọi hàng trong `less`, mỗi đoạn của `sums` chỉ đọc ghi một lần.
+#[allow(unsafe_code)]
+pub(crate) fn gather(sums: &mut [i16; SPAN], more: &[&[i16; SPAN]], less: &[&[i16; SPAN]]) {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") {
+        // SAFETY: vừa kiểm tra máy có AVX2.
+        return unsafe { wide::gather(sums, more, less) };
+    }
+    gather_rows(sums, more, less);
+}
+
+#[inline(always)]
+fn gather_rows(sums: &mut [i16; SPAN], more: &[&[i16; SPAN]], less: &[&[i16; SPAN]]) {
+    const PART: usize = 128;
+    for (at, sums) in sums.as_chunks_mut::<PART>().0.iter_mut().enumerate() {
+        let mut part = *sums;
+        for row in more {
+            let row = &row.as_chunks::<PART>().0[at];
+            part.iter_mut()
+                .zip(row)
+                .for_each(|(s, w)| *s = s.wrapping_add(*w));
+        }
+        for row in less {
+            let row = &row.as_chunks::<PART>().0[at];
+            part.iter_mut()
+                .zip(row)
+                .for_each(|(s, w)| *s = s.wrapping_sub(*w));
+        }
+        *sums = part;
     }
 }
 
