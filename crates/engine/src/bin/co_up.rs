@@ -2,8 +2,12 @@
 //!
 //! ```sh
 //! cino-co-up match <bên A> <bên B> <nút hoặc 100ms> <số cặp> <đợt>
+//! cino-co-up spsa <bên bắt đầu> <tên=đoạn thử,...> <nút> <số cặp> <đợt> <tệp ghi>
 //! cino-co-up climb <easy|medium|hard|auto> <số ván> <số lần> <người chơi giả...>
 //! ```
+//!
+//! `spsa` chỉnh nhiều số cùng lúc: mỗi cặp ván đẩy mọi số lệch ngẫu nhiên về hai phía rồi nhích theo bên
+//! thắng.
 //!
 //! `climb` cho mỗi người chơi giả đánh liền nhiều ván với máy tự chỉnh theo họ.
 //!
@@ -26,7 +30,7 @@ use std::{
 
 use dt_engine::{
     CancelToken, Level, Limits,
-    co_up::{Player, Searcher, View, arena, change, net},
+    co_up::{Knobs, Player, Searcher, View, arena, change, net},
     gentle::{Manner, Scale},
     learn::random,
 };
@@ -345,6 +349,117 @@ fn compare(a: &str, b: &str, limit: &str, pairs: &str, round: &str) -> Result<()
     Ok(())
 }
 
+/// Chỉnh các số trong `names` từ `start` bằng ván đấu với chính nó.
+fn spsa(
+    start: &str,
+    names: &str,
+    limit: &str,
+    steps: &str,
+    round: &str,
+    log: &str,
+) -> Result<(), String> {
+    struct Knob<'a> {
+        name: &'a str,
+        reach: f64,
+        low: f64,
+        high: f64,
+    }
+    let limits = limits(limit)?;
+    let bad = |e: std::num::ParseIntError| e.to_string();
+    let steps: u64 = steps.parse().map_err(bad)?;
+    let round: u64 = round.parse().map_err(bad)?;
+    let Seat::Engine(first, ..) = seat(start, 0)? else {
+        return Err("chỉ chỉnh được engine này".into());
+    };
+    let (mut knobs, mut at) = (Vec::new(), Vec::new());
+    for word in names.split(',') {
+        let (name, reach) = word.split_once('=').ok_or("thiếu dấu =")?;
+        let range = Knobs::RANGES.iter().find(|r| r.0 == name).ok_or("lạ")?;
+        let mut now = first.searcher.knobs;
+        at.push(f64::from(*now.get_mut(name).ok_or("lạ")?));
+        knobs.push(Knob {
+            name,
+            reach: reach.parse().map_err(|_| "đoạn thử không phải số")?,
+            low: range.1.into(),
+            high: range.2.into(),
+        });
+    }
+    let show = |at: &[f64]| {
+        let parts = knobs.iter().zip(at);
+        let parts = parts.map(|(k, v)| format!("{}={}", k.name, v.round()));
+        parts.collect::<Vec<_>>().join(",")
+    };
+    let begin = show(&at);
+    let (state, next) = (Mutex::new(at), AtomicU64::new(0));
+    let settle = 0.1 * steps as f64;
+    thread::scope(|scope| {
+        for _ in 0..threads() {
+            scope.spawn(|| {
+                loop {
+                    let step = next.fetch_add(1, Ordering::Relaxed);
+                    if step >= steps {
+                        break;
+                    }
+                    let mut below = random((round << 24) ^ step ^ 0x5b5a);
+                    (0..8).for_each(|_| {
+                        below(2);
+                    });
+                    let flips: Vec<f64> =
+                        knobs.iter().map(|_| below(2) as f64 * 2.0 - 1.0).collect();
+                    let now = step as f64 + 1.0;
+                    let reach = (now / steps as f64).powf(-0.101);
+                    let rate = ((now + settle) / (steps as f64 + settle)).powf(-0.602);
+                    let at = state.lock().expect("không luồng nào lỗi").clone();
+                    let sides = [1.0, -1.0].map(|side| {
+                        let parts = knobs.iter().zip(&at).zip(&flips);
+                        let parts = parts.map(|((knob, value), flip)| {
+                            let value = value + side * flip * reach * knob.reach;
+                            // Làm tròn ngẫu nhiên để số có bước nhỏ vẫn có tác dụng.
+                            let value = (value + below(1_000) as f64 / 1_000.0).floor();
+                            format!(",{}={}", knob.name, value.clamp(knob.low, knob.high))
+                        });
+                        start.to_owned() + &parts.collect::<String>()
+                    });
+                    let mut points = 0;
+                    for ours in [Color::Red, Color::Black] {
+                        let mut seats =
+                            [0, 1].map(|i| seat(&sides[i], step).expect("đã thử tên và số"));
+                        let end = arena::play(round * 1_000_000 + step, 4, |turn, view| {
+                            seats[usize::from(turn != ours)].think(view, limits)
+                        });
+                        points += if ours == Color::Red {
+                            end.points
+                        } else {
+                            2 - end.points
+                        };
+                    }
+                    let gain = f64::from(points) - 2.0;
+                    let mut state = state.lock().expect("không luồng nào lỗi");
+                    for ((knob, value), flip) in knobs.iter().zip(state.iter_mut()).zip(&flips) {
+                        // Ở cuối đợt, mỗi nửa điểm nhích một phần bốn mươi đoạn thử.
+                        let by = gain * flip * rate / reach * knob.reach * 0.025;
+                        *value = (*value + by).clamp(knob.low, knob.high);
+                    }
+                    if (step + 1).is_multiple_of(250) {
+                        let line = format!("{} {}\n", step + 1, show(&state));
+                        let file = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(log);
+                        let wrote = file.and_then(|mut file| file.write_all(line.as_bytes()));
+                        if let Err(error) = wrote {
+                            eprintln!("không ghi được {log}: {error}");
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let at = state.into_inner().expect("không luồng nào lỗi");
+    println!("từ  {begin}\ntới {}", show(&at));
+    Ok(())
+}
+
 /// Mỗi người chơi giả đánh `games` ván liền với máy tự chỉnh, làm lại `copies` lần. Máy bắt đầu mà
 /// chưa biết gì về họ.
 fn climb(level: &str, games: &str, copies: &str, players: &[&str]) -> Result<(), String> {
@@ -439,6 +554,9 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
         ["match", a, b, limit, pairs, round] => compare(a, b, limit, pairs, round),
+        ["spsa", start, names, limit, steps, round, log] => {
+            spsa(start, names, limit, steps, round, log)
+        }
         ["climb", level, games, copies, ref players @ ..] if !players.is_empty() => {
             climb(level, games, copies, players)
         }

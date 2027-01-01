@@ -137,7 +137,13 @@ fn ray(sq: usize, side: usize) -> impl Iterator<Item = usize> {
 pub(crate) type Reach = [u128; 5];
 
 /// `cells` là các ô có quân của `side`. Mọi ô mà chúng đang bắt được nếu có quân đối phương ở đó, mỗi ô một bit. Không xét ghim.
-pub(crate) fn reach(board: &Board, mut cells: u128, all: u128, side: i8) -> Reach {
+/// `FREE` là Sĩ và Tượng đi khắp bàn như quân đã lật trong cờ úp.
+pub(crate) fn reach<const FREE: bool>(
+    board: &Board,
+    mut cells: u128,
+    all: u128,
+    side: i8,
+) -> Reach {
     let mut by = Reach::default();
     let palace =
         |sq: u8| sq != NONE && matches!(sq % 9, 3..=5) && if side > 0 { sq >= 63 } else { sq < 27 };
@@ -187,13 +193,13 @@ pub(crate) fn reach(board: &Board, mut cells: u128, all: u128, side: i8) -> Reac
             }
         } else if kind == Piece::Advisor as u8 {
             for [next, ..] in DIAGONALS[sq] {
-                if palace(next) {
+                if FREE || palace(next) {
                     add(next);
                 }
             }
         } else {
             for [eye, _, _, next] in DIAGONALS[sq] {
-                let home = if side > 0 { next >= 45 } else { next < 45 };
+                let home = FREE || if side > 0 { next >= 45 } else { next < 45 };
                 if next != NONE && home && board[usize::from(eye)] == 0 {
                     add(next);
                 }
@@ -537,7 +543,7 @@ mod tests {
             let pos = opening(seed, 8 + (seed % 60) as usize, terms);
             let (board, us) = (pos.board(), pos.turn().sign());
             let [ours, theirs] = [pos.turn(), pos.turn().opposite()].map(|c| pos.cells_of(c));
-            let by = reach(board, theirs, ours | theirs, -us);
+            let by = reach::<false>(board, theirs, ours | theirs, -us);
             let held = by.iter().fold(0, |all, one| all | one);
             for sq in (0..90).filter(|&sq| board[sq] * us > 0) {
                 let seen = cheapest(board, sq, -us);
@@ -555,7 +561,7 @@ mod tests {
                     let mut after = *board;
                     (after[to], after[from]) = (after[from], 0);
                     let all = (ours & !(1 << from) | 1 << to) | theirs;
-                    let hits = reach(&after, 1 << to, all, us)[2] & theirs;
+                    let hits = reach::<false>(&after, 1 << to, all, us)[2] & theirs;
                     let most = (0..90)
                         .filter(|sq| hits >> sq & 1 == 1)
                         .map(|sq| value(board[sq]))

@@ -2633,7 +2633,7 @@ impl<'a> Run<'a> {
         if self.reached.0 != key {
             let theirs = self.pos.cells_of(self.pos.turn().opposite());
             let all = theirs | self.pos.cells_of(self.pos.turn());
-            let by = reach(self.pos.board(), theirs, all, -self.pos.turn().sign());
+            let by = reach::<false>(self.pos.board(), theirs, all, -self.pos.turn().sign());
             self.reached = (key, by.iter().fold(0, |all, one| all | one));
         }
         self.reached.1
@@ -2649,7 +2649,7 @@ impl<'a> Run<'a> {
         let (board, us) = (self.pos.board(), self.pos.turn().sign());
         let theirs = self.pos.cells_of(self.pos.turn().opposite());
         let all = theirs | self.pos.cells_of(self.pos.turn());
-        let by = reach(board, theirs, all, -us);
+        let by = reach::<false>(board, theirs, all, -us);
         self.reach = by.iter().fold(0, |all, one| all | one);
         self.reached = (self.pos.key(), self.reach);
         // Ô mà quân rẻ hơn hẳn của họ đang ngó tới, theo loại quân của mình.

@@ -5,9 +5,10 @@
 use std::sync::LazyLock;
 
 use dt_protocol::co_up::{CoUpSnapshot, Unseen};
-use dt_rules::{Board, CoUpPosition, Color, Move, Piece, co_up_attacked, co_up_moves};
+use dt_rules::{Board, CoUpPosition, Color, Move, Piece, Position, co_up_attacked, co_up_moves};
 
 use super::eval::Weights;
+use crate::attack::{Reach, reach};
 
 pub(super) const DARK: i8 = 8;
 /// Quân vừa lật ở một nhánh chưa đáng xét từng khả năng: biết giá trung bình, không biết là quân gì.
@@ -18,6 +19,9 @@ pub(super) const CODES: usize = 19;
 pub(super) fn code(cell: i8) -> usize {
     (cell + BLUR) as usize
 }
+
+/// Quân đứng ở mỗi ô lúc khai cuộc cờ thường: quân úp đi theo quân gốc này.
+static HOMES: LazyLock<Board> = LazyLock::new(|| *Position::initial().board());
 
 struct Keys {
     cells: [[u64; 90]; CODES],
@@ -407,6 +411,44 @@ impl View {
         co_up_attacked(&board, to, self.turn)
     }
 
+    /// Các ô mà quân của bên đến lượt đặt vào thì bị bắt lỗ: có quân rẻ hơn ngó tới, hoặc có quân
+    /// ngó tới mà không quân nào của mình giữ.
+    pub(super) fn risks(&self) -> Risks {
+        // Quân úp đi như quân gốc của ô nó đứng.
+        let mut roles = self.board;
+        let (mut all, mut dark, mut shown) = (0u128, [0u128; 2], [0u128; 2]);
+        for (sq, &cell) in self.board.iter().enumerate() {
+            if cell == 0 {
+                continue;
+            }
+            let side = usize::from(cell < 0);
+            all |= 1 << sq;
+            if cell.abs() == DARK {
+                roles[sq] = HOMES[sq];
+                dark[side] |= 1 << sq;
+            } else if cell.abs() != BLUR {
+                shown[side] |= 1 << sq;
+            }
+        }
+        let union = |by: Reach| by.iter().fold(0, |a, b| a | b);
+        let us = usize::from(self.turn == Color::Black);
+        let (ours, theirs) = (self.turn.sign(), -self.turn.sign());
+        let held = union(reach::<true>(&roles, shown[us], all, ours))
+            | union(reach::<false>(&roles, dark[us], all, ours));
+        let [soldier, minor, middle, chariot, general] =
+            reach::<true>(&roles, shown[1 - us], all, theirs);
+        let dark = union(reach::<false>(&roles, dark[1 - us], all, theirs));
+        let any = soldier | minor | middle | chariot | general | dark;
+        let open = any & !held;
+        Risks([
+            open,
+            open | soldier,
+            open | soldier | minor,
+            open | soldier | minor | dark,
+            open | soldier | minor | dark | middle,
+        ])
+    }
+
     /// Chỉ còn hai Tướng.
     pub(super) fn bare(&self) -> bool {
         self.board.iter().all(|cell| cell.abs() <= 1)
@@ -415,6 +457,26 @@ impl View {
     /// Điểm tĩnh nhìn từ bên đến lượt.
     pub fn evaluate(&self) -> i32 {
         self.weights.evaluate(self)
+    }
+}
+
+/// Các ô mà quân đặt ở đó bị bắt lỗ, theo bậc giá của quân: Tốt, Sĩ Tượng, quân úp, Mã Pháo, Xe.
+pub(super) struct Risks([u128; 5]);
+
+impl Risks {
+    /// Quân `piece` đứng ở `sq` thì có bị bắt lỗ không.
+    pub(super) fn holds(&self, piece: i8, sq: usize) -> bool {
+        self.0[grade(piece)] >> sq & 1 != 0
+    }
+}
+
+fn grade(piece: i8) -> usize {
+    match piece.abs() {
+        7 => 0,
+        2 | 3 => 1,
+        DARK | BLUR => 2,
+        4 | 6 => 3,
+        _ => 4,
     }
 }
 
