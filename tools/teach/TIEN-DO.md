@@ -846,6 +846,57 @@ Kỳ Tiên, mọi kỹ năng bật, 0,1 giây:
 
 Trước người hay vội thắng ít hơn 4 ván trên 120, trong sai số (−1,7 ± 4,5 điểm phần trăm).
 
+Đã vào `main` cùng PR 73. Sau đó, trên bản ấy, luật thi đấu:
+
+| Ý | Nút | Ván | Thắng-hòa-thua |
+| --- | --- | --- | --- |
+| `table_keep=4`: bảng không để kết quả nông đè kết quả sâu hơn 4 lượt | 12.000 | 800 | 207-387-206 |
+| `single=7,single_gap=32,single_twice=30`: nước duy nhất tốt thì tìm sâu thêm | 50.000 | 300 | 71-170-59 |
+| `late_base=700`: bớt sâu nhiều hơn cho mọi nước xếp sau | 50.000 | 300 | 60-186-54 |
+
+### Chỗ kém nằm ở cách tìm, không phải ở mạng (2026-12-31, tối)
+
+Luật thi đấu, 100 ván mỗi dòng, gặp Fairy-Stockfish ở cùng số nút:
+
+| Bên mình | Nút mình / họ | Thắng-hòa-thua |
+|---|---|---|
+| mạng `r8`, cách tìm của PR 73 | 20.000 / 20.000 | 16-28-56 |
+| cách tìm của PR 73, mượn đúng điểm tĩnh của họ (chỉ để đo, không có trong mã này) | 20.000 / 20.000 | 7-37-56 |
+| mạng `r8`, cách tìm của PR 73 | 40.000 / 40.000 | 12-33-55 |
+| mạng `r8`, cách tìm của PR 73 | 160.000 / 40.000 | 26-45-29 |
+
+Có điểm của họ mà vẫn thua như cũ, nên bấy giờ chỗ kém là cách tìm, đáng chừng bốn lần số nút. Kết luận cũ "bảy phần ở điểm" đo trên mạng
+`la2`, không còn đúng với `r8`. Đếm nút: họ giảm trung bình 2,65 lượt cho nước xếp sau và phải tìm lại 5,9% số nước đã giảm; mình giảm 1,14 và
+tìm lại 1,05%. Nước đầu gây cắt ngay 86% ở nút không có gợi ý, mình 76%.
+
+Thử từng thứ một thì gần như không gì ăn rõ (20 ý chấm trên 7.000 thế đều trong sai số; tự chỉnh 27 số cũ bằng SPSA: 130-339-131). Ăn được là
+khi **thêm hiểu biết mới vào thứ tự nước rồi chỉnh tất cả cùng lúc**: 35 số, 4.000 bước, 20.000 nút, bắt đầu từ bản đã bật các ý mới.
+
+| Bản, gặp bản trong ứng dụng, luật thi đấu, 30.000 nút | Ván | Thắng-hòa-thua |
+|---|---|---|
+| cả bộ số mới, đổi quân tính đúng từng ô | 600 | **209-304-87** |
+| cả bộ số mới, chỉ nhìn quân rẻ hơn có ngó tới không (`glance=1`) | 300 | **101-163-36** |
+| bỏ ba ý nhìn nước dọa (`enter`, `press`, `flee`) | 300 | 79-168-53 |
+| bỏ thêm `origin`, `soil` | 300 | 78-160-62 |
+
+Ý ăn nhất là nhìn nước dọa khi xếp nước: tránh ô bị quân rẻ hơn ngó tới, rời chỗ đang bị nó ngó, và ưu tiên nước dọa bắt có lời. Ba ý ấy từng
+thử riêng trên mạng cũ và bị ghi là chưa hơn. Tính đổi quân từng nước thì chậm 2,2 lần, nên đổi sang tập ô 128 bit cho cả nút (`reach`, `aims`), và
+nút nào điểm tĩnh kém quá xa thì khỏi xếp nước yên tĩnh. Còn chậm hơn bản cũ 1,25 lần.
+
+Đã bật sẵn. Ở 0,1 giây, một nhân, 64 MB, mạng `r8`:
+
+| Trận | Bộ số mới | Bản trước (PR 73) |
+|---|---|---|
+| Gặp bản trước, luật thi đấu, 400 ván | 83-265-52 | |
+| Gặp bản trước, luật thường, 300 ván | 50-225-25 | |
+| Fairy-Stockfish, luật thi đấu, 200 ván | 26-84-90 | 21-75-104 |
+| Engine đối chứng, luật thi đấu, 200 ván | 2-55-143 | 0-46-154 |
+| Kỳ Tiên gặp người chắc tay, 200 ván | 53-137-10 | 45-143-12 (cùng loạt) |
+| Kỳ Tiên gặp người hay vội, 120 ván | 106-14-0 | 102-18-0 (cùng loạt) |
+
+Cách đo nhanh đã dùng, chỉ tốn vài giây mỗi bộ số: tỉ lệ nút mà nước đầu gây cắt ngay. Nó chỉ để sàng; `soil=2048,origin=2048` làm sâu thêm một
+lượt mà đấu lại thua 52-169-79.
+
 ### Mạng của đợt này
 
 8.000 nút mỗi nước, khai cuộc ngẫu nhiên, đấu với mạng trong ứng dụng:
@@ -909,6 +960,17 @@ mạng t1: không cách nào ra ngoài sai số, trừ `blur=2` kém hẳn (165-
 Thang sức cờ úp đo lại vì cùng số nút giờ mạnh hơn. Neo vào thang cũ bằng bốn trận cùng nấc (0, 400, 800, 1.200), rồi nối
 các nấc kề nhau. Người chơi giả vẫn dùng bản tính giá quân, 8 lần 40 ván, từ ván 21: Dễ 66–78%, Vừa 58–67%, Khó 46–51%,
 Thích nghi 60–70%.
+
+Các đợt sau n3 (chưa vào ứng dụng), 300 ván, 20.000 nút:
+
+| Mạng | Học gì | Gặp | Thắng-hòa-thua |
+| --- | --- | --- | --- |
+| n4 | tám đợt tự đấu của n3 | n3 | 162-14-124 |
+| n5x | tám đợt tự đấu của n4 | n4 | 151-19-130 |
+| n5 | như n5x, thêm thế ở cuối đường tính của mọi lượt | n4 | **74-13-213** |
+
+n5 hỏng vì lấy cả thế đang ăn quân dở: điểm của chúng là điểm sau khi ăn xong, mà mạng thì phải chấm lúc chưa ăn. `own` giờ chỉ giữ thế cuối
+đường tính nào mà nước hay nhất không ăn quân (tham số thứ ba là số nút để chấm thế ấy). Chưa đấu lại.
 
 ## Báo cáo ngoài đã đọc
 

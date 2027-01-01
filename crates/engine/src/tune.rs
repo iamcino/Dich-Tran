@@ -44,7 +44,7 @@ tune! {
     /// Tính cả chuỗi đổi quân thay vì chỉ xem ô có được giữ.
     swaps = 1, 0, 1;
     /// Điểm lịch sử của nước bắt quân, phần 1024.
-    taken = 692, 0, 2048;
+    taken = 1262, 0, 2048;
     /// Bỏ nước bắt lỗ hơn chừng này mỗi độ sâu.
     swap_take = 165, 0, 400;
     /// Bỏ nước yên tĩnh để mất hơn chừng này, nhân bình phương độ sâu.
@@ -52,40 +52,40 @@ tune! {
     /// Bảng chưa có nước thì tìm nông hơn một lượt, từ độ sâu này.
     no_hint = 6, 0, 10;
     /// Kéo dài nước hay hơn hẳn các nước khác, từ độ sâu này.
-    single = 0, 0, 12;
+    single = 7, 0, 12;
     /// Cách điểm trong bảng chừng này mỗi độ sâu, phần 16.
-    single_gap = 0, 8, 96;
+    single_gap = 49, 8, 96;
     /// Kéo dài thêm một lượt nữa khi cách hơn chừng này.
-    single_twice = 0, 0, 120;
+    single_twice = 16, 0, 120;
     /// Bảng giảm độ sâu mới: phần cố định, phần 1024.
-    late_base = 316, 0, 2048;
+    late_base = 366, 0, 2048;
     /// Bảng giảm độ sâu mới: hệ số của log nhân log, phần 1024. 0 là dùng bảng cũ.
-    late_slope = 60, 0, 1024;
+    late_slope = 79, 0, 1024;
     /// Giảm thêm khi thế không khá lên.
-    late_worse = 886, 0, 2048;
+    late_worse = 562, 0, 2048;
     /// Giảm bớt ở nhánh chính.
-    late_main = 482, 0, 2048;
+    late_main = 887, 0, 2048;
     /// Giảm thêm ở nút chờ bị cắt.
-    late_cut = 1388, 0, 3072;
+    late_cut = 1952, 0, 3072;
     /// Giảm thêm khi nước trong bảng là nước bắt quân.
-    late_take = 55, 0, 2048;
+    late_take = 290, 0, 2048;
     /// Điểm lịch sử ứng với một lượt.
-    late_history = 13747, 3000, 30000;
+    late_history = 17262, 3000, 30000;
     /// Giảm cả nước bắt quân, phần 1024 của mức giảm nước yên tĩnh.
-    late_captures = 0, 0, 1024;
+    late_captures = 610, 0, 1024;
     /// Biên bỏ sớm mỗi độ sâu. 0 là 80 như cũ.
-    margin = 72, 30, 160;
+    margin = 63, 30, 160;
     /// Độ sâu nhất được bỏ sớm.
     margin_depth = 4, 4, 12;
     /// Bớt biên khi thế đang khá lên.
     margin_better = 7, 0, 120;
     /// Biên bỏ nước yên tĩnh: phần cố định và phần theo độ sâu.
-    quiet_base = 147, 40, 300;
-    quiet_slope = 151, 40, 200;
+    quiet_base = 157, 40, 300;
+    quiet_slope = 69, 40, 200;
     /// Độ sâu nhất được bỏ nước yên tĩnh.
     quiet_depth = 8, 4, 12;
     /// Số nước yên tĩnh được thử, phần 16 của bình phương độ sâu.
-    quiet_count = 22, 6, 40;
+    quiet_count = 16, 6, 40;
     /// Bỏ nước yên tĩnh có lịch sử xấu hơn chừng này mỗi độ sâu.
     quiet_bad = 0, 0, 8000;
     /// Thế quá kém thì xét bắt quân rồi thôi, biên mỗi độ sâu.
@@ -99,12 +99,12 @@ tune! {
     /// Biên của bước xét bắt quân. 0 là 150 như cũ.
     take_margin = 112, 40, 300;
     /// Thưởng lịch sử: hệ số theo độ sâu và mức nhiều nhất. 0 là cách cũ.
-    praise = 386, 60, 400;
-    praise_most = 1748, 600, 4000;
+    praise = 390, 60, 400;
+    praise_most = 2245, 600, 4000;
     /// Chỉ kéo dài khi bị chiếu nếu độ sâu còn dưới số này. 0 là luôn kéo dài.
     check_depth = 0, 1, 20;
     /// Thưởng nước vừa đi khi không nước nào gỡ được, phần 1024 của mức thưởng thường.
-    blame = 1957, 0, 2048;
+    blame = 1445, 0, 2048;
     /// Cắt cả ở nhánh chính.
     prune_main = 0, 0, 1;
     /// Cắt theo độ sâu đã giảm thay vì độ sâu của nút.
@@ -116,7 +116,7 @@ tune! {
     /// Giảm độ sâu ngay từ nước thứ hai và độ sâu 2.
     late_first = 0, 0, 1;
     /// Giảm thêm khi các nước trước đều bị gỡ.
-    late_hopeless = 130, 0, 2048;
+    late_hopeless = 856, 0, 2048;
     /// Số nước đỡ chiếu được thử ở bước xét bắt quân. 0 là thử hết.
     evade = 0, 0, 10;
     /// Ghi điểm vào bảng cả khi nhánh có thế lặp, trừ chính điểm hòa vì lặp.
@@ -130,17 +130,17 @@ tune! {
     /// Độ sâu nông nhất được nhường lượt. 0 là 3 như cũ.
     pass_depth = 0, 1, 4;
     /// Nhớ nước hay cả theo nước đi trước đó bốn lượt, phần 1024.
-    follow_far = 176, 0, 1024;
+    follow_far = 204, 0, 1024;
     /// Nước giảm phải tìm lại thì thưởng hoặc phạt lịch sử theo kết quả, phần 1024.
-    praise_late = 1542, 0, 2048;
+    praise_late = 1330, 0, 2048;
     /// Thưởng nước yên tĩnh vừa đi theo mức điểm tĩnh khá lên, phần 16.
-    praise_gain = 51, 0, 200;
+    praise_gain = 56, 0, 200;
     /// Thử nước trong bảng trước khi sinh các nước còn lại.
     hint_first = 1, 0, 1;
     /// Chỉ xếp hạng nước yên tĩnh khi đã thử hết nước bắt quân có lời.
-    quiet_late = 0, 0, 1;
+    quiet_late = 1, 0, 1;
     /// Tìm lại sâu hơn một lượt khi nước giảm hóa ra hơn hẳn.
-    deeper = 40, 0, 150;
+    deeper = 11, 0, 150;
     /// Bảng có cận dưới hơn cửa sổ chừng này, nông hơn nhiều nhất bốn lượt, thì cắt luôn.
     near_sure = 0, 0, 600;
     /// Nút bị tìm nông đi từ chừng này lượt mà đối phương không khá lên thì tìm sâu lại một lượt.
@@ -153,6 +153,37 @@ tune! {
     late_unsure = 0, 0, 2048;
     /// Ở nhánh chính, có nước vượt cửa sổ rồi thì các nước sau tìm nông đi chừng này.
     raise_less = 0, 0, 3;
+    /// Bảng giữ điểm cũ của cùng thế khi nó sâu hơn từ chừng này lượt, chỉ đổi nước gợi ý.
+    table_keep = 0, 0, 12;
+    /// Bớt giảm độ sâu ở thế từng nằm trên nhánh chính, phần 1024 của một lượt.
+    near_main = 633, 0, 3072;
+    /// Thế từng nằm trên nhánh chính thì không cắt chỉ vì điểm tĩnh cao.
+    near_main_keep = 0, 0, 1;
+    /// Nhớ nước yên tĩnh hay theo cả ô đi lẫn ô đến, cộng phần 1024 này vào thứ hạng.
+    origin = 330, 0, 3072;
+    /// Điểm thưởng của nước hay bớt đi chừng này, để nút sát lá gần như không được lên tiếng.
+    praise_less = 56, 0, 1000;
+    /// Nhìn ô nào đang bị quân rẻ hơn ngó tới thay vì tính đổi quân từng ô: nhanh hơn, thô hơn.
+    glance = 1, 0, 1;
+    /// Nước vừa gây cắt ở nút bên cạnh, hay từng đáp lại đúng nước này, chỉ được cộng chừng này vào thứ
+    /// hạng thay vì luôn đứng trước mọi nước yên tĩnh khác. 0 là luôn đứng trước.
+    killer = 10398, 0, 40000;
+    /// Nước xếp sau mà nhìn hay thì được tìm sâu hơn nhiều nhất chừng này lượt, thay vì chỉ không bị giảm.
+    late_more = 0, 0, 2;
+    /// Nút chắc không nước nào vượt cửa sổ thì giảm thêm phần này, phần 1024, nút càng nông càng nhiều.
+    late_all = 745, 0, 2048;
+    /// Giảm thêm chừng này cho mỗi điểm mà điểm tĩnh còn kém cửa sổ, phần 1024 của một lượt.
+    late_far = 0, 0, 16;
+    /// Nút vượt cửa sổ thì kéo điểm về gần cửa sổ, nút càng nông càng kéo mạnh.
+    soften = 0, 0, 1;
+    /// Cắt vì điểm tĩnh cao thì chỉ nhận phần này của khoảng vượt, phần 1024. 0 là nhận cả.
+    margin_soft = 449, 0, 1024;
+    /// Hết độ sâu mà điểm tĩnh đã vượt cửa sổ thì cũng chỉ nhận phần này của khoảng vượt.
+    stand_soft = 891, 0, 1024;
+    /// Điểm tĩnh nhạt dần khi lâu không bắt quân: mất hẳn sau chừng này lượt. 0 là không.
+    stale = 0, 100, 1000;
+    /// Nước giảm độ sâu vượt cửa sổ mà chỉ hơn nước đang giữ chưa tới chừng này thì tìm lại nông hơn một lượt.
+    shallower = 0, 0, 60;
     /// Gài: phần trăm thời gian dành để tìm nước gài, sau khi đã tìm xong nước hay nhất. 0 là không
     /// gài. Xem `trap.rs`.
     trap = 0, 0, 40;
@@ -234,19 +265,19 @@ tune! {
     /// Mỗi quân mạnh đổi đi thì bên ở gốc kém chừng này điểm, để tránh đổi quân cho hết cờ.
     tension = 0, 0, 100;
     /// Nhớ nước hay theo cả chỗ đứng của Tốt, phần 1024.
-    soil = 0, 0, 2048;
+    soil = 135, 0, 2048;
     /// Quân đang bị dọa ăn thì nước chạy được thử sớm hơn, theo mỗi điểm sẽ mất.
-    flee = 0, 0, 60;
+    flee = 30, 0, 60;
     /// Nước yên tĩnh dọa bắt thêm quân thì thử sớm hơn, theo mỗi điểm sẽ được.
-    press = 0, 0, 60;
+    press = 19, 0, 60;
     /// Nước dọa bắt thêm quân thì giảm độ sâu ít hơn, tính bằng phần 1024 của một lượt.
     press_deep = 0, 0, 2048;
     /// 1 là không bỏ nước dọa bắt thêm quân ở độ sâu thấp.
     press_keep = 0, 0, 1;
     /// Nước yên tĩnh đi vào chỗ mất quân thì thử muộn hơn chừng này.
-    enter = 0, 0, 30000;
+    enter = 8652, 0, 30000;
     /// Nước yên tĩnh có thể chiếu thì thử sớm hơn chừng này.
-    give = 0, 0, 30000;
+    give = 113, 0, 30000;
 }
 
 impl Tune {

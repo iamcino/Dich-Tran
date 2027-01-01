@@ -6,9 +6,201 @@ use crate::eval::VALUE;
 
 type Board = [i8; 90];
 
-fn step(sq: usize, dr: i32, dc: i32) -> Option<usize> {
+const fn step(sq: usize, dr: i32, dc: i32) -> Option<usize> {
     let (row, col) = ((sq / 9) as i32 + dr, (sq % 9) as i32 + dc);
-    ((0..10).contains(&row) && (0..9).contains(&col)).then(|| (row * 9 + col) as usize)
+    if row < 0 || row > 9 || col < 0 || col > 8 {
+        return None;
+    }
+    Some((row * 9 + col) as usize)
+}
+
+/// Không có ô nào ở hướng này.
+const NONE: u8 = 90;
+
+const fn cell(sq: Option<usize>) -> u8 {
+    match sq {
+        Some(sq) => sq as u8,
+        None => NONE,
+    }
+}
+
+const SIDES: [(i32, i32); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+const CORNERS: [(i32, i32); 4] = [(-1, -1), (-1, 1), (1, -1), (1, 1)];
+
+/// Các ô thẳng hàng từ mỗi ô ra bốn phía của [`SIDES`], gần trước xa sau, hết thì là [`NONE`].
+static RAYS: [[[u8; 10]; 4]; 90] = {
+    let mut rays = [[[NONE; 10]; 4]; 90];
+    let mut sq = 0;
+    while sq < 90 {
+        let mut d = 0;
+        while d < 4 {
+            let (mut at, mut n) = (sq, 0);
+            while let Some(next) = step(at, SIDES[d].0, SIDES[d].1) {
+                rays[sq][d][n] = next as u8;
+                (at, n) = (next, n + 1);
+            }
+            d += 1;
+        }
+        sq += 1;
+    }
+    rays
+};
+
+/// Theo từng góc của [`CORNERS`]: ô chéo kề, hai ô mà con Mã đứng đó nhảy tới được qua ô chéo ấy, và ô
+/// mà con Tượng đứng đó nhảy tới được.
+static DIAGONALS: [[[u8; 4]; 4]; 90] = {
+    let mut all = [[[NONE; 4]; 4]; 90];
+    let mut sq = 0;
+    while sq < 90 {
+        let mut d = 0;
+        while d < 4 {
+            let (dr, dc) = CORNERS[d];
+            all[sq][d] = [
+                cell(step(sq, dr, dc)),
+                cell(step(sq, 2 * dr, dc)),
+                cell(step(sq, dr, 2 * dc)),
+                cell(step(sq, 2 * dr, 2 * dc)),
+            ];
+            d += 1;
+        }
+        sq += 1;
+    }
+    all
+};
+
+/// Theo từng phía của [`SIDES`]: chân Mã, rồi hai ô con Mã đứng ở đây nhảy tới qua chân ấy.
+static JUMPS: [[[u8; 3]; 4]; 90] = {
+    let mut all = [[[NONE; 3]; 4]; 90];
+    let mut sq = 0;
+    while sq < 90 {
+        let mut d = 0;
+        while d < 4 {
+            let (dr, dc) = SIDES[d];
+            all[sq][d] = [
+                cell(step(sq, dr, dc)),
+                cell(step(sq, 2 * dr - dc, 2 * dc - dr)),
+                cell(step(sq, 2 * dr + dc, 2 * dc + dr)),
+            ];
+            d += 1;
+        }
+        sq += 1;
+    }
+    all
+};
+
+/// Như [`RAYS`], mỗi tia là một tập ô.
+static LINES: [[u128; 4]; 91] = {
+    let mut lines = [[0; 4]; 91];
+    let mut sq = 0;
+    while sq < 90 {
+        let mut d = 0;
+        while d < 4 {
+            let mut n = 0;
+            while RAYS[sq][d][n] != NONE {
+                lines[sq][d] |= 1 << RAYS[sq][d][n];
+                n += 1;
+            }
+            d += 1;
+        }
+        sq += 1;
+    }
+    lines
+};
+
+/// Quân gần nhất theo hướng `side` trong `cells`, mọi quân đều nằm trên tia ấy. [`NONE`] khi không có.
+fn nearest(cells: u128, side: usize) -> usize {
+    if cells == 0 {
+        usize::from(NONE)
+    } else if side.is_multiple_of(2) {
+        127 - cells.leading_zeros() as usize
+    } else {
+        cells.trailing_zeros() as usize
+    }
+}
+
+/// Theo hướng `side` từ `sq`: các ô tới hết quân thứ nhất, rồi các ô sau đó tới hết quân thứ hai.
+fn spans(all: u128, sq: usize, side: usize) -> [u128; 2] {
+    let line = LINES[sq][side];
+    let past = LINES[nearest(line & all, side)][side];
+    let far = past & !LINES[nearest(past & all, side)][side];
+    [line & !past, far]
+}
+
+fn ray(sq: usize, side: usize) -> impl Iterator<Item = usize> {
+    RAYS[sq][side]
+        .iter()
+        .take_while(|&&next| next != NONE)
+        .map(|&next| usize::from(next))
+}
+
+/// Tập ô bắt được theo bậc quân bắt: Tốt, Sĩ Tượng, Mã Pháo, Xe, Tướng.
+pub(crate) type Reach = [u128; 5];
+
+/// `cells` là các ô có quân của `side`. Mọi ô mà chúng đang bắt được nếu có quân đối phương ở đó, mỗi ô một bit. Không xét ghim.
+pub(crate) fn reach(board: &Board, mut cells: u128, all: u128, side: i8) -> Reach {
+    let mut by = Reach::default();
+    let palace =
+        |sq: u8| sq != NONE && matches!(sq % 9, 3..=5) && if side > 0 { sq >= 63 } else { sq < 27 };
+    while cells != 0 {
+        let sq = cells.trailing_zeros() as usize;
+        cells &= cells - 1;
+        let kind = board[sq].unsigned_abs();
+        let into = &mut by[if kind == Piece::Soldier as u8 {
+            0
+        } else if kind == Piece::Advisor as u8 || kind == Piece::Elephant as u8 {
+            1
+        } else if kind == Piece::Chariot as u8 {
+            3
+        } else if kind == Piece::General as u8 {
+            4
+        } else {
+            2
+        }];
+        let mut add = |sq: u8| {
+            if sq != NONE {
+                *into |= 1 << sq;
+            }
+        };
+        if kind == Piece::Chariot as u8 || kind == Piece::Cannon as u8 {
+            let jump = usize::from(kind == Piece::Cannon as u8);
+            for d in 0..4 {
+                *into |= spans(all, sq, d)[jump];
+            }
+        } else if kind == Piece::Horse as u8 {
+            for [leg, a, b] in JUMPS[sq] {
+                if leg != NONE && board[usize::from(leg)] == 0 {
+                    add(a);
+                    add(b);
+                }
+            }
+        } else if kind == Piece::Soldier as u8 {
+            add(cell(step(sq, -i32::from(side), 0)));
+            if if side > 0 { sq < 45 } else { sq >= 45 } {
+                add(cell(step(sq, 0, -1)));
+                add(cell(step(sq, 0, 1)));
+            }
+        } else if kind == Piece::General as u8 {
+            for [next, ..] in RAYS[sq] {
+                if palace(next) {
+                    add(next);
+                }
+            }
+        } else if kind == Piece::Advisor as u8 {
+            for [next, ..] in DIAGONALS[sq] {
+                if palace(next) {
+                    add(next);
+                }
+            }
+        } else {
+            for [eye, _, _, next] in DIAGONALS[sq] {
+                let home = if side > 0 { next >= 45 } else { next < 45 };
+                if next != NONE && home && board[usize::from(eye)] == 0 {
+                    add(next);
+                }
+            }
+        }
+    }
+    by
 }
 
 /// Sau khi quân ở `from` bắt quân ở `to`, bên kia có quân nào bắt lại được không.
@@ -20,11 +212,10 @@ pub(crate) fn defended(board: &Board, from: usize, to: usize) -> bool {
     let palace = matches!(to % 9, 3..=5) && if them > 0 { to >= 63 } else { to < 27 };
     let home = if them > 0 { to >= 45 } else { to < 45 };
 
-    for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+    for d in 0..4 {
         let mut screens = 0;
-        let mut next = step(to, dr, dc);
         let mut near = true;
-        while let Some(sq) = next {
+        for sq in ray(to, d) {
             if at(sq) != 0 {
                 let hit = if screens == 0 {
                     is(sq, Piece::Chariot) || near && palace && is(sq, Piece::General)
@@ -40,7 +231,6 @@ pub(crate) fn defended(board: &Board, from: usize, to: usize) -> bool {
                 }
             }
             near = false;
-            next = step(sq, dr, dc);
         }
     }
     // Tốt Đỏ tiến về hàng nhỏ, nên giữ ô ngay trước mặt; qua sông thì giữ cả hai bên.
@@ -57,21 +247,19 @@ pub(crate) fn defended(board: &Board, from: usize, to: usize) -> bool {
     {
         return true;
     }
-    for (dr, dc) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
-        let Some(leg) = step(to, dr, dc) else {
+    let has = |sq: u8, piece: Piece| sq != NONE && is(usize::from(sq), piece);
+    for [leg, a, b, far] in DIAGONALS[to] {
+        if leg == NONE {
             continue;
-        };
-        if palace && is(leg, Piece::Advisor) {
+        }
+        if palace && has(leg, Piece::Advisor) {
             return true;
         }
         // Chân Mã nằm sát con Mã, mắt Tượng nằm giữa: nhìn từ `to` đều là ô chéo này.
-        if at(leg) == 0 {
-            let horses = [step(to, 2 * dr, dc), step(to, dr, 2 * dc)];
-            if horses.into_iter().flatten().any(|sq| is(sq, Piece::Horse))
-                || home && step(to, 2 * dr, 2 * dc).is_some_and(|sq| is(sq, Piece::Elephant))
-            {
-                return true;
-            }
+        if at(usize::from(leg)) == 0
+            && (has(a, Piece::Horse) || has(b, Piece::Horse) || home && has(far, Piece::Elephant))
+        {
+            return true;
         }
     }
     false
@@ -96,15 +284,10 @@ pub(crate) fn threat(board: &Board, from: usize, to: usize) -> i32 {
     let piece = board[from].unsigned_abs();
     if piece == Piece::Chariot as u8 || piece == Piece::Cannon as u8 {
         // Đi dọc theo một đường thì quân trên chính đường đó đã bị dọa từ trước.
-        let along = if from % 9 == to % 9 {
-            [(0, -1), (0, 1)]
-        } else {
-            [(-1, 0), (1, 0)]
-        };
-        for (dr, dc) in along {
+        let along = if from % 9 == to % 9 { [2, 3] } else { [0, 1] };
+        for d in along {
             let mut jump = piece == Piece::Cannon as u8;
-            let mut next = step(to, dr, dc);
-            while let Some(sq) = next {
+            for sq in ray(to, d) {
                 if at(sq) != 0 {
                     if !jump {
                         best = best.max(gain(sq));
@@ -112,15 +295,15 @@ pub(crate) fn threat(board: &Board, from: usize, to: usize) -> i32 {
                     }
                     jump = false;
                 }
-                next = step(sq, dr, dc);
             }
         }
     } else if piece == Piece::Horse as u8 {
-        for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-            if step(to, dr, dc).is_some_and(|leg| at(leg) == 0) {
-                for side in [-1, 1] {
-                    let sq = step(to, 2 * dr + side * dc, 2 * dc + side * dr);
-                    best = best.max(sq.map_or(0, gain));
+        for [leg, a, b] in JUMPS[to] {
+            if leg != NONE && at(usize::from(leg)) == 0 {
+                for sq in [a, b] {
+                    if sq != NONE {
+                        best = best.max(gain(usize::from(sq)));
+                    }
                 }
             }
         }
@@ -188,33 +371,32 @@ pub(crate) fn cheapest(board: &Board, to: usize, side: i8) -> Option<usize> {
         return soldier;
     }
     let mut horse = None;
-    for (dr, dc) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
-        let Some(leg) = step(to, dr, dc) else {
+    let has = |sq: u8, piece: Piece| sq != NONE && is(usize::from(sq), piece);
+    for [leg, a, b, far] in DIAGONALS[to] {
+        if leg == NONE {
             continue;
-        };
-        if palace && is(leg, Piece::Advisor) {
-            return Some(leg);
         }
-        if board[leg] == 0 {
-            if home
-                && let Some(sq) = step(to, 2 * dr, 2 * dc)
-                && is(sq, Piece::Elephant)
-            {
-                return Some(sq);
+        if palace && has(leg, Piece::Advisor) {
+            return Some(usize::from(leg));
+        }
+        if board[usize::from(leg)] == 0 {
+            if home && has(far, Piece::Elephant) {
+                return Some(usize::from(far));
             }
-            let near = [step(to, 2 * dr, dc), step(to, dr, 2 * dc)];
-            horse = horse.or(near.into_iter().flatten().find(|&sq| is(sq, Piece::Horse)));
+            if horse.is_none() {
+                let near = [a, b].into_iter().find(|&sq| has(sq, Piece::Horse));
+                horse = near.map(usize::from);
+            }
         }
     }
     if horse.is_some() {
         return horse;
     }
     let (mut chariot, mut general) = (None, None);
-    for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+    for d in 0..4 {
         let mut screens = 0;
-        let mut next = step(to, dr, dc);
         let mut near = true;
-        while let Some(sq) = next {
+        for sq in ray(to, d) {
             if board[sq] != 0 {
                 if screens == 0 {
                     if is(sq, Piece::Chariot) {
@@ -231,10 +413,70 @@ pub(crate) fn cheapest(board: &Board, to: usize, side: i8) -> Option<usize> {
                 screens += 1;
             }
             near = false;
-            next = step(sq, dr, dc);
         }
     }
     chariot.or(general)
+}
+
+/// Các ô mà một loại quân của mình đứng vào thì dọa bắt được quân có lời: lời nhiều, rồi lời ít.
+pub(crate) type Aims = [[u128; 2]; 8];
+
+/// Dọa bắt lời ít nhất chừng này mới đáng kể, và từ chừng nào thì là lời nhiều.
+const GAINS: [i32; 2] = [50, 250];
+
+/// `cells` là các ô có quân đối phương, `all` là mọi ô có quân, `held` là các ô họ đang giữ, `us` là phe mình. Nhìn trên bàn lúc
+/// chưa đi, và chỉ xét Xe, Pháo, Mã, Tốt.
+pub(crate) fn aims(board: &Board, mut cells: u128, all: u128, held: u128, us: i8) -> Aims {
+    let mut aims = Aims::default();
+    while cells != 0 {
+        let sq = cells.trailing_zeros() as usize;
+        cells &= cells - 1;
+        let kind = board[sq].unsigned_abs();
+        if kind == Piece::General as u8 {
+            continue;
+        }
+        let target = VALUE[usize::from(kind)];
+        let level = |own: Piece| {
+            let back = if held >> sq & 1 == 1 {
+                VALUE[own as usize]
+            } else {
+                0
+            };
+            let gain = target - back;
+            (gain >= GAINS[0]).then_some(usize::from(gain < GAINS[1]))
+        };
+        let [chariot, cannon] = [level(Piece::Chariot), level(Piece::Cannon)];
+        if chariot.is_some() || cannon.is_some() {
+            let (mut near, mut far) = (0u128, 0u128);
+            for d in 0..4 {
+                let [first, second] = spans(all, sq, d);
+                near |= first & !all;
+                far |= second & !all;
+            }
+            if let Some(level) = chariot {
+                aims[Piece::Chariot as usize][level] |= near;
+            }
+            if let Some(level) = cannon {
+                aims[Piece::Cannon as usize][level] |= far;
+            }
+        }
+        if let Some(level) = level(Piece::Horse) {
+            for [leg, a, b, _] in DIAGONALS[sq] {
+                if leg != NONE && board[usize::from(leg)] == 0 {
+                    aims[Piece::Horse as usize][level] |= 1 << a | 1 << b;
+                }
+            }
+        }
+        if let Some(level) = level(Piece::Soldier) {
+            let into = &mut aims[Piece::Soldier as usize][level];
+            let across = if us > 0 { sq < 45 } else { sq >= 45 };
+            *into |= 1 << cell(step(sq, i32::from(us), 0));
+            if across {
+                *into |= 1 << cell(step(sq, 0, -1)) | 1 << cell(step(sq, 0, 1));
+            }
+        }
+    }
+    aims
 }
 
 #[cfg(test)]
@@ -284,6 +526,46 @@ mod tests {
             pos.unmake();
         }
         best
+    }
+
+    #[test]
+    fn maps_agree_with_looking_at_one_square() {
+        let value = |cell: i8| VALUE[usize::from(cell.unsigned_abs())];
+        let mut aimed = 0;
+        for seed in 0..200 {
+            let terms = dt_rules::Terms::new(dt_rules::Ruleset::CasualV1, dt_rules::Pace::Standard);
+            let pos = opening(seed, 8 + (seed % 60) as usize, terms);
+            let (board, us) = (pos.board(), pos.turn().sign());
+            let [ours, theirs] = [pos.turn(), pos.turn().opposite()].map(|c| pos.cells_of(c));
+            let by = reach(board, theirs, ours | theirs, -us);
+            let held = by.iter().fold(0, |all, one| all | one);
+            for sq in (0..90).filter(|&sq| board[sq] * us > 0) {
+                let seen = cheapest(board, sq, -us);
+                assert_eq!(held >> sq & 1 == 1, seen.is_some(), "{sq} {}", pos.fen());
+            }
+            let aims = aims(board, theirs, ours | theirs, held, us);
+            for mv in pos.legal_moves() {
+                let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));
+                let kind = usize::from(board[from].unsigned_abs());
+                // Xe, Pháo rời chỗ có thể mở hay đóng đường, nên chỉ so Mã.
+                if board[to] != 0 || kind != Piece::Horse as usize {
+                    continue;
+                }
+                if aims[kind][0] >> to & 1 == 1 {
+                    let mut after = *board;
+                    (after[to], after[from]) = (after[from], 0);
+                    let all = (ours & !(1 << from) | 1 << to) | theirs;
+                    let hits = reach(&after, 1 << to, all, us)[2] & theirs;
+                    let most = (0..90)
+                        .filter(|sq| hits >> sq & 1 == 1)
+                        .map(|sq| value(board[sq]))
+                        .max();
+                    assert!(most >= Some(GAINS[1]), "{mv} {}", pos.fen());
+                    aimed += 1;
+                }
+            }
+        }
+        assert!(aimed > 20, "{aimed}");
     }
 
     #[test]

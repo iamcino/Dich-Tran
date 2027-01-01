@@ -413,6 +413,11 @@ impl Position {
         });
     }
 
+    /// Mọi ô có quân của `color`, mỗi ô một bit theo số ô.
+    pub fn cells_of(&self, color: Color) -> u128 {
+        self.sides[color as usize]
+    }
+
     fn own(&self) -> u128 {
         self.sides[self.turn as usize]
     }
