@@ -51,12 +51,30 @@ tune! {
     swap_quiet = 19, 0, 120;
     /// Bảng chưa có nước thì tìm nông hơn một lượt, từ độ sâu này.
     no_hint = 6, 0, 10;
+    /// Nước đầu tiên ở nút chờ bị cắt mà bảng không gợi ý thì tìm nông hơn một lượt, từ độ sâu này.
+    first_less = 0, 2, 8;
     /// Kéo dài nước hay hơn hẳn các nước khác, từ độ sâu này.
     single = 7, 0, 12;
     /// Cách điểm trong bảng chừng này mỗi độ sâu, phần 16.
     single_gap = 49, 8, 96;
     /// Kéo dài thêm một lượt nữa khi cách hơn chừng này.
     single_twice = 16, 0, 120;
+    /// Cách hơn nữa chừng này thì kéo dài ba lượt. 0 là không.
+    single_thrice = 0, 0, 300;
+    /// Có nước hơn hẳn thì cả nút cũng được tìm sâu thêm chừng này lượt.
+    single_node = 0, 0, 1;
+    /// 1 là bỏ nước trong bảng đi mà vẫn vượt cửa sổ thì cắt luôn.
+    single_cut = 0, 0, 1;
+    /// Nước trong bảng không hơn hẳn mà vượt cửa sổ thì tìm nông đi chừng này lượt.
+    single_less = 1, 0, 3;
+    /// 1 là ở nút chờ bị cắt thì cũng tìm nông đi như vậy.
+    single_less_cut = 0, 0, 1;
+    /// 1 là từ độ sâu 5 chỉ bỏ sớm khi bảng không có nước yên tĩnh nào hay ở đây.
+    margin_hint = 0, 0, 1;
+    /// 1 là ở độ sâu nhỏ, chỉ dùng điểm trong bảng khi nó hợp với điều nút này đang chờ.
+    table_side = 0, 0, 1;
+    /// Như `late_history`, dùng khi `prune_reduced`.
+    prune_history = 12_000, 1_000, 40_000;
     /// Bảng giảm độ sâu mới: phần cố định, phần 1024.
     late_base = 366, 0, 2048;
     /// Bảng giảm độ sâu mới: hệ số của log nhân log, phần 1024. 0 là dùng bảng cũ.
@@ -76,7 +94,7 @@ tune! {
     /// Biên bỏ sớm mỗi độ sâu. 0 là 80 như cũ.
     margin = 63, 30, 160;
     /// Độ sâu nhất được bỏ sớm.
-    margin_depth = 4, 4, 12;
+    margin_depth = 4, 4, 20;
     /// Bớt biên khi thế đang khá lên.
     margin_better = 7, 0, 120;
     /// Biên bỏ nước yên tĩnh: phần cố định và phần theo độ sâu.

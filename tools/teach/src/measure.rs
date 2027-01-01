@@ -79,7 +79,7 @@ struct Totals {
     depths: [u64; 2],
 }
 
-/// `limit` như `100ms` hay `1000ms@wxf`. Kết quả nhìn từ bên `ours`. `log` nhận từng ván, cùng dạng với `duel`
+/// `limit` như `100ms`, `1000ms@wxf`, hay `20000@wxf` để tính theo số nút. Kết quả nhìn từ bên `ours`. `log` nhận từng ván, cùng dạng với `duel`
 /// nhưng không ghi điểm của bên nào.
 pub fn run(
     limit: &str,
@@ -95,7 +95,10 @@ pub fn run(
         Some(time) => (time, Ruleset::Wxf2018),
         None => (limit, Ruleset::CasualV1),
     };
-    let time: u64 = time.strip_suffix("ms").ok_or("giờ như 100ms")?.parse()?;
+    let pace = match time.strip_suffix("ms") {
+        Some(time) => format!("movetime {}", time.parse::<u64>()?),
+        None => format!("nodes {}", time.parse::<u64>()?),
+    };
     let terms = Terms::new(rules, Pace::Standard);
     let (threads, hash): (usize, usize) = (threads.parse()?, hash.parse()?);
     let text = fs::read_to_string(file)?;
@@ -149,7 +152,7 @@ pub fn run(
                 let moves: Vec<Move> = pos.moves().collect();
                 let started = Instant::now();
                 let answer = seats[who]
-                    .think(fen, &moves, &format!("movetime {time}"))
+                    .think(fen, &moves, &pace)
                     .map_err(|e| e.to_string())?;
                 got.spent[who] += started.elapsed();
                 got.moves[who] += 1;

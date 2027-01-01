@@ -1569,6 +1569,7 @@ impl<'a> Run<'a> {
             && (i32::from(known.depth) == depth
                 || i32::from(known.depth) > depth && !options.same_depth_only)
             && let Some(score) = usable(&known, alpha, beta, ply)
+            && (tune.table_side == 0 || depth > 4 || cut == (score >= beta))
         {
             if tune.praise_known > 0
                 && score >= beta
@@ -1657,7 +1658,13 @@ impl<'a> Run<'a> {
                 (3, 110)
             };
             let less = if improving { tune.margin_better } else { 0 };
-            if depth <= deepest {
+            // Bảng nói nước hay ở đây là nước yên tĩnh thì điểm tĩnh cao chưa chắc đã giữ được.
+            let calm = tune.margin_hint == 0
+                || depth <= 4
+                || known
+                    .and_then(|known| known.mv())
+                    .is_none_or(|mv| self.pos.board()[usize::from(mv.to())] != 0);
+            if depth <= deepest && calm {
                 let score = guess.unwrap_or_else(|| self.static_score());
                 if score - step * depth + less >= beta
                     && score >= beta
@@ -1777,16 +1784,32 @@ impl<'a> Run<'a> {
                     {
                         extra = 2;
                         self.doubled[ply + 1] = self.doubled[ply] + 1;
+                        if tune.single_thrice > 0 && value.score < target - tune.single_thrice {
+                            extra = 3;
+                        }
                     }
+                } else if tune.single_cut > 0
+                    && narrow
+                    && value.score >= beta
+                    && value.score.abs() < MATE_BOUND
+                {
+                    // Bỏ nước hay nhất đi mà vẫn vượt cửa sổ thì nhiều nước cùng vượt.
+                    return value;
                 } else if narrow && target >= beta {
                     return Value {
                         score: target,
                         ..value
                     };
-                } else if score >= beta {
-                    extra = -1;
+                } else if score >= beta || tune.single_less_cut > 0 && cut {
+                    extra = -tune.single_less;
                 }
             }
+        }
+
+        // Nước hơn hẳn đã được kéo dài riêng; các nước còn lại cũng được nhìn sâu thêm.
+        if extra > 0 {
+            depth += tune.single_node;
+            extra -= tune.single_node;
         }
 
         let only = self.only.filter(|_| ply == 0);
@@ -1892,8 +1915,11 @@ impl<'a> Run<'a> {
             // Độ sâu mà nước này sẽ thật sự được tìm, khi cắt theo độ sâu đã giảm.
             let left = if tune.prune_reduced > 0 && quiet && may_skip {
                 let logs = log2(depth as usize) * log2(index + 1) / 1024;
-                let less = tune.late_base + logs * tune.late_slope / 1024
-                    - rank.clamp(-50_000, 50_000) * 1024 / tune.late_history.max(1_000);
+                let less = tune.late_base
+                    + logs * tune.late_slope / 1024
+                    + if improving { 0 } else { tune.late_worse }
+                    - if main { tune.near_main } else { 0 }
+                    - rank.clamp(-50_000, 50_000) * 1024 / tune.prune_history.max(1_000);
                 (depth - 1 - less / 1024).clamp(0, depth)
             } else {
                 depth
@@ -1952,8 +1978,17 @@ impl<'a> Run<'a> {
                 continue;
             }
             let next = depth - 1 + if Some(mv) == hint { extra } else { 0 };
+            let next = next.max(0);
             let mut value;
             if index == 0 || !options.pvs || best == -INFINITY {
+                // Chưa có gì cho thấy nước đầu tiên ở nút chờ bị cắt là hay thì cũng chỉ nhìn nông hơn.
+                let doubtful = tune.first_less > 0
+                    && narrow
+                    && cut
+                    && !check
+                    && Some(mv) != hint
+                    && depth >= tune.first_less;
+                let next = (next - i32::from(doubtful)).max(0);
                 value = self.child(next, alpha, beta, ply, narrow && !cut);
             } else {
                 let less = if tune.late_slope > 0 {
