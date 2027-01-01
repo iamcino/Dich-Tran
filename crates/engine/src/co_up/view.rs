@@ -58,6 +58,7 @@ static KEYS: LazyLock<Keys> = LazyLock::new(|| {
 #[derive(Clone, Copy)]
 pub(super) struct Past {
     key: u64,
+    parts: [u64; 2],
     pub(super) mv: Move,
     pub(super) moved: i8,
     /// Quân đứng ở ô đến sau nước này.
@@ -84,6 +85,8 @@ pub struct View {
     /// Điểm các quân đã rõ, dương nghiêng Đỏ.
     pub(super) score: i32,
     key: u64,
+    /// Khóa của riêng quân mỗi bên, Đỏ trước.
+    pub(super) parts: [u64; 2],
     pub(super) past: Vec<Past>,
     weights: Weights,
 }
@@ -116,6 +119,7 @@ impl View {
             slides: 0,
             score: 0,
             key: 0,
+            parts: [0; 2],
             past: Vec::with_capacity(256),
             weights: super::eval::WEIGHTS,
         };
@@ -148,6 +152,10 @@ impl View {
         self.key = cells
             .clone()
             .fold(0, |k, (sq, &c)| k ^ keys.cells[code(c)][sq]);
+        self.parts = [1, -1].map(|side| {
+            let own = cells.clone().filter(|&(_, &c)| c * side > 0);
+            own.fold(0, |k, (sq, &c)| k ^ keys.cells[code(c)][sq])
+        });
         for (side, pool) in self.unseen.iter().enumerate() {
             for (kind, &count) in pool.iter().enumerate() {
                 self.key ^= keys.unseen[side][kind][usize::from(count)];
@@ -228,6 +236,7 @@ impl View {
         let now = if shown != 0 { shown } else { moved };
         self.past.push(Past {
             key: self.key,
+            parts: self.parts,
             mv,
             moved,
             now,
@@ -247,6 +256,10 @@ impl View {
             ^ keys.cells[code(captured)][to]
             ^ keys.cells[code(now)][to]
             ^ keys.turn;
+        self.parts[us] ^= keys.cells[code(moved)][from] ^ keys.cells[code(now)][to];
+        if captured != 0 {
+            self.parts[1 - us] ^= keys.cells[code(captured)][to];
+        }
         self.score += self.weights.cell(now, to)
             - self.weights.cell(moved, from)
             - self.weights.cell(captured, to);
@@ -277,6 +290,7 @@ impl View {
         self.board[usize::from(past.mv.to())] = past.captured;
         self.turn = self.turn.opposite();
         self.key = past.key;
+        self.parts = past.parts;
         self.unseen = past.unseen;
         self.generals = past.generals;
         self.quiet = past.quiet;

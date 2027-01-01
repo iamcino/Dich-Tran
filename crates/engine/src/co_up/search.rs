@@ -113,6 +113,20 @@ knobs! {
     spare = 311, 30, 500;
     /// Ăn quân rẻ hơn quân đi quá chừng này mà có quân giữ thì là ăn lỗ.
     risk = 36, 0, 300;
+    /// Bù điểm tĩnh theo quân của từng bên, phần 1024. 0 là tắt.
+    fix_side = 0, 0, 2048;
+    /// Bù điểm tĩnh theo nước vừa đi.
+    fix_last = 0, 0, 2048;
+    /// Kéo dài nước hay hơn hẳn các nước khác, từ độ sâu này. 0 là tắt.
+    single = 0, 0, 12;
+    /// Hơn hẳn là cách chừng này mỗi độ sâu, phần 16.
+    single_gap = 48, 8, 200;
+    /// Kéo dài thêm một lượt nữa khi cách hơn chừng này.
+    single_twice = 30, 0, 200;
+    /// Nước vừa đi mà đối phương không gỡ được thì được thưởng, phần 1024 của mức thưởng thường. 0 là tắt.
+    blame = 0, 0, 2048;
+    /// 1 là dùng bảng cả khi chỉ còn xét bắt quân.
+    table_deep = 0, 0, 1;
     /// Nửa bề rộng cửa sổ đầu tiên ở gốc.
     window = 115, 8, 120;
 }
@@ -230,6 +244,7 @@ impl Searcher {
             killers: [[None; 2]; DEEPEST + 2],
             memory,
             guesses: [0; DEEPEST + 2],
+            without: [None; DEEPEST + 2],
             buffers: vec![Vec::new(); DEEPEST + 2],
         };
         let mut memory = std::mem::take(&mut self.memory);
@@ -269,15 +284,24 @@ struct Memory {
     plain: Vec<i16>,
     /// Theo nước đi trước, rồi quân và ô đến.
     follow: Vec<i16>,
+    /// Điểm tĩnh thường sai bao nhiêu, theo bên đến lượt rồi quân của Đỏ, quân của Đen, nước vừa đi.
+    fixes: Vec<i16>,
 }
+
+/// Số chỗ của mỗi phần trong `fixes`.
+const FIXES: usize = 1 << 14;
+/// Giá trị lớn nhất trong `fixes`, bằng 64 điểm.
+const FIX_MOST: i32 = 8_192;
 
 impl Memory {
     /// Sẵn sàng cho lần tìm mới với `knobs`.
     fn renew(&mut self, knobs: &Knobs) {
+        let fixing = knobs.fix_side + knobs.fix_last > 0;
         let paired = knobs.follow_one > 0 || knobs.follow_two > 0;
         for (part, size) in [
             (&mut self.plain, SLOTS),
             (&mut self.follow, if paired { SLOTS * SLOTS } else { 0 }),
+            (&mut self.fixes, if fixing { 6 * FIXES } else { 0 }),
         ] {
             if part.len() != size || knobs.keep == 0 {
                 *part = vec![0; size];
@@ -289,10 +313,10 @@ impl Memory {
     }
 }
 
-/// Dời `score` về phía `bonus`, không bao giờ quá 16.384.
-fn nudge(score: &mut i16, bonus: i32) {
+/// Dời `score` về phía `bonus`, không bao giờ quá `most`.
+fn nudge(score: &mut i16, bonus: i32, most: i32) {
     let old = i32::from(*score);
-    *score = (old + bonus - old * bonus.abs() / 16_384) as i16;
+    *score = (old + bonus - old * bonus.abs() / most) as i16;
 }
 
 /// Báo cho luồng phụ dừng khi luồng chính xong.
@@ -327,6 +351,8 @@ struct Run<'a> {
     memory: Memory,
     /// Điểm tĩnh ở từng lượt của đường đang xét.
     guesses: [i32; DEEPEST + 2],
+    /// Nước không được xét ở nút này, khi đang hỏi nó có hơn hẳn các nước khác không.
+    without: [Option<Move>; DEEPEST + 2],
     buffers: Vec<Vec<(i32, Move)>>,
 }
 
@@ -435,8 +461,10 @@ impl Run<'_> {
         let narrow = beta - alpha == 1;
         let key = self.view.key();
         let known = self.table.get(key);
+        let without = self.without[ply];
         if let Some(known) = known
             && ply > 0
+            && without.is_none()
             && narrow
             && i32::from(known.depth) >= depth
         {
@@ -457,7 +485,7 @@ impl Run<'_> {
         let worse = ply >= 2 && guess < self.guesses[ply - 2];
         let hopeless = hint.is_none() && self.knobs.hintless > 0 && depth >= self.knobs.hintless;
         let depth = depth - i32::from(hopeless);
-        if narrow && !check && ply > 0 && beta.abs() < WIN_BOUND {
+        if narrow && !check && ply > 0 && beta.abs() < WIN_BOUND && without.is_none() {
             if self.knobs.margin > 0
                 && depth <= self.knobs.margin_depth
                 && guess - self.knobs.margin * depth >= beta
@@ -487,6 +515,38 @@ impl Run<'_> {
             }
         }
 
+        // Nước trong bảng hơn hẳn mọi nước khác thì đáng xem kỹ hơn.
+        let mut extra = 0;
+        if self.knobs.single > 0
+            && depth >= self.knobs.single
+            && ply > 0
+            && without.is_none()
+            && hint.is_some()
+            && let Some(known) = known
+            && matches!(known.bound, Bound::Lower | Bound::Exact)
+            && i32::from(known.depth) >= depth - 3
+        {
+            let score = from_table(known.score, ply);
+            if score.abs() < WIN_BOUND {
+                let target = score - self.knobs.single_gap * depth / 16;
+                self.without[ply] = hint;
+                let value = self.node((depth - 1) / 2, target - 1, target, ply, passed);
+                self.without[ply] = None;
+                if self.stopped {
+                    return 0;
+                }
+                if value < target {
+                    extra = 1 + i32::from(
+                        self.knobs.single_twice > 0 && value < target - self.knobs.single_twice,
+                    );
+                } else if narrow && target >= beta {
+                    return target;
+                } else if score >= beta {
+                    extra = -1;
+                }
+            }
+        }
+
         let mut moves = std::mem::take(&mut self.buffers[ply]);
         self.rank(ply, hint, false, passed, &mut moves);
         if let Some(only) = self.only.filter(|_| ply == 0) {
@@ -497,6 +557,9 @@ impl Run<'_> {
         for index in 0..moves.len() {
             pull_best(&mut moves[index..]);
             let (rank, mv) = moves[index];
+            if Some(mv) == without {
+                continue;
+            }
             let flips = self.view.flips(mv);
             let quiet = self.view.board[usize::from(mv.to())] == 0;
             if narrow && quiet && !check && ply > 0 && best > -WIN_BOUND && depth <= 6 {
@@ -514,7 +577,7 @@ impl Run<'_> {
             }
             tried += 1;
             let checks = self.view.settle();
-            let next = depth - 1;
+            let next = depth - 1 + if Some(mv) == hint { extra } else { 0 };
             let mut less = 0;
             if self.knobs.reductions > 0 && depth >= 3 && tried > 3 && quiet && !check && !checks {
                 less = match self.knobs.slope {
@@ -576,9 +639,32 @@ impl Run<'_> {
         if self.stopped {
             return 0;
         }
+        if without.is_some() {
+            return if best_move.is_some() {
+                best
+            } else {
+                first_alpha
+            };
+        }
         let Some(best_move) = best_move else {
             return ply as i32 - WIN;
         };
+        // Không nước nào gỡ được, nên nước yên tĩnh đối phương vừa đi là nước hay.
+        if self.knobs.blame > 0 && best <= first_alpha && !passed && ply > 0 {
+            self.credit_last(depth);
+        }
+        if !self.memory.fixes.is_empty()
+            && !check
+            && best.abs() < WIN_BOUND
+            && self.view.board[usize::from(best_move.to())] == 0
+            && !(best >= beta && best <= guess)
+            && !(best <= first_alpha && best >= guess)
+        {
+            let bonus = ((best - guess) * depth * 2).clamp(-FIX_MOST / 4, FIX_MOST / 4);
+            for slot in self.fix_slots() {
+                nudge(&mut self.memory.fixes[slot], bonus, FIX_MOST);
+            }
+        }
         let bound = if best >= beta {
             Bound::Lower
         } else if best > first_alpha {
@@ -662,6 +748,21 @@ impl Run<'_> {
                 self.peeked = Some(self.view.clone());
             }
         }
+        if self.knobs.table_deep > 0
+            && beta - alpha == 1
+            && let Some(known) = self.table.get(self.view.key())
+        {
+            let score = from_table(known.score, ply);
+            let usable = match known.bound {
+                Bound::Order => false,
+                Bound::Exact => true,
+                Bound::Lower => score >= beta,
+                Bound::Upper => score <= alpha,
+            };
+            if usable {
+                return score;
+            }
+        }
         if !check || run > 6 {
             best = self.evaluate();
             if best >= beta || ply > DEEPEST || run > 8 {
@@ -718,9 +819,46 @@ impl Run<'_> {
 
     fn evaluate(&mut self) -> i32 {
         let plain = self.view.evaluate();
-        match self.net {
+        let score = match self.net {
             Some(net) => plain + self.eye.correction(net, &self.view),
             None => plain,
+        };
+        if self.memory.fixes.is_empty() {
+            return score;
+        }
+        let [red, black, last] = self
+            .fix_slots()
+            .map(|slot| i32::from(self.memory.fixes[slot]));
+        let fix = (red + black) * self.knobs.fix_side + last * self.knobs.fix_last;
+        score + fix / (1 << 17)
+    }
+
+    /// Chỗ trong `fixes` của thế đang xét.
+    fn fix_slots(&self) -> [usize; 3] {
+        let view = &self.view;
+        let last = view.past.last();
+        let last = last.map_or(0, |past| code(past.now) * 90 + usize::from(past.mv.to()));
+        let part = |side: usize| view.parts[side] as usize % FIXES;
+        let parts = [part(0), part(1), last];
+        std::array::from_fn(|i| (i * 2 + view.turn as usize) * FIXES + parts[i])
+    }
+
+    /// Thưởng nước yên tĩnh vừa đi, như khi nó gây cắt ở nút trước.
+    fn credit_last(&mut self, depth: i32) {
+        let past = &self.view.past;
+        let Some(last) = past.last().filter(|last| last.captured == 0) else {
+            return;
+        };
+        let bonus = (depth * depth * self.knobs.praise).min(1_600) * self.knobs.blame / 1024;
+        let slot = code(last.moved) * 90 + usize::from(last.mv.to());
+        nudge(&mut self.memory.plain[slot], bonus, 16_384);
+        for (back, share) in [(2, self.knobs.follow_one), (3, self.knobs.follow_two)] {
+            if share > 0
+                && let Some(before) = past.len().checked_sub(back).map(|at| &past[at])
+            {
+                let at = (code(before.now) * 90 + usize::from(before.mv.to())) * SLOTS + slot;
+                nudge(&mut self.memory.follow[at], bonus, 16_384);
+            }
         }
     }
 
@@ -827,9 +965,9 @@ impl Run<'_> {
             let board = &self.view.board;
             if board[usize::from(mv.to())] == 0 {
                 let slot = code(board[usize::from(mv.from())]) * 90 + usize::from(mv.to());
-                nudge(&mut self.memory.plain[slot], bonus);
+                nudge(&mut self.memory.plain[slot], bonus, 16_384);
                 for before in befores.iter().flatten() {
-                    nudge(&mut self.memory.follow[before + slot], bonus);
+                    nudge(&mut self.memory.follow[before + slot], bonus, 16_384);
                 }
             }
         }
