@@ -14,6 +14,8 @@ use crate::{
 const MOST: f32 = 3.8;
 /// Như trên, cho lớp ra.
 const OUTPUT_LIMIT: f32 = OUTPUT_MOST as f32 / QB as f32;
+/// Như trên, cho các hàng của `marks.rs`, vừa số 8 bit.
+const MARK_LIMIT: f32 = 127.0 / QA as f32;
 const WEIGHTS: usize = LAST + STAGES;
 const BIAS: usize = GROUPS * INPUTS * HIDDEN;
 const OUTPUT: usize = BIAS + HIDDEN;
@@ -231,7 +233,10 @@ fn round(weights: &[f32]) -> Net {
         bias: hidden(&weights[BIAS..OUTPUT]).try_into().expect("đủ số"),
         output,
         output_bias: std::array::from_fn(|i| (weights[LAST + i] * (QA * QB) as f32).round() as i32),
-        marks: hidden(&weights[WEIGHTS..]),
+        marks: weights[WEIGHTS..]
+            .iter()
+            .map(|w| whole(w, QA, 127.0) as i8)
+            .collect(),
     }
 }
 
@@ -328,7 +333,7 @@ pub fn fit(
                 *w = w.clamp(-MOST, MOST);
             }
             for w in &mut weights[WEIGHTS..] {
-                *w = w.clamp(-MOST, MOST);
+                *w = w.clamp(-MARK_LIMIT, MARK_LIMIT);
             }
             for w in &mut weights[OUTPUT..LAST] {
                 *w = w.clamp(-OUTPUT_LIMIT, OUTPUT_LIMIT);
@@ -347,5 +352,50 @@ pub fn fit(
         net: round(&best.1),
         last: round(&weights),
         held_out,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dt_rules::Position;
+
+    use super::*;
+
+    #[test]
+    fn a_network_learns_from_marks_and_plays_the_same_in_whole_numbers() {
+        // Cùng một bàn nhưng điểm theo việc Xe Đỏ có đang bị ngó hay không.
+        let samples: Vec<Sample> = (0..400)
+            .map(|i| {
+                let fen = if i % 2 == 0 {
+                    "3k5/9/9/9/9/9/4R4/9/r8/5K3 w - - 0 1"
+                } else {
+                    "3k5/9/9/9/9/9/4R4/4r4/9/5K3 w - - 0 1"
+                };
+                let pos = Position::from_fen(fen).expect("thế đúng luật");
+                Sample {
+                    board: *pos.board(),
+                    red_to_move: true,
+                    score: if i % 2 == 0 { 300 } else { -300 },
+                    result: 1,
+                }
+            })
+            .collect();
+        let recipe = Recipe {
+            epochs: 40,
+            batch: 64,
+            threads: 1,
+            marks: true,
+            ..Recipe::default()
+        };
+        let done = fit(None, &samples, recipe, |_, _| true);
+        assert!(done.net.marks.iter().any(|&w| w != 0));
+        assert!(done.held_out[40] < done.held_out[0] / 4.0);
+        let weights = start(Some(&done.net), &recipe);
+        for sample in &samples[..2] {
+            let row = row(sample, &recipe, false);
+            let pos = Position::from_board(sample.board, dt_rules::Color::Red);
+            let whole = done.net.evaluate(&pos.expect("thế đúng luật")) as f32;
+            assert!((forward(&weights, &row).1 - whole).abs() < 3.0);
+        }
     }
 }

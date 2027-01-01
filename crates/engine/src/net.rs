@@ -81,7 +81,7 @@ pub struct Net {
     pub(crate) output: Vec<i16>,
     pub(crate) output_bias: [i32; STAGES],
     /// `MARKS` hàng cho các đầu vào của `marks.rs`, hoặc rỗng khi mạng không dùng chúng.
-    pub(crate) marks: Vec<i16>,
+    pub(crate) marks: Vec<i8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,25 +129,19 @@ impl Net {
         let weights = input.iter().chain(&self.bias).chain(&self.output);
         bytes.extend(weights.flat_map(|w| w.to_le_bytes()));
         bytes.extend(self.output_bias.iter().flat_map(|b| b.to_le_bytes()));
-        bytes.extend(self.marks.iter().flat_map(|w| w.to_le_bytes()));
+        bytes.extend(self.marks.iter().map(|&w| w as u8));
         bytes
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, BadNet> {
         if let Some(body) = bytes.strip_prefix(MARKED) {
-            if bytes.len() != file_bytes(GROUPS) + MARKS * SPAN * 2 {
+            if bytes.len() != file_bytes(GROUPS) + MARKS * SPAN {
                 return Err(BadNet("tệp mạng thiếu hoặc thừa dữ liệu"));
             }
             let (plain, marks) = body.split_at(file_bytes(GROUPS) - MANY.len());
             let mut net = Self::from_bytes(&[MANY, plain].concat())?;
-            net.marks = marks
-                .chunks_exact(2)
-                .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
-                .collect();
-            // Cộng đủ 32 quân vẫn phải vừa số 16 bit.
-            if net.marks.iter().any(|w| w.unsigned_abs() > 1_000) {
-                return Err(BadNet("trọng số quá lớn"));
-            }
+            // Số 8 bit nên cộng đủ 32 quân vẫn vừa số 16 bit.
+            net.marks = marks.iter().map(|&w| w as i8).collect();
             return Ok(net);
         }
         let (groups, body) = match (bytes.strip_prefix(ONE), bytes.strip_prefix(MANY)) {
@@ -207,7 +201,7 @@ impl Net {
     }
 
     /// Hàng của đầu vào `index` trong [`Net::marks`].
-    pub(crate) fn mark(&self, index: usize) -> &[i16; SPAN] {
+    pub(crate) fn mark(&self, index: usize) -> &[i8; SPAN] {
         let row = &self.marks[index * SPAN..][..SPAN];
         row.try_into().expect("đúng một hàng")
     }
@@ -357,7 +351,7 @@ mod wide {
 
     /// Cùng mã với [`super::gather_rows`].
     #[target_feature(enable = "avx2")]
-    pub fn gather(sums: &mut [i16; SPAN], more: &[&[i16; SPAN]], less: &[&[i16; SPAN]]) {
+    pub fn gather(sums: &mut [i16; SPAN], more: &[&[i8; SPAN]], less: &[&[i8; SPAN]]) {
         super::gather_rows(sums, more, less);
     }
 
@@ -465,7 +459,7 @@ fn join_rows(one: &[i16; SPAN], two: &[i16; SPAN]) -> [i16; SPAN] {
 
 /// Cộng mọi hàng trong `more` và bớt mọi hàng trong `less`, mỗi đoạn của `sums` chỉ đọc ghi một lần.
 #[allow(unsafe_code)]
-pub(crate) fn gather(sums: &mut [i16; SPAN], more: &[&[i16; SPAN]], less: &[&[i16; SPAN]]) {
+pub(crate) fn gather(sums: &mut [i16; SPAN], more: &[&[i8; SPAN]], less: &[&[i8; SPAN]]) {
     #[cfg(target_arch = "x86_64")]
     if is_x86_feature_detected!("avx2") {
         // SAFETY: vừa kiểm tra máy có AVX2.
@@ -475,7 +469,7 @@ pub(crate) fn gather(sums: &mut [i16; SPAN], more: &[&[i16; SPAN]], less: &[&[i1
 }
 
 #[inline(always)]
-fn gather_rows(sums: &mut [i16; SPAN], more: &[&[i16; SPAN]], less: &[&[i16; SPAN]]) {
+fn gather_rows(sums: &mut [i16; SPAN], more: &[&[i8; SPAN]], less: &[&[i8; SPAN]]) {
     const PART: usize = 128;
     for (at, sums) in sums.as_chunks_mut::<PART>().0.iter_mut().enumerate() {
         let mut part = *sums;
@@ -483,13 +477,13 @@ fn gather_rows(sums: &mut [i16; SPAN], more: &[&[i16; SPAN]], less: &[&[i16; SPA
             let row = &row.as_chunks::<PART>().0[at];
             part.iter_mut()
                 .zip(row)
-                .for_each(|(s, w)| *s = s.wrapping_add(*w));
+                .for_each(|(s, w)| *s = s.wrapping_add(i16::from(*w)));
         }
         for row in less {
             let row = &row.as_chunks::<PART>().0[at];
             part.iter_mut()
                 .zip(row)
-                .for_each(|(s, w)| *s = s.wrapping_sub(*w));
+                .for_each(|(s, w)| *s = s.wrapping_sub(i16::from(*w)));
         }
         *sums = part;
     }
@@ -658,6 +652,26 @@ mod tests {
             pos.make(moves[below(moves.len())]);
         }
         assert!(Net::from_bytes(&narrow[..narrow.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn a_network_with_marks_reads_back_whole() {
+        let mut net = noisy();
+        let mut below = random(31);
+        net.marks = (0..MARKS * SPAN).map(|_| below(255) as u8 as i8).collect();
+        let bytes = net.to_bytes();
+        let read = Net::from_bytes(&bytes).expect("tệp này được nhận");
+        assert!(read == net && read.id() != noisy().id());
+        assert!(Net::from_bytes(&bytes[..bytes.len() - 1]).is_err());
+        // Thiếu các hàng ấy thì điểm khác đi.
+        let mut pos = Position::initial();
+        let mut other = 0;
+        for _ in 0..40 {
+            let moves = pos.legal_moves();
+            pos.make(moves[below(moves.len())]);
+            other += usize::from(net.evaluate(&pos) != noisy().evaluate(&pos));
+        }
+        assert!(other > 10, "{other}");
     }
 
     #[test]

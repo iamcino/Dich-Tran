@@ -187,7 +187,7 @@ mod tests {
     fn following_moves_matches_a_fresh_count() {
         let mut below = random(22);
         let mut net = Net::zero();
-        net.marks = (0..MARKS * SPAN).map(|_| below(121) as i16 - 60).collect();
+        net.marks = (0..MARKS * SPAN).map(|_| below(121) as i8 - 60).collect();
         let mut marks = Marks::new();
         for _ in 0..10 {
             let mut pos = Position::initial();
