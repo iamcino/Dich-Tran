@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// Mã `model` trong kết quả của engine cờ úp.
-pub const MODEL: &str = "co-up-2";
+pub const MODEL: &str = "co-up-3";
 
 /// Một yêu cầu tìm. `state` là đúng những gì ghế đó được thấy, nên engine không biết gì hơn một
 /// người chơi ngồi chỗ ấy.
