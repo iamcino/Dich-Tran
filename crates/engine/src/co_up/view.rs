@@ -484,3 +484,55 @@ fn grade(piece: i8) -> usize {
 fn kind(piece: i8) -> usize {
     usize::from(piece.unsigned_abs()) - Piece::Advisor as usize
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::learn::random;
+
+    #[test]
+    fn risks_agree_with_the_moves_of_the_other_side() {
+        let (mut risky, mut safe) = (0, 0);
+        for seed in 0..40 {
+            let mut below = random(seed + 77);
+            let mut view = View::initial();
+            for _ in 0..120 {
+                let moves = view.legal_moves();
+                if moves.is_empty() {
+                    break;
+                }
+                let mv = moves[below(moves.len())];
+                let shown = view.flips(mv).then(|| {
+                    let pool = view.unseen[view.turn as usize];
+                    let kinds: Vec<usize> = (0..6).filter(|&kind| pool[kind] > 0).collect();
+                    (kinds[below(kinds.len())] as i8 + 2) * view.turn.sign()
+                });
+                view.advance(mv, shown, None).expect("nước hợp lệ");
+                let risks = view.risks();
+                let slides = view.pass();
+                let mut cheapest = [usize::MAX; 90];
+                view.moves(|mv| {
+                    let piece = view.board[usize::from(mv.from())];
+                    let rank = if piece.abs() == 1 { 5 } else { grade(piece) };
+                    let to = usize::from(mv.to());
+                    cheapest[to] = cheapest[to].min(rank);
+                });
+                view.unpass(slides);
+                for (sq, &cell) in view.board.iter().enumerate() {
+                    if cell * view.turn.sign() <= 0 || cell.abs() == 1 {
+                        continue;
+                    }
+                    let by = cheapest[sq];
+                    if by < grade(cell) {
+                        assert!(risks.holds(cell, sq), "{sq} bị quân rẻ hơn ngó tới");
+                        risky += 1;
+                    } else if by == usize::MAX {
+                        assert!(!risks.holds(cell, sq), "{sq} không ai ngó tới");
+                        safe += 1;
+                    }
+                }
+            }
+        }
+        assert!(risky > 500 && safe > 5_000, "{risky} {safe}");
+    }
+}
