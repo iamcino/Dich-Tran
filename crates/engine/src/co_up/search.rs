@@ -121,6 +121,9 @@ pub struct Searcher {
     pub weights: Weights,
     /// Thiếu mạng thì chấm bằng giá quân.
     pub net: Option<Arc<Net>>,
+    /// Giữ lại một thế ở cuối đường tính của lần tìm vừa rồi, để làm bài học. Chỉ dùng khi luyện.
+    pub peek: bool,
+    pub peeked: Option<View>,
 }
 
 impl Searcher {
@@ -131,6 +134,8 @@ impl Searcher {
             knobs: Knobs::default(),
             weights: WEIGHTS,
             net: None,
+            peek: false,
+            peeked: None,
         }
     }
 
@@ -187,11 +192,13 @@ impl Searcher {
             stopped: false,
             only,
             root: Some((-INFINITY, first)),
+            peek: None,
+            peeked: None,
             killers: [[None; 2]; DEEPEST + 2],
             history: vec![0; super::view::CODES * 90],
             buffers: vec![Vec::new(); DEEPEST + 2],
         };
-        let best = thread::scope(|scope| {
+        let (best, peeked) = thread::scope(|scope| {
             // Cả khi luồng chính lỗi, luồng phụ vẫn phải dừng.
             let _done = Done(&done);
             for index in 1..limits.threads {
@@ -204,8 +211,12 @@ impl Searcher {
                         begin().deepen(1 + index as i32 % 2, forced, |_| {});
                     });
             }
-            begin().deepen(1, forced, &mut on_depth)
+            let mut run = begin();
+            run.peek = self.peek.then_some(1);
+            let best = run.deepen(1, forced, &mut on_depth);
+            (best, run.peeked)
         });
+        self.peeked = peeked;
         (!cancel.is_cancelled()).then_some(best)
     }
 }
@@ -235,6 +246,9 @@ struct Run<'a> {
     only: Option<Move>,
     /// Nước tốt nhất ở gốc của vòng đang tìm.
     root: Option<(i32, Move)>,
+    /// Số thế đã gặp mà có thể giữ, khi cần giữ một thế.
+    peek: Option<u64>,
+    peeked: Option<View>,
     killers: [[Option<Move>; 2]; DEEPEST + 2],
     history: Vec<i32>,
     buffers: Vec<Vec<(i32, Move)>>,
@@ -242,7 +256,7 @@ struct Run<'a> {
 
 impl Run<'_> {
     /// Tìm sâu dần từ độ sâu `from`. `forced` là chỉ có một nước để đi.
-    fn deepen(mut self, from: i32, forced: bool, mut on_depth: impl FnMut(&Best)) -> Best {
+    fn deepen(&mut self, from: i32, forced: bool, mut on_depth: impl FnMut(&Best)) -> Best {
         let mut best = Best {
             mv: self.root.expect("mới dựng").1,
             value: 0,
@@ -547,6 +561,17 @@ impl Run<'_> {
     fn captures(&mut self, mut alpha: i32, beta: i32, ply: usize, run: usize) -> i32 {
         let check = self.view.in_check();
         let mut best = -INFINITY;
+        if !check
+            && run == 0
+            && let Some(seen) = &mut self.peek
+        {
+            // Mỗi lần số thế đã gặp tăng thêm một phần tám thì đổi sang thế mới, nên thế được giữ
+            // rải đều cả lần tìm.
+            *seen += 1;
+            if self.nodes.is_multiple_of(*seen / 8 + 1) {
+                self.peeked = Some(self.view.clone());
+            }
+        }
         if !check || run > 6 {
             best = self.evaluate();
             if best >= beta || ply > DEEPEST || run > 8 {

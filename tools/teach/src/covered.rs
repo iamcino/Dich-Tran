@@ -34,6 +34,9 @@ const BYTES: usize = 90 + 1 + 12 + 2 + 2 + 1;
 /// Điểm cao hơn thì ván đã ngã ngũ, không còn gì để học.
 const CLEAR: i32 = 2_500;
 
+/// Thế không nằm trên đường ván đã đánh, nên chỉ học theo điểm.
+const NO_RESULT: u8 = 3;
+
 fn jobs() -> usize {
     let asked = std::env::var("CINO_JOBS").ok().and_then(|n| n.parse().ok());
     asked.unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from))
@@ -57,7 +60,7 @@ fn write(seen: &Seen, score: i32, result: u8, into: &mut Vec<u8>) {
 }
 
 /// Tự đấu `games` ván, mỗi nước `nodes` nút, ghi các thế yên tĩnh vào `out`.
-fn own(net: &str, nodes: u64, games: u64, seed: u64, out: &Path) -> Result<()> {
+fn own(net: &str, nodes: u64, peek: u64, games: u64, seed: u64, out: &Path) -> Result<()> {
     let (net, hat) = (load(net)?, seed.to_string());
     let parts = Mutex::new(Vec::new());
     let (next, count) = (AtomicU64::new(0), AtomicU64::new(0));
@@ -73,6 +76,14 @@ fn own(net: &str, nodes: u64, games: u64, seed: u64, out: &Path) -> Result<()> {
                     // Bảng nhớ mới cho mỗi ván, để ván nào cũng ra y hệt khi chạy lại.
                     let mut searcher = Searcher::new(4 << 20);
                     searcher.net.clone_from(&net);
+                    searcher.peek = peek > 0;
+                    let mut marker = Searcher::new(1 << 20);
+                    marker.net.clone_from(&net);
+                    let look = Limits {
+                        nodes: peek,
+                        ..Limits::default()
+                    };
+                    let mut inside: Vec<(Seen, i32)> = Vec::new();
                     let limits = Limits {
                         nodes,
                         ..Limits::default()
@@ -83,6 +94,16 @@ fn own(net: &str, nodes: u64, games: u64, seed: u64, out: &Path) -> Result<()> {
                     let end = arena::play(seed, (game % 7) as usize, |_, view| {
                         let cancel = CancelToken::default();
                         let best = searcher.search(view, limits, &cancel, |_| {})?;
+                        // Thế ở cuối đường tính là chỗ mạng thật sự phải chấm. Tìm lại nó để có điểm. Đang
+                        // có quân để ăn thì điểm nằm ở nước ăn, không ở thế, nên không lấy: học cả
+                        // những thế đó thì mạng thua hẳn mạng mẹ.
+                        if let Some(leaf) = searcher.peeked.take()
+                            && let Some(found) = marker.search(&leaf, look, &cancel, |_| {})
+                            && leaf.board()[usize::from(found.mv.to())] == 0
+                            && found.value.abs() < CLEAR
+                        {
+                            inside.push((leaf.seen(), found.value));
+                        }
                         let quiet = view.board()[usize::from(best.mv.to())] == 0;
                         if quiet && !view.in_check() && best.value.abs() < CLEAR {
                             seen.push((view.seen(), best.value));
@@ -100,8 +121,11 @@ fn own(net: &str, nodes: u64, games: u64, seed: u64, out: &Path) -> Result<()> {
                         };
                         write(seen, *score, result, &mut bytes);
                     }
+                    for (seen, score) in &inside {
+                        write(seen, *score, NO_RESULT, &mut bytes);
+                    }
                     ends[usize::from(end.points)].fetch_add(1, Ordering::Relaxed);
-                    count.fetch_add(seen.len() as u64, Ordering::Relaxed);
+                    count.fetch_add((seen.len() + inside.len()) as u64, Ordering::Relaxed);
                     parts
                         .lock()
                         .expect("không luồng nào lỗi")
@@ -115,7 +139,13 @@ fn own(net: &str, nodes: u64, games: u64, seed: u64, out: &Path) -> Result<()> {
     parts.sort_unstable();
     let bytes: Vec<u8> = parts.into_iter().flat_map(|(_, bytes)| bytes).collect();
     fs::write(out, &bytes)?;
-    record(out, &bytes, net.as_deref(), nodes, &hat)?;
+    record(
+        out,
+        &bytes,
+        net.as_deref(),
+        &format!("{nodes}, thế cuối đường tính {peek}"),
+        &hat,
+    )?;
     let [black, drawn, red] = ends.map(AtomicU64::into_inner);
     let count = count.into_inner();
     println!("{games} ván: Đỏ thắng {red}, hòa {drawn}, Đen thắng {black}; {count} thế");
@@ -130,7 +160,7 @@ fn beside(file: &Path) -> PathBuf {
 }
 
 /// Ghi ai đã chấm các thế này. Chỉ có engine cờ úp của dự án, chưa bao giờ có thầy ngoài.
-fn record(file: &Path, bytes: &[u8], net: Option<&Net>, nodes: u64, seed: &str) -> Result<()> {
+fn record(file: &Path, bytes: &[u8], net: Option<&Net>, nodes: &str, seed: &str) -> Result<()> {
     let (name, hash) = net.map_or(("giá quân".into(), "không có".into()), |net| {
         (net.id(), source::hash_bytes(&net.to_bytes()))
     });
@@ -411,13 +441,13 @@ fn fit(from: &str, out: &Path, epochs: usize, rate: f32, trust: f32, files: &[&s
     Ok(())
 }
 
-/// `own <mạng|-> <nút> <ván> <đợt> <tệp ra>` hay
+/// `own <mạng|-> <nút> <nút chấm thế cuối đường tính, 0 là không lấy> <ván> <đợt> <tệp ra>` hay
 /// `fit <mạng|-> <mạng ra> <vòng> <bước học> <phần học theo điểm> <tệp…>`.
 pub fn run(args: &[&str]) -> Result<()> {
     match *args {
-        ["own", net, nodes, games, seed, out] => {
-            let (nodes, games) = (nodes.parse()?, games.parse()?);
-            own(net, nodes, games, seed.parse()?, Path::new(out))
+        ["own", net, nodes, peek, games, seed, out] => {
+            let (nodes, peek, games) = (nodes.parse()?, peek.parse()?, games.parse()?);
+            own(net, nodes, peek, games, seed.parse()?, Path::new(out))
         }
         ["fit", from, out, epochs, rate, trust, ref files @ ..] if !files.is_empty() => {
             let (epochs, rate, trust) = (epochs.parse()?, rate.parse()?, trust.parse()?);

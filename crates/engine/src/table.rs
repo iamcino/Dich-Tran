@@ -25,6 +25,8 @@ pub(crate) struct Entry {
     to: u8,
     pub depth: u8,
     pub bound: Bound,
+    /// Thế này từng nằm trên nhánh chính.
+    pub main: bool,
 }
 
 impl Entry {
@@ -42,6 +44,7 @@ impl Entry {
             | u64::from(self.to) << 40
             | u64::from(self.depth) << 48
             | (self.bound as u64) << 56
+            | u64::from(self.main) << 58
     }
 
     fn unpack(data: u64) -> Self {
@@ -51,7 +54,8 @@ impl Entry {
             from: (data >> 32) as u8,
             to: (data >> 40) as u8,
             depth: (data >> 48) as u8,
-            bound: match data >> 56 {
+            main: data >> 58 & 1 == 1,
+            bound: match data >> 56 & 3 {
                 0 => Bound::Order,
                 1 => Bound::Exact,
                 2 => Bound::Lower,
@@ -90,6 +94,9 @@ pub(crate) struct Table {
     search: u16,
     /// Lần tìm đầu tiên còn được dùng lại. Bằng `search` là quên hết các lần trước.
     since: u16,
+    /// Điểm cũ của chính thế này sâu hơn từ chừng này lượt thì giữ, chỉ đổi nước gợi ý. 0 là luôn ghi
+    /// điểm mới.
+    pub keep_deep: u8,
 }
 
 impl Table {
@@ -101,6 +108,7 @@ impl Table {
             pairs: (0..count).map(|_| Default::default()).collect(),
             search: 0,
             since: 0,
+            keep_deep: 0,
         }
     }
 
@@ -152,6 +160,19 @@ impl Table {
     }
 
     pub fn put(&self, key: u64, depth: u8, bound: Bound, score: i16, mv: Option<Move>) {
+        self.put_near(key, depth, bound, score, mv, false);
+    }
+
+    /// Như [`Self::put`], và ghi luôn thế này có từng nằm trên nhánh chính không.
+    pub fn put_near(
+        &self,
+        key: u64,
+        depth: u8,
+        bound: Bound,
+        score: i16,
+        mv: Option<Move>,
+        main: bool,
+    ) {
         let Some(slot) = self.slot(key) else {
             return;
         };
@@ -161,6 +182,20 @@ impl Table {
         let same = |(k, e): &(u64, Entry)| *k == key && self.live(e);
         // Nước gợi ý không được xóa một điểm còn dùng được của chính thế này.
         if bound == Bound::Order && known.iter().any(|e| same(e) && e.1.bound != Bound::Order) {
+            return;
+        }
+        if self.keep_deep > 0
+            && bound != Bound::Exact
+            && let Some(at) = known.iter().position(same)
+            && known[at].1.bound != Bound::Order
+            && known[at].1.depth >= depth.saturating_add(self.keep_deep)
+        {
+            let mut entry = known[at].1;
+            if let Some(mv) = mv {
+                (entry.from, entry.to) = (mv.from(), mv.to());
+            }
+            entry.search = search;
+            pair[at].store(key, entry);
             return;
         }
         let deep = &known[0];
@@ -179,6 +214,7 @@ impl Table {
                 to,
                 depth,
                 bound,
+                main,
             },
         );
     }
