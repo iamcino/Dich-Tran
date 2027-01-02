@@ -296,9 +296,10 @@ fn blend(
 #[allow(unsafe_code)]
 mod wide {
     use std::arch::x86_64::{
-        __m256i, _mm256_add_epi32, _mm256_loadu_si256, _mm256_madd_epi16, _mm256_max_epi16,
-        _mm256_min_epi16, _mm256_mullo_epi16, _mm256_set1_epi16, _mm256_setzero_si256,
-        _mm256_storeu_si256,
+        __m256i, _mm_loadu_si128, _mm256_add_epi16, _mm256_add_epi32, _mm256_cvtepi8_epi16,
+        _mm256_loadu_si256, _mm256_madd_epi16, _mm256_max_epi16, _mm256_min_epi16,
+        _mm256_mullo_epi16, _mm256_set1_epi16, _mm256_setzero_si256, _mm256_storeu_si256,
+        _mm256_sub_epi16,
     };
 
     use super::{HIDDEN, OUTPUT_MOST, QA, SPAN};
@@ -349,10 +350,36 @@ mod wide {
         super::join_rows(one, two)
     }
 
-    /// Cùng mã với [`super::gather_rows`].
+    /// Cùng kết quả với [`super::gather_rows`]. Viết tay vì trình biên dịch cứ chép qua chép lại bộ nhớ.
     #[target_feature(enable = "avx2")]
     pub fn gather(sums: &mut [i16; SPAN], more: &[&[i8; SPAN]], less: &[&[i8; SPAN]]) {
-        super::gather_rows(sums, more, less);
+        const PARTS: usize = 4;
+        let blocks = sums.as_chunks_mut::<16>().0.as_chunks_mut::<PARTS>().0;
+        for (at, block) in blocks.iter_mut().enumerate() {
+            let mut parts = [_mm256_setzero_si256(); PARTS];
+            for (part, sums) in parts.iter_mut().zip(&*block) {
+                *part = load(sums);
+            }
+            let wide = |row: &[i8; SPAN], part: usize| {
+                let bytes = &row.as_chunks::<16>().0[at * PARTS + part];
+                // SAFETY: `bytes` rộng đúng 16 byte, và lệnh này không cần căn lề.
+                _mm256_cvtepi8_epi16(unsafe { _mm_loadu_si128(bytes.as_ptr().cast()) })
+            };
+            for row in more {
+                for (i, part) in parts.iter_mut().enumerate() {
+                    *part = _mm256_add_epi16(*part, wide(row, i));
+                }
+            }
+            for row in less {
+                for (i, part) in parts.iter_mut().enumerate() {
+                    *part = _mm256_sub_epi16(*part, wide(row, i));
+                }
+            }
+            for (part, sums) in parts.iter().zip(block) {
+                // SAFETY: `sums` rộng đúng 32 byte, và lệnh này không cần căn lề.
+                unsafe { _mm256_storeu_si256(sums.as_mut_ptr().cast(), *part) };
+            }
+        }
     }
 
     /// Cùng mã với [`super::add_rows`].

@@ -6,7 +6,7 @@ use super::games::{Sample, random};
 use crate::{
     Net,
     eval::cell_score,
-    marks::{MARKS, SPAN, inputs, sides, states, watch},
+    marks::{MARKS, SPAN, States, inputs, sides, watch},
     net::{GROUPS, HIDDEN, INPUTS, OUTPUT_MOST, QA, QB, SCALE, STAGES, features, groups, stage},
 };
 
@@ -97,16 +97,16 @@ fn row(sample: &Sample, recipe: &Recipe, mirror: bool) -> Row {
     let (mut on, mut marks, mut marked) = ([[0; 32]; 2], [[0; 32]; 2], 0);
     let states = if recipe.marks {
         let sides = sides(&sample.board);
-        states(sides, &watch(&sample.board, sides))
+        States::new(sides, &watch(&sample.board, sides))
     } else {
-        Default::default()
+        States::default()
     };
     let (mut count, mut red) = (0, 0);
     let us = usize::from(!sample.red_to_move);
     let first = groups(&sample.board).map(|group| group * INPUTS);
     for (sq, &cell) in sample.board.iter().enumerate() {
         if cell != 0 && count < 32 {
-            let state = states.iter().position(|set| set >> sq & 1 == 1);
+            let state = states.at(sq);
             let sq = if mirror { sq / 9 * 9 + 8 - sq % 9 } else { sq };
             let both = features(cell, sq);
             on[0][count] = (first[us] + both[us]) as u16;

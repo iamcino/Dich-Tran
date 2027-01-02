@@ -3,6 +3,8 @@
 //! Mạng chỉ thấy quân đứng ở đâu thì phải tự đoán ai đang ngó ai, mà một lớp ẩn thì khó đoán đúng.
 //! Ở đây điều đó được tính sẵn từ bàn cờ rồi đưa thẳng vào mạng.
 
+use std::sync::LazyLock;
+
 use dt_rules::Board;
 
 use crate::{
@@ -18,22 +20,51 @@ pub(crate) const MARKS: usize = INPUTS * STATES;
 /// Chỉ chừng này nút ẩn đầu tiên của mỗi góc nhìn nhận các đầu vào thêm, để tính cho nhanh.
 pub(crate) const SPAN: usize = 256;
 
-/// Các ô có quân ở từng tình trạng, xem [`STATES`]. `sides` là các ô có quân của Đỏ rồi của Đen, `by`
-/// là các ô mỗi bên bắt được, xem [`watch`].
-pub(crate) fn states(sides: [u128; 2], by: &[Reach; 2]) -> [u128; STATES] {
-    let mut states = [0; STATES];
-    for side in 0..2 {
-        let held = by[side].iter().fold(0, |a, b| a | b);
-        let mut left = sides[side];
-        for (grade, set) in by[1 - side].iter().enumerate() {
-            let seen = left & set;
-            left &= !set;
-            states[grade * 2] |= seen & !held;
-            states[grade * 2 + 1] |= seen & held;
+/// Tình trạng của mọi quân trên bàn, mỗi bit của mã tình trạng là một tập ô. Mã 0 là ô trống hay quân
+/// yên ổn, còn lại là 1 cộng tình trạng, xem [`STATES`].
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct States([u128; 4]);
+
+impl States {
+    /// `sides` là các ô có quân của Đỏ rồi của Đen, `by` là các ô mỗi bên bắt được, xem [`watch`].
+    pub fn new(sides: [u128; 2], by: &[Reach; 2]) -> Self {
+        let mut bits = [0; 4];
+        for side in 0..2 {
+            let held = by[side].iter().fold(0, |a, b| a | b);
+            let mut left = sides[side];
+            let [soldier, guard, middle, chariot, general] = by[1 - side].map(|set| {
+                let seen = left & set;
+                left &= !set;
+                seen
+            });
+            let loose = left & !held;
+            bits[0] |= (sides[side] & !left & !held) | loose;
+            bits[1] |= ((soldier | middle | general) & held) | ((guard | chariot) & !held) | loose;
+            bits[2] |= (guard & held) | middle | (chariot & !held);
+            bits[3] |= (chariot & held) | general | loose;
         }
-        states[STATES - 1] |= left & !held;
+        Self(bits)
     }
-    states
+
+    /// Mã tình trạng ở `sq`.
+    fn code(&self, sq: usize) -> usize {
+        let bit = |i: usize| (self.0[i] >> sq) as usize & 1;
+        bit(0) | bit(1) << 1 | bit(2) << 2 | bit(3) << 3
+    }
+
+    /// Tình trạng của quân ở `sq`, `None` khi yên ổn.
+    pub fn at(&self, sq: usize) -> Option<usize> {
+        self.code(sq).checked_sub(1)
+    }
+
+    fn any(&self) -> u128 {
+        self.0.iter().fold(0, |all, bits| all | bits)
+    }
+
+    /// Các ô có mã khác nhau.
+    fn differs(&self, other: &Self) -> u128 {
+        (0..4).fold(0, |all, i| all | (self.0[i] ^ other.0[i]))
+    }
 }
 
 /// Các ô Đỏ rồi Đen bắt được.
@@ -90,19 +121,31 @@ pub(crate) fn inputs(cell: i8, sq: usize, state: usize) -> [usize; 2] {
     features(cell, sq).map(|feature| feature * STATES + state)
 }
 
+/// [`features`] tính sẵn cho mọi quân ở mọi ô.
+static FEATURES: LazyLock<[[[u16; 2]; 90]; 15]> = LazyLock::new(|| {
+    std::array::from_fn(|cell| {
+        std::array::from_fn(|sq| match cell {
+            7 => [0; 2],
+            _ => features(cell as i8 - 7, sq).map(|feature| feature as u16),
+        })
+    })
+});
+
 /// Phần các đầu vào thêm góp vào lớp ẩn, của thế vừa chấm gần nhất. Thế sau thường chỉ khác vài
 /// quân nên chỉ sửa chỗ khác.
 pub(crate) struct Marks {
+    features: &'static [[[u16; 2]; 90]; 15],
     cells: Board,
-    states: [u128; STATES],
+    states: States,
     pub(crate) sides: [[i16; SPAN]; 2],
 }
 
 impl Marks {
     pub fn new() -> Self {
         Self {
+            features: &FEATURES,
             cells: [0; 90],
-            states: [0; STATES],
+            states: States::default(),
             sides: [[0; SPAN]; 2],
         }
     }
@@ -113,21 +156,22 @@ impl Marks {
         let blank = net.mark(0);
         let (mut more, mut less) = ([[blank; 32]; 2], [[blank; 32]; 2]);
         let (mut added, mut gone) = (0, 0);
-        let states = states(sides, by);
-        let other = differs(&self.cells, board);
-        for (state, (now, old)) in states.iter().zip(&mut self.states).enumerate() {
-            let old = std::mem::replace(old, *now);
-            for sq in bits((old ^ now) | (old & now & other)) {
-                if old >> sq & 1 == 1 {
-                    let rows = inputs(self.cells[sq], sq, state).map(|i| net.mark(i));
-                    (less[0][gone], less[1][gone]) = (rows[0], rows[1]);
-                    gone += 1;
-                }
-                if now >> sq & 1 == 1 {
-                    let rows = inputs(board[sq], sq, state).map(|i| net.mark(i));
-                    (more[0][added], more[1][added]) = (rows[0], rows[1]);
-                    added += 1;
-                }
+        let states = States::new(sides, by);
+        let old = std::mem::replace(&mut self.states, states);
+        let moved = differs(&self.cells, board) & (old.any() | states.any());
+        for sq in bits(old.differs(&states) | moved) {
+            let rows = |cell: i8, code: usize| {
+                let of = &self.features[(cell + 7) as usize][sq];
+                of.map(|feature| net.mark(usize::from(feature) * STATES + code - 1))
+            };
+            let (was, now) = (old.code(sq), states.code(sq));
+            if was != 0 {
+                [less[0][gone], less[1][gone]] = rows(self.cells[sq], was);
+                gone += 1;
+            }
+            if now != 0 {
+                [more[0][added], more[1][added]] = rows(board[sq], now);
+                added += 1;
             }
         }
         self.cells = *board;
@@ -158,13 +202,8 @@ mod tests {
                 pos.make(moves[below(moves.len())]);
                 let board = *pos.board();
                 let sides = sides(&board);
-                let sets = states(sides, &watch(&board, sides));
-                // 0 là ô trống hay quân yên ổn.
-                let states: [usize; 90] = std::array::from_fn(|sq| {
-                    (0..STATES)
-                        .find(|&s| sets[s] >> sq & 1 == 1)
-                        .map_or(0, |s| s + 1)
-                });
+                let sets = States::new(sides, &watch(&board, sides));
+                let states: [usize; 90] = std::array::from_fn(|sq| sets.code(sq));
                 // Nước bắt hợp lệ của bên đến lượt thì quân bị bắt phải đang bị ngó.
                 for mv in pos.legal_moves() {
                     let (from, to) = (usize::from(mv.from()), usize::from(mv.to()));

@@ -351,6 +351,8 @@ impl Hasher for Plain {
     }
 }
 
+/// Xem [`Run::correction`]. Ở 120 điểm thì dưới hai phần nghìn số lần bỏ qua là sai phía.
+const FAR: i32 = 120;
 /// Số chỗ nhớ điểm mạng chấm, đủ 16 bit thấp của khóa để hai thế khác nhau không lẫn. 1 MB mỗi luồng.
 const CORRECTIONS: usize = 1 << 17;
 
@@ -1047,7 +1049,7 @@ impl<'a> Run<'a> {
     /// Nước hợp lệ khi chưa xong vòng đầu: nước tốt nhất trong số đã thử, còn nếu chưa
     /// thử xong nước nào thì bắt quân có lời trước và tránh nước thua ngay.
     fn fallback(&mut self) -> Finish {
-        let value = self.static_score();
+        let value = self.static_score(None);
         self.pos.legal_moves_into(&mut self.scratch);
         self.rank(0, None, false);
         let mut moves = mem::take(&mut self.moves[0]);
@@ -1176,8 +1178,9 @@ impl<'a> Run<'a> {
             .get_or_insert_with(|| self.pos.checked_by_last())
     }
 
-    fn static_score(&mut self) -> i32 {
-        let mut score = self.raw_score();
+    /// `window` là cửa sổ đang hỏi, khi chỉ cần biết điểm nằm phía nào của nó, xem [`Run::correction`].
+    fn static_score(&mut self, window: Option<(i32, i32)>) -> i32 {
+        let mut score = self.raw_score(window);
         let stale = self.options.tune.stale;
         if stale > 0 {
             score -= score * (self.pos.quiet_plies() as i32).min(stale) / stale;
@@ -1195,14 +1198,15 @@ impl<'a> Run<'a> {
         (score * factor / EVEN).clamp(1 - MATE_BOUND, MATE_BOUND - 1)
     }
 
-    fn raw_score(&mut self) -> i32 {
+    fn raw_score(&mut self, window: Option<(i32, i32)>) -> i32 {
         let turn = self.pos.turn();
         let plain = self.top().red * i32::from(turn.sign());
         let tension = self.tension();
         match self.net {
             Some(net) => {
-                let score = plain + self.correction(net, turn);
-                debug_assert_eq!(score, net.evaluate(&self.pos));
+                let window = window.map(|(low, high)| (low - plain, high - plain));
+                let score = plain + self.correction(net, turn, window);
+                debug_assert!(window.is_some() || score == net.evaluate(&self.pos));
                 #[cfg(feature = "peek")]
                 crate::learn::note(self.pos.board(), turn == Color::Red, score);
                 score + tension
@@ -1212,7 +1216,10 @@ impl<'a> Run<'a> {
     }
 
     /// Phần chênh của mạng cho thế hiện tại, nhớ lại nếu vừa tính.
-    fn correction(&mut self, net: &Net, turn: Color) -> i32 {
+    ///
+    /// Các đầu vào của `marks.rs` hiếm khi đổi điểm quá [`FAR`], mà tính chúng thì lâu. Nên khi có
+    /// `window` và phần kia của mạng đã cho điểm nằm ngoài cửa sổ xa hơn thế, thì bỏ qua chúng.
+    fn correction(&mut self, net: &Net, turn: Color, window: Option<(i32, i32)>) -> i32 {
         const LOW: u64 = u16::MAX as u64;
         let key = self.top().key;
         let slot = key as usize % CORRECTIONS;
@@ -1221,15 +1228,21 @@ impl<'a> Run<'a> {
             return i32::from(known as i16);
         }
         self.current_sums(net);
+        let now = self.frames.len() - 1;
         if self.marks.is_some() {
+            if let Some((low, high)) = window {
+                let rough = net.correction(&self.sums[now], None, turn);
+                if rough >= high + FAR || rough <= low - FAR {
+                    return rough;
+                }
+            }
             let by = [Color::Red, Color::Black].map(|color| self.watch(color));
             let sides = [Color::Red, Color::Black].map(|color| self.pos.cells_of(color));
             if let Some(marks) = &mut self.marks {
                 marks.follow(net, self.pos.board(), sides, &by);
             }
         }
-        let sums = &self.sums[self.frames.len() - 1];
-        let score = net.correction(sums, self.marks.as_deref(), turn);
+        let score = net.correction(&self.sums[now], self.marks.as_deref(), turn);
         self.corrections[slot] = key & !LOW | u64::from(score as i16 as u16);
         score
     }
@@ -1406,7 +1419,7 @@ impl<'a> Run<'a> {
             return Entered::Leaf(value);
         }
         if ply >= MAX_PLY {
-            return Entered::Leaf(Value::board(self.static_score()));
+            return Entered::Leaf(Value::board(self.static_score(None)));
         }
         Entered::Inside { check }
     }
@@ -1554,7 +1567,7 @@ impl<'a> Run<'a> {
             return self.captures(alpha, beta, ply, 0, check);
         }
         Value::board(if self.pos.has_legal_move() {
-            self.static_score()
+            self.static_score(None)
         } else {
             ply as i32 - MATE
         })
@@ -1613,10 +1626,19 @@ impl<'a> Run<'a> {
         self.doubled[ply + 1] = self.doubled[ply];
 
         let selective = options.null_move || options.deep_reductions || options.skip_quiets;
-        let quiet_score = (selective && !check).then(|| self.fixed_score());
+        // Điểm cao tới mức bị cắt ngay bên dưới, hay thấp hẳn, thì khỏi cần chính xác.
+        let window = (narrow && ply > 0).then(|| {
+            let high = if depth <= tune.margin_depth {
+                beta + tune.margin * depth
+            } else {
+                INFINITY
+            };
+            (alpha - tune.razor.max(200), high)
+        });
+        let quiet_score = (selective && !check).then(|| self.fixed_score(window));
         self.statics[ply] = quiet_score;
         let unsure = if tune.late_unsure > 0 {
-            quiet_score.map_or(0, |score| (score - self.static_score()).abs())
+            quiet_score.map_or(0, |score| (score - self.static_score(None)).abs())
         } else {
             0
         };
@@ -1691,7 +1713,7 @@ impl<'a> Run<'a> {
                     .and_then(|known| known.mv())
                     .is_none_or(|mv| self.pos.board()[usize::from(mv.to())] != 0);
             if depth <= deepest && calm {
-                let score = guess.unwrap_or_else(|| self.static_score());
+                let score = guess.unwrap_or_else(|| self.static_score(None));
                 if score - step * depth + less >= beta
                     && score >= beta
                     && self.pos.has_legal_move()
@@ -2293,8 +2315,8 @@ impl<'a> Run<'a> {
     }
 
     /// Điểm tĩnh sau khi bù phần thường sai ở các thế tương tự.
-    fn fixed_score(&mut self) -> i32 {
-        let score = self.static_score();
+    fn fixed_score(&mut self, window: Option<(i32, i32)>) -> i32 {
+        let score = self.static_score(window);
         if self.fixes.is_empty() {
             return score;
         }
@@ -2430,7 +2452,7 @@ impl<'a> Run<'a> {
             if !self.pos.has_legal_move() {
                 return Value::board(ply as i32 - MATE);
             }
-            best = self.fixed_score();
+            best = self.fixed_score(Some((alpha, beta)));
             if let Some(known) = known
                 && tune.table_score > 0
             {
