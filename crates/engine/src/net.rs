@@ -208,20 +208,37 @@ impl Net {
 
     /// Phần chênh, nhìn từ bên đến lượt. `marks` phải có khi mạng có các hàng ấy.
     pub(crate) fn correction(&self, sums: &Sums, marks: Option<&Marks>, turn: Color) -> i32 {
-        let us = usize::from(turn == Color::Black);
-        let stage = stage(sums.count);
-        let (mine, yours) = self.output[stage * 2 * HIDDEN..][..2 * HIDDEN].split_at(HIDDEN);
-        let part = |side: usize, weights: &[i16]| match marks {
-            Some(marks) => {
-                let (first, rest) = sums.sides[side].split_at(SPAN);
-                let first = join(first.try_into().expect("phần đầu"), &marks.sides[side]);
-                let rest: &[i16; HIDDEN - SPAN] = rest.try_into().expect("phần còn lại");
-                output::<SPAN>(&first, &weights[..SPAN]) + output(rest, &weights[SPAN..])
-            }
-            None => output(&sums.sides[side], weights),
+        let total = self.total(sums, turn) + marks.map_or(0, |m| self.added(sums, m, turn));
+        self.scaled(sums, total)
+    }
+
+    /// Trọng số đầu ra của góc nhìn bên đến lượt rồi bên kia, và góc nhìn nào là của bên đến lượt.
+    fn weights(&self, sums: &Sums, turn: Color) -> ([&[i16]; 2], usize) {
+        let weights = &self.output[stage(sums.count) * 2 * HIDDEN..][..2 * HIDDEN];
+        let (mine, yours) = weights.split_at(HIDDEN);
+        ([mine, yours], usize::from(turn == Color::Black))
+    }
+
+    /// Tổng của lớp ra khi chưa có các đầu vào của `marks.rs`.
+    pub(crate) fn total(&self, sums: &Sums, turn: Color) -> i64 {
+        let ([mine, yours], us) = self.weights(sums, turn);
+        output(&sums.sides[us], mine) + output(&sums.sides[1 - us], yours)
+    }
+
+    /// Phần mà `marks` thêm vào [`Self::total`]. Chỉ [`SPAN`] nút đầu của mỗi góc nhìn có đổi.
+    pub(crate) fn added(&self, sums: &Sums, marks: &Marks, turn: Color) -> i64 {
+        let ([mine, yours], us) = self.weights(sums, turn);
+        let part = |side: usize, weights: &[i16]| {
+            let first = sums.sides[side].first_chunk().expect("phần đầu");
+            output::<SPAN>(&join(first, &marks.sides[side]), &weights[..SPAN])
+                - output::<SPAN>(first, &weights[..SPAN])
         };
-        let total = part(us, mine) + part(1 - us, yours);
-        let total = total / i64::from(QA) + i64::from(self.output_bias[stage]);
+        part(us, mine) + part(1 - us, yours)
+    }
+
+    /// Đổi tổng của lớp ra thành điểm.
+    pub(crate) fn scaled(&self, sums: &Sums, total: i64) -> i32 {
+        let total = total / i64::from(QA) + i64::from(self.output_bias[stage(sums.count)]);
         (total * i64::from(SCALE) / i64::from(QA * QB)).clamp(-i64::from(MOST), i64::from(MOST))
             as i32
     }

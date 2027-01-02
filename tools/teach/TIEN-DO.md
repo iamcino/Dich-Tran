@@ -916,7 +916,7 @@ Tức bây giờ cách chấm và cách tìm mỗi thứ kém chừng một nử
 10 tới 60 Elo: sửa điểm tĩnh, kéo dài nước duy nhất, dùng lịch sử khi bỏ nước, giảm thêm ở nút cắt. Cùng phần ấy ở bên mình (`fix_*`, `single*`,
 `prune_history`) gần như không đáng gì: tắt sửa điểm tĩnh 99-190-111, tắt kéo dài 92-203-105. Bật riêng từng ý mới, 400 tới 600 ván mỗi ý, không ý
 nào ra ngoài sai số theo hướng tốt; bảng sửa điểm tĩnh giàu hơn làm điểm tĩnh sát hơn mà đấu thua 20 tới 30 Elo. Cách hiểu hiện giờ: các phần ấy
-chỉ ăn khi chỉnh cùng nhau, nên đang chỉnh 79 số một lúc. Kết quả chưa có.
+chỉ ăn khi chỉnh cùng nhau, nên đã chỉnh 79 số một lúc, kết quả ở mục sau.
 
 Xếp các mạng của mình trong cách tìm của họ, gặp Fairy-Stockfish nguyên bản, 10.000 nút, 200 ván:
 
@@ -930,6 +930,68 @@ Xếp các mạng của mình trong cách tìm của họ, gặp Fairy-Stockfish
 
 Cũng đã đo: chỉnh tiếp 43 số từ bản PR 74, 600 ván 30.000 nút, +7,5 ± 15,5; `danger=800` +5,2 ± 18,5; `follow_three/six` −7,8 ± 18,4. Độ sâu ghi
 trên màn hình của hai bên không so được: họ ghi 14 tới 16, mình ghi 9, nhưng cả hai đều thêm chừng hai lượt khi có gấp bốn số nút.
+
+### Chỉnh 79 con số cùng lúc (2027-01-02)
+
+SPSA 10.000 nút từ bản PR 74, dừng ở bước 8.250; các phần thử riêng không ăn ở mục trên cũng được thả cho chỉnh. Số cũ nằm ở commit `c2fafd7`.
+Mọi trận dùng mạng `r8` đang có trong ứng dụng:
+
+| Trận | Bộ số mới | Bản trước (PR 74) |
+|---|---|---|
+| Gặp bản trước, luật thi đấu, 30.000 nút, 400 ván | 106-211-83 | |
+| Gặp bản trước, luật thi đấu, 0,1 giây, 400 ván | 92-241-67 | |
+| Gặp bản trước, luật thường, 0,1 giây, 300 ván | 39-236-25 | |
+| Fairy-Stockfish, luật thi đấu, 0,1 giây, 200 ván | 20-88-92 | 26-84-90 |
+| Fairy-Stockfish, bộ khai cuộc thứ hai, 200 ván | 29-88-83 | 25-80-95 |
+| Engine đối chứng, luật thi đấu, 0,1 giây, 200 ván | 1-52-147 | 2-55-143 |
+| Kỳ Tiên gặp người chắc tay, 200 ván | 60-123-17 | 50-135-15 (cùng loạt) |
+| Kỳ Tiên gặp người hay vội, 120 ván | 103-16-1 | 104-15-1 (cùng loạt) |
+
+Gộp hai bộ khai cuộc, 400 ván gặp Fairy-Stockfish: bộ mới 49-176-175, bản trước 51-164-185. Tức hơn rõ khi đánh với bản cũ, còn trước engine ngoài thì bớt thua một ít mà
+chưa thắng thêm.
+
+Các mức có nương tay, bảy người chơi giả, 3 lần 40 ván, từ ván 21 họ được: Dễ 69–79%, Vừa 58–66%, Khó 43–57%, Thích nghi 60–69% (người đánh hết sức engine ở 3.000
+nút: 54%). Thang sức giữ nguyên.
+
+Bộ khai cuộc thứ hai là `dt-teach starts 100 777`.
+
+### Mạng chặng 9 và đầu vào "quân bị ngó", chưa vào ứng dụng (2027-01-02)
+
+**Mạng chặng 9** (`r9p`): thêm ván tự đấu và ván hai ghế cùng sửa của `r8` theo luật thi đấu, 8.358 ván với thầy (2.465-2.399-3.494), 38,6 triệu thế giằng co mới, xáo
+chung mọi kho, mười lượt. Cùng cách tìm, 20.000 nút, 800 ván gặp `r8`: 182-443-175. Lệch tĩnh 10,84% và 7,97%, `r8` là 10,94% và 7,98%. Tức **thêm dữ liệu cùng kiểu
+không còn làm mạng mạnh lên**. Chỉ học các thế thầy nhìn sâu (16,5 triệu thế, 400 tới 4.000 nút) thì 105-267-128 với `r9p`, cũng không hơn.
+
+**Đầu vào "quân bị ngó"** (`marks.rs`, nhánh `cino/leg6`). Mỗi quân bị ngó mang một trong 11 trạng thái: quân rẻ nhất đang ngó nó thuộc bậc nào, có ai giữ nó không, và
+quân không ai ngó mà cũng không ai giữ. Mỗi trạng thái, loại quân và ô là một hàng trọng số cộng vào lớp đầu. Cùng bài học 38 triệu thế, hai vòng, 15.000 nút, luật thi
+đấu, 500 ván với bản không có nó:
+
+| Bản | Thắng-hòa-thua | Sai số phần để riêng (không có: 0,003118) |
+|---|---|---|
+| 4 trạng thái, rộng 1.024 | 138-272-90 | 0,003070 |
+| 4 trạng thái, rộng 256 | 141-247-112 | 0,003070 |
+| 11 trạng thái, rộng 256 | 147-249-104 | 0,003062 |
+
+Học đủ chặng 9 rồi gặp `r9p`: 15.000 nút 144-262-94 (500 ván), 60.000 nút 45-121-34 (200 ván). Đã bớt giá từ 24% còn 13% thời gian, mà ở 0,1 giây vẫn 66-254-80 (400
+ván). Cách hiểu: tính càng sâu thì cách tìm tự thấy nước dọa, nên phần mạng biết trước càng ít đáng. Để dành cho lúc nghĩ rất nhanh, chưa bỏ.
+
+### Đánh lại 159 chỗ ngoặt cũ bằng bản PR 76 (2027-01-02)
+
+Các chỗ ngoặt lấy từ ván thua và hòa ngày 30/12, ngồi lại đúng ghế của mình, gặp đúng đối thủ cũ, luật thi đấu, 0,1 giây, mỗi chỗ một ván:
+
+| Bản | Fairy-Stockfish, 72 chỗ | Engine đối chứng, 87 chỗ |
+|---|---|---|
+| Bản ngày 30/12, không kỹ năng | 2-17-53 | 0-8-79 |
+| PR 76, không kỹ năng | 5-21-46 | 0-10-77 |
+| Bản ngày 30/12, Kỳ Tiên | 5-11-56 | 1-7-79 |
+| PR 76, Kỳ Tiên | 2-23-47 | 0-9-78 |
+
+Khá lên ít: cộng lại 159 chỗ, số thua từ 132 còn 123. Đa số chỗ này đã thua thật trước đối thủ mạnh, nên phải sửa từ sớm hơn trong ván.
+
+### Chia mạng theo số Xe của đối phương (đang thử, 2027-01-02)
+
+Bốn bộ trọng số theo ô Tướng nhân ba theo số Xe đối phương còn lại, lúc đầu chép từ `r8`. Cùng bài học 38 triệu thế, hai vòng như các bản ở mục trên: sai số phần để
+riêng 0,003063 (bốn bộ: 0,003118), đấu với bản bốn bộ 15.000 nút 126-276-98 (500 ván), 60.000 nút 39-130-31 (200 ván). Chỉ chậm hơn 3%. Hơn hẳn đầu vào "quân bị ngó"
+ở chỗ gần như không mất thời gian.
 
 ### Mạng của đợt này
 

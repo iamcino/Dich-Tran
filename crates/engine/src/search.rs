@@ -351,8 +351,8 @@ impl Hasher for Plain {
     }
 }
 
-/// Xem [`Run::correction`]. Ở 120 điểm thì dưới hai phần nghìn số lần bỏ qua là sai phía.
-const FAR: i32 = 120;
+/// Xem [`Run::correction`]. Càng nhỏ càng nhanh, nhưng càng hay bỏ qua sai phía; ở 120 thì dưới hai phần nghìn.
+const FAR: i32 = 90;
 /// Số chỗ nhớ điểm mạng chấm, đủ 16 bit thấp của khóa để hai thế khác nhau không lẫn. 1 MB mỗi luồng.
 const CORRECTIONS: usize = 1 << 17;
 
@@ -1220,30 +1220,39 @@ impl<'a> Run<'a> {
     /// Các đầu vào của `marks.rs` hiếm khi đổi điểm quá [`FAR`], mà tính chúng thì lâu. Nên khi có
     /// `window` và phần kia của mạng đã cho điểm nằm ngoài cửa sổ xa hơn thế, thì bỏ qua chúng.
     fn correction(&mut self, net: &Net, turn: Color, window: Option<(i32, i32)>) -> i32 {
-        const LOW: u64 = u16::MAX as u64;
+        // Mỗi ô nhớ gồm khóa, một bit cho biết điểm còn thiếu phần `marks.rs`, rồi 16 bit điểm.
+        const ROUGH: u64 = 1 << 16;
+        const LOW: u64 = ROUGH | u16::MAX as u64;
+        let far = |rough: i32| {
+            window.is_some_and(|(low, high)| rough >= high + FAR || rough <= low - FAR)
+        };
         let key = self.top().key;
         let slot = key as usize % CORRECTIONS;
         let known = self.corrections[slot];
         if (known ^ key) & !LOW == 0 {
-            return i32::from(known as i16);
+            let score = i32::from(known as i16);
+            if known & ROUGH == 0 || far(score) {
+                return score;
+            }
         }
         self.current_sums(net);
         let now = self.frames.len() - 1;
+        let mut total = net.total(&self.sums[now], turn);
+        let mut rough = false;
         if self.marks.is_some() {
-            if let Some((low, high)) = window {
-                let rough = net.correction(&self.sums[now], None, turn);
-                if rough >= high + FAR || rough <= low - FAR {
-                    return rough;
+            rough = far(net.scaled(&self.sums[now], total));
+            if !rough {
+                let by = [Color::Red, Color::Black].map(|color| self.watch(color));
+                let sides = [Color::Red, Color::Black].map(|color| self.pos.cells_of(color));
+                if let Some(marks) = &mut self.marks {
+                    marks.follow(net, self.pos.board(), sides, &by);
+                    total += net.added(&self.sums[now], marks, turn);
                 }
             }
-            let by = [Color::Red, Color::Black].map(|color| self.watch(color));
-            let sides = [Color::Red, Color::Black].map(|color| self.pos.cells_of(color));
-            if let Some(marks) = &mut self.marks {
-                marks.follow(net, self.pos.board(), sides, &by);
-            }
         }
-        let score = net.correction(&self.sums[now], self.marks.as_deref(), turn);
-        self.corrections[slot] = key & !LOW | u64::from(score as i16 as u16);
+        let score = net.scaled(&self.sums[now], total);
+        self.corrections[slot] =
+            key & !LOW | u64::from(rough) * ROUGH | u64::from(score as i16 as u16);
         score
     }
 
@@ -1635,12 +1644,12 @@ impl<'a> Run<'a> {
             };
             (alpha - tune.razor.max(200), high)
         });
-        let quiet_score = (selective && !check).then(|| self.fixed_score(window));
+        let plain = (selective && !check).then(|| self.static_score(window));
+        let quiet_score = plain.map(|score| self.fix(score));
         self.statics[ply] = quiet_score;
-        let unsure = if tune.late_unsure > 0 {
-            quiet_score.map_or(0, |score| (score - self.static_score(None)).abs())
-        } else {
-            0
+        let unsure = match (quiet_score, plain) {
+            (Some(fixed), Some(plain)) if tune.late_unsure > 0 => (fixed - plain).abs(),
+            _ => 0,
         };
         // Nước yên tĩnh vừa đi làm thế của đối phương khá lên hay kém đi so với lượt trước.
         if tune.praise_gain > 0
@@ -2314,9 +2323,8 @@ impl<'a> Run<'a> {
         found
     }
 
-    /// Điểm tĩnh sau khi bù phần thường sai ở các thế tương tự.
-    fn fixed_score(&mut self, window: Option<(i32, i32)>) -> i32 {
-        let score = self.static_score(window);
+    /// Điểm tĩnh `score` của thế hiện tại sau khi bù phần thường sai ở các thế tương tự.
+    fn fix(&self, score: i32) -> i32 {
         if self.fixes.is_empty() {
             return score;
         }
@@ -2452,7 +2460,8 @@ impl<'a> Run<'a> {
             if !self.pos.has_legal_move() {
                 return Value::board(ply as i32 - MATE);
             }
-            best = self.fixed_score(Some((alpha, beta)));
+            let score = self.static_score(Some((alpha, beta)));
+            best = self.fix(score);
             if let Some(known) = known
                 && tune.table_score > 0
             {
