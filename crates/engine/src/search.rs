@@ -293,6 +293,8 @@ struct Frame {
     path: u64,
     /// Tóm tắt chỗ đứng của Tốt hai bên, rồi các quân khác của Đỏ và của Đen.
     parts: [u64; 3],
+    /// Tóm tắt chỗ đứng của Sĩ và Tượng hai bên.
+    guards: u64,
 }
 
 /// Khóa của quân `cell` ở `sq` trong `parts`, và phần nó thuộc về.
@@ -359,6 +361,7 @@ struct Memory {
     taken: Vec<i16>,
     fixes: Vec<i16>,
     origin: Vec<i16>,
+    danger: Vec<i16>,
     soil: Vec<i16>,
     /// Xem [`Run::corrections`]. Mạng của một `Searcher` không đổi nên không phải quên.
     corrections: Vec<u64>,
@@ -380,8 +383,9 @@ impl Memory {
             when(options.better_history, SLOTS * SLOTS),
         );
         clear(&mut self.taken, when(options.tune.taken > 0, SLOTS * 8));
-        clear(&mut self.fixes, when(options.tune.fixing(), 8 * FIXES));
+        clear(&mut self.fixes, when(options.tune.fixing(), 14 * FIXES));
         clear(&mut self.origin, when(options.tune.origin > 0, 2 * 90 * 90));
+        clear(&mut self.danger, when(options.tune.danger > 0, 8 * 90 * 90));
         clear(&mut self.soil, when(options.tune.soil > 0, SOILS * SLOTS));
     }
 
@@ -686,6 +690,11 @@ pub(crate) struct Run<'a> {
     fixes: Vec<i16>,
     /// Như `history`, nhưng theo ô đi và ô đến của từng bên. Rỗng khi `Tune::origin` là 0.
     origin: Vec<i16>,
+    /// Như `origin`, chia bốn theo ô đi và ô đến có đang bị đối phương ngó tới không. Rỗng khi
+    /// `Tune::danger` là 0.
+    danger: Vec<i16>,
+    /// Khóa của thế và mọi ô đối phương của thế ấy đang bắt được, để khỏi tính lại.
+    reached: (u64, u128),
     /// Như `history`, nhưng theo cả chỗ đứng của Tốt hai bên.
     soil: Vec<i16>,
     /// Phần mạng chấm của các thế vừa gặp: nửa trên của khóa, rồi điểm ở 16 bit cuối. Một thế được
@@ -768,6 +777,9 @@ impl<'a> Run<'a> {
                     parts
                 },
             ),
+            guards: cells()
+                .filter(|&(_, &cell)| matches!(cell, 2 | 3 | -2 | -3))
+                .fold(0, |guards, (sq, &cell)| guards ^ part(cell, sq).1),
         };
         let sums: Vec<_> = net
             .map(|net| Sums::new(net, start.board()))
@@ -805,6 +817,8 @@ impl<'a> Run<'a> {
             taken: memory.taken,
             fixes: memory.fixes,
             origin: memory.origin,
+            danger: memory.danger,
+            reached: (0, 0),
             soil: memory.soil,
             corrections: memory.corrections,
             reach: 0,
@@ -836,6 +850,7 @@ impl<'a> Run<'a> {
             taken: mem::take(&mut self.taken),
             fixes: mem::take(&mut self.fixes),
             origin: mem::take(&mut self.origin),
+            danger: mem::take(&mut self.danger),
             soil: mem::take(&mut self.soil),
             corrections: mem::take(&mut self.corrections),
         }
@@ -1275,14 +1290,19 @@ impl<'a> Run<'a> {
             last.factor
         };
         let mut parts = last.parts;
+        let mut guards = last.guards;
         for (cell, sq) in [(moved, from), (moved, to), (captured, to)] {
             if cell != 0 {
                 let (which, key) = part(cell, sq);
                 parts[which] ^= key;
+                if matches!(cell, 2 | 3 | -2 | -3) {
+                    guards ^= key;
+                }
             }
         }
         self.frames.push(Frame {
             parts,
+            guards,
             key,
             heavy,
             factor,
@@ -1559,6 +1579,7 @@ impl<'a> Run<'a> {
             && (i32::from(known.depth) == depth
                 || i32::from(known.depth) > depth && !options.same_depth_only)
             && let Some(score) = usable(&known, alpha, beta, ply)
+            && (tune.table_side == 0 || depth > 4 || cut == (score >= beta))
         {
             if tune.praise_known > 0
                 && score >= beta
@@ -1647,7 +1668,13 @@ impl<'a> Run<'a> {
                 (3, 110)
             };
             let less = if improving { tune.margin_better } else { 0 };
-            if depth <= deepest {
+            // Bảng nói nước hay ở đây là nước yên tĩnh thì điểm tĩnh cao chưa chắc đã giữ được.
+            let calm = tune.margin_hint == 0
+                || depth <= 4
+                || known
+                    .and_then(|known| known.mv())
+                    .is_none_or(|mv| self.pos.board()[usize::from(mv.to())] != 0);
+            if depth <= deepest && calm {
                 let score = guess.unwrap_or_else(|| self.static_score());
                 if score - step * depth + less >= beta
                     && score >= beta
@@ -1767,16 +1794,32 @@ impl<'a> Run<'a> {
                     {
                         extra = 2;
                         self.doubled[ply + 1] = self.doubled[ply] + 1;
+                        if tune.single_thrice > 0 && value.score < target - tune.single_thrice {
+                            extra = 3;
+                        }
                     }
+                } else if tune.single_cut > 0
+                    && narrow
+                    && value.score >= beta
+                    && value.score.abs() < MATE_BOUND
+                {
+                    // Bỏ nước hay nhất đi mà vẫn vượt cửa sổ thì nhiều nước cùng vượt.
+                    return value;
                 } else if narrow && target >= beta {
                     return Value {
                         score: target,
                         ..value
                     };
-                } else if score >= beta {
-                    extra = -1;
+                } else if score >= beta || tune.single_less_cut > 0 && cut {
+                    extra = -tune.single_less;
                 }
             }
+        }
+
+        // Nước hơn hẳn đã được kéo dài riêng; các nước còn lại cũng được nhìn sâu thêm.
+        if extra > 0 {
+            depth += tune.single_node;
+            extra -= tune.single_node;
         }
 
         let only = self.only.filter(|_| ply == 0);
@@ -1861,6 +1904,12 @@ impl<'a> Run<'a> {
                         at += 1;
                         at <= index || rank != LATER || self.pos.might_check(mv)
                     });
+                    if tune.honest > 0
+                        && let Some(score) = guess
+                    {
+                        let most = score + tune.quiet_base + tune.quiet_slope * depth;
+                        best = best.max(most.min(alpha));
+                    }
                     if index >= moves.len() {
                         break;
                     }
@@ -1882,8 +1931,11 @@ impl<'a> Run<'a> {
             // Độ sâu mà nước này sẽ thật sự được tìm, khi cắt theo độ sâu đã giảm.
             let left = if tune.prune_reduced > 0 && quiet && may_skip {
                 let logs = log2(depth as usize) * log2(index + 1) / 1024;
-                let less = tune.late_base + logs * tune.late_slope / 1024
-                    - rank.clamp(-50_000, 50_000) * 1024 / tune.late_history.max(1_000);
+                let less = tune.late_base
+                    + logs * tune.late_slope / 1024
+                    + if improving { 0 } else { tune.late_worse }
+                    - if main { tune.near_main } else { 0 }
+                    - rank.clamp(-50_000, 50_000) * 1024 / tune.prune_history.max(1_000);
                 (depth - 1 - less / 1024).clamp(0, depth)
             } else {
                 depth
@@ -1892,6 +1944,8 @@ impl<'a> Run<'a> {
                 && quiet
                 && index > 0
                 && threat(self.pos.board(), from, to) >= PRESSES;
+            // Nước bị bỏ hay lắm cũng chỉ tới đây, nên không được nói thế này kém hơn chừng ấy.
+            let mut most = -INFINITY;
             let hopeless = options.skip_quiets
                 && quiet
                 && !(tune.press_keep > 0 && presses)
@@ -1907,6 +1961,13 @@ impl<'a> Run<'a> {
                     let far = guess.is_some_and(|score| score + gap <= alpha);
                     let bad = tune.quiet_bad > 0 && rank < -tune.quiet_bad * depth;
                     let late = index >= enough && !(tune.prune_reduced > 0 && depth > shallow);
+                    if let Some(score) = guess {
+                        if far {
+                            most = score + gap;
+                        } else if (bad || late) && tune.honest > 1 {
+                            most = score;
+                        }
+                    }
                     far || bad || late
                 };
             // Bắt quân này xong vẫn kém xa cửa sổ.
@@ -1934,16 +1995,31 @@ impl<'a> Run<'a> {
                 };
             // Nước có chiếu thì không bỏ. Đã bỏ nước thì điểm thấp nhất có thể nói là cửa sổ.
             if (loses || hopeless) && !self.pos.might_check(mv) {
+                if tune.honest > 0 {
+                    best = best.max(most.min(alpha));
+                }
                 continue;
             }
             self.make(mv);
             if (loses || hopeless) && !self.check() {
                 self.unmake();
+                if tune.honest > 0 {
+                    best = best.max(most.min(alpha));
+                }
                 continue;
             }
             let next = depth - 1 + if Some(mv) == hint { extra } else { 0 };
+            let next = next.max(0);
             let mut value;
             if index == 0 || !options.pvs || best == -INFINITY {
+                // Chưa có gì cho thấy nước đầu tiên ở nút chờ bị cắt là hay thì cũng chỉ nhìn nông hơn.
+                let doubtful = tune.first_less > 0
+                    && narrow
+                    && cut
+                    && !check
+                    && Some(mv) != hint
+                    && depth >= tune.first_less;
+                let next = (next - i32::from(doubtful)).max(0);
                 value = self.child(next, alpha, beta, ply, narrow && !cut);
             } else {
                 let less = if tune.late_slope > 0 {
@@ -2060,11 +2136,12 @@ impl<'a> Run<'a> {
             && !self.fixes.is_empty()
             && !historic
             && best.abs() < MATE_BOUND
-            && best_move.is_none_or(|mv| self.pos.board()[usize::from(mv.to())] == 0)
+            && (tune.fix_low > 0 && best <= first_alpha
+                || best_move.is_none_or(|mv| self.pos.board()[usize::from(mv.to())] == 0))
             && !(best >= beta && best <= score)
             && !(best <= first_alpha && best >= score)
         {
-            self.learn_fix((best - score) * depth * 2);
+            self.learn_fix((best - score) * depth * tune.fix_rate);
         }
         // Điểm của riêng một nước không phải điểm của thế gốc.
         if options.table && only.is_none() {
@@ -2206,20 +2283,37 @@ impl<'a> Run<'a> {
             return score;
         }
         let tune = self.options.tune;
-        let [soldiers, red, black, follow] =
+        let [soldiers, red, black, follow, guards, pair, far] =
             self.fix_slots().map(|slot| i32::from(self.fixes[slot]));
         let fix = soldiers * tune.fix_soldiers
             + (red + black) * tune.fix_sides
-            + follow * tune.fix_follow;
+            + follow * tune.fix_follow
+            + guards * tune.fix_guards
+            + pair * tune.fix_pair
+            + far * tune.fix_pair_far;
         (score + fix / (1 << 17)).clamp(1 - MATE_BOUND, MATE_BOUND - 1)
     }
 
-    fn fix_slots(&self) -> [usize; 4] {
+    fn fix_slots(&self) -> [usize; 7] {
         let turn = usize::from(self.pos.turn() == Color::Black);
         let frame = self.top();
-        let (moved, _, to) = frame.moved;
-        let key = |part: usize| frame.parts[part] as usize % FIXES;
-        let parts = [key(0), key(1), key(2), slot(moved, usize::from(to))];
+        let key = |part: u64| part as usize % FIXES;
+        let last = |back: usize| {
+            let at = self.frames.len().checked_sub(back + 1);
+            let (moved, _, to) = at.map_or((0, 0, 0), |at| self.frames[at].moved);
+            slot(moved, usize::from(to))
+        };
+        let pair = |back: usize| key(mix((last(0) * SLOTS + last(back) + 1) as u64));
+        let [soldiers, red, black] = frame.parts.map(key);
+        let parts = [
+            soldiers,
+            red,
+            black,
+            last(0),
+            key(frame.guards),
+            pair(1),
+            pair(3),
+        ];
         std::array::from_fn(|i| (i * 2 + turn) * FIXES + parts[i])
     }
 
@@ -2248,10 +2342,9 @@ impl<'a> Run<'a> {
             let at = soil(&self.frames[frame - 1]) + slot(moved, to);
             pull(&mut self.soil[at], bonus, 16_384);
         }
-        for back in [1, 2, 4] {
-            let far = back == 4 && self.options.tune.follow_far == 0;
-            let Some(before) = frame.checked_sub(back).filter(|_| !far) else {
-                break;
+        for (back, share) in BACKS.into_iter().zip(self.options.tune.follow()) {
+            let Some(before) = frame.checked_sub(back).filter(|_| share > 0) else {
+                continue;
             };
             let (piece, _, at) = self.frames[before].moved;
             if piece != 0 {
@@ -2482,10 +2575,12 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Hai nước vừa đi, dạng chỗ trong `follow`. Không có khi là nhường lượt hoặc thế gốc.
-    fn befores(&self) -> [Option<usize>; 3] {
-        [1, 2, 4].map(|back| {
-            if back == 4 && self.options.tune.follow_far == 0 {
+    /// Các nước vừa đi theo [`BACKS`], dạng chỗ trong `follow`. Không có khi là nhường lượt hoặc thế gốc.
+    fn befores(&self) -> [Option<usize>; BACKS.len()] {
+        let shares = self.options.tune.follow();
+        std::array::from_fn(|i| {
+            let back = BACKS[i];
+            if shares[i] == 0 {
                 return None;
             }
             let (moved, _, to) = self.frames.get(self.frames.len().checked_sub(back)?)?.moved;
@@ -2502,6 +2597,11 @@ impl<'a> Run<'a> {
         if !self.origin.is_empty() {
             let at = path(cell, usize::from(mv.from()), usize::from(mv.to()));
             pull(&mut self.origin[at], bonus, 16_384);
+        }
+        if !self.danger.is_empty() {
+            let held = self.held();
+            let at = risky(held, cell, usize::from(mv.from()), usize::from(mv.to()));
+            pull(&mut self.danger[at], bonus, 16_384);
         }
         if !self.soil.is_empty() {
             let at = soil(self.top()) + now;
@@ -2538,7 +2638,7 @@ impl<'a> Run<'a> {
         let follow = if self.options.better_history {
             self.befores()
         } else {
-            [None; 3]
+            [None; BACKS.len()]
         };
         let tune = self.options.tune;
         let taken = (!self.taken.is_empty()).then_some(&self.taken);
@@ -2603,7 +2703,7 @@ impl<'a> Run<'a> {
         let follow = if self.options.better_history {
             self.befores()
         } else {
-            [None; 3]
+            [None; BACKS.len()]
         };
         for (rank, mv) in moves.iter_mut().filter(|(rank, _)| *rank == LATER) {
             let piece = self.pos.board()[usize::from(mv.from())];
@@ -2611,11 +2711,23 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Mọi ô đối phương đang bắt được ở thế này.
+    fn held(&mut self) -> u128 {
+        let key = self.pos.key();
+        if self.reached.0 != key {
+            let theirs = self.pos.cells_of(self.pos.turn().opposite());
+            let all = theirs | self.pos.cells_of(self.pos.turn());
+            let by = reach::<false>(self.pos.board(), theirs, all, -self.pos.turn().sign());
+            self.reached = (key, by.iter().fold(0, |all, one| all | one));
+        }
+        self.reached.1
+    }
+
     /// Tìm quân mạnh của bên đến lượt đang bị dọa ăn có lời.
     fn find_hanging(&mut self) {
         self.hanging.clear();
         let tune = self.options.tune;
-        if tune.flee + tune.enter + tune.press == 0 {
+        if tune.flee + tune.enter + tune.press + tune.danger == 0 {
             return;
         }
         let (board, us) = (self.pos.board(), self.pos.turn().sign());
@@ -2623,6 +2735,7 @@ impl<'a> Run<'a> {
         let all = theirs | self.pos.cells_of(self.pos.turn());
         let by = reach::<false>(board, theirs, all, -us);
         self.reach = by.iter().fold(0, |all, one| all | one);
+        self.reached = (self.pos.key(), self.reach);
         // Ô mà quân rẻ hơn hẳn của họ đang ngó tới, theo loại quân của mình.
         let (soldier, guard) = (by[0], by[0] | by[1]);
         let most = guard | by[2];
@@ -2657,7 +2770,7 @@ impl<'a> Run<'a> {
         piece: i8,
         killers: [Option<Move>; 2],
         answer: Option<Move>,
-        follow: &[Option<usize>; 3],
+        follow: &[Option<usize>; BACKS.len()],
     ) -> i32 {
         let mut near = 0;
         if self.options.tune.killer > 0 {
@@ -2674,6 +2787,10 @@ impl<'a> Run<'a> {
         let to = usize::from(mv.to());
         let mut score = near + self.history[(piece + 7) as usize][to];
         let tune = self.options.tune;
+        if tune.danger > 0 {
+            let at = risky(self.reach, piece, usize::from(mv.from()), to);
+            score += i32::from(self.danger[at]) * tune.danger / 1024;
+        }
         if tune.origin > 0 {
             let part = i32::from(self.origin[path(piece, usize::from(mv.from()), to)]);
             score += part * tune.origin / 1024;
@@ -2712,19 +2829,18 @@ impl<'a> Run<'a> {
         } else if tune.give > 0 && self.pos.might_check(mv) {
             score += tune.give;
         }
-        for (i, before) in follow.iter().enumerate() {
+        for (before, share) in follow.iter().zip(tune.follow()) {
             if let &Some(before) = before {
                 let part = i32::from(self.follow[before * SLOTS + slot(piece, to)]);
-                score += if i == 2 {
-                    part * self.options.tune.follow_far / 1024
-                } else {
-                    part
-                };
+                score += part * share / 1024;
             }
         }
         score
     }
 }
+
+/// Nước yên tĩnh được nhớ theo từng nước đi trước nó chừng này lượt. Xem [`Tune::follow`].
+const BACKS: [usize; 5] = [1, 2, 3, 4, 6];
 
 /// Hạng tạm của nước yên tĩnh chưa xếp hạng: sau các nước bắt quân có lời, trước mọi nước khác.
 /// Nhiều nút bị cắt trước khi tới chúng, nên chỉ xếp khi thật sự cần.
@@ -2738,6 +2854,12 @@ const SOILS: usize = 1 << 10;
 /// Chỗ trong `origin` của nước đi từ `from` tới `to` bằng quân `piece`.
 fn path(piece: i8, from: usize, to: usize) -> usize {
     (usize::from(piece < 0) * 90 + from) * 90 + to
+}
+
+/// Chỗ trong `danger`, khi đối phương đang ngó tới các ô `held`.
+fn risky(held: u128, piece: i8, from: usize, to: usize) -> usize {
+    let part = (held >> from & 1) * 2 + (held >> to & 1);
+    part as usize * (2 * 90 * 90) + path(piece, from, to)
 }
 
 /// Kéo `score` đã vượt `beta` về gần `beta`, giữ lại `share` phần 1024 của khoảng vượt. 0 là giữ cả.
