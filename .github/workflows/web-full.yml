@@ -64,6 +64,7 @@ jobs:
           fi
           export CHROME
           node local-first-browser-test.mjs
+          node engine-layout-browser-test.mjs
           node local-first-capacity-test.mjs ../target/debug/cino-host
           node bevy-capability-browser-test.mjs ../target/debug/cino-host
           node bevy-dpr-browser-test.mjs ../target/debug/cino-host

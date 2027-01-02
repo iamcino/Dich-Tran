@@ -132,7 +132,7 @@
 :root[data-dt-screen="game"] .connection-notice{flex:0 0 auto;width:min(100% - 16px,740px);margin:4px auto;padding:8px;max-height:25dvh;overflow:auto}
 :root[data-dt-screen="game"] footer{display:none} /* rules/privacy also in game info */
 #gameShell[data-screen="game"]{display:block;flex:1 1 auto;width:100%;max-width:1280px;min-height:0;overflow:hidden;padding:4px 12px 8px}
-#gameShell[data-screen="game"]>.table{height:100%;min-height:0;max-width:1280px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"players" "status" "board" "trays" "hint" "actions";grid-template-rows:auto 44px minmax(0,1fr) auto 40px auto;align-items:center;justify-items:center;gap:4px}
+#gameShell[data-screen="game"]>.table{height:100%;min-height:0;max-width:1280px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"players" "status" "board" "trays" "hint" "actions";grid-template-rows:auto 44px minmax(0,1fr) auto 48px auto;align-items:center;justify-items:center;gap:4px}
 #gameShell[data-screen="game"] .players{grid-area:players;gap:8px}
 #gameShell[data-screen="game"] .player{padding:4px 8px;min-height:48px;gap:0 6px}
 #gameShell[data-screen="game"] .clock{font-size:1.25rem;line-height:1.25}
@@ -141,8 +141,11 @@
 #gameShell[data-screen="game"] .board-slot{grid-area:board;container-type:size;display:grid;place-items:center;width:100%;height:100%;min-width:0;min-height:0}
 #gameShell[data-screen="game"] .board{width:min(100cqw,calc(100cqh / 1.06),760px);height:auto;aspect-ratio:1/1.06;max-width:100%}
 #gameShell[data-screen="game"] .trays{grid-area:trays}
-#gameShell[data-screen="game"] #hint{grid-area:hint;max-height:40px;min-height:0;width:min(100%,760px);overflow:auto;line-height:1.25;align-self:start;font-size:.9rem}
-#gameShell[data-screen="game"] #hint[hidden]{display:block!important;visibility:hidden}
+/* Engine controls share the reserved feedback track. They must never create
+   implicit grid rows and recenter or resize the playable board on a turn. */
+#gameShell[data-screen="game"] .engine-feedback{grid-area:hint;display:flex;align-items:center;justify-content:center;gap:6px;width:min(100%,760px);height:100%;min-width:0;min-height:0;overflow:auto}
+#gameShell[data-screen="game"] .engine-feedback #hint{min-width:0;min-height:0;margin:0;max-height:100%;overflow:auto;line-height:1.25;font-size:.9rem}
+#gameShell[data-screen="game"] .engine-feedback button{flex:0 0 auto;min-height:44px;max-width:100%;font-size:.85rem;padding:4px 8px}
 #gameShell[data-screen="game"] #actionRail,#gameShell[data-screen="game"] #reviewRail,#gameShell[data-screen="game"] #studyControls{grid-area:actions;width:min(100%,620px);max-height:100%;min-width:0}
 #gameShell[data-screen="game"] #actionRail{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:0}
 #gameShell[data-screen="game"] #actionRail button{min-height:44px;font-size:.9rem;padding:4px}
@@ -168,13 +171,12 @@
  :root[data-dt-screen="game"] .header-actions{width:auto;gap:4px;flex-wrap:nowrap}
  :root[data-dt-screen="game"] .header-actions button{min-height:44px;padding:4px 6px;font-size:.8rem;white-space:nowrap;flex:none}
  #gameShell[data-screen="game"]{padding:4px 8px 8px}
- #gameShell[data-screen="game"] .table{grid-template-rows:auto 44px minmax(0,1fr) auto 36px auto}
- #gameShell[data-screen="game"] #hint{max-height:36px}
+ #gameShell[data-screen="game"] .table{grid-template-rows:auto 44px minmax(0,1fr) auto 48px auto}
 }
 @media(orientation:landscape) and (max-height:550px) and (min-width:600px){
  #gameShell[data-screen="game"]>.table{grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);grid-template-areas:"board players" "board status" "board trays" "board hint" "board actions";grid-template-rows:auto 32px auto minmax(0,1fr) auto;column-gap:12px}
  #gameShell[data-screen="game"] .board-slot{grid-row:1/-1;grid-column:1}
- #gameShell[data-screen="game"] #hint{max-height:100%;align-self:center}
+ #gameShell[data-screen="game"] .engine-feedback{flex-direction:column;justify-content:safe center}
  #gameShell[data-screen="game"] .status-stack{align-self:center}
 }
 @supports not (width: 1cqw){
@@ -187,8 +189,8 @@
 /* Center the entire portrait play cluster, not just the bitmap inside a
    large empty slot. Keep captured-count labels close to their actual trays. */
 @media (max-width:899px) and (min-height:551px){
- #gameShell[data-screen="game"]>.table{container-type:size;--reserve:236px;grid-template-rows:auto 44px auto auto 36px auto;align-content:center}
- #gameShell[data-screen="game"]>.table:has(#reviewRail:not([hidden]),#studyControls:not([hidden])){--reserve:306px}
+ #gameShell[data-screen="game"]>.table{container-type:size;--reserve:248px;grid-template-rows:auto 44px auto auto 48px auto;align-content:center}
+ #gameShell[data-screen="game"]>.table:has(#reviewRail:not([hidden]),#studyControls:not([hidden])){--reserve:318px}
  #gameShell[data-screen="game"] .board-slot{container-type:normal;width:min(100%,calc((100cqh - var(--reserve)) / 1.06),760px);height:auto;aspect-ratio:1/1.06}
  #gameShell[data-screen="game"] .board{width:100%;height:100%}
 }
@@ -205,7 +207,7 @@
  #gameShell[data-screen="game"] #redCaptured{grid-area:redtray;color:var(--muted)}
  #gameShell[data-screen="game"] #blackCaptured{grid-area:blacktray;color:var(--muted)}
  #gameShell[data-screen="game"] .status-stack{height:auto;max-height:100%}
- #gameShell[data-screen="game"] #hint{max-height:100%;align-self:center}
+ #gameShell[data-screen="game"] .engine-feedback{flex-direction:column;justify-content:safe center}
  #gameShell[data-screen="game"] .board-slot{grid-row:1/-1;grid-column:2}
  #gameShell[data-screen="game"] #actionRail{grid-template-columns:minmax(0,1fr);gap:8px}
 }
