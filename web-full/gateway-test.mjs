@@ -9,7 +9,7 @@ const exe=resolve(process.argv[2]||'target/debug/cino-host');
 const root=await mkdtemp(join(tmpdir(),'dt-web-full-'));
 let g;
 try{
- g=await createGateway({exe,dataRoot:join(root,'data'),dist:resolve('web-qa/dist'),maxWorkers:2,idleMs:60000});
+ g=await createGateway({exe,dataRoot:join(root,'data'),dist:resolve('web-full/dist'),maxWorkers:2,idleMs:60000});
  async function post(path,body,cookie,origin=g.url) {
   const response=await fetch(g.url+path,{method:'POST',headers:{'content-type':'application/json',origin,...(cookie?{cookie}:{})},body:JSON.stringify(body)});
   return {status:response.status,cookie:response.headers.get('set-cookie')?.split(';')[0],value:await response.json()};
@@ -20,11 +20,11 @@ try{
  const a=await post('/api/session',{}),b=await post('/api/session',{});
  assert.notEqual(a.cookie,b.cookie);assert.equal(a.status,200);
  const wasi=new WASI({version:"preview1",args:[],env:{},preopens:{}});
- const wasm=await WebAssembly.instantiate(await readFile("web-qa/dist/engine.wasm"),wasi.getImportObject());wasi.initialize(wasm.instance);const e=wasm.instance.exports;
+ const wasm=await WebAssembly.instantiate(await readFile("web-full/dist/engine.wasm"),wasi.getImportObject());wasi.initialize(wasm.instance);const e=wasm.instance.exports;
  const show=(snapshot,viewer=0)=>{const bytes=new TextEncoder().encode(JSON.stringify(snapshot)),ptr=e.dt_remote_input(bytes.length);assert.ok(ptr);new Uint8Array(e.memory.buffer,ptr,bytes.length).set(bytes);return viewer?e.dt_remote_commit_viewer(viewer):e.dt_remote_commit()};
  let match=await host({op:'create',match_id:'W1',setup:{red:'attacker',black:'someone-else',ruleset:'casual-v1',allow_undo:true,control:{base_s:300,increment_s:3}}},a.cookie);
  assert.equal(match.setup.red,'web-player');assert.equal(match.setup.black,'web-player');assert.equal(match.snapshot.ply,0);assert.ok(match.clock);
- assert.equal(show(match.snapshot),1);assert.equal(e.dt_remote_rev(),0n);assert.equal(e.dt_remote_choose(70),1);assert.equal(e.dt_remote_choose(67),2);assert.equal(e.dt_ply(),0);assert.equal(e.dt_apply_move(70,67),0);assert.equal(e.dt_engine_move(0),65535);assert.ok(e.dt_render(390,440)>0);
+ assert.equal(show(match.snapshot),1);assert.equal(e.dt_remote_rev(),0n);assert.equal(e.dt_remote_choose(70),1);assert.equal(e.dt_remote_choose(67),2);assert.equal(e.dt_ply(),0);assert.equal(e.dt_apply_move(70,67),0);assert.equal(e.dt_engine_move,undefined,'Full has no local engine export');assert.ok(e.dt_render(390,440)>0);
  const foreign=await host({op:'get_state',match_id:'W1'},b.cookie);assert.ok(foreign.failed);
  assert.deepEqual(await host({op:'list'},b.cookie),[]);
  const mv={v:1,op:'move',match_id:'W1',expected_rev:0,request_id:'1',move:'h2e2'};
@@ -153,7 +153,7 @@ try{
  const capabilities=await host({op:'capabilities'},a.cookie);assert.ok(!capabilities.failed);
  const profile=await host({op:'profile'},a.cookie);assert.ok(!profile.failed);
  // Server restart, same browser cookie => isolated real database persists.
- await g.close();g=await createGateway({exe,dataRoot:join(root,'data'),dist:resolve('web-qa/dist'),maxWorkers:2});
+ await g.close();g=await createGateway({exe,dataRoot:join(root,'data'),dist:resolve('web-full/dist'),maxWorkers:2});
  const restored=await host({op:'get_state',match_id:'W1'},a.cookie);
  assert.equal(restored.snapshot.ply,1);
  assert.equal(restored.snapshot.status,'paused');
@@ -166,7 +166,7 @@ try{
 const expiryRoot=await mkdtemp(join(tmpdir(),'dt-web-expiry-'));
 let expiry;
 try{
- const path=join(expiryRoot,'db'),opts={exe,dataRoot:path,dist:resolve('web-qa/dist'),maxWorkers:1,maxSessions:1,maxStoredSessions:1,sessionTtlMs:300,purgeExpired:true,idleMs:100,maxNewSessionsPerMinute:10};
+ const path=join(expiryRoot,'db'),opts={exe,dataRoot:path,dist:resolve('web-full/dist'),maxWorkers:1,maxSessions:1,maxStoredSessions:1,sessionTtlMs:300,purgeExpired:true,idleMs:100,maxNewSessionsPerMinute:10};
  expiry=await createGateway(opts);
  const post=async(path,data,cookie)=>{const res=await fetch(expiry.url+path,{method:'POST',headers:{'content-type':'application/json',origin:expiry.url,...(cookie?{cookie}:{})},body:JSON.stringify(data)});return {status:res.status,cookie:res.headers.get('set-cookie')?.split(';')[0],body:await res.json()};};
  const a=await post('/api/session',{});assert.equal(a.status,200);

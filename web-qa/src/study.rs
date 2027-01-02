@@ -2,10 +2,68 @@
 //! solution against its attempt and replay legal moves from the actual root.
 use dt_protocol::{
     Board, Move, Side, Square,
-    puzzle::{AttemptView, StudyView},
+    puzzle::{AttemptView, RuleTerms, StudyView},
 };
 use dt_render::{BoardGeometry, BoardPainter, BoardView, Canvas, MaterialResponse};
-use dt_rules::{Color, Position, Winner};
+use dt_rules::{Color, Position, Terms, Winner};
+
+// Translate already-authorized wire terms without loading the search engine.
+// The local-search test checks this explicit exhaustive mapping against the
+// engine catalog adapter, so an edition/policy change cannot silently diverge.
+fn rules_terms(wire: RuleTerms) -> Option<Terms> {
+    let terms = Terms {
+        ruleset: match wire.ruleset {
+            dt_protocol::Ruleset::CasualV1 => dt_rules::Ruleset::CasualV1,
+            dt_protocol::Ruleset::Wxf2018 => dt_rules::Ruleset::Wxf2018,
+            dt_protocol::Ruleset::Cxa2020 => dt_rules::Ruleset::Cxa2020,
+        },
+        pace: match wire.pace {
+            dt_protocol::puzzle::Pace::Standard => dt_rules::Pace::Standard,
+            dt_protocol::puzzle::Pace::Rapid => dt_rules::Pace::Rapid,
+        },
+        edition: wire.rule_edition.get(),
+    };
+    terms.is_supported().then_some(terms)
+}
+
+#[cfg(test)]
+mod terms_tests {
+    use super::*;
+    use std::num::NonZeroU32;
+
+    #[test]
+    fn wire_terms_keep_pace_and_edition_and_refuse_future_editions() {
+        for ruleset in [
+            dt_protocol::Ruleset::CasualV1,
+            dt_protocol::Ruleset::Wxf2018,
+            dt_protocol::Ruleset::Cxa2020,
+        ] {
+            for pace in [
+                dt_protocol::puzzle::Pace::Standard,
+                dt_protocol::puzzle::Pace::Rapid,
+            ] {
+                for edition in 1..=Terms::EDITION + 1 {
+                    let wire = RuleTerms {
+                        ruleset,
+                        pace,
+                        rule_edition: NonZeroU32::new(edition).unwrap(),
+                    };
+                    let parsed = rules_terms(wire);
+                    assert_eq!(parsed.is_some(), edition <= Terms::EDITION);
+                    #[cfg(feature = "local-search")]
+                    assert_eq!(parsed, dt_engine::puzzle::rules_terms(wire));
+                    if let Some(parsed) = parsed {
+                        assert_eq!(parsed.edition, edition);
+                        assert_eq!(
+                            parsed.pace == dt_rules::Pace::Rapid,
+                            pace == dt_protocol::puzzle::Pace::Rapid
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
 
 pub struct StudyBoard {
     pub cells: Board,
@@ -25,7 +83,7 @@ impl StudyBoard {
         if books > view.lines.len() {
             return None;
         }
-        let terms = dt_engine::puzzle::rules_terms(attempt.terms)?;
+        let terms = rules_terms(attempt.terms)?;
         let color = match attempt.state.initial_turn? {
             Side::Red => Color::Red,
             Side::Black => Color::Black,

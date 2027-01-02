@@ -1,0 +1,21 @@
+{
+  "package": "dasp_sample-0.11.0",
+  "repository": "https://github.com/rustaudio/sample.git",
+  "commit": "97c3bb9b2363c0b46ac1633858bf1054fd02a980",
+  "declared_license": "MIT OR Apache-2.0",
+  "notes": [
+    "The upstream LICENSE-APACHE contains the original RustAudio copyright and short Apache notice; full canonical license included as supplement."
+  ],
+  "files": [
+    {
+      "file": "LICENSE-APACHE",
+      "sha256": "756c8d2ab2dc24f256e1455b5f03937f4933d83d7bc9f2d55009fc962377d512",
+      "url": "https://raw.githubusercontent.com/rustaudio/dasp/97c3bb9b2363c0b46ac1633858bf1054fd02a980/LICENSE-APACHE"
+    },
+    {
+      "file": "LICENSE-APACHE-FULL.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+    }
+  ]
+}

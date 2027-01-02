@@ -9,7 +9,7 @@ import {createReadStream} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 const WHO='web-player';
 const ALLOWED=new Set(['create','get_state','history','list','move','pause','resume','undo','resign','offer_draw','answer_draw','engine_move','co_up_engine_move','hint','create_co_up','list_co_up','view','view_history','capabilities','puzzles','attempts','start_attempt','attempt','command_attempt','attempt_hint','study','assess','attempt_report','review_game','game_report','profile']);
-const MIME={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.wasm':'application/wasm','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8','.json':'application/json','.mp3':'audio/mpeg'};
+const MIME={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.wasm':'application/wasm','.gz':'application/gzip','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8','.json':'application/json','.mp3':'audio/mpeg'};
 const asError=(status,message)=>Object.assign(new Error(message),{status});
 function normalize(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||!ALLOWED.has(value.op))throw asError(400,'op_not_allowed');
@@ -132,7 +132,7 @@ export async function createGateway({exe,dataRoot,dist,origin,port=0,maxWorkers=
    if(!file.startsWith(root+sep))throw asError(403,'path_denied');
    const actual=await realpath(file).catch(()=>null);if(!actual||!actual.startsWith(root+sep))throw asError(404,'not_found');
    const info=await stat(actual).catch(()=>null);if(!info?.isFile())throw asError(404,'not_found');
-   res.writeHead(200,{'Content-Type':MIME[extname(file)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cache-Control':'no-cache','Permissions-Policy':'camera=(), microphone=(), geolocation=()',
+   res.writeHead(200,{'Content-Type':MIME[extname(file)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cache-Control':/^\/local-engine\/local-engine-(simd|scalar)-[a-f0-9]{64}\.wasm$/.test(path)||/^\/bevy\/bevy-(webgpu|webgl2)-[a-f0-9]{64}\.wasm\.gz$/.test(path)?'public, max-age=31536000, immutable':'no-cache','Permissions-Policy':'camera=(), microphone=(), geolocation=()',
     'Content-Security-Policy':"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"+(validatedOrigin.startsWith('https:')?"; frame-ancestors 'none'":"")});
    if(req.method==='HEAD')return res.end();
    createReadStream(actual).on('error',()=>res.destroy()).pipe(res);

@@ -12,7 +12,7 @@ const shots=process.env.DT_QA_SCREENSHOTS?resolve(process.env.DT_QA_SCREENSHOTS)
 if(shots)await mkdir(shots,{recursive:true});
 const temp=await mkdtemp(join(tmpdir(),'dt-browser-layout-'));
 const g=await createGateway({exe:resolve(process.argv[2]||'target/release/cino-host'),dataRoot:join(temp,'db'),dist:resolve('web-full/dist'),publicIntake:false});
-const cp=spawn(chrome,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--remote-debugging-port=0','--user-data-dir='+join(temp,'chrome'),'about:blank'],{windowsHide:true,stdio:'ignore'});
+const cp=spawn(chrome,['--headless=new','--disable-gpu',...(process.env.DT_QA_CHROME_NO_SANDBOX==='1'?['--no-sandbox']:[]),'--no-first-run','--disable-background-networking','--remote-debugging-port=0','--user-data-dir='+join(temp,'chrome'),'about:blank'],{windowsHide:true,stdio:'ignore'});
 let ws;
 try {
  let port;for(let i=0;i<150;i++){try{port=(await readFile(join(temp,'chrome','DevToolsActivePort'),'utf8')).split(/\r?\n/)[0];break}catch{await sleep(100)}}
@@ -52,12 +52,14 @@ try {
  }
  await at(70);await at(67);await wait("document.getElementById('plyLabel').textContent==='1 nước'&&!document.getElementById('new').disabled");
  await at(19);await at(22);await wait("document.getElementById('plyLabel').textContent==='2 nước'&&!document.getElementById('new').disabled");
+ await ev("document.getElementById('matchInfoOpen').click();document.getElementById('journalPanel').open=true");
  for(const width of [320,390,844,1280]){
   await size(width);
   const measured=await ev(`(()=>{const s=document.querySelector('#journalPanel>summary'),a=s.querySelector('span').getBoundingClientRect(),b=s.querySelector('small').getBoundingClientRect(),z=s.getBoundingClientRect();return {label:a.toJSON(),number:b.toJSON(),summary:z.toJSON(),scroll:document.documentElement.scrollWidth,viewport:innerWidth,count:s.querySelector('small').textContent,quick:!!document.getElementById('quick'),red:document.getElementById('redCaptured').textContent,black:document.getElementById('blackCaptured').textContent}})()`);
   assert.equal(measured.count,'2 nước');assert.ok(Math.abs((measured.label.top+measured.label.bottom)/2-(measured.number.top+measured.number.bottom)/2)<2,JSON.stringify(measured));assert.ok(measured.number.right<=measured.summary.right&&measured.number.left>=measured.label.right);assert.ok(measured.scroll<=width+1,JSON.stringify(measured));assert.equal(measured.quick,false);assert.equal(measured.red,'Đỏ ăn: 0');assert.equal(measured.black,'Xanh ăn: 0');console.log('PASS layout',width,'px / count center delta',Math.abs((measured.label.top+measured.label.bottom-measured.number.top-measured.number.bottom)/2).toFixed(2));
   if(width===390){await ev("document.getElementById('journalPanel').scrollIntoView({block:'center'})");await shot('preview-journal.png');}
  }
+ await ev("document.getElementById('matchInfoClose').click()");
  await ev("document.getElementById('brandHome').click()");
  await wait("!document.getElementById('mainMenu').hidden&&!document.getElementById('menuQuick').disabled");assert.equal(await ev("document.getElementById('menuContinue').hidden"),false);
  console.log('PASS logo returns to menu with saved game and no Quick Play in game');

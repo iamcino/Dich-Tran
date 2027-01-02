@@ -5,6 +5,7 @@ on:
       - 'web-full/**'
       - 'deploy/web-public/**'
       - 'web-qa/**'
+      - 'web-local-engine/**'
       - 'crates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -15,6 +16,7 @@ on:
       - 'web-full/**'
       - 'deploy/web-public/**'
       - 'web-qa/**'
+      - 'web-local-engine/**'
       - 'crates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -24,7 +26,7 @@ permissions:
 jobs:
   real-host-and-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -32,18 +34,45 @@ jobs:
         with: {node-version: '24'}
       - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt --target wasm32-wasip1
       - run: cargo +1.95.0 build --locked -p dt-host --bin cino-host
-      - run: node web-full/build.mjs
+      # Bevy is a separate pinned WASM build; workspace remains Rust 1.95.
+      # Combined native Host + two GPU variants + CLI install need extra time.
+      - run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt --target wasm32-unknown-unknown
+      - run: cargo +1.101.0 install wasm-bindgen-cli --version 0.2.131 --locked
+      - run: cargo +1.101.0 fmt --manifest-path web-full/bevy/Cargo.toml --check
+      - run: DT_WEB_BEVY=1 node web-full/build.mjs
+      - run: node web-full/bevy-projection-test.mjs
+      - run: node web-full/bevy-scheduler-test.mjs
+      - run: node web-full/bevy-capability-test.mjs
+      - run: rustc +1.101.0 --edition 2024 --test web-full/bevy/src/visual_contract.rs -o "$RUNNER_TEMP/dt-bevy-visual-contract" && "$RUNNER_TEMP/dt-bevy-visual-contract"
+      - run: rustc +1.101.0 --edition 2024 --test web-full/bevy/material-tests.rs -o "$RUNNER_TEMP/dt-bevy-material-contract" && "$RUNNER_TEMP/dt-bevy-material-contract"
       - run: node web-qa/test.mjs
+      - run: node web-full/projection-test.mjs
+      - run: node web-full/journal-test.mjs
       - run: node web-qa/ui-test.mjs
       - run: node web-qa/audio-test.mjs
       - run: node web-qa/music-test.mjs
       - run: node web-full/gateway-test.mjs target/debug/cino-host
       - run: node web-full/ui-test.mjs target/debug/cino-host
+      - name: Local-first actual browser and saturated Host gate
+        working-directory: web-full
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          CHROME=$(command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then
+            npx playwright install chromium
+            CHROME=$(node -p "require('playwright').chromium.executablePath()")
+          fi
+          export CHROME
+          node local-first-browser-test.mjs
+          node engine-layout-browser-test.mjs
+          node local-first-capacity-test.mjs ../target/debug/cino-host
+          node bevy-capability-browser-test.mjs ../target/debug/cino-host
+          node bevy-dpr-browser-test.mjs ../target/debug/cino-host
       - run: node web-full/load-test.mjs target/debug/cino-host
       - run: cargo +1.95.0 build --locked --release -p dt-host --bin cino-host
       - run: cargo +1.95.0 build --locked --release --manifest-path deploy/web-public/Cargo.toml
       - run: node web-full/contribution-test.mjs target/release/cino-host deploy/web-public/target/release/dt-web-public
-      - run: node web-full/package.mjs target/release/cino-host deploy/web-public/target/release/dt-web-public "$RUNNER_TEMP/dich-tran-web-test"
+      - run: DT_WEB_BEVY=1 node web-full/package.mjs target/release/cino-host deploy/web-public/target/release/dt-web-public "$RUNNER_TEMP/dich-tran-web-test"
       - uses: actions/upload-artifact@v4
         with:
           name: Dich-Tran-Web-Test-${{ github.sha }}

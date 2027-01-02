@@ -7,6 +7,7 @@ const bytes=readFileSync(new URL("./dist/engine.wasm",import.meta.url));
 const manifest=JSON.parse(readFileSync(new URL("./dist/build.json",import.meta.url),"utf8"));
 assert.equal(manifest.wasm_sha256,createHash("sha256").update(bytes).digest("hex"));
 assert.equal(manifest.wasm_bytes,bytes.length);
+assert.equal(manifest.kind,"local-search");
 const module=new WebAssembly.Module(bytes);
 const instance=new WebAssembly.Instance(module,wasi.getImportObject());
 wasi.initialize(instance);

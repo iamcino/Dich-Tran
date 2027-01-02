@@ -1,0 +1,3 @@
+# Experimental retained Web lifecycle
+
+Exact crates.io published source copies: winit 0.30.13, revision e9809ef54b18499bb4f2cac945719ecc2a61061b, checksum a6755fa58a9f8350bd1e472d4c3fcc25f824ec358933bba33306d0b63df5978d; bevy_winit 0.20.1, revision a0577b5c6a7b208719dd761c5c6a7a539e472a97, checksum 397c685e6ab6d4d87b89fb4ce11993c223d0e3c7b34c415cb4b9f69f213d85b6. Original license files retained. The only source changes are explicit web DemandUpdate handling and demand-task driver for Winit's web animation callbacks. No claims of upstream endorsement, no changes to native driver. This is a diagnostic candidate, not a release.

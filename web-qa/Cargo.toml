@@ -7,12 +7,16 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 [workspace]
+[features]
+default = ["local-search"]
+# Web QA (and a future lazy Worker) owns local search; Web Full only projects Host.
+local-search = ["dep:dt-engine"]
 [dependencies]
 dt-audio = { path = "../crates/audio" }
 dt-rules = { path = "../crates/rules" }
 dt-protocol = { path = "../crates/protocol" }
 dt-render = { path = "../crates/render" }
-dt-engine = { path = "../crates/engine" }
+dt-engine = { path = "../crates/engine", optional = true }
 serde_json = "1"
 [profile.release]
 lto = "thin"

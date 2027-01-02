@@ -1,12 +1,15 @@
 //! Browser QA adapter: real shared position, renderer, material and search.
 //! Does not pretend to be the native SQLite Host; no profile or trainer.
+#[cfg(feature = "local-search")]
 use dt_engine::{CancelToken, Finish, Level, Model};
 use dt_protocol::{Board, Move, Square};
 use dt_render::{
     BoardGeometry, BoardMaterial, BoardPainter, BoardView, Canvas, MaterialPair, MaterialResponse,
     Orientation, PieceMaterial, Rect,
 };
-use dt_rules::{Color, Move as RuleMove, Pace, Position, Ruleset, Terms, Winner};
+#[cfg(feature = "local-search")]
+use dt_rules::Pace;
+use dt_rules::{Color, Move as RuleMove, Position, Ruleset, Terms, Winner};
 use std::cell::RefCell;
 mod odds;
 mod remote;
@@ -260,6 +263,64 @@ pub extern "C" fn dt_materials(board: u32, piece: u32) {
         g.painter.set_materials(pair);
     })
 }
+/// One cache, disconnected from GAME: the only input is physical size,
+/// presentation compactness and a public material identifier. No game state,
+/// board cells, viewer or capture data can enter this atlas.
+type MaterialFrame = ((u32, u32, bool, u32), Canvas);
+thread_local! { static MATERIAL_FRAME: RefCell<Option<MaterialFrame>> = const { RefCell::new(None) }; }
+#[unsafe(no_mangle)]
+pub extern "C" fn dt_material_frame(w: u32, h: u32, compact: u32, material: u32) -> *const u8 {
+    if !(160..=1440).contains(&w) || !(160..=1440).contains(&h) || compact > 1 || material > 3 {
+        return std::ptr::null();
+    }
+    let key = (w, h, compact != 0, material);
+    MATERIAL_FRAME.with_borrow_mut(|cached| {
+        if cached.as_ref().is_some_and(|(k, _)| *k == key) {
+            return cached.as_ref().unwrap().1.rgba().as_ptr();
+        }
+        let Some(mut c) = Canvas::new(w, h) else {
+            return std::ptr::null();
+        };
+        let (w, h) = (w as f32, h as f32);
+        let s = (w / 760.).clamp(0.5, 1.5);
+        let tray_h = 60. * s;
+        let margin = 10. * s;
+        let Some(geo) = BoardGeometry::fit_for_touch(
+            Rect {
+                x: margin,
+                y: margin,
+                width: w - 2. * margin,
+                height: h - tray_h - 3. * margin,
+            },
+            Orientation::RedBelow,
+            key.2,
+        ) else {
+            return std::ptr::null();
+        };
+        let mut painter = BoardPainter::default();
+        painter.set_materials(MaterialPair {
+            board: BoardMaterial::ALL[material as usize],
+            piece: PieceMaterial::Porcelain,
+        });
+        if !painter.paint_material_frame(&mut c, geo) {
+            return std::ptr::null();
+        }
+        for i in 0..2 {
+            painter.paint_capture_drawer(
+                &mut c,
+                Rect {
+                    x: margin + i as f32 * (w - margin) / 2.,
+                    y: h - tray_h - margin,
+                    width: (w - 3. * margin) / 2.,
+                    height: tray_h,
+                },
+                s,
+            );
+        }
+        *cached = Some((key, c));
+        cached.as_ref().unwrap().1.rgba().as_ptr()
+    })
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
     if !(160..=1600).contains(&w) || !(160..=1600).contains(&h) {
@@ -409,6 +470,7 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
 }
 // Match the native Host's fixed-level policy: profiles and the original
 // Easy/Medium strengths remain calibrated to the original evaluator/search.
+#[cfg(feature = "local-search")]
 fn qa_opponent(level: Level) -> Model {
     match level {
         Level::Easy | Level::Medium | Level::Auto => Model::default(),
@@ -416,6 +478,7 @@ fn qa_opponent(level: Level) -> Model {
     }
 }
 
+#[cfg(feature = "local-search")]
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_engine_move(level: u32) -> u32 {
     GAME.with_borrow(|g| {
@@ -524,7 +587,7 @@ pub extern "C" fn dt_sfx_bytes(kind: u32) -> u32 {
         .map_or(0, |s| s.bytes().len() as u32)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "local-search"))]
 mod qa_strength_tests {
     use super::*;
     use dt_engine::Options;

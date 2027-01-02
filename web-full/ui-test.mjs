@@ -49,12 +49,19 @@ class Element{
  getBoundingClientRect(){return {width:390,height:420,left:0,top:0}}
  getContext(){return {putImageData(){}}}
  setAttribute(){}
+ querySelector(){return {disabled:false}}
  scrollIntoView(){}
  focus(){globalThis.document.activeElement=this}
 }
 const elements=new Map(),el=id=>elements.get(id)||elements.set(id,new Element()).get(id);
 el("mode").value="machine";el("coveredOpponent").value="local";el("startType").value="normal";el("fen").value="";el("puzzleSearch").value="";el("puzzleDifficulty").value="";el("oddsGiver").value="red";el("oddsFirst").value="giver";el("pauseRestriction").hidden=true;
-globalThis.document={getElementById:el,createElement:()=>new Element(),documentElement:{dataset:{}}};
+globalThis.addEventListener=()=>{};
+// Document is an event target, including the visibility lifecycle used by
+// the optional retained renderer. Dispatch actual events when changing the
+// shim's hidden state instead of silently bypassing registered handlers.
+globalThis.document=Object.assign(new EventTarget(),{
+ getElementById:el,createElement:()=>new Element(),documentElement:{dataset:{}},hidden:false
+});
 const storage=new Map();
 globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v))};
 const savedMachine=()=>{const {side,level,rule,control}=JSON.parse(storage.get('dt-full-prefs')||'{}');return {side,level,rule,control}};
@@ -82,7 +89,7 @@ function at(sq){
  key("Enter")
 }
 async function start(mode,side='red',rule='0',control='none',opponent='local',level='0'){
- el('mode').value=mode;el('coveredOpponent').value=opponent;el('side').value=side;el('rule').value=rule;el('level').value=level;el('control').value=control;
+ el('mode').value=mode;el('execution').value='host';el('coveredOpponent').value=opponent;el('side').value=side;el('rule').value=rule;el('level').value=level;el('control').value=control;
  click('new');flipped=(mode==='machine'||mode==='covered'&&opponent==='machine')&&side==='black';focus=flipped?4:85;
  await wait(()=>!el('new').disabled&&history().length===(flipped?1:0));
 }
@@ -92,15 +99,15 @@ try{
  // Trình duyệt không có SIMD chỉ thấy câu nhắc cập nhật, không có nút thử lại và chưa gọi máy chủ.
  assert.match(el('connectionStatus').textContent,/quá cũ/);assert.equal(el('connectionRetry').hidden,true);assert.equal(sessionRequests,0);
  outdated=false;click('connectionRetry');await wait(()=>!el('connectionRetry').disabled&&sessionRequests===1);
- assert.equal(el('mainMenu').hidden,false);assert.equal(el('connectionNotice').hidden,false);assert.ok(el('menuQuick').disabled);
+ assert.equal(el('mainMenu').hidden,false);assert.equal(el('connectionNotice').hidden,false);assert.equal(el('menuQuick').disabled,false,'renderer ready even when Host unavailable');
  assert.match(el('connectionStatus').textContent,/quá nhiều yêu cầu/);assert.equal(el('connectionRetry').hidden,false);
- click('connectionRetry');await wait(()=>/đang bận/.test(el('connectionStatus').textContent)&&!el('connectionRetry').disabled);assert.ok(el('menuQuick').disabled);
- click('connectionRetry');await wait(()=>!el('menuQuick').disabled);assert.equal(sessionRequests,3);assert.ok(el('connectionNotice').hidden);
- // Guest session exists, but the first Host worker request can still be refused.
- click('menuQuick');await wait(()=>/đang bận/.test(el('connectionStatus').textContent));
- assert.ok(el('menuQuick').disabled);assert.equal(createRequests,1);assert.equal(creates.at(-1).engine.level,'easy');assert.equal(storage.has('dt-full-prefs'),false);
- click('connectionRetry');await wait(()=>!el('menuQuick').disabled);
- assert.equal(sessionRequests,3);assert.equal(createRequests,1);assert.match(el('connectionStatus').textContent,/Đã kết nối lại/);
+ click('connectionRetry');await wait(()=>/đang bận/.test(el('connectionStatus').textContent)&&!el('connectionRetry').disabled);assert.equal(el('menuQuick').disabled,false);
+ click('connectionRetry');await wait(()=>sessionRequests===3&&el('connectionNotice').hidden&&!el('connectionRetry').disabled);assert.equal(el('menuQuick').disabled,false);
+ // Guest session exists, but the first explicit Host worker request can still be refused.
+ click('menuMachine');el('execution').value='host';el('control').value='600+5';click('new');await wait(()=>/đang bận/.test(el('connectionStatus').textContent)&&!el('new').disabled);
+ assert.equal(createRequests,1);assert.equal(creates.at(-1).engine.level,'easy');assert.equal(storage.has('dt-full-prefs'),false);
+ click('connectionRetry');await wait(()=>!el('connectionRetry').disabled&&/Đã kết nối lại/.test(el('connectionStatus').textContent));
+ assert.equal(sessionRequests,3);assert.equal(createRequests,1);click('brandHome');await wait(()=>!el('mainMenu').hidden&&!el('menuQuick').disabled);
  assert.ok(el('loading').hidden);
  assert.equal(el('mainMenu').hidden,false);assert.equal(el('gameShell').hidden,true);assert.equal(document.activeElement,el('menuTitle'));
  click('menuLocal');assert.equal(el('gameShell').dataset.screen,'setup');assert.equal(el('mode').value,'local');assert.equal(document.activeElement,el('setupHeading'));
@@ -114,7 +121,9 @@ try{
  const guideText=await guide.text();for(const id of ['basic','casual-v1','wxf-2018','cxa-2020','co-up-v1'])assert.ok(guideText.includes('id="'+id+'"'));
  await start('local','red','0','600+5');assert.equal(el('redCaptured').textContent,'Đỏ ăn: 0');assert.equal(el('blackCaptured').textContent,'Xanh ăn: 0');assert.equal(el('redClock').textContent,'10:00');assert.equal(document.activeElement,el('board'));
  // A hidden tab should not poll a running clock.
- document.hidden=true;const beforeHidden=stateRequests;await sleep(1200);assert.equal(stateRequests,beforeHidden);document.hidden=false;
+ document.hidden=true;document.dispatchEvent(new Event('visibilitychange'));
+ const beforeHidden=stateRequests;await sleep(1200);assert.equal(stateRequests,beforeHidden);
+ document.hidden=false;document.dispatchEvent(new Event('visibilitychange'));
  // Selection and target are accepted during a poll; the queued mutation
  // must not reach Host until that poll response has been applied.
  holdNextState=true;await wait(()=>heldState);
@@ -148,7 +157,7 @@ try{
  const createsBefore=createRequests;click('brandHome');await sleep(100);
  assert.equal(createRequests,createsBefore);assert.equal(el('blackName').textContent,'Người chơi');
  releaseState();await wait(()=>!el('mainMenu').hidden&&!el('menuQuick').disabled);
- click('menuQuick');await wait(()=>el('blackName').textContent==='Máy'&&!el('new').disabled);
+ click('menuMachine');await start('machine','red','0','600+5');await wait(()=>el('blackName').textContent==='Máy'&&!el('new').disabled);
  assert.equal(createRequests,createsBefore+1);
  const firstQuick=await raw({op:'get_state',match_id:creates.at(-1).match_id});
  assert.equal(firstQuick.engine.side,'black');assert.equal(firstQuick.engine.level,'easy');
@@ -200,7 +209,7 @@ try{
  assert.equal(el('redName').textContent,'Máy');assert.equal(el('blackName').textContent,'Bạn');assert.equal(el('status').textContent.startsWith('Xanh'),true);
  assert.equal(el('privateCaptures').hidden,true);assert.deepEqual(savedMachine(),regularPrefs);
  const currentCu=coCreates.at(-1).match_id;
- click('homeOpen');await wait(()=>!el('mainMenu').hidden);click('menuSaved');await wait(()=>el('savedList').children.some(x=>x.textContent.includes('Cờ úp · Đấu máy')));
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);click('menuSaved');await wait(()=>!el('new').disabled);click('refreshHostSaved');await wait(()=>el('savedList').children.some(x=>x.textContent.includes('Cờ úp · Đấu máy')));
  // Saved rows have distinct labels; reopening the current match must retain
  // its machine side and filtered view without a new creation.
  const row=el('savedList').children.find(x=>x.textContent.includes('Cờ úp · Đấu máy')&&x.textContent.includes('1 nước'));
@@ -265,11 +274,12 @@ try{
  assert.equal(remembered.engine.level,'medium');assert.equal(remembered.engine.side,'red');assert.equal(remembered.snapshot.ruleset,'wxf-2018');assert.deepEqual(creates.at(-1).setup.control,{base_s:300,increment_s:3});
  assert.deepEqual(savedMachine(),lastConfig);
  click('resign');await wait(()=>!el('gameAnalysis').hidden&&!el('new').disabled);
- click('refreshSaved');await wait(()=>el('savedList').children.length>=4&&!el('new').disabled);
+ click('refreshHostSaved');await wait(()=>el('savedList').children.length>=4&&!el('new').disabled);
  click('refreshProfile');await wait(()=>el('profileData').children.length>=1&&!el('new').disabled);
  assert.match(el('profileData').children[0].textContent,/Đang làm quen/);
  // Menu returns to a separate destination, pauses the active game first.
  click('homeOpen');await wait(()=>!el('mainMenu').hidden);
+ assert.equal(el('menuContinue').hidden,true);assert.equal(el('menuReview').hidden,false);assert.equal(el('menuReviewTitle').textContent,'Xem ván vừa chơi');assert.equal(el('menuQuickTitle').textContent,'Chơi nhanh');
  click('menuPuzzles');await wait(()=>el('puzzleList').children.length>0&&!el('menuPuzzles').disabled);
  const nativeCatalog=await raw({op:'puzzles'});
  assert.ok(nativeCatalog.length>=1321,'Engine catalog shall include the new verified puzzles');
@@ -277,7 +287,7 @@ try{
  el('puzzleDifficulty').value='easy';el('puzzleDifficulty').dispatch('change');assert.ok(el('puzzleList').children.length>0);
  const first=el('puzzleList').children[0];first.dispatch('click');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);
  assert.equal(el('puzzleActions').hidden,false);assert.equal(document.activeElement,el('board'));
- click('homeOpen');await wait(()=>!el('mainMenu').hidden);assert.equal(el('menuContinue').textContent,'Tiếp tục giải thế');assert.equal(document.activeElement,el('menuTitle'));
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);assert.equal(el('menuContinueTitle').textContent,'Tiếp tục giải thế');assert.equal(el('menuContinue').hidden,false);assert.equal(el('menuReview').hidden,true);assert.equal(document.activeElement,el('menuTitle'));
  click('menuContinue');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);assert.equal(document.activeElement,el('board'));
  assert.match(el('attemptStatus').textContent,/Mục tiêu/);assert.equal(el('undo').disabled,true);
  // Reveal is explicit, actual Host reply, and the action is sticky.
@@ -290,11 +300,13 @@ try{
  click('studyNext');assert.match(el('studyPosition').textContent,/1\//);
  at(70);at(67);assert.deepEqual(await get({op:'attempt',attempt_id:id}),beforeStudy);
  click('studyBack');assert.match(el('studyPosition').textContent,/0\//);
- click('studyClose');assert.equal(el('studyControls').hidden,true);assert.equal(document.activeElement,el('puzzleReveal'));assert.equal(el('studyResult').children.length,0);
+ click('studyClose');assert.equal(el('studyControls').hidden,true);assert.equal(document.activeElement,el('matchInfoOpen'));assert.equal(el('studyResult').children.length,0);
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);assert.equal(el('menuContinue').hidden,true);assert.equal(el('menuReview').hidden,false);assert.equal(el('menuReviewTitle').textContent,'Xem lượt giải');assert.equal(el('menuQuickTitle').textContent,'Chơi nhanh');
+ click('menuReview');await wait(()=>el('gameShell').dataset.screen==='game'&&!el('new').disabled);
  click('puzzleRetry');await wait(()=>el('studyResult').children.length===0&&!el('new').disabled);
  assert.match(el('attemptStatus').textContent,/Đã xem lời giải/);
  // A printed excerpt is not a terminal result. Exercise a known one-move book line.
- click('homeOpen');await wait(()=>!el('mainMenu').hidden);click('menuPuzzles');
+ click('homeOpen');await wait(()=>!el('mainMenu').hidden);assert.equal(el('menuContinue').hidden,false);assert.equal(el('menuReview').hidden,true);click('menuPuzzles');
  await wait(()=>el('puzzleList').children.length>0&&!el('menuPuzzles').disabled);
  el('puzzleDifficulty').value='';el('puzzleSearch').value='Thu binh bãi chiến';el('puzzleSearch').dispatch('input');
  const excerpt=el('puzzleList').children.find(x=>x.textContent.includes('Thu binh bãi chiến'));assert.ok(excerpt);excerpt.dispatch('click');
