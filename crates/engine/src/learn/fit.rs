@@ -313,31 +313,22 @@ pub fn fit(
             let done = step as f32 / steps as f32;
             let rate = top * (0.05 + 0.475 * (1.0 + (done * std::f32::consts::PI).cos()));
             let rate = rate * (1.0 - 0.999f32.powi(step)).sqrt() / (1.0 - 0.9f32.powi(step));
-            let (first, rest) = slopes[..used]
-                .split_first_mut()
-                .expect("có ít nhất một phần");
-            for other in rest {
-                first
-                    .iter_mut()
-                    .zip(other.iter())
-                    .for_each(|(a, b)| *a += b);
-            }
             let count = batch.len() as f32;
-            for (((w, g), v), s) in weights.iter_mut().zip(first).zip(&mut speed).zip(&mut size) {
-                let g = *g / count;
-                *v = 0.9 * *v + 0.1 * g;
-                *s = 0.999 * *s + 0.001 * g * g;
-                *w -= rate * *v / (s.sqrt() + 1e-8);
-            }
-            for w in &mut weights[..OUTPUT] {
-                *w = w.clamp(-MOST, MOST);
-            }
-            for w in &mut weights[WEIGHTS..] {
-                *w = w.clamp(-MARK_LIMIT, MARK_LIMIT);
-            }
-            for w in &mut weights[OUTPUT..LAST] {
-                *w = w.clamp(-OUTPUT_LIMIT, OUTPUT_LIMIT);
-            }
+            // Mỗi luồng lo một đoạn trọng số. Cộng theo đúng thứ tự cũ nên kết quả không tùy số luồng.
+            let size_of = weights.len().div_ceil(threads);
+            thread::scope(|scope| {
+                let slopes = &slopes[..used];
+                let parts = weights
+                    .chunks_mut(size_of)
+                    .zip(speed.chunks_mut(size_of))
+                    .zip(size.chunks_mut(size_of));
+                for (at, ((weights, speed), size)) in parts.enumerate() {
+                    scope.spawn(move || {
+                        let from = at * size_of;
+                        update(weights, speed, size, from, slopes, count, rate);
+                    });
+                }
+            });
         }
         let now = loss(&weights);
         held_out.push(now);
@@ -352,6 +343,49 @@ pub fn fit(
         net: round(&best.1),
         last: round(&weights),
         held_out,
+    }
+}
+
+/// Một bước Adam cho đoạn trọng số bắt đầu ở `from`.
+fn update(
+    weights: &mut [f32],
+    speed: &mut [f32],
+    size: &mut [f32],
+    from: usize,
+    slopes: &[Vec<f32>],
+    count: f32,
+    rate: f32,
+) {
+    const PART: usize = 1_024;
+    let mut sums = [0.0f32; PART];
+    let parts = weights.chunks_mut(PART).zip(speed.chunks_mut(PART));
+    for (i, ((weights, speed), size)) in parts.zip(size.chunks_mut(PART)).enumerate() {
+        let at = from + i * PART;
+        let sums = &mut sums[..weights.len()];
+        let (first, rest) = slopes.split_first().expect("có ít nhất một phần");
+        sums.copy_from_slice(&first[at..][..weights.len()]);
+        for other in rest {
+            sums.iter_mut().zip(&other[at..]).for_each(|(a, b)| *a += b);
+        }
+        for (((w, g), v), s) in weights.iter_mut().zip(&*sums).zip(speed).zip(size) {
+            let g = *g / count;
+            *v = 0.9 * *v + 0.1 * g;
+            *s = 0.999 * *s + 0.001 * g * g;
+            *w -= rate * *v / (s.sqrt() + 1e-8);
+        }
+        for (part, most) in [
+            (0..OUTPUT, MOST),
+            (OUTPUT..LAST, OUTPUT_LIMIT),
+            (WEIGHTS..usize::MAX, MARK_LIMIT),
+        ] {
+            let first = part.start.max(at) - at;
+            let last = part.end.min(at + weights.len()).saturating_sub(at);
+            if first < last {
+                for w in &mut weights[first..last] {
+                    *w = w.clamp(-most, most);
+                }
+            }
+        }
     }
 }
 
