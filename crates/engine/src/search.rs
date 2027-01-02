@@ -1252,7 +1252,7 @@ impl<'a> Run<'a> {
         }
         let score = net.scaled(&self.sums[now], total);
         self.corrections[slot] =
-            key & !LOW | u64::from(rough) * ROUGH | u64::from(score as i16 as u16);
+            (key & !LOW) | (u64::from(rough) * ROUGH) | u64::from(score as i16 as u16);
         score
     }
 
