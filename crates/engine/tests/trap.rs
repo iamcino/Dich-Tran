@@ -28,7 +28,7 @@ fn a_trap_never_costs_more_than_its_margin() {
     let cancel = CancelToken::default();
     let mut traps = 0;
     // Khai cuộc đầu có bẫy, khai cuộc sau không có.
-    for seed in [9, 1] {
+    for seed in [23, 1] {
         let pos = opening(seed, 14, terms());
         let mut searcher = model.searcher(4 << 20);
         let found = searcher.search(&pos, terms(), nodes(20_000), options, &cancel, |_| {});
