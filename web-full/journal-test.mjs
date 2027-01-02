@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import {formatJournal,formatLocalJournal} from './dist/journal.mjs';
+const ordinary={status:"finished",ruleset:"wxf-2018",winner:"red",reason:"checkmate",ply:2,history:["h2e2","b7e7"],match_id:"private",clocks:"private"};
+const text=formatJournal(ordinary);
+assert.match(text,/Đỏ thắng \(Chiếu hết\)/);assert.match(text,/1\. h2e2\n2\. b7e7/);
+assert.doesNotMatch(text,/private/);
+assert.equal(formatJournal({...ordinary,status:"active"}),null);
+assert.equal(formatJournal({...ordinary,history:["bad","b7e7"]}),null);
+assert.equal(formatJournal({...ordinary,ply:3}),null);
+const b=Array(90).fill(0);b[4]=-1;b[85]=1;
+assert.match(formatJournal({...ordinary,initial_board:b,initial_turn:"black"}),/4k4\/9\/9\/9\/9\/9\/9\/9\/9\/4K4 b - - 0 1/);
+const covered={status:"finished",ruleset:"co-up-v1",winner:"draw",reason:"agreement",ply:1,plies:[{move:"b2e2",revealed:7,captured:{piece:5,was_dark:true}}],initial_board:[1,2,3],viewer:"red"};
+const masked=formatJournal(covered,true);
+assert.match(masked,/1\. b2e2/);assert.doesNotMatch(masked,/revealed|captured|viewer|initial_board|private/);
+assert.equal(formatJournal(covered,false),null);
+console.log("PASS journal: finished only; count/coordinates; custom initial FEN; Cờ úp excludes private fields");
+
+const local={source:"local_device_unverified",verified_by_host:false,engine:{model:"net-test"},snapshot:{...ordinary,ruleset:"casual-v1"}};
+assert.match(formatLocalJournal(local),/Trên thiết bị, chưa được Host xác minh/);assert.match(formatLocalJournal(local),/Model: net-test/);assert.doesNotMatch(formatLocalJournal(local),/private/);
+assert.equal(formatLocalJournal({...local,snapshot:{...local.snapshot,status:"active"}}),null);
+assert.match(formatLocalJournal({...local,local_read_only:true,snapshot:{...local.snapshot,status:"paused"}}),/Ván chưa kết thúc/);
+assert.equal(formatLocalJournal({...local,verified_by_host:true}),null);
+console.log("PASS local journal: one unverified TXT, finished only or old read-only exception, no private state");

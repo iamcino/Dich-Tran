@@ -1,0 +1,14 @@
+{
+  "package": "taffy-0.14.0",
+  "repository": "https://github.com/DioxusLabs/taffy",
+  "commit": "77f385683c1d698c91a23a259f87fdddf26925fb",
+  "declared_license": "MIT",
+  "notes": [],
+  "files": [
+    {
+      "file": "LICENSE",
+      "sha256": "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a",
+      "url": "https://raw.githubusercontent.com/DioxusLabs/taffy/77f385683c1d698c91a23a259f87fdddf26925fb/LICENSE"
+    }
+  ]
+}

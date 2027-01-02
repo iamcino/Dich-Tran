@@ -1,12 +1,15 @@
 //! Browser QA adapter: real shared position, renderer, material and search.
 //! Does not pretend to be the native SQLite Host; no profile or trainer.
+#[cfg(feature = "local-search")]
 use dt_engine::{CancelToken, Finish, Level, Model};
 use dt_protocol::{Board, Move, Square};
 use dt_render::{
     BoardGeometry, BoardMaterial, BoardPainter, BoardView, Canvas, MaterialPair, MaterialResponse,
     Orientation, PieceMaterial, Rect,
 };
-use dt_rules::{Color, Move as RuleMove, Pace, Position, Ruleset, Terms, Winner};
+#[cfg(feature = "local-search")]
+use dt_rules::Pace;
+use dt_rules::{Color, Move as RuleMove, Position, Ruleset, Terms, Winner};
 use std::cell::RefCell;
 mod odds;
 mod remote;
@@ -409,6 +412,7 @@ pub extern "C" fn dt_render(w: u32, h: u32) -> *const u8 {
 }
 // Match the native Host's fixed-level policy: profiles and the original
 // Easy/Medium strengths remain calibrated to the original evaluator/search.
+#[cfg(feature = "local-search")]
 fn qa_opponent(level: Level) -> Model {
     match level {
         Level::Easy | Level::Medium | Level::Auto => Model::default(),
@@ -416,6 +420,7 @@ fn qa_opponent(level: Level) -> Model {
     }
 }
 
+#[cfg(feature = "local-search")]
 #[unsafe(no_mangle)]
 pub extern "C" fn dt_engine_move(level: u32) -> u32 {
     GAME.with_borrow(|g| {
@@ -524,7 +529,7 @@ pub extern "C" fn dt_sfx_bytes(kind: u32) -> u32 {
         .map_or(0, |s| s.bytes().len() as u32)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "local-search"))]
 mod qa_strength_tests {
     use super::*;
     use dt_engine::Options;
