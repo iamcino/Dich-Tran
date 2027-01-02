@@ -11,10 +11,13 @@ const api=[];
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname;
  if(path.startsWith('/api/')){api.push(path);res.writeHead(503);return res.end();}
- try{const b=await readFile(resolve(dist,'.'+(path==='/'?'/index.html':path)));res.writeHead(200,{'Content-Type':mime[extname(path)]||'application/octet-stream'});res.end(b)}catch{res.writeHead(404);res.end()}
+ const requested=resolve(dist,'.'+(path==='/'?'/index.html':path));
+ if(!requested.startsWith(dist+'/')){res.writeHead(403);return res.end();}
+ try{const b=await readFile(requested);res.writeHead(200,{'Content-Type':mime[extname(requested)]||'application/octet-stream','Content-Length':b.length});res.end(b)}catch{res.writeHead(404);res.end()}
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const origin='http://127.0.0.1:'+server.address().port;
+const entry=await fetch(origin);assert.equal(entry.status,200);assert.match(entry.headers.get('content-type'),/^text\/html/);
 const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-gpu']});
 const evidence=[];const failures=[];
 try{
